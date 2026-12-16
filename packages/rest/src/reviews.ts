@@ -33,7 +33,14 @@ import type { Deps } from "./deps.ts";
 import { count, invalid, oneOf, onlyFields, text, type Body } from "./body.ts";
 import { reactionContent, reactionShape } from "./issues.ts";
 import { namesOf, notFound, reachAsked, repoAndMentions } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import {
+  cursorOf,
+  keyOf,
+  limitOf,
+  spanOf,
+  type Page,
+  type PageQuery,
+} from "./page.ts";
 import {
   pullNow,
   lineCommentOf,
@@ -271,8 +278,8 @@ export async function deleteReviewComment(
 }
 
 /**
- * `GET /repos/:owner/:repo/pulls/comments/:id/reactions?content=`: the first `per_page`, newest
- * first, as an issue comment's. 3 calls.
+ * `GET /repos/:owner/:repo/pulls/comments/:id/reactions?content=`: a page, oldest first, as
+ * an issue comment's. 3 calls.
  */
 export async function listCommentReactions(
   deps: Deps,
@@ -282,20 +289,26 @@ export async function listCommentReactions(
   content: string | undefined,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reactionShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const only = oneOf<Reaction>({ content }, "content", REACTIONS);
   const d = await repoNamed(deps, owner, name);
-  const page = await listLineReactions(deps.collab, d.id, commentId, limit);
-  const items = page.items.filter(
-    (r) => only === undefined || r.content === only,
-  );
+  const page = await listLineReactions(deps.collab, d.id, commentId, {
+    cursor: keyOf(q, "reactions"),
+    limit,
+    skip,
+    content: only,
+  });
+  const items = page.items;
   const names = await namesOf(
     deps,
     [],
     items.map((r) => r.account),
   );
   const s = shapingOf(deps, d, names);
-  return { items: items.map((r) => reactionShape(s, r)), next: null };
+  return {
+    items: items.map((r) => reactionShape(s, r)),
+    next: page.next === null ? null : cursorOf("reactions", page.next),
+  };
 }
 
 /** `POST /repos/:owner/:repo/pulls/comments/:id/reactions {content}`. 3 calls. */

@@ -1,0 +1,446 @@
+// GitHub's git database writes on the Repo object (objects-ops.ts), over real DO SQL with a fake
+// engine: what's made is kept, counted and forgotten, and a ref is pointed only at what this
+// repository has, through the receive a push goes through. The git itself is crates/engine make.rs's.
+import type {
+  CodeAction,
+  CodeActions,
+  Granted,
+  ReceiveAnswer,
+} from "@githost/engine/contract";
+import type { Claims } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as Objects from "../src/objects/objects.ts";
+import { MADE_KEPT_MS, MAX_UNUSED_OBJECTS } from "../src/objects/objects.ts";
+import * as ObjectsActor from "../src/objects/objects-actor.ts";
+import * as ObjectsOps from "../src/objects/objects-ops.ts";
+import * as ObjectsSql from "../src/objects/objects-sql.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import type * as Engine from "../src/repo/engine-port.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import {
+  OWNER,
+  eventTypes,
+  queued,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
+
+const MAIN = "a".repeat(40);
+const BLOB = "1".repeat(40);
+const TREE = "2".repeat(40);
+const COMMIT = "3".repeat(40);
+const STRANGER = "4".repeat(40);
+const MISSING = "5".repeat(40);
+
+const owner: Claims = {
+  kind: "user",
+  id: OWNER,
+  login: "octo",
+  owner: null,
+  chain: [],
+  token: null,
+  credential: { kind: "signed-in" },
+  session: null,
+  grantVersion: null,
+};
+
+interface World {
+  readonly access: Repo.ContextAccess;
+  readonly calls: [string, Engine.Params][];
+  readonly reserved: number[];
+  /** What the engine finds stored, by id. */
+  readonly kinds: Map<string, "commit" | "tree" | "blob">;
+  /** The commits a tip reaches, besides the tips. */
+  readonly reached: Set<string>;
+  /** Run as the engine makes an object. */
+  during: () => void;
+}
+
+/** A repository with main at MAIN in one pack, and an engine that makes BLOB, TREE and COMMIT. */
+function world(base: Repo.ContextAccess): World {
+  const { context } = base;
+  context.sql.exec(
+    "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+    MAIN,
+  );
+  PacksSql.insert(
+    context.sql,
+    {
+      key: "r1001/0.pack",
+      objects: 3,
+      bytes: 300,
+      agent: "octo",
+      cut: null,
+      merged: null,
+    },
+    PacksSql.UNCOUNTED,
+    0,
+  );
+  const calls: [string, Engine.Params][] = [];
+  const reserved: number[] = [];
+  const kinds: World["kinds"] = new Map([
+    [MAIN, "commit"],
+    [STRANGER, "commit"],
+  ]);
+  const reached = new Set<string>();
+  const w = { during: () => {} };
+  const made = {
+    blob: { oid: BLOB, names: [] },
+    tree: { oid: TREE, names: [BLOB] },
+    commit: { oid: COMMIT, names: [TREE, MAIN] },
+  };
+  const code = (
+    action: CodeAction,
+    params: Engine.Params,
+  ): Engine.Answer<unknown> => {
+    calls.push([action, params]);
+    if (action === "make") {
+      w.during();
+      const { kind } = params["object"] as Objects.MakeObject;
+      if (kind === "tag") throw new Error("no tags here");
+      kinds.set(made[kind].oid, kind);
+      const value: CodeActions["make"]["answer"] = {
+        ...made[kind],
+        kind,
+        pack: { key: String(params["key"]), objects: 1, bytes: 100 },
+        value: null,
+      };
+      return { ok: true, value };
+    }
+    if (action !== "reach") throw new Error("unexpected " + action);
+    const oid = String(params["oid"]);
+    const value: CodeActions["reach"]["answer"] = {
+      kind: kinds.get(oid) ?? null,
+      known: reached.has(oid),
+      forward: params["old"] === undefined ? null : oid === COMMIT,
+    };
+    return { ok: true, value };
+  };
+  const engine: Engine.Port = {
+    ...noEngine,
+    // The fake's answers are the engine's JSON, which the caller types.
+    code: <T>(_: Granted, action: CodeAction, params: Engine.Params) =>
+      Promise.resolve(code(action, params) as Engine.Answer<T>),
+    receiveNothing: (head) => {
+      calls.push(["receive", { commands: head.commands }]);
+      const answer: ReceiveAnswer = {
+        kind: "received",
+        error: null,
+        stored: false,
+        objects: 0,
+        bytes: 0,
+        duplicates: 0,
+        tips: head.commands.map((c) => ({
+          oid: c.new,
+          kind: kinds.get(c.new) ?? "commit",
+          peeled: null,
+        })),
+        used: head.scope.keys,
+        commits: [],
+        cut: { bottom: [], heads: [] },
+        protected: [],
+        forgotten: [],
+      };
+      return Promise.resolve(answer);
+    },
+  };
+  return Object.assign(w, {
+    calls,
+    reserved,
+    kinds,
+    reached,
+    access: {
+      claims: owner,
+      iss: "auth" as const,
+      context: {
+        ...context,
+        ports: {
+          ...context.ports,
+          engine,
+          tenant: {
+            ...context.ports.tenant,
+            reserve: async (_: number, r: { bytes: number }) => {
+              reserved.push(r.bytes);
+              return { ok: true as const, reservationId: "res-1" };
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+const blob: Objects.Ask = { kind: "blob", content: "a", encoding: "utf-8" };
+const tree: Objects.Ask = {
+  kind: "tree",
+  base: null,
+  entries: [{ path: "a.md", mode: "100644", sha: BLOB }],
+};
+const commit = (parent: string): Objects.Ask => ({
+  kind: "commit",
+  tree: TREE,
+  parents: [parent],
+  message: "m",
+});
+const make = (w: World, object: Objects.Ask): Promise<Objects.Made> =>
+  ObjectsOps.make(w.access, { object, api: "https://x/api" }, 10);
+const point = (
+  w: World,
+  ref: string,
+  oid: string,
+  how: { create?: boolean; force?: boolean } = {},
+) =>
+  ObjectsOps.point(w.access, {
+    ref,
+    oid,
+    create: how.create ?? true,
+    force: how.force ?? false,
+  });
+
+async function refused(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof HttpError) return `${String(e.status)} ${e.message}`;
+    throw e;
+  }
+  throw new Error("expected a refusal");
+}
+
+const rows = (w: World) =>
+  w.access.context.sql
+    .exec<{ oid: string; objects: number; bytes: number }>(
+      "SELECT oid, objects, bytes FROM made_objects ORDER BY oid",
+    )
+    .toArray();
+
+const settled = (w: World): number[] =>
+  w.access.context.sql
+    .exec<{ payload: string }>(
+      "SELECT payload FROM actor_queue WHERE type = 'packs/settle' ORDER BY messageId",
+    )
+    .toArray()
+    .map((r) => (JSON.parse(r.payload) as { bytes: number }).bytes);
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("POST /objects", () => {
+  it("keeps what's made as one root, charged to the payer, until a ref lands on it", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      await make(w, blob);
+      await make(w, tree);
+      await make(w, commit(MAIN));
+      const kept = rows(w);
+      const charged = settled(w);
+      const { sql } = w.access.context;
+      const stray = (): unknown[] =>
+        PacksSql.select(sql).flatMap((p) => p.stray ?? []);
+      const unreached = stray();
+      const at = await point(w, "refs/heads/topic", COMMIT);
+      return {
+        kept,
+        unreached,
+        reached: stray(),
+        charged,
+        at,
+        left: rows(w),
+        tip: RefsSql.select(sql, "refs/heads/topic")?.oid,
+        packs: PacksSql.select(sql).length,
+        events: eventTypes(w.access),
+        by: sql
+          .exec<{ login: string }>(
+            "SELECT a.login FROM commit_pushes c JOIN acts a ON a.id = c.act WHERE c.oid = ?",
+            COMMIT,
+          )
+          .toArray(),
+        author: w.calls
+          .filter(([a]) => a === "make")
+          .map(([, p]) => p["object"] as Objects.MakeObject)
+          .at(-1),
+      };
+    });
+    expect(out.kept).toEqual([{ oid: COMMIT, objects: 3, bytes: 300 }]);
+    // Until then no clone streams their packs; the commit's landing clears its tree's and blob's too.
+    expect(out.unreached).toEqual([COMMIT, COMMIT, COMMIT]);
+    expect(out.reached).toEqual([]);
+    expect(out.charged).toEqual([100, 100, 100]);
+    expect(out.at).toEqual({
+      ref: "refs/heads/topic",
+      oid: COMMIT,
+      kind: "commit",
+    });
+    expect(out.left).toEqual([]);
+    expect(out.tip).toBe(COMMIT);
+    // Three made and the one before: the ref's push stored none.
+    expect(out.packs).toBe(4);
+    expect(out.events).toContain("refs.pushed");
+    expect(out.by).toEqual([{ login: "octo" }]);
+    const { author } = out;
+    if (author?.kind !== "commit") throw new Error("no commit made");
+    expect(author.author.name).toBe("octo");
+    expect(author.committer).toEqual(author.author);
+  });
+
+  it("refuses past the repository's limit of unused objects, before it reserves anything", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      ObjectsSql.keep(
+        w.access.context.sql,
+        { oid: MISSING, kind: "blob", objects: MAX_UNUSED_OBJECTS, bytes: 1 },
+        [],
+        Date.now(),
+      );
+      const full = await refused(make(w, blob));
+      const reserved = [...w.reserved];
+      // Naming what was made frees nothing; a ref at it does.
+      ObjectsSql.forget(w.access.context.sql, [MISSING]);
+      return { full, reserved, then: (await make(w, blob)).oid };
+    });
+    expect(out.full).toContain("422 this repository holds as many objects");
+    expect(out.reserved).toEqual([]);
+    expect(out.then).toBe(BLOB);
+  });
+
+  it("asks the engine whether a parent this repository has no ref at is its own", async () => {
+    const asked = await withCollab(async (base) => {
+      const w = world(base);
+      await make(w, commit(MAIN));
+      w.access.context.sql.exec(
+        "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (9, 'refs/heads/old', ?, NULL, 0)",
+        BLOB,
+      );
+      await make(w, commit(STRANGER));
+      return w.calls.map(([, p]) => [p["strangers"], p["tips"]]);
+    });
+    expect(asked).toEqual([
+      [[], []],
+      // The made commit and the kept tip are its history's too.
+      [[STRANGER], [MAIN, COMMIT, BLOB]],
+    ]);
+  });
+
+  it("makes it again when a rewrite replaced a pack it was made against", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      w.during = () => {
+        w.during = () => {};
+        PacksSql.addRewritten(sql, "r1001/0.pack");
+        sql.exec("UPDATE packs SET key = 'r1001/1.pack'");
+      };
+      const { oid } = await make(w, blob);
+      return {
+        oid,
+        makes: w.calls.length,
+        garbage: sql
+          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_garbage")
+          .one().n,
+        charged: settled(w),
+      };
+    });
+    expect(out).toEqual({ oid: BLOB, makes: 2, garbage: 1, charged: [100] });
+  });
+
+  it("forgets what nothing pointed at in 7 days, and has reclaim take it", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { context } = w.access;
+      const start = Date.now();
+      await make(w, blob);
+      const due = queued(w.access).filter((m) => m.type === "objects/expire");
+      const expire = (at: number) => {
+        vi.spyOn(Date, "now").mockReturnValue(at);
+        return ObjectsActor.receive(
+          { context, signal: undefined } as Parameters<
+            typeof ObjectsActor.receive
+          >[0],
+          { type: "objects/expire" },
+        );
+      };
+      await expire(start + MADE_KEPT_MS - 1000);
+      const before = rows(w).length;
+      await expire(start + MADE_KEPT_MS + 60_000);
+      return {
+        armed: due.length,
+        before,
+        after: rows(w).length,
+        mark: context.sql.exec("SELECT 1 FROM made_expiry").toArray().length,
+        reclaim: PacksSql.selectWork(context.sql, "reclaim") !== undefined,
+      };
+    });
+    expect(out).toEqual({
+      armed: 1,
+      before: 1,
+      after: 0,
+      mark: 0,
+      reclaim: true,
+    });
+  });
+});
+
+describe("POST /objects/ref", () => {
+  it("answers a commit only another repository reaches as one that isn't there", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const stranger = await refused(point(w, "refs/heads/x", STRANGER));
+      const missing = await refused(point(w, "refs/heads/x", MISSING));
+      w.reached.add(STRANGER);
+      return {
+        stranger,
+        missing,
+        reached: (await point(w, "refs/heads/x", STRANGER)).oid,
+      };
+    });
+    expect(out).toEqual({
+      stranger: "422 Object does not exist",
+      missing: "422 Object does not exist",
+      reached: STRANGER,
+    });
+  });
+
+  it("refuses as GitHub does: a ref that exists, one that doesn't, a move that drops commits", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      await make(w, commit(MAIN));
+      const update = (ref: string, oid: string, force = false) =>
+        point(w, ref, oid, { create: false, force });
+      const first = [
+        await refused(point(w, "refs/heads/main", COMMIT)),
+        await refused(update("refs/heads/none", COMMIT)),
+        await refused(point(w, "heads/x", COMMIT)),
+        await refused(point(w, "refs/for/main", COMMIT)),
+      ];
+      const forward = await update("refs/heads/main", COMMIT);
+      const back = await refused(update("refs/heads/main", MAIN));
+      // Kept by the force push before, MAIN is this repository's own still.
+      const forced = await update("refs/heads/main", MAIN, true);
+      return { first, forward: forward.oid, back, forced: forced.oid };
+    });
+    expect(out.first.slice(0, 2)).toEqual([
+      "422 Reference already exists",
+      "422 Reference does not exist",
+    ]);
+    expect(out.first[2]).toContain("422 Reference name must start with");
+    expect(out.first[3]).toContain("422 refs/for/");
+    expect(out).toMatchObject({
+      forward: COMMIT,
+      back: "422 Update is not a fast forward",
+      forced: MAIN,
+    });
+  });
+
+  it("gives a push's own refusal", async () => {
+    const said = await withCollab(async (base) => {
+      const w = world(base);
+      await make(w, blob);
+      return [
+        await refused(point(w, "refs/heads/x", BLOB)),
+        (await point(w, "refs/tags/x", BLOB)).kind,
+      ];
+    });
+    expect(said).toEqual(["422 branch must point to a commit", "blob"]);
+  });
+});

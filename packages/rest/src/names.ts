@@ -342,8 +342,9 @@ function mentionCandidates(
 
 /**
  * The ids `logins` mention: `owner/name` is that owned agent; a bare `@name` is the repository
- * owner's agent of that name when there is one, as the engine links it, else the person. Unknown
- * names mention no one.
+ * owner's agent of that name when there is one, as the engine links it, else the person. A
+ * retired agent is named where no one live is: its Inbox passes the mention on. Unknown names mention
+ * no one.
  */
 function mentionIds(
   found: WriteNames,
@@ -354,8 +355,12 @@ function mentionIds(
   const ids = new Set<number>();
   for (const key of logins) {
     const id = key.includes("/")
-      ? found.agents.get(key)?.id
-      : (found.agents.get(prefix + key)?.id ?? found.accounts.get(key)?.id);
+      ? (found.agents.get(key) ?? found.retired.get(key))?.id
+      : (
+          found.agents.get(prefix + key) ??
+          found.accounts.get(key) ??
+          found.retired.get(prefix + key)
+        )?.id;
     if (id !== undefined) ids.add(id);
   }
   return [...ids];
