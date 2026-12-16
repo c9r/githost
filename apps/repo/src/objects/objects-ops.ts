@@ -320,7 +320,6 @@ async function push(
       refused: s.refused,
       bypass: s.bypass,
       scopes: s.scopes,
-      hooksRule: s.hooksRule,
       admin: s.admin,
       choosesDefault: s.choosesDefault,
       countsAs: s.countsAs,

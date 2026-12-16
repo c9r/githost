@@ -244,6 +244,7 @@ function releaseEvent(
       },
     },
     now,
+    { act: ActsSql.put(context.sql, act) },
   );
 }
 
@@ -320,6 +321,7 @@ function settleTag(
       },
     },
     now,
+    { act: ActsSql.put(context.sql, write.act) },
   );
 }
 

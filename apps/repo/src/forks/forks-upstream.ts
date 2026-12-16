@@ -160,14 +160,14 @@ async function mergeUpstream(
     );
   }
 
-  // A path-limited writer, or the hooks rule on the default branch: the change's paths, checked as
-  // a push's would be (the parent's packs are listed here, or borrowed for the grant). A new
-  // branch's change is what it brings beyond the default branch.
+  // A path-limited writer: the change's paths, checked as a push's would be (the parent's packs are
+  // listed here, or borrowed for the grant). A new branch's change is what it brings beyond the
+  // default branch.
   const mainTip = RefsSql.select(
     context.sql,
     HEADS + context.entity.defaultBranch,
   )?.oid;
-  if (allowed.paths.needed(ref)) {
+  if (allowed.paths.limited) {
     const from = ours ?? mainTip;
     const dry =
       from === undefined
@@ -188,7 +188,6 @@ async function mergeUpstream(
       });
     const changed = dry?.value.paths;
     const ok = allowed.paths.check(
-      ref,
       changed?.paths ?? [],
       changed !== undefined && !changed.truncated,
     );
@@ -197,7 +196,7 @@ async function mergeUpstream(
     // A new branch's paths count from where it leaves the default branch, as a push's do, and that
     // stands only when the commit there was a tip here (git-push-checks.ts pathRefusal): one in
     // the middle of the default branch's history may hold what this writer couldn't change.
-    if (ours === undefined && mainTip !== undefined && allowed.paths.limited) {
+    if (ours === undefined && mainTip !== undefined) {
       const where = await context.ports.engine.code<
         CodeActions["compare"]["answer"]
       >(await grantWith(context, null, "code", borrowed), "compare", {
@@ -281,9 +280,8 @@ async function mergeUpstream(
           },
         };
 
-  // Judged as a push of the sync would be, when it moves the branch: the caller's role and
-  // .githost/ grant; paths unknown here, so the engine reads the change (its pack, stored and not
-  // listed yet). Path grants were checked above when they apply, so adminOnly is null.
+  // Judged as a push of the sync would be, when it moves the branch: the caller's role;
+  // paths unknown here, so the engine reads the change (its pack, stored and not listed yet).
   let verdict: Verdict | null = null;
   if (
     r.ok &&
@@ -295,8 +293,6 @@ async function mergeUpstream(
       old: ours ?? ZERO_OID,
       new: r.value.oid,
       admin: allowed.role === "admin",
-      hooksGranted: allowed.paths.hooksGranted,
-      adminOnly: null,
       paths: null,
       pack: receive.key,
     });

@@ -170,6 +170,8 @@ function queueRerun(
       },
       actorId: by.accountId,
       actorOwnerId: by.ownerId,
+      // Its run keeps its own (CiRunsSql.startAttempt).
+      standing: "writer",
     },
     now,
     now,
@@ -224,6 +226,7 @@ function workflowDispatch(
         },
         actorId: by.accountId,
         actorOwnerId: by.ownerId,
+        standing: "writer",
       },
       now,
       now,

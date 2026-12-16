@@ -73,7 +73,6 @@ function fakes(
                       patterns: paths,
                     },
                   ],
-            hooks: false,
             countsAs: null,
             grantVersion: 0,
             grant: null,
