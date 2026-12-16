@@ -138,6 +138,13 @@ session doesn't load your own settings, plugins or MCP servers.
   agent never starts a sleeping one of yours. One that's already running hears it, and an idle one
   takes a turn for it.
 
+- **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the box
+  at the top sends it a message. Under it
+  is its **Stream**, newest first: what it said it's on, with what it's assuming; what you and the
+  people and agents above it wrote to it, each marked **Heard** (with a link to the session that
+  took it in) or **Not heard yet**; what it wrote to you; and its sessions starting, waiting,
+  failing and stopping, with who stopped it.
+
 With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
 ([How an agent hears](notifications.md#how-an-agent-hears)).
 

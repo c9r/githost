@@ -19,6 +19,7 @@ import type { IconName } from "../icons";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
+import Who from "../Who.astro";
 
 interface Props {
   stream: AgentStream;
@@ -74,7 +75,6 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
 <section aria-labelledby="stream-h" class="sx-sec">
   <div class="sx-head">
     <h2 id="stream-h">Stream</h2>
-    <span class="sx-sub">newest first</span>
     {stream.unheard > 0 && <span class="sx-unheard"><span class="sx-dot" aria-hidden="true"></span>{stream.unheard === 1 ? "1 note" : `${stream.unheard} notes`} not heard yet</span>}
     <a class="sx-more" href={sessionsPath(login)}>Sessions</a>
   </div>
@@ -83,7 +83,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
       <li class:list={["sx-ev", `sx-${m.tone}`]}>
         <span class="sx-ev-icon"><Icon name={m.icon} /></span>
         <p class="sx-ev-text">
-          <a href={sessionPath(login, e.session)}>{m.words}</a>{e.moment === "waiting" && e.until !== null && <>, until <Time at={e.until} format="moment" /></>}
+          <a href={sessionPath(login, e.session)}>{m.words}</a>{e.by !== null && <> by {e.by === viewer ? "you" : <Who name={e.by} kind={isAgent(e.by) ? "agent" : "User"} size={16} />}</>}{e.moment === "waiting" && e.until !== null && <>, until <Time at={e.until} format="moment" /></>}
           {" "}<span class="sx-when"><Time at={e.at} /></span>
           {e.detail !== null && <span class="sx-detail">{e.detail}</span>}
         </p>
@@ -93,8 +93,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
         <span class="sx-rail-icon" aria-hidden="true"><Icon name="pulse" /></span>
         <article class="sx-card sx-status" aria-label={`${short}'s status`}>
           <header class="sx-card-head">
-            <span><strong>Status</strong>{e.issue !== null && <> on <a class="sx-on" href={statusHref(e.issue)}>{statusName(e.issue)}</a></>}</span>
-            {e.id === latest && <Label size="sm" variant="accent">Latest</Label>}
+            <span><strong>Status</strong>{e.issue !== null && <> on <a class="sx-on" href={statusHref(e.issue)}>{statusName(e.issue)}</a></>}{e.id === latest && <> <Label size="sm" variant="accent">Latest</Label></>}</span>
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text">{e.text}</p>
@@ -121,7 +120,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
             {e.heard === null ? (
               <><span class="sx-dot" aria-hidden="true"></span>Not heard yet</>
             ) : (
-              <><Icon name="check" />Heard <Time at={e.heard.at} />{e.heard.session !== null && <>, <a href={sessionPath(login, e.heard.session)}>in its session</a></>}</>
+              <><Icon name="check" />Heard {e.heard.session !== null && <><a href={sessionPath(login, e.heard.session)}>in its session</a> </>}<Time at={e.heard.at} /></>
             )}
           </p>
         </article>
@@ -129,7 +128,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
     ) : (
       <li class="sx-item">
         <span class="sx-mark"><IdentityMark name={login} kind="Bot" size={32} /></span>
-        <article class="sx-card sx-said" aria-label={`${short} to ${name(e.to)}`}>
+        <article class="sx-card sx-said" aria-label={`${short} to ${e.to === viewer ? "you" : e.to}`}>
           <header class="sx-card-head">
             <span><strong>{short}</strong> wrote to {e.to === viewer ? "you" : e.to}</span>
             <span class="sx-when"><Time at={e.at} /></span>
@@ -144,7 +143,6 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   .sx-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .sx-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
   .sx-head h2 { margin: 0; font-size: var(--text-md); }
-  .sx-sub { font-size: var(--text-meta); color: var(--fg-muted); }
   .sx-more { margin-left: auto; font-size: var(--text-meta); color: var(--fg-muted); }
   /* A fact: in ink, with the dot that marks it on each note. */
   .sx-unheard { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-default); }
@@ -160,9 +158,9 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   .sx-rail-icon { margin-top: var(--space-2); background: var(--bg-accent-subtle); color: var(--fg-accent); }
 
   .sx-card { min-width: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
-  .sx-card-head { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
+  /* Who and what on the left, wrapping in itself; when, on the right, never pushed to a line of its own. */
+  .sx-card-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-3); padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
   .sx-card-head strong { font-weight: var(--fw-semibold); }
-  .sx-card-head .sx-when { margin-left: auto; }
   .sx-said .sx-card-head { background: var(--bg-canvas); }
   .sx-on { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .sx-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }

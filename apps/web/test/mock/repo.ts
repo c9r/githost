@@ -3451,7 +3451,12 @@ export class RepoDomain {
           },
           reactions: [],
           // ada commented, which subscribed her (SideSubscribe says why).
-          subscription: { number: it.number, subscribed: true, reason: "comment", at: now - H },
+          subscription: {
+            number: it.number,
+            subscribed: true,
+            reason: "comment",
+            at: now - H,
+          },
         },
         timeline: {
           total: items.length,
@@ -4473,6 +4478,8 @@ const TENANTS: Record<
         why,
         until,
         detail,
+        // ada stopped it (prod-status's `by`, on an end that's a stop or a retirement).
+        by: why === "stopped" ? 101 : null,
       });
       return json({
         events: [
@@ -4498,7 +4505,14 @@ const TENANTS: Record<
             [1],
           ),
           moment("se3", 12, "resumed", null, null, null),
-          moment("se2", 11, "waiting", "limit", at + 11 * 60_000 + 3_600_000, null),
+          moment(
+            "se2",
+            11,
+            "waiting",
+            "limit",
+            at + 11 * 60_000 + 3_600_000,
+            null,
+          ),
           status(
             "st1",
             10,
@@ -4517,6 +4531,7 @@ const TENANTS: Record<
             why: null,
             until: null,
             detail: null,
+            by: null,
           },
         ],
         next: null,
@@ -4981,6 +4996,12 @@ export class InboxDomain {
       (path === "/threads/read" || /^\/threads\/\d+\/(read|done)$/.test(path))
     )
       return json({});
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  }
+}
+/** A Project (repo's ProjectDomain, 842e0f706): none here, so every read answers 404. */
+export class ProjectDomain {
+  async fetch(): Promise<Response> {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }

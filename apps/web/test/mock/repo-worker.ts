@@ -30,6 +30,7 @@ export function mockRepo(): WorkerOptions {
         TenantDomain: DO,
         InboxDomain: DO,
         RunnerQueueDomain: DO,
+        ProjectDomain: DO,
       },
       manifest: {
         mainModule: "repo.ts",

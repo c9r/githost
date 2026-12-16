@@ -59,7 +59,10 @@ export function gatewayIssueWrites(
       await api.react(repo, target, content);
     },
     subscribe: () => {
-      throw new ApiError(422, "Subscribe is on the ported issue and pull request pages");
+      throw new ApiError(
+        422,
+        "Subscribe is on the ported issue and pull request pages",
+      );
     },
   };
 }
