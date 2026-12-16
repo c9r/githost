@@ -1,7 +1,8 @@
 // The credential aspect's ops (design/account.md, "Verify"): verify, the one place a principal seal is
 // minted, and sealRunner, the one place a runner's is; tokens; and web sessions. A raw credential is
 // hashed and found by its hash: its text is never stored. Every refusal of a credential is the same
-// 401, so none says more than another.
+// 401, so none says more than another, but for one: a token an ended agent really held is told that
+// the agent was revoked or retired, and when (Credential.endedAgent).
 //
 // Interleaving: hashing and signing are the awaits. After the hash, the account row is read again
 // (refreshEntity) and the token row read fresh, so a revocation that landed meanwhile decides; the
@@ -32,6 +33,7 @@ import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as RateLimitOps from "../ratelimit/ratelimit-ops.ts";
 import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as StopOps from "../stop/stop-ops.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
@@ -56,7 +58,8 @@ function refreshEntity(context: Account.Context): Account.Val {
 
 /**
  * The live stored token a raw credential is, in this account: its tail must name this account,
- * its kind be one this aspect stores, and its row be live; anything else is the one 401.
+ * its kind be one this aspect stores, and its row be live; anything else is the one 401. An ended
+ * agent's own token says the agent ended.
  */
 async function liveToken(
   context: Account.Context,
@@ -72,20 +75,19 @@ async function liveToken(
     throw badCredentials();
   const hash = await Credential.hash(credential);
   const entity = refreshEntity(context);
-  if (
-    entity.type === "Organization" ||
-    entity.revokedAt !== null ||
-    entity.retiredAt !== null
-  )
-    throw badCredentials();
+  if (entity.type === "Organization") throw badCredentials();
   const token = CredentialSql.selectByHash(context.sql, hash);
   if (
     token === undefined ||
     token.accountId !== entity.accountId ||
-    token.kind !== parsed.kind ||
-    !Credential.isLive(token, now)
+    token.kind !== parsed.kind
   )
     throw badCredentials();
+  if (entity.revokedAt !== null || entity.retiredAt !== null)
+    throw entity.type === "Bot"
+      ? Credential.endedAgent(entity)
+      : badCredentials();
+  if (!Credential.isLive(token, now)) throw badCredentials();
   return token;
 }
 
@@ -275,7 +277,7 @@ async function verify(
 /**
  * A principal seal for `principal`, addressed as verify was asked, expiring CLAIMS_MS from now or
  * when its token does, whichever is first: an expired token's seal stops with it, as main's check
- * at every request did.
+ * at every request did. A stopped agent's says so, whichever of its tokens was presented.
  */
 async function signPrincipal(
   context: Account.Context,
@@ -287,10 +289,12 @@ async function signPrincipal(
     iss: "auth",
     ring: "principal",
   });
+  // After the await: the stop as it stands when this is signed.
+  const stopped = StopOps.factOf(context);
   return await signClaims(
     key,
     {
-      sub: principal,
+      sub: stopped === null ? principal : { ...principal, stopped },
       aud: params.aud,
       exp: Math.min(
         params.now + CLAIMS_MS,

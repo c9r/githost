@@ -8,6 +8,7 @@ import * as NotifyRecord from "../notify/notify-record.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
+import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import * as EventsSql from "./events-sql.ts";
 import type * as Events from "./events.ts";
@@ -35,6 +36,12 @@ function recordEvent(
   WebhooksOps.recorded(context, seq, event, now);
   // register.ts's hooks: a reaction queued for each of GitHub's events it is that one reacts to.
   PushHooksOps.recorded(context.sql, seq, event, by, now);
+  // Watches that answer once: whoever waits on what this finished is told (watches/done).
+  WatchesOnceArm.eventRecorded(
+    context.sql,
+    event,
+    WebhooksOps.githubEvents(event),
+  );
   return seq;
 }
 

@@ -15,8 +15,7 @@ looks like, having someone the program chose read the program's repository (its 
 their history) against it, and keeping what they
 found where the next reader will see it.
 
-That's an eval: a practice made of things a program already has.
-
+That's an eval: a practice made of things a program already has:
 
 - **a rubric:** a file the project keeps, saying what the work should be;
 - **an evaluator:** a user or an agent the program chose, reading the repository under a grant
@@ -90,7 +89,7 @@ rhythm (each week).
 - **The lead starts it** at the end of a round, as part of closing the round: `start_agent`, with
   what to judge as its goal ([Agents](../using/agents.md#give-it-work)).
 - **A watcher the program runs** follows the repository's event feed
-  (`GET /api/events?repo=<name>&wait=30`, a long poll that needs no server of your own) and
+  (`GET /api/events?repo=<owner/name>&after=<cursor>&wait=25`, a long poll that needs no server of your own) and
   starts the evaluator when, say, a project's branch lands on main. See
   [Notifications](../using/notifications.md).
 - **A webhook** to a service the program already runs, on `push`, does the same from the other

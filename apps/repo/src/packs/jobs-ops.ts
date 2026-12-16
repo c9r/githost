@@ -72,6 +72,9 @@ function noteInsert(sql: SqlStorage, now: number): void {
   if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
     ReclaimOps.markReclaim(sql, now);
   else if (PacksSql.selectUnsettled(sql, 0)) ReclaimOps.noteReclaim(sql, now);
+  // A borrowed pack's is its owner's to drop.
+  if (ownPacks(sql).some((p) => p.stray !== undefined))
+    ReclaimOps.noteStray(sql, now);
   noteRepack(sql, now);
 }
 
@@ -191,7 +194,8 @@ function recordReport(
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId },
-      { priority: Queue.PRIORITY_BACKGROUND },
+      // Any job's: reclaim waits for the one running, whatever it is.
+      { priority: ReclaimOps.stepPriority(sql) },
     );
     return "reported";
   });
@@ -276,13 +280,17 @@ function swapRepack(
     refuse(context, job.jobId, "the engine stored " + value.key, now);
     return;
   }
-  const cut = mergedCut(live, new Set(job.inputs));
+  const inputs = new Set(job.inputs);
+  const cut = mergedCut(live, inputs);
+  // A merge drops no object, so it holds every stray tip its inputs did.
+  const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
   for (const k of job.inputs) {
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, PacksSql.REPACKED, now);
   }
   // What only the dropped packs held (a rewrite's leftovers) is no longer served: nor cached.
   if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);
+  if (job.inputs.length > 0) ReclaimOps.noteMerged(sql);
   // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
   // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
   // it (Overlap).
@@ -296,6 +304,7 @@ function swapRepack(
         agent: "githost",
         cut,
         merged: job.inputs,
+        stray,
       },
       {
         kind: "counted",

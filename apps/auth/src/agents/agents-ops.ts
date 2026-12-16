@@ -28,6 +28,7 @@ import {
 import * as BudgetClient from "../budget/budget-client.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
+import * as StopOps from "../stop/stop-ops.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import type * as Credential from "../credential/credential.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
@@ -149,7 +150,13 @@ function constructGrant(
   AgentsSql.upsertGrant(sql, entity.accountId, { version: 0, grant });
   StreamOps.record(
     context,
-    { type: "account/grant", accountId: entity.accountId, version: 0, grant },
+    {
+      type: "account/grant",
+      accountId: entity.accountId,
+      version: 0,
+      grant,
+      stopped: null,
+    },
     now,
   );
 }
@@ -433,6 +440,7 @@ async function writeGrant(
         accountId: entity.accountId,
         version: view.version,
         grant: homeGrant(entity, view.grant),
+        stopped: StopOps.factOf(context),
       },
       now,
     );
@@ -486,8 +494,9 @@ function homeGrant(
 }
 
 /**
- * An agent's token ended (revoked or rotated): the grant is unchanged but its version goes up, so a
- * seal minted from the ended token is refused at repo (grant-stale). Recorded in the caller's
+ * An agent's token ended (revoked or rotated), or it was stopped or started again: the grant is
+ * unchanged but its version goes up, so a seal minted before is refused at repo (grant-stale). Its
+ * home is told its stop with it, for what acts for the agent without a seal. Recorded in the caller's
  * synchronous stretch, with the change it follows; nothing for a person or an organization. True
  * when a version went up, so the route delivers it (deliverGrantChange).
  */
@@ -507,6 +516,7 @@ function bumpGrantVersion(context: Account.Context, now: number): boolean {
       accountId: entity.accountId,
       version: view.version,
       grant: homeGrant(entity, view.grant),
+      stopped: StopOps.factOf(context),
     },
     now,
   );
@@ -564,10 +574,54 @@ function requireFreshSeal(access: Account.ContextAccess): void {
   checkGrantVersion(caller.opened.claims, view.version);
 }
 
+/** Of these people, those who are members of the organization now (its Tenant, 1; none asked, none). */
+async function membersAmong(
+  access: Account.ContextAccess,
+  orgId: number,
+  ids: readonly number[],
+): Promise<readonly number[]> {
+  if (ids.length === 0) return [];
+  const { env } = access.context;
+  const token = await signService({
+    keys: env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: orgId },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: env.TenantDomain, token },
+    { tenantId: orgId },
+    { ids },
+  );
+  return which.members;
+}
+
 /**
- * GET /tree: the agent's place in its tree, by id. Its grant and narrowings go only to the near:
- * itself, an account in its chain, its person owner, or a site administrator (asked of the caller's
- * own Account, the route's one subrequest, and only when nothing nearer settles it).
+ * Whether an agent of `ownerId` is stopped (Agents.Stopped): someone stopped it, or its creator
+ * left. 1 for an organization's that nobody stopped, else 0.
+ */
+async function stoppedOf(
+  access: Account.ContextAccess,
+  ownerId: number,
+  chain: readonly number[],
+): Promise<Agents.Stopped | null> {
+  const mark = StopOps.factOf(access.context);
+  if (mark !== null) return { reason: "stopped", ...mark };
+  const head = chain.at(-1);
+  // A person's agent is headed by its owner; an organization's, by the person who made the first.
+  if (head === undefined || head === ownerId) return null;
+  const members = await membersAmong(access, ownerId, [head]);
+  return members.includes(head)
+    ? null
+    : { reason: "creator_left", orgId: ownerId };
+}
+
+/**
+ * GET /tree: the agent's place in its tree, by id, and whether it's stopped (stoppedOf, 1). Its grant
+ * and narrowings go only to the near: itself, an account in its chain (an organization's Tenant, 1),
+ * its person owner, or a site administrator (the caller's own Account, 1), each asked only when
+ * nothing nearer settles it.
  */
 async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
   const { context } = access;
@@ -583,7 +637,7 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     retiredAt: entity.retiredAt,
     // A revocation running through its children; retirement's and stops come with their sagas.
     cascade: cascadeOf(context.sql, entity.retiredAt),
-    stopped: null,
+    stopped: await stoppedOf(access, entity.ownerId, tree.chain),
   };
   const near =
     AccountOps.isSelf(access) ||
@@ -1291,7 +1345,6 @@ async function restoredLineage(
     if (agent === undefined || !agent.made) return undefined;
     // Up this owner's agents to the person (or the organization) at the root.
     for (;;) {
-      if (agent === undefined) return undefined;
       chain.push(agent.accountId);
       if (chain.length >= MAX_CLAIMS_CHAIN) return undefined;
       const up = agent.creatorId;
@@ -1424,8 +1477,24 @@ async function listAgents(
     creatorId,
   );
   const page = rows.slice(0, limit);
+  // An organization's whose chain starts from someone who left are stopped.
+  const heads =
+    context.entity.type === "Organization"
+      ? AgentsSql.selectHeads(
+          context.sql,
+          page.map((agent) => agent.accountId),
+        )
+      : new Map<number, number>();
+  const people = [...new Set(heads.values())].filter(
+    (id) => id !== context.entity.accountId,
+  );
+  const members = new Set(
+    await membersAmong(access, context.entity.accountId, people),
+  );
+  const left = new Set(people.filter((id) => !members.has(id)));
   return {
     agents: page.map((agent) => {
+      const head = heads.get(agent.accountId);
       // Its compact state, usage and budget, as the agent last told them (session/listed).
       const listed = SessionSql.selectListed(
         context.sql,
@@ -1437,8 +1506,7 @@ async function listAgents(
         displayName: agent.displayName,
         createdAt: agent.createdAt,
         creatorId: agent.creatorId,
-        // An organization's creators who left come with whichMembers (the tree aspect).
-        creatorLeft: false,
+        creatorLeft: head !== undefined && left.has(head),
         session: listed?.session ?? Session.NO_SESSION,
         usage: listed?.usage ?? null,
         budget: listed?.budget ?? null,

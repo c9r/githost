@@ -4,6 +4,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/slots/0001-slots.sql";
 import migration0002 from "../../../migrations/slots/0002-leased.sql";
 import migration0003 from "../../../migrations/slots/0003-reach.sql";
+import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -15,6 +16,7 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 1, name: "slots", sql: migration0001 },
   { aspect: "slots", version: 2, name: "leased", sql: migration0002 },
   { aspect: "slots", version: 3, name: "reach", sql: migration0003 },
+  { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
 ];
 
 /** slots/settle's mark. */
@@ -174,6 +176,7 @@ function readSlots(sql: SqlStorage, keys: readonly string[]): void {
 
 type DueRow = {
   readonly key: string;
+  readonly reason: string;
   readonly repo: string | null;
   readonly actor: string | null;
   readonly admin: number;
@@ -184,7 +187,7 @@ type DueRow = {
 function dueSlots(sql: SqlStorage, t: number, limit: number): DueRow[] {
   return sql
     .exec<DueRow>(
-      "SELECT key, repo, actor, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
+      "SELECT key, reason, repo, actor, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
       t,
       limit,
     )
@@ -202,10 +205,13 @@ function dropSlot(sql: SqlStorage, key: string): void {
   sql.exec("DELETE FROM slots WHERE key = ? RETURNING key", key).toArray();
 }
 
-/** Every slot in one repository (muting it). */
+/** Every slot in one repository (muting it), but a watch's answer: that was asked for by name. */
 function dropRepoSlots(sql: SqlStorage, repoId: number): void {
   sql
-    .exec("DELETE FROM slots WHERE repo_id = ? RETURNING key", repoId)
+    .exec(
+      "DELETE FROM slots WHERE repo_id = ? AND reason <> 'watch_done' RETURNING key",
+      repoId,
+    )
     .toArray();
 }
 
@@ -286,6 +292,18 @@ function dropAskers(sql: SqlStorage, key: string): void {
     .toArray();
 }
 
+/** Whether the agent's maker may have left its organization, as this settle judged it. */
+function setMakerOut(sql: SqlStorage, key: string, out: boolean): void {
+  sql
+    .exec(
+      "UPDATE slots SET maker_out = ? WHERE key = ? AND maker_out != ? RETURNING key",
+      Number(out),
+      key,
+      Number(out),
+    )
+    .toArray();
+}
+
 // ---- the agents' channel ----
 
 const READY =
@@ -305,9 +323,9 @@ function readySlots(
   sql: SqlStorage,
   t: number,
   limit: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): ReadyRow[] {
-  const scoped = scopeTerm(scope, "th.repo_id");
+  const scoped = scopeTerm(scope, "th");
   return sql
     .exec<ReadyRow>(
       "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId" +
@@ -325,9 +343,9 @@ function readySlots(
 function countReady(
   sql: SqlStorage,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): number {
-  const scoped = scopeTerm(scope, "th.repo_id");
+  const scoped = scopeTerm(scope, "th");
   return sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n" + READY + " AND " + scoped.sql,
@@ -355,6 +373,7 @@ function leaseSlot(
 
 type AckedRow = {
   readonly key: string;
+  readonly reason: string;
   readonly repoId: number | null;
   readonly acked: number;
   /** What the delivery said (leased_facets), and what the slot holds. */
@@ -372,16 +391,16 @@ type AckedRow = {
 function ackSlots(
   sql: SqlStorage,
   deliveryId: string,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): AckedRow[] {
   const prefix = deliveryId + "\t";
-  const scoped = scopeTerm(scope, "repo_id");
+  const scoped = scopeTerm(scope);
   return sql
     .exec<AckedRow>(
       "UPDATE slots SET delivered = CASE WHEN fired = substr(lease, ?) THEN fired ELSE delivered END, " +
         "lease = NULL, lease_until = NULL WHERE substr(lease, 1, ?) = ? AND " +
         scoped.sql +
-        " RETURNING key, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked, " +
+        " RETURNING key, reason, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked, " +
         "leased_facets AS leased, seen_facets AS seen, now_facets AS now, due",
       prefix.length + 1,
       prefix.length,
@@ -450,18 +469,29 @@ type WaitingRow = {
   readonly askers: string;
   readonly by: string;
   readonly reason: string;
+  /** 1: the agent's maker may have left its organization, and their change is no cause. */
+  readonly makerOut: number;
 };
 
 /**
  * What waits unacked in the channel (leased or not), oldest first: the wake's causes. A line whose
- * every part was only sent waits for the agent's next pause, so it's no cause.
+ * every part was only sent waits for the agent's next pause, so it's no cause, and neither is one
+ * the agent's grant wouldn't let it take.
  */
-function waitingSlots(sql: SqlStorage, limit: number): WaitingRow[] {
+function waitingSlots(
+  sql: SqlStorage,
+  limit: number,
+  scope: Inbox.Scope | null,
+): WaitingRow[] {
+  const scoped = scopeTerm(scope, "th");
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.askers, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key " +
+      "SELECT th.actor, s.askers, s.by, th.reason, s.maker_out AS makerOut FROM slots s JOIN threads th ON th.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
-        "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') ORDER BY th.updated_at LIMIT ?",
+        "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') AND " +
+        scoped.sql +
+        " ORDER BY th.updated_at LIMIT ?",
+      ...scoped.args,
       limit,
     )
     .toArray();
@@ -519,6 +549,7 @@ export {
   settleFold,
   settleNothing,
   settleRing,
+  setMakerOut,
   slotsMigrations as migrations,
   updateSeen,
   upsertSlot as upsert,

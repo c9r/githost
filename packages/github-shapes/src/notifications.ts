@@ -50,7 +50,38 @@ export type ChangeFacts =
       readonly on: string | null;
       readonly text: string;
     }
+  | {
+      readonly kind: "done";
+      readonly what: string;
+      readonly how: string;
+      readonly askedAt: number;
+      readonly why: string;
+    }
   | { readonly kind: "event"; readonly reason: string };
+
+/**
+ * A watch's answer as an agent reads it: what happened and who did it, then what they had asked, in
+ * their own words and marked as theirs. After a night asleep it's all they have to go on.
+ */
+export function doneWords(
+  c: Extract<ChangeFacts, { kind: "done" }>,
+  by: readonly string[],
+): string {
+  const who =
+    by.length === 0
+      ? ""
+      : (c.how === "" ? "" : ", " + c.how) + " by " + by.join(", ");
+  const asked = new Date(c.askedAt).toISOString().slice(0, 16);
+  return (
+    c.what +
+    who +
+    ". You asked at " +
+    asked.replace("T", " ") +
+    ' UTC, and your reason was: "' +
+    c.why +
+    '"'
+  );
+}
 
 /** What a watch's notification covers (Inbox.WatchMatch). */
 export interface WatchMatchFacts {
@@ -196,6 +227,8 @@ export interface LineFacts extends ThreadFacts {
     | (NonNullable<ThreadFacts["change"]> & { readonly text: string })
     | null;
   readonly reach: "now" | "send" | null;
+  /** Who the actor is to the agent: its person, an agent above it, a teammate, or a reader. */
+  readonly relation: "person" | "tree" | "teammate" | "reader" | null;
 }
 
 /** A leased delivery as the Inbox answers it (Inbox.Taken). */
@@ -223,6 +256,7 @@ const LINE_TYPES: Readonly<Record<string, string>> = {
   File: "issue",
   PullRequest: "pull_request",
   Commit: "watch",
+  CheckSuite: "build",
 };
 
 /** The page to open: a numbered subject's by its repository's name now, else the subject's own. */
@@ -231,6 +265,9 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
     return origin + "/" + repo + "/pull/" + String(s.number);
   if (s.number !== undefined && s.type === "Issue")
     return origin + "/" + repo + "/issues/" + String(s.number);
+  // A build's or its commit's page, by the repository's name now in place of its id.
+  if (s.type === "CheckSuite" && repo !== "")
+    return origin + s.url.replace(/^\/repos\/\d+/, "/" + repo);
   return s.url.startsWith("/") ? origin + s.url : s.url;
 }
 
@@ -238,6 +275,7 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
 function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
   const by = (t.change?.by ?? []).flatMap((id) => s.people(id)?.login ?? []);
   const words = t.change?.text ?? "";
+  const done = t.change?.items.find((c) => c.kind === "done");
   const actor = actorOf(t, {
     origin: s.origin,
     repository: null,
@@ -257,9 +295,11 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
     },
     /** The net change since the agent last read the subject. */
     change:
-      words === ""
-        ? t.reason.replace(/_/g, " ")
-        : words + (by.length === 0 ? "" : " by " + by.join(", ")),
+      done?.kind === "done"
+        ? doneWords(done, by)
+        : words === ""
+          ? t.reason.replace(/_/g, " ")
+          : words + (by.length === 0 ? "" : " by " + by.join(", ")),
     /** How its commenter asked to be heard: `now`, or `send`, at the agent's next pause. */
     ...(t.reach === null ? {} : { reach: t.reach }),
     ...(t.watch === null
@@ -281,6 +321,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   login: actor.login,
                   kind: actor.type === "Bot" ? "agent" : "user",
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
+                  /** Whether the sender is the agent's own person: an organization has several owners. */
+                  your_person: t.relation === "person",
                 },
               }),
           text: t.text,
@@ -366,12 +408,71 @@ export interface WatchFacts {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly lastRangAt: number | null;
+  /** Set on a watch that answers once: the thing (`run/41`), in place of paths. */
+  readonly once?:
+    | {
+        readonly thing: string;
+        readonly why: string;
+        readonly expiresAt: number;
+      }
+    | undefined;
 }
 
 const branchOf = (ref: string | null): string | null =>
   ref !== null && ref.startsWith("refs/heads/")
     ? ref.slice("refs/heads/".length)
     : null;
+
+/**
+ * A thing a watch waits on, by the field its maker named it with: `run/41` as `{run: 41}`, and
+ * `pull/7` as `{pull_request: 7}`.
+ */
+export function thingShape(
+  thing: string,
+): Readonly<Record<string, string | number>> {
+  const [kind = "", id = ""] = thing.split("/", 2);
+  if (kind === "commit") return { commit: id };
+  return { [kind === "pull" ? "pull_request" : kind]: Number(id) };
+}
+
+const THING_FIELDS = {
+  run: "run",
+  commit: "commit",
+  issue: "issue",
+  pull_request: "pull",
+} as const;
+type ThingField = keyof typeof THING_FIELDS;
+
+/** The one thing a caller's fields name to wait on, undefined when they name none, or what's wrong. */
+export function thingOf(
+  given: Readonly<Record<string, unknown>>,
+):
+  | { readonly thing: `${(typeof THING_FIELDS)[ThingField]}/${string}` }
+  | { readonly wrong: string }
+  | undefined {
+  const named = (Object.keys(THING_FIELDS) as ThingField[]).filter(
+    (f) => given[f] !== undefined && given[f] !== null,
+  );
+  const [field] = named;
+  if (field === undefined) return undefined;
+  if (named.length > 1)
+    return { wrong: "name one thing to wait on, not " + named.join(" and ") };
+  const extra = ["paths", "path", "ref"].find(
+    (f) => given[f] !== undefined && given[f] !== null,
+  );
+  if (extra !== undefined)
+    return {
+      wrong: extra + " doesn't go with " + field + ": make two watches",
+    };
+  const v = given[field];
+  if (field === "commit")
+    return typeof v === "string" && /^[0-9a-f]{40}$/i.test(v)
+      ? { thing: `commit/${v.toLowerCase()}` }
+      : { wrong: "commit is a full 40-character sha" };
+  return typeof v === "number" && Number.isSafeInteger(v) && v > 0
+    ? { thing: `${THING_FIELDS[field]}/${String(v)}` }
+    : { wrong: field + " is its number" };
+}
 
 /** Ours (`GET /user/watches`): a watch in its repository, with when it last rang. */
 export function watchShape<R>(
@@ -391,6 +492,13 @@ export function watchShape<R>(
       encodeURIComponent(w.watchId),
     repository: repo.shaped,
     paths: w.paths,
+    ...(w.once === undefined
+      ? {}
+      : {
+          ...thingShape(w.once.thing),
+          why: w.once.why,
+          expires_at: iso(w.once.expiresAt),
+        }),
     /** null: the default branch, whichever it is when a push arrives. */
     ref: w.ref,
     branch: branchOf(w.ref),
@@ -475,6 +583,8 @@ function whyOf(s: SummaryFacts): string {
     case "message":
       // The title is the message's first line; the summary names its sender.
       return "Message";
+    case "watch_done":
+      return "You asked to be told";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -545,6 +655,8 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
     case "said":
       // The title is what the hook said; the line names the hook.
       return reason === "hook" ? undefined : c.text;
+    case "done":
+      return c.what;
     case "event":
       return c.reason.replace(/_/g, " ");
   }

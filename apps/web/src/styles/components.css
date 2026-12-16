@@ -1619,6 +1619,29 @@ dl.summary dd::before {
   font-size: var(--text-meta);
   color: var(--fg-muted);
 }
+/* What's true of this one (when a token expires, when an app was last used): each fact has its name
+   beside it, in ink. .set-row-d is for explaining. Facts set as its gray sentences were taken for an
+   explanation of tokens in general, and skipped. */
+.set-facts {
+  margin: var(--space-1) 0;
+  font-size: var(--text-sm);
+}
+.set-who:has(.set-facts) {
+  align-items: flex-start;
+}
+.set-facts > div {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: var(--space-2);
+  padding-block: 1px;
+}
+.set-facts dt {
+  color: var(--fg-muted);
+}
+.set-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .set-row-side {
   display: flex;
   align-items: center;

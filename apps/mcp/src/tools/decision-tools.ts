@@ -49,10 +49,6 @@ const DECISION_PATH = {
     "The decision file's path, a .md file in a project's decisions/ folder (e.g. decisions/ship-friday.md).",
 };
 
-/** A login: a bare one, or an owned agent's `owner/name`. */
-const LOGIN =
-  /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
-
 /** A path as given: no leading or trailing slashes. */
 const cleanPath = (p: string | undefined): string =>
   (p ?? "").replace(/^\/+|\/+$/g, "");
@@ -233,79 +229,38 @@ const decision: Tool = {
   },
 };
 
-/** ask_decision's file: front matter and body, checked as main's plan checked them; the message when wrong. */
-function askedFile(
-  a: ToolArgs,
-): { readonly content: string; readonly title: string } | string {
-  const title = str(a, "title");
-  if (title === undefined || /[\r\n]/.test(title))
-    return "title is required, on one line";
-  const q = a["question"];
-  const question = typeof q === "string" ? q.trim() : "";
-  if (question === "") return "question is required";
-  const given = a["options"];
-  if (!Array.isArray(given) || given.length < 2 || given.length > 20)
-    return "options must list 2 to 20 answers";
-  const options: string[] = [];
-  for (const o of given) {
-    const e = choiceError(o, "each option");
-    if (e !== null) return e;
-    if (typeof o === "string") options.push(o.trim());
-  }
-  if (new Set(options).size !== options.length) return "options must differ";
-  let recommend: string | undefined;
-  const rec = a["recommend"];
-  if (rec !== undefined) {
-    const e = choiceError(rec, "recommend");
-    if (e !== null) return e;
-    recommend = typeof rec === "string" ? rec.trim() : undefined;
-    if (recommend === undefined || !options.includes(recommend))
-      return "recommend must be one of the options: " + options.join(", ");
-  }
-  const asksGiven = a["for"] ?? [];
-  if (!Array.isArray(asksGiven) || asksGiven.length > 20)
-    return "for must be a list of at most 20 logins";
-  const asks: string[] = [];
-  for (const l of asksGiven) {
-    if (typeof l !== "string" || !LOGIN.test(l))
-      return "for must be a list of logins";
-    asks.push(l);
-  }
-  const means = a["means"] ?? {};
-  if (typeof means !== "object" || Array.isArray(means))
+/** ask_decision's lists and `means`, typed; the message when one isn't. What they may say is the Repo's to judge. */
+function askedOf(a: ToolArgs):
+  | {
+      readonly options: string[];
+      readonly asks: string[];
+      readonly means: Readonly<Record<string, string>>;
+    }
+  | string {
+  const options = texts(a["options"]);
+  if (options === null) return "options must be a list of strings";
+  const asks = texts(a["for"] ?? []);
+  if (asks === null) return "for must be a list of logins";
+  const given = a["means"] ?? {};
+  if (typeof given !== "object" || Array.isArray(given))
     return "means must be an object: {option: text}";
-  // A Map, not the object: an option named `constructor` that `means` leaves out finds nothing.
-  const said = new Map<string, string>();
-  for (const [k, v] of Object.entries(means)) {
-    if (!options.includes(k))
-      return "means names " + k + ", which isn't an option";
+  const means: [string, string][] = [];
+  for (const [k, v] of Object.entries(given)) {
     if (typeof v !== "string") return "means' values must be strings";
-    said.set(k, v);
+    means.push([k, v]);
   }
-  const front = [
-    "---",
-    "options:",
-    ...options.map((o) => "  - " + yamlValue(o)),
-    ...(recommend !== undefined ? ["recommend: " + yamlValue(recommend)] : []),
-    ...(asks.length > 0 ? ["for:", ...asks.map((l) => "  - " + l)] : []),
-    "---",
-  ];
-  const sections = options.flatMap((o) => {
-    const text = said.get(o)?.trim();
-    return text !== undefined && text !== "" ? ["## " + o, "", text, ""] : [];
-  });
-  const content =
-    [...front, "# " + title.trim(), "", question, "", ...sections]
-      .join("\n")
-      .replace(/\n+$/, "") + "\n";
-  return { content, title: title.trim() };
+  return { options, asks, means: Object.fromEntries(means) };
 }
+
+/** A list of strings; null when it isn't one. */
+const texts = (v: unknown): string[] | null =>
+  Array.isArray(v) && v.every((x) => typeof x === "string") ? [...v] : null;
 
 const askDecision: Tool = {
   name: "ask_decision",
   title: "Ask for a decision",
   description:
-    "Writes a new decision file on the default branch as you: front matter `options`, `recommend` and `for` (whom it asks; nobody named asks the repository's administrators), and a body of the title, the question with your reasons, and what each option means. Give a path in a project's decisions/ folder; a file elsewhere isn't a decision. Refused (409) when a file is already there. Returns the decision's page, the link to send whoever decides.",
+    "Asks a person to decide: a new decision file on the default branch, the commit yours. You needn't be able to push there: a role in the repository is enough, where it has a .githost/ directory, and githost then names the file itself, from the date and the title: use the `path` it returns. The file has front matter `options`, `recommend` and `for` (whom it asks; nobody named asks the repository's administrators), and a body of the title, the question with your reasons, and what each option means. Give a path in a project's decisions/ folder; a file elsewhere isn't a decision. Refused (409) when a file is already there, so it never changes a question. Returns the decision's page, the link to send whoever decides.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -346,7 +301,8 @@ const askDecision: Tool = {
       },
       message: {
         type: "string",
-        description: 'The commit message. Default: "Ask: <title>".',
+        description:
+          'The commit message, where you can push. Default: "Ask: <title>".',
       },
     },
     ["repo", "path", "title", "question", "options"],
@@ -368,23 +324,33 @@ const askDecision: Tool = {
     const path = cleanPath(str(a, "path"));
     const bad = decisionPathError(path);
     if (bad !== null) return badArguments(bad);
-    const file = askedFile(a);
-    if (typeof file === "string") return badArguments(file);
+    const title = str(a, "title");
+    if (title === undefined) return badArguments("title is required");
+    const question = str(a, "question");
+    if (question === undefined) return badArguments("question is required");
+    const asked = askedOf(a);
+    if (typeof asked === "string") return badArguments(asked);
     const names = await resolve(ctx, r.owner, r.name, []);
     if (isResult(names)) return names;
     const repoId = names.repo.id;
-    // base null: refused (409) when a file is already there, whatever the tip.
     const done = await ctx.call("repo", (token) =>
-      CommitsClient.commitFiles(collab(ctx, token), repoId, {
-        message: str(a, "message") ?? "Ask: " + file.title,
-        edits: [{ path, content: file.content, base: null }],
+      RecordClient.askDecision(collab(ctx, token), repoId, {
+        path,
+        title,
+        question,
+        options: asked.options,
+        recommend: str(a, "recommend"),
+        for: asked.asks,
+        means: asked.means,
+        message: str(a, "message"),
       }),
     );
-    const page = decisionPage(ctx, names, path);
+    // The file's own path: githost names it where the caller can't push.
+    const page = decisionPage(ctx, names, done.path);
     return toolResult(
       false,
       {
-        path,
+        path: done.path,
         commit: done.commit,
         page,
         note: "The record lists it within seconds. If `decision` or the page answers 404, the file isn't in the folder `decisions:` names (the record's `config.decisions`): move it there.",

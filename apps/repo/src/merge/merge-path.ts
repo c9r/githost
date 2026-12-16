@@ -813,6 +813,8 @@ async function queueGroup(
           agent: String(by),
           cut: null,
           merged: null,
+          // Its base reaches it at the landing; dropped before, nothing does.
+          stray: [out.oid],
         },
         PacksSql.UNCOUNTED,
         at,
@@ -990,7 +992,6 @@ function queueWriteRefs(
       kind: by.ownerId === null ? "user" : "agent",
       reason: "queue",
       session: null,
-      chain: [],
     },
     Date.now(),
     true,

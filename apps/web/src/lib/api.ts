@@ -202,6 +202,8 @@ export interface RepoPermissions {
 export interface RepoDetail {
   /** Has `.githost/config` on the default branch, so a record (the Record tab). Absent until the platform sends it. */
   record?: boolean;
+  /** A new issue here is a file, for someone who may commit: the repository has `.githost/`. */
+  issue_files?: boolean;
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
   name: string;
@@ -247,8 +249,9 @@ export interface LogEntry {
   agent: string;
   kind: Kind;
   ref: string;
-  old: string;
-  new: string;
+  /** null where a later force push or deletion took it back and the viewer can't write. */
+  old: string | null;
+  new: string | null;
   at: number;
   /** `pull_request`: a pull request's head moved (`ref` is refs/pull/<n>/head, `pull_request` its number). */
   reason:
@@ -682,8 +685,9 @@ export type GitEvent = EventBase &
     | ({
         type: "ref.updated";
         ref: string;
-        old: string;
-        new: string;
+        /** Null: a commit the repository took back, for a reader who can't write there. */
+        old: string | null;
+        new: string | null;
         reason: LogEntry["reason"];
         /** It rewrote history: the tip it replaced isn't in the new one's (absent: not known). */
         forced?: boolean;

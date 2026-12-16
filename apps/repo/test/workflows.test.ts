@@ -223,6 +223,7 @@ async function inWorld<T>(
                 epoch: 1,
                 refs: [],
                 paths: [],
+                countsAs: null,
                 grantVersion: 0,
                 grant: null,
                 teams: [],
@@ -280,12 +281,16 @@ async function inWorld<T>(
   );
 }
 
-const acting = (accountId: number): Issues.Acting => ({
-  actor: { accountId, ownerId: null },
-  role: accountId === STRANGER ? "read" : "write",
-  relation: "none",
-  refs: null,
-});
+const acting = (accountId: number): Issues.Acting =>
+  recorded({
+    actor: { accountId, ownerId: null },
+    role: accountId === STRANGER ? "read" : "write",
+    relation: "none",
+    act: actOf(accountId, null, {
+      login: PEOPLE.get(accountId)?.login ?? null,
+      role: accountId === STRANGER ? "read" : "write",
+    }),
+  });
 
 /** `by`, with `role` here. */
 const withRole = (by: Issues.Acting, role: Role): Issues.Acting => ({
@@ -847,7 +852,11 @@ describe("making another branch the default", () => {
       RefsSql.apply(
         sql,
         [{ name, old: ZERO_OID, new: oid }],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         1,
         false,
       );

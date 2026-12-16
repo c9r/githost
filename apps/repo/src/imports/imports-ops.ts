@@ -37,13 +37,14 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
-import type { PathScope } from "../repo/path-gate.ts";
+import { engineScopes, type PathScope } from "../repo/path-gate.ts";
 import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { can, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant } from "../repo/mint.ts";
 import * as ReleasesActor from "../releases/releases-actor.ts";
 import type * as Repo from "../repo/repo.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
+import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as ImportsActor from "./imports-actor.ts";
 import * as ImportsSql from "./imports-sql.ts";
@@ -333,9 +334,7 @@ function importChecks(
             )
             .map((r): [string, string] => [r.name, r.oid]),
     head: headOid === undefined ? null : { ref: headRef, oid: headOid },
-    pathGrant: paths.limited
-      ? { s: paths.scopes.map((s) => [...s.paths]) }
-      : null,
+    pathGrant: engineScopes(paths.scopes),
   };
 }
 
@@ -346,7 +345,8 @@ async function commit(
 ): Promise<{ results: ImportResult[]; unpack: string; done: boolean }> {
   requireService(opened(access), API_IMPORTS);
   const once = roleOnce(access);
-  const { paths, role } = await can(once, "contents:write");
+  const answer = await can(once, "contents:write");
+  const { paths, role } = answer;
   const { sql } = access.context;
   const sent = new Map(req.current);
   const wanted: EngineCommand[] = (
@@ -398,6 +398,8 @@ async function commit(
     bypass,
     scopes: paths.scopes,
     admin: role === "admin",
+    countsAs: null,
+    choosesDefault: RefsOps.mayChoose(answer),
     outcome: req.outcome,
     // An import brings history into a repository before it has hooks: nothing judges it.
     hooks: null,

@@ -7,6 +7,7 @@ import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
+import { isEnded } from "../refs/refs.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import { nameOf } from "./pushhooks-about.ts";
 import type * as PushHooksEvents from "./pushhooks-events.ts";
@@ -112,11 +113,14 @@ function recorded(
   now: number,
 ): void {
   if (event.actor === null || event.actor.accountId <= 0) return;
+  const { ref, as } = event.payload;
+  // Saved work starts nothing (refs.ts isEnded), as it starts no build; nor does an issue or a
+  // comment githost wrote as a commit (Refs.Write.as), which isn't a push.
+  if (as === "issue" || (typeof ref === "string" && isEnded(ref))) return;
   const happened = WebhooksOps.githubEvents(event);
   if (happened.length === 0) return;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
   if (reg === null || ActsSql.select(sql, by.act).hook !== null) return;
-  const { ref } = event.payload;
   for (const w of happened) {
     const moved = w.event === "push" && typeof ref === "string" ? ref : null;
     if (PushHooksJudge.hearers(reg, nameOf(w), moved).length === 0) continue;

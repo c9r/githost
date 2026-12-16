@@ -209,6 +209,7 @@ an issue, `"issues.labeled"` that one.
   `pre-receive` hook sees them, and `pulls`, the open pull requests from the pushed branch or into it,
   newest first, at most 20: `[{number, title, head, base, draft}]`, with `head` and `base` branch
   names. A deleted branch changes no paths, so only hooks without `paths` hear of it.
+- **Saved work sets nothing off:** a push to `ended/…`, where a stopped agent's unfinished work is kept.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since
   only writers see drafts. Its runs are listed only for people who can write here, and the words githost
   adds don't name its tag. What your hook says about it is yours to judge.
@@ -299,6 +300,8 @@ Anyone who may push to the default branch, as with the rest of its code. `.githo
   that asks for a pull request and a review asks it of `register.ts` too.
 - **A [path grant](../api/auth.md#path-grants) still holds.** A writer limited to some folders
   changes the hooks only if those folders take in `.githost/`.
+- **A CI job can't change `register.ts`,** on any branch, as it can't change a workflow: its token would
+  leave behind code that outlives the run.
 - **A hook can protect its own file,** since the hooks already registered judge the push that would
   change them:
 

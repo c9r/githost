@@ -152,6 +152,22 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.addTokenAgent(access, ref, arg(f, 0), f.body);
   },
+  "GET /tokens/:tokenId/runners": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listTokenRunners(access, ref, arg(f, 0), {
+      after: null,
+      limit: 30,
+    });
+  },
+  "POST /tokens/:tokenId/runners": (
+    f: Fixture<Credential.TokenRunnerBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.addTokenRunner(access, ref, arg(f, 0), f.body);
+  },
   "POST /tokens/replace": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -415,6 +431,16 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.startSession(access, ref, f.body);
   },
+  "PUT /stop": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.stopAgent(access, ref);
+  },
+  "DELETE /stop": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.liftStop(access, ref);
+  },
   "DELETE /session": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -524,6 +550,13 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.reportUsage(access, ref, f.body);
+  },
+  "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.getUsageDays(access, ref, {
+      days: num(paramsOf(f), "days"),
+    });
   },
   "GET /transcripts/:session": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);

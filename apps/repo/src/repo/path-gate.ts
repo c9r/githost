@@ -10,6 +10,39 @@ interface PathScope {
   readonly source: string;
   /** Folders (`projects/geocoding/`) and files (`AGENTS.md`). */
   readonly paths: readonly string[];
+  /** `paths` are the ones the caller may not change, and it may change every other. */
+  readonly except?: boolean;
+}
+
+/** A repository's hooks: an ordinary file to everyone but a CI job (JOB_SCOPE). */
+const HOOKS_PATH = ".githost/register.ts";
+
+/**
+ * A job's limit: as GitHub's GITHUB_TOKEN, it can't create or change a workflow, whatever its
+ * `permissions`, so a run can't leave behind a workflow that outlives it. Nor, ours, the hooks that
+ * judge pushes, on any branch.
+ */
+const JOB_SCOPE: PathScope = {
+  source: "a workflow's GITHUB_TOKEN",
+  paths: [".github/workflows/", HOOKS_PATH],
+  except: true,
+};
+
+/** The limits as the engine takes them (pathgrant.rs Spec), or null without any. */
+function engineScopes(
+  scopes: readonly PathScope[],
+): { s: string[][]; n?: string[] } | null {
+  if (scopes.length === 0) return null;
+  const not = scopes.filter((s) => s.except === true).flatMap((s) => s.paths);
+  return {
+    s: scopes.filter((s) => s.except !== true).map((s) => [...s.paths]),
+    ...(not.length > 0 ? { n: not } : {}),
+  };
+}
+
+/** Whether `sc` lets its caller change `path`. */
+function permits(sc: PathScope, path: string): boolean {
+  return sc.paths.some((e) => inside(path, e)) !== (sc.except === true);
 }
 
 /** A path write's refusal. */
@@ -37,11 +70,14 @@ function pathsAllowed(
   if (first === undefined) return { ok: true };
   for (const p of changed)
     for (const sc of scopes)
-      if (!sc.paths.some((e) => inside(p, e)))
+      if (!permits(sc, p))
         return {
           ok: false,
           status: 403,
-          reason: `${sc.source} allows writing ${sc.paths.join(", ")} only; this changes ${p}`,
+          reason:
+            sc.except === true
+              ? `${sc.source} can't create or change ${sc.paths.join(" or ")}; this changes ${p}`
+              : `${sc.source} allows writing ${sc.paths.join(", ")} only; this changes ${p}`,
           path: p,
           source: sc.source,
         };
@@ -74,4 +110,4 @@ function pathGate(scopes: readonly PathScope[]): PathGate {
 }
 
 export type { PathScope, PathRefusal, PathAnswer, PathGate };
-export { pathsAllowed, pathGate };
+export { HOOKS_PATH, JOB_SCOPE, engineScopes, pathsAllowed, pathGate };

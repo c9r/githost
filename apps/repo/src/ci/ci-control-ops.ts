@@ -9,8 +9,8 @@
 // A cancel marks the run. The runner hears it in the answer to its next job report ({cancel: true})
 // and stops; jobs it never reports stay as they were, as on GitHub when a runner is gone.
 //
-// An approval lets a run that waits for one (a fork's pull whose author can't write here, held at
-// registration) start: it's recorded on the run and in its run_approval decisions, under the
+// An approval lets a run that waits for one (a fork's pull whose author can't write here, held
+// at registration) start: it's recorded on the run and in its run_approval decisions, under the
 // decisions' author rule, and the run's next attempt is dispatched as a re-run of all its jobs.
 import * as ActsSql from "../acts/acts-sql.ts";
 import type * as Acts from "../acts/acts.ts";
@@ -24,6 +24,7 @@ import type * as Ci from "./ci.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 
@@ -303,7 +304,7 @@ function approve(
       access,
       acting,
       runId,
-      first.body.pr?.number ?? null,
+      CiDispatchOps.changeOf(sql, first.body, run).author?.accountId ?? null,
       now,
     );
     if (refused !== null) fail(403, "forbidden", refused);
@@ -342,14 +343,15 @@ function cancel(
       CiRunsSql.selectRun(sql, repoId, runId) ??
       fail(404, "not-found", "no workflow run " + String(runId));
     const waiting = CiDispatchSql.rerunWaiting(sql, runId);
-    if (waiting?.state === "pending")
+    if (waiting?.state === "pending") {
       CiDispatchSql.markEnded(
         sql,
         waiting,
         "cancelled",
         "cancelled before it started",
       );
-    else if (run.status === "completed")
+      WatchesOnceArm.dispatchMoved(sql, waiting.body);
+    } else if (run.status === "completed")
       fail(409, "conflict", "the run has finished: there's nothing to cancel");
     if (run.status !== "completed") CiRunsSql.requestCancel(sql, runId, now);
     return CiRunsSql.selectRun(sql, repoId, runId) ?? run;

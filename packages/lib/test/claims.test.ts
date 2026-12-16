@@ -381,6 +381,73 @@ void describe("the claims seal", () => {
     );
   });
 
+  void it("opens a stopped agent's for a read, and for what a route lets it do; refuses the rest, bare or on a front's claim", async () => {
+    at(T0);
+    const stopped: Principal = {
+      ...agent,
+      stopped: { at: T0 - 1_000, by: "mona" },
+    };
+    const seal = await sign(await principalKey(), stopped, { aud: ["repo"] });
+    const nested = await sign(
+      await serviceKey("api"),
+      { kind: "service", purpose: "collab", on: seal },
+      { aud: ["repo"] },
+    );
+    for (const bearer of [seal, nested]) {
+      const ask = async (method: string, path: string, open = false) =>
+        await getAuthClaims(
+          new Request("https://repo" + path, {
+            method,
+            headers: { Authorization: "Bearer " + bearer },
+          }),
+          {
+            keys: await keys(),
+            self: "repo",
+            ...(open
+              ? { whileStopped: (m, p) => m === "POST" && p === "/git/fetch" }
+              : {}),
+          },
+        );
+      assert.notEqual(await ask("GET", "/issues"), undefined);
+      assert.notEqual(await ask("POST", "/git/fetch", true), undefined);
+      for (const refused of [
+        () => ask("POST", "/issues", true),
+        () => ask("POST", "/git/fetch"),
+        () => ask("DELETE", "/"),
+      ])
+        await assert.rejects(
+          refused,
+          (e) =>
+            e instanceof HttpError &&
+            e.status === 403 &&
+            e.type === "agent-stopped" &&
+            e.message.startsWith("mona stopped you at 20"),
+        );
+    }
+  });
+
+  void it("refuses a principal whose stop can't be read, rather than reading it as not stopped", async () => {
+    at(T0);
+    const auth = await principalKey();
+    for (const stopped of [
+      null,
+      true,
+      {},
+      { at: 1 },
+      { at: 1, by: "" },
+      { at: "now", by: "mona" },
+      { at: -1, by: "mona" },
+    ])
+      assert.equal(
+        (
+          await refusalOf(
+            signRaw(auth, payloadOf(auth, { ...agent, stopped })).then(open),
+          )
+        ).type,
+        "claims-invalid",
+      );
+  });
+
   void it("caps a job's permissions on open, as its token does", async () => {
     at(T0);
     const repo = await serviceKey("repo");
@@ -1155,6 +1222,8 @@ void describe("a principal seal carries no authority", () => {
         | "credential"
         | "session"
         | "grantVersion"
+        // It only takes away: what a stopped agent may still do is less than its rows give it.
+        | "stopped"
       >
     >();
     holds<
@@ -1172,6 +1241,7 @@ void describe("a principal seal carries no authority", () => {
       "login",
       "owner",
       "session",
+      "stopped",
       "token",
     ]);
   });
@@ -1518,6 +1588,7 @@ void describe("caps", () => {
       credential: { kind: "token", id: wide.repeat(MAX_CLAIMS_NAME) },
       session: wide.repeat(MAX_CLAIMS_NAME),
       grantVersion: Number.MAX_SAFE_INTEGER,
+      stopped: { at: Number.MAX_SAFE_INTEGER, by: wide.repeat(MAX_LOGIN) },
     };
     const seal = await sign(auth, atCaps, {
       aud: ISSUER_NAMES,
