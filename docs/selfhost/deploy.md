@@ -123,9 +123,12 @@ cost, and plans and billing.
    images, which can take a long time, longest under emulation. Then it keeps the instance's keys
    and its own values in the secrets folder (`githost-system.prod.env`; keep a copy: a new key
    can't open what the old one sealed), applies the D1 migrations, deploys the Workers leaves first,
-   and checks that every Worker serves this commit. The migrations print `Using fallback value in
-   non-interactive context: yes` for each database; that's `cf` answering its own question, and
-   harmless. If a run is cut off partway, run it again: it finds what the first made and carries on.
+   and checks that every Worker serves this commit. A busy Durable Object can keep running the
+   earlier code for minutes after that, so it then asks `https://<host>/healthz/version?tenant=<id>`
+   for each organization's Tenant (up to 10), every 15 seconds, until web and each Tenant answer
+   with this commit, and stops with the ones still behind if that takes more than 10 minutes. The
+   migrations print `Using fallback value in non-interactive context: yes` for each database;
+   that's `cf` answering its own question, and harmless. If a run is cut off partway, run it again: it finds what the first made and carries on.
 
    A new hostname's certificate can take some minutes to be issued. Until it is, that hostname
    fails the TLS handshake (`sslv3 alert handshake failure`, or the browser's equivalent) rather
