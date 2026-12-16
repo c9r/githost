@@ -3,7 +3,7 @@
 // - `GET /api/admin/accounts/:name` → the account as a backup carries it: its profile, a person's
 //   rate caps and sign-in identities, an agent's owner, creator and grant (repositories by
 //   owner/name, so a restore resolves them on another instance);
-// - `GET /api/v3/admin/accounts/:login/plan` → {account, plan, assignment}: the plan set for it;
+// - `GET /api/v3/admin/accounts/:login/plan` → its plan and usage as it sees them, and `assignment`, the plan set for it;
 // - `PUT /api/v3/admin/accounts/:login/plan {plan, reason?, changed_at?}` → {account, plan};
 // - `PATCH /api/v3/admin/users/:login/rate_limit {rate_limit}` → {login, rate_limit}, the caps by
 //   main's names (writes_per_minute…); the backup's camelCase is taken too.
@@ -30,6 +30,7 @@ import type { Caps } from "@githost/lib/ratelimit";
 import type { Caller } from "../caller/caller.ts";
 import type { CallerRequest } from "../caller/caller-ops.ts";
 import { adminAccess, siteAdmin, type AdminCall } from "./admin-ops.ts";
+import { adminPlanShape } from "@githost/rest/plans";
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -189,21 +190,7 @@ async function getAdminPlan(call: AdminCall, login: string): Promise<Response> {
   const { caller } = await siteAdminOr404(call);
   const accountId = await idOf(call, login);
   const usage = await getPlanUsage(accountAccess(call, caller), { accountId });
-  const a = usage.assignment;
-  return json({
-    account: login,
-    plan: usage.plan.name,
-    assignment:
-      a === null
-        ? null
-        : {
-            plan: a.plan,
-            source: a.source,
-            reason: a.reason,
-            changed_at:
-              a.changedAt === null ? null : new Date(a.changedAt).toISOString(),
-          },
-  });
+  return json(adminPlanShape(login, usage));
 }
 
 /**

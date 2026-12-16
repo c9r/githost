@@ -599,7 +599,7 @@ describe("starting", () => {
         kind: "start",
         session: text(answer.body, "id"),
         by: "mona",
-        agent: { login: "mona/scout" },
+        agent: { login: "mona/scout", budget: false },
         goal: { repo: "mona/site", number: 7 },
       },
       agentId: AGENT,
@@ -611,6 +611,16 @@ describe("starting", () => {
     // One live session: a second start is busy.
     expect((await start()).status).toBe(409);
     expect(await jobs()).toHaveLength(1);
+  });
+
+  it("a job says its agent has a budget, so a runner that can't keep one refuses it", async () => {
+    await world();
+    await inAccount(AGENT, (c) => {
+    });
+    expect((await start()).status).toBe(201);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "start", agent: { login: "mona/scout", budget: true } },
+    });
   });
 
   it("a stranger is told there's no such agent; a site administrator may start it", async () => {
@@ -1841,11 +1851,42 @@ describe("a wake its runner refused", () => {
     await move(
       moveOf(id, 3, "asleep", { why: "failed: the disk is nearly full" }),
     );
-    expect(await newest()).toMatchObject({ state: "asleep" });
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      wakeRefused: "failed: the disk is nearly full",
+    });
     const told = (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter(
       (s) => s.path === "/asleep",
     );
     expect(told).toHaveLength(1);
+
+    // Whoever made it hears, once for as long as it's refused, and again only after it has run.
+    const heard = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
+        (s) => JSON.stringify(s.body).includes("couldn't be woken"),
+      );
+    expect(await heard()).toMatchObject([
+      {
+        path: "/deliver",
+        body: {
+          reason: "account",
+          subject: {
+            title: "mona/scout couldn't be woken: the disk is nearly full",
+          },
+        },
+      },
+    ]);
+    const refused = { why: "failed: the disk is nearly full, still" };
+    await move(moveOf(id, 4, "running"));
+    await move(moveOf(id, 5, "asleep", refused));
+    expect(await heard()).toHaveLength(1);
+    expect(await newest()).toMatchObject({ wakeRefused: refused.why });
+    await move(moveOf(id, 6, "running"));
+    await move(moveOf(id, 7, "asleep"));
+    expect(await newest()).toMatchObject({ wakeRefused: null });
+    await move(moveOf(id, 8, "running"));
+    await move(moveOf(id, 9, "asleep", refused));
+    expect(await heard()).toHaveLength(2);
   });
 });
 

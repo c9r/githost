@@ -7,6 +7,8 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import type * as Events from "../events/events.ts";
+import { rank } from "./actions.ts";
 import type { Answer as CanAnswer } from "./can.ts";
 import type * as Repo from "./repo.ts";
 
@@ -149,7 +151,16 @@ function pusherOf(
     chain: write.chain,
     countsAs: write.countsAs,
     refs: write.refs ?? null,
+    ...(write.hook === undefined ? {} : { mod: true }),
   };
 }
 
-export { actingOf, actingWithJob, authorOf, pusherOf, readerOf, relationOf };
+export {
+  recorded,
+  actingOf,
+  actingWithJob,
+  authorOf,
+  pusherOf,
+  readerOf,
+  relationOf,
+};

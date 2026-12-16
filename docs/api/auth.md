@@ -337,10 +337,9 @@ head, both sides of a rename. Merging (REST, GraphQL, the web, and auto-merge, a
 it on) and entering the queue refuse with the same 403; an entry is judged again when it lands,
 on its enqueuer's grants then, and leaves the queue with the reason. Auto-merge refused this way
 turns itself off and says why. Past 10,000 changed paths, a path-limited merger is refused and
-asked for a smaller pull request. Only path-limited callers, and non-admins merging into the
-default branch (for the hooks rule below), pay for the check: one engine call, folded into the
-merge's dry run when it makes one.
+asked for a smaller pull request. Only path-limited callers pay for the check: one engine call,
+folded into the merge's dry run when it makes one.
 
-**The hooks.** On the default branch, `.githost/register.ts` (the hooks that judge pushes) is a
-repository admin's to change, as before, or a path-limited writer's whose every grant names it
-(`.githost/` or the file itself).
+**The hooks.** `.githost/register.ts` is a file like any other: a path-limited writer changes it only
+when every grant takes in `.githost/` or names the file, and anyone else who may push to the branch
+may change it ([Hooks](../using/hooks.md#who-may-change-hooks)).

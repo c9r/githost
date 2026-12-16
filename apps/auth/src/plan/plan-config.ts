@@ -212,6 +212,13 @@ function publicPlans(env: {
   return out;
 }
 
+/** Bytes for people: "920 MB", "1.2 GB" (decimal units, as the plans are written). */
+function formatBytes(n: number): string {
+  if (n < 1e6) return String(Math.ceil(n / 1e3)) + " kB";
+  if (n < 1e9) return (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB";
+  return (n / 1e9).toFixed(n < 1e10 ? 2 : 1).replace(/\.?0+$/, "") + " GB";
+}
+
 /** Where usage of a plan's `limit` is refused: the limit times the grace factor, rounded down. */
 function refusedAt(limit: number, grace: number): number {
   return Math.floor(limit * grace);
@@ -219,9 +226,14 @@ function refusedAt(limit: number, grace: number): number {
 
 /**
  * What the payer's Tenant admits against for `name`: `unlimited` when the plan limits none of
- * what the Tenant counts, else each limit, a missing one never reached.
+ * what the Tenant counts, else each limit, a missing one never reached, with what its refusals and
+ * warnings name: the plan's label, the payer's login and its plan page.
  */
-function tenantLimits(plans: Plans, name: string): TenantClient.Usage.Limits {
+function tenantLimits(
+  plans: Plans,
+  name: string,
+  payer: { readonly account: string; readonly page: string },
+): TenantClient.Usage.Limits {
   const plan = plans.plans.get(name);
   if (plan === undefined) throw new Error("PLANS: no plan " + name);
   const { ciMinutes, storage, repositories } = plan.limits;
@@ -230,6 +242,8 @@ function tenantLimits(plans: Plans, name: string): TenantClient.Usage.Limits {
   return {
     unlimited: false,
     plan: name,
+    label: plan.label,
+    ...payer,
     grace: plans.grace,
     storageBytes: storage ?? NO_LIMIT,
     repoCount: repositories ?? NO_LIMIT,
@@ -242,6 +256,7 @@ export {
   DEFAULT_GRACE,
   LIMIT_KEYS,
   NO_LIMIT,
+  formatBytes,
   parsePlans,
   planByPrice,
   plansOf,

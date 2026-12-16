@@ -174,7 +174,7 @@ function emit(
       teamMentions,
     },
     now,
-    acting?.role ?? null,
+    { act: actIdOf(access.context.sql, acting) },
   );
 }
 

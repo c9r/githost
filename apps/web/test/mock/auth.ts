@@ -627,7 +627,7 @@ export default {
         return refused(
           422,
           "invalid",
-          "login: letters, digits, '.', '_' and '-', at most 39, starting with a letter or digit: \"settings\" is reserved",
+          'login: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit: "settings" is reserved',
         );
       return new Response(
         JSON.stringify({ accountId: 120, login: body.login }),

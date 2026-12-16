@@ -152,9 +152,42 @@ function reads(
       access: ACCESS,
       joins: joins.joins,
       session,
+      viewer: session ? { accountId: 1 } : undefined,
     }),
   };
 }
+
+void describe("search", () => {
+  void test("a repository's search asks it, then each repository the query names, once each", async () => {
+    const r = reads(() =>
+      json<"search">({
+        total_count: 0,
+        incomplete_results: false,
+        items: [],
+        indexed: "a".repeat(40),
+        behind: false,
+      }),
+    );
+    await r.code.searchCode(
+      "acme/widgets",
+      { q: "x repo:acme/gears repo:Acme/Widgets", page: 1, per_page: 20 },
+      "https://githost.example",
+    );
+    assert.deepEqual(
+      r.sent.map((s) => [s.repo, s.params]),
+      [
+        [
+          { owner: "acme", name: "widgets" },
+          { q: "x", page: 1, per_page: 20 },
+        ],
+        [
+          { owner: "acme", name: "gears" },
+          { q: "x", page: 1, per_page: 20 },
+        ],
+      ],
+    );
+  });
+});
 
 void describe("requests", () => {
   void test("a repository handle becomes the RepoName /code takes; a bare name is the acceptance org's", () => {

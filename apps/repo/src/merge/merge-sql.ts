@@ -5,6 +5,8 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge/0001-merge.sql";
 import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
+import migration0003 from "../../migrations/merge/0003-merge-base.sql";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Merge from "./merge.ts";
@@ -18,6 +20,7 @@ const mergeMigrations: readonly Migration[] = [
     name: "auto-merge-decision",
     sql: migration0002,
   },
+  { aspect: "merge", version: 3, name: "merge-base", sql: migration0003 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -33,18 +36,26 @@ function selectCheck(sql: SqlStorage, number: number): Merge.Check | undefined {
     .exec<{
       head: string;
       tip: string;
+      base: string | null;
       methods: string;
       owners: string | null;
       at: number;
     }>(
-      "SELECT head_oid AS head, tip_oid AS tip, methods, owners, at FROM merge_checks WHERE number = ?",
+      "SELECT head_oid AS head, tip_oid AS tip, base_oid AS base, methods, owners, at FROM merge_checks WHERE number = ?",
       number,
     )
     .toArray()[0];
   if (row === undefined) return undefined;
   const owners = row.owners === null ? null : ownersOf(row.owners);
   const methods = methodsOf(row.methods);
-  return { head: row.head, tip: row.tip, methods, owners, at: row.at };
+  return {
+    head: row.head,
+    tip: row.tip,
+    base: row.base,
+    methods,
+    owners,
+    at: row.at,
+  };
 }
 
 // The JSON columns are written only by putCheck from typed values. Reading them back narrows
@@ -158,12 +169,13 @@ function ownersOf(json: string): Merge.Owners {
 
 function putCheck(sql: SqlStorage, number: number, check: Merge.Check): void {
   sql.exec(
-    "INSERT INTO merge_checks (number, head_oid, tip_oid, methods, owners, at) VALUES (?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT (number) DO UPDATE SET head_oid = excluded.head_oid, tip_oid = excluded.tip_oid, " +
+    "INSERT INTO merge_checks (number, head_oid, tip_oid, base_oid, methods, owners, at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT (number) DO UPDATE SET head_oid = excluded.head_oid, tip_oid = excluded.tip_oid, base_oid = excluded.base_oid, " +
       "methods = excluded.methods, owners = excluded.owners, at = excluded.at",
     number,
     check.head,
     check.tip,
+    check.base ?? null,
     JSON.stringify(check.methods),
     check.owners === null ? null : JSON.stringify(check.owners),
     check.at,
@@ -284,8 +296,8 @@ function selectAutoMergeAtHead(
     .exec<{ number: number }>(
       "SELECT a.number FROM auto_merge a JOIN pulls p ON p.number = a.number " +
         "JOIN issues i ON i.number = a.number " +
-        "WHERE p.head_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY a.number LIMIT ?",
-      oid,
+        "WHERE p.code_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY a.number LIMIT ?",
+      ProvenanceSql.codeOf(sql, oid),
       limit,
     )
     .toArray()
