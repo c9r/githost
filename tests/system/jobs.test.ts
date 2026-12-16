@@ -425,9 +425,10 @@ void describe("a run's jobs on serve:system", () => {
     strictEqual(r.conclusion, "success", l);
     match(l, /made issue 1/);
     match(l, /Z From an action/);
-    const [tip]: readonly unknown[] = JSON.parse(
+    const commits: unknown = JSON.parse(
       await call("GET", "/commits?per_page=1"),
     );
+    const tip: unknown = Array.isArray(commits) ? commits[0] : undefined;
     strictEqual(field(field(tip, "commit"), "message"), "Built by a job");
     // As on GitHub, what a job pushes starts nothing.
     await sleep(3000);
