@@ -78,12 +78,18 @@ function parseLimits(v: unknown): Usage.Limits | null {
     typeof v.grace !== "number" ||
     !isInt(v.storageBytes) ||
     !isInt(v.repoCount) ||
-    !isInt(v.ciSeconds)
+    !isInt(v.ciSeconds) ||
+    !isStr(v.label) ||
+    !isStr(v.account) ||
+    !isStr(v.page)
   )
     return null;
   return {
     unlimited: false,
     plan: v.plan,
+    label: v.label,
+    account: v.account,
+    page: v.page,
     grace: v.grace,
     storageBytes: v.storageBytes,
     repoCount: v.repoCount,

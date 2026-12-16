@@ -215,6 +215,9 @@ async function grantByInvitation(
 const limits: Usage.Limits = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: "https://githost.test/settings/billing",
   grace: 1.1,
   storageBytes: 1_000_000_000,
   repoCount: 100,
@@ -1312,6 +1315,46 @@ describe("usage notices", () => {
     for (let i = 0; i < 4; i++)
       await runDurableObjectAlarm(env.TenantDomain.getByName(t()));
     expect(await noticesQueued()).toEqual([]);
+  });
+
+  it("lets a push that only deletes through past the storage limit, and no other", async () => {
+    await ok(t(), "POST", "/usage/settle", repoSvc("usage"), {
+      repoId: REPOS.personRepo,
+      id: "push:full",
+      bytes: 1_200_000_000,
+    });
+    const reserve = (more: Record<string, unknown>): Promise<Response> =>
+      call(t(), "POST", "/usage/reserve", repoSvc("admit"), {
+        repoId: REPOS.personRepo,
+        bytes: 0,
+        use: "push",
+        ...more,
+      });
+    const refused = await reserve({});
+    expect(refused.status).toBe(403);
+    await refused.text();
+    const deletes = await reserve({ deletes: true });
+    expect(deletes.status).toBe(200);
+    await deletes.text();
+    const wrong = await reserve({ deletes: "yes" });
+    expect(wrong.status).toBe(400);
+    await wrong.text();
+  });
+
+  it("tells auth when stored bytes cross 80% of the plan", async () => {
+    await ok(t(), "POST", "/usage/settle", repoSvc("usage"), {
+      repoId: REPOS.personRepo,
+      id: "push:1",
+      bytes: 850_000_000,
+    });
+    expect(await noticesQueued()).toMatchObject([
+      {
+        metric: "storage",
+        level: 80,
+        included: 1_000_000_000,
+        plan: "Free",
+      },
+    ]);
   });
 });
 
@@ -3138,6 +3181,37 @@ describe("roles for an Inbox's settle", () => {
         })
       ).status,
     ).toBe(400);
+    // With limits, the branches a direct grant keeps writes to; nothing where the org gives write.
+    const narrow = (id: number) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(o),
+        (_: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(
+            "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'write', ?, NULL)",
+            REPOS.orgRepo,
+            id,
+            JSON.stringify(["refs/heads/bot/**"]),
+          );
+        },
+      );
+    await narrow(A.stranger);
+    await narrow(A.person);
+    expect(
+      await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.person, A.stranger],
+        limits: true,
+      }),
+    ).toEqual({
+      roles: [
+        { ...at(A.person, "admin"), refs: null, paths: null },
+        {
+          ...at(A.stranger, "write"),
+          refs: ["refs/heads/bot/**"],
+          paths: null,
+        },
+      ],
+    });
   });
 
   it("answers each pair's role in one call, leaves out the rest, and refuses past its bound", async () => {

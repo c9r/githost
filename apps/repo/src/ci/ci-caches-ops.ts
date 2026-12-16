@@ -28,6 +28,7 @@ import * as CiCachesSql from "./ci-caches-sql.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import { dispatchJob } from "./ci-logs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** Bytes per uploaded part (the last may be shorter): main's CACHE_PART. */
 const CACHE_PART = 64 * 2 ** 20;
@@ -220,7 +221,7 @@ async function reserve(
     bytes: size,
     use: "cache-entry",
   });
-  if (!held.ok) return fail(403, held.message, "over-limit");
+  if (!held.ok) throw overLimit(held);
   const made = context.storage.transactionSync(
     ():
       | Ci.CacheReserved

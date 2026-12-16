@@ -861,6 +861,10 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
         let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
         let (a, del, partial) = d.stats.unwrap_or((0, 0, false));
         let mut size = json!({"files": d.total, "additions": a, "deletions": del});
+        // What both sides share: whether the base moved on in code since is the caller's to say.
+        if let Some(c) = mb {
+            size["base"] = json!(c.to_string());
+        }
         if let Some(n) = super::code::commits_ahead(&g, ours, theirs)? {
             size["commits"] = json!(n);
         }

@@ -212,7 +212,8 @@ function refuseFineGrainedWrite(
   if (token === null || request.method === "GET" || request.method === "HEAD")
     return;
   const path = url.pathname;
-  if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
+  // A deleted repository is one still, by its id: its Repo decides, as for a live one.
+  if (/^\/api\/v3\/(repos|repositories|deleted-repos)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
   if (path === "/api/graphql") return;
   if (

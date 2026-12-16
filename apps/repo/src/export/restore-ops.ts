@@ -42,6 +42,7 @@ import {
 } from "./export.ts";
 import { GHOST_ID, remapRow, type Remap } from "./restore-remap.ts";
 import * as RestoreSql from "./restore-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A part of a restored object sent in parts, as imports take theirs. */
 const PART = 64 << 20;
@@ -292,12 +293,7 @@ async function commit(
           bytes,
           use: "push",
         });
-  if (held !== undefined && !held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (held !== undefined && !held.ok) throw overLimit(held);
   const now = Date.now();
   const committed = context.storage.transactionSync(() => {
     // Another commit of the same restore got here first: it's done.
