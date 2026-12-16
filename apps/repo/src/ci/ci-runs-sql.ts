@@ -697,6 +697,8 @@ interface JobUpdate {
   readonly steps: readonly Ci.Step[];
   readonly startedAt: number | null;
   readonly completedAt: number | null;
+  /** The check run's title and summary, when the Repo says why it ended (a job's runner never does). */
+  readonly output?: { readonly title: string; readonly summary: string };
 }
 
 /** A job's report, with its rank at its head kept, as CiSql.updateCheck keeps a check run's. */
@@ -709,12 +711,15 @@ function updateJob(
 ): Ci.CheckVal {
   sql.exec(
     "UPDATE ci_checks SET status = ?, conclusion = ?, steps = ?, started_at = ?, completed_at = ?, " +
+      "output_title = coalesce(?, output_title), output_summary = coalesce(?, output_summary), " +
       "version = version + 1, updated_at = ? WHERE check_id = ? AND kind = 'job'",
     u.status,
     u.conclusion,
     JSON.stringify(u.steps),
     u.startedAt,
     u.completedAt,
+    u.output?.title ?? null,
+    u.output?.summary ?? null,
     now,
     before.checkId,
   );
