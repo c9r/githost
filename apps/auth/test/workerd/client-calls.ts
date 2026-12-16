@@ -236,6 +236,19 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
   },
+  "POST /tokens/:tokenId/exported": (
+    f: Fixture<{ readonly repository: number | null }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.recordTokenExport(
+      access,
+      ref,
+      arg(f, 0),
+      f.body.repository,
+    );
+  },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
     sent: Sent[],
@@ -459,6 +472,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.rechainAgent(access, ref, f.body);
   },
+  "POST /tree/children/:id/reassign": (
+    f: Fixture<Agents.ReassignBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.reassignAgent(access, ref, Number(arg(f, 0)), f.body);
+  },
   "DELETE /tree/children/:id": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -538,10 +559,13 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.startSession(access, ref, f.body);
   },
-  "PUT /stop": (f: AnyFixture, sent: Sent[]) => {
+  "PUT /stop": (
+    f: Fixture<{ readonly why: string | null }, unknown>,
+    sent: Sent[],
+  ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return SessionClient.stopAgent(access, ref);
+    return SessionClient.stopAgent(access, ref, f.body);
   },
   "DELETE /stop": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -672,6 +696,14 @@ const CALLS = {
     f: Fixture<Readonly<Record<string, unknown>>, unknown>,
     sent: Sent[],
   ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
+  "GET /usage/goals": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.getUsageGoals(access, ref, {
+      limit: num(params, "limit"),
+    });
+  },
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

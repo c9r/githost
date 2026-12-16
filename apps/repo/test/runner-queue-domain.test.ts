@@ -14,6 +14,7 @@ import type { DurableObjectState } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
+import * as UntakenActor from "../src/runner-queue/jobs/untaken-actor.ts";
 import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
@@ -292,6 +293,7 @@ async function fresh(name: string): Promise<ReturnType<typeof fakes>> {
       await state.storage.deleteAll();
       instance.context = undefined;
       instance.ports = f.ports;
+      instance.askedAt = undefined;
     },
   );
   return f;
@@ -1119,6 +1121,111 @@ describe("the channel", () => {
   });
 });
 
+describe("a start no runner takes", () => {
+  /** Run the queue's alarm as if `ms` had passed since everything was queued, `quiet` since the last report. */
+  async function later(ms: number, quiet = ms): Promise<void> {
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      async (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET scheduled = scheduled - ?",
+          ms,
+        );
+        state.storage.sql.exec(
+          "UPDATE runner SET seen_at = seen_at - ? WHERE seen_at IS NOT NULL",
+          quiet,
+        );
+        instance.context = undefined;
+        await instance.alarm();
+      },
+    );
+  }
+  const report = (): Promise<unknown> =>
+    ok(RN1, "POST", "/report", runnerSeal, { sessions: [], folders: [] });
+
+  it("fails at its deadline when its computer is out of touch, and the agent's record hears it never started", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await later(UntakenActor.DEADLINE_MS - 60_000);
+    expect(f.sent.filter((m) => m.state === "ended")).toEqual([]);
+    await later(60_000);
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "a-1",
+      state: "ended",
+      why: "failed: never started: no runner took it, and studio has never been in touch with githost",
+    });
+    // Its job is done: the computer, back, doesn't start it.
+    expect(await take()).toBeNull();
+  });
+
+  it("waits on while its computer is in touch and full, and fails once it's gone quiet", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const first = await take();
+    if (first === null) throw new Error("no job");
+    await ok(RN1, "POST", "/jobs/" + first.id + "/ack", runnerSeal, {
+      ok: true,
+    });
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("b-1", 902, "bob"),
+    );
+    // It reported a minute before the deadline: in touch.
+    await report();
+    await later(UntakenActor.DEADLINE_MS, 60_000);
+    expect(f.sent.filter((m) => m.session === "b-1")).toEqual([]);
+    // Its computer last reported a deadline ago, and has said nothing since.
+    await later(UntakenActor.DEADLINE_MS);
+    const ended = f.sent.filter((m) => m.session === "b-1");
+    expect(ended.map((m) => m.state)).toEqual(["ended"]);
+    expect(ended[0]?.why).toMatch(
+      /^failed: never started: no runner took it, and studio hasn't been in touch with githost since \d{4}-\d\d-\d\d \d\d:\d\d UTC$/,
+    );
+  });
+
+  it("remembers when its runner last asked for work, for the engine's silence check", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).not.toHaveProperty("askedAt");
+    const before = Date.now();
+    await take();
+    const view: unknown = await ok(RN1, "GET", "/", runnerSeal);
+    expect(Reflect.get(Object(view), "askedAt")).toBeGreaterThanOrEqual(before);
+  });
+
+  it("leaves a start a runner took alone", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    expect(await take()).not.toBeNull();
+    await later(UntakenActor.DEADLINE_MS);
+    expect(f.sent.filter((m) => m.state === "ended")).toEqual([]);
+  });
+});
+
 describe("a container runner", () => {
   const CN = "rc0ffee";
   const seal: Caller = { kind: "runner", runner: "c0ffee", owner: "person" };
@@ -1537,6 +1644,40 @@ describe("a container runner", () => {
     await later(0);
     expect(f.boots.length).toBe(before + 1);
     expect(await takeAs()).toMatchObject({ kind: "stop", session: "c-1" });
+  });
+
+  it("tells auth when a session asleep on its owner's Claude limit may wake, and only with no why", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
+    const until = Date.now() + 3_600_000;
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      until,
+    });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    // A why is a failure for good, whatever else is said; an until that isn't a time is none.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "API Error: 400",
+      until,
+    });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      until: "soon",
+    });
+    await later(0);
+    expect(f.sent.map((m) => [m.state, m.why, m.until])).toEqual([
+      ["running", null, null],
+      ["asleep", null, until],
+      ["running", null, null],
+      ["asleep", "failed: API Error: 400", null],
+      ["running", null, null],
+      ["asleep", null, null],
+    ]);
   });
 
   it("takes a stop as done when the engine won't run a container for it", async () => {

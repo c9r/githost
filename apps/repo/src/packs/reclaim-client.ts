@@ -14,4 +14,14 @@ async function reclaimState(
   ).json<Packs.ReclaimState>();
 }
 
-export { reclaimState };
+/** `POST /packs/reclaim`: reclaim due now (api's `reclaim-due` seal), and its state as it then stands. */
+async function reclaimDue(
+  access: CollabAccess,
+  repoId: number,
+): Promise<Packs.ReclaimState> {
+  return (
+    await callRepo(access, repoId, "POST", "/packs/reclaim")
+  ).json<Packs.ReclaimState>();
+}
+
+export { reclaimDue, reclaimState };

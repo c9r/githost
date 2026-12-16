@@ -295,7 +295,6 @@ function emailsOf(raw: CodeRecordAnswer): string[] {
     for (const n of raw.notes) c(n.last);
     for (const b of raw.branches) c(b.last);
     for (const a of raw.activity) c(a);
-    for (const f of raw.for_you) c(f.last);
   }
   for (const f of raw.issues?.files ?? []) {
     if ("deleted" in f) continue;
@@ -392,14 +391,6 @@ function shape(
       })),
       branchesTotal: raw.branches_total,
       activity: raw.activity.map(activity),
-      forYou: raw.for_you.map((f) => ({
-        path: f.path,
-        branch: f.branch,
-        project: top(f.project),
-        line: f.line,
-        text: f.text,
-        last: f.last === null ? null : commit(f.last),
-      })),
     },
     projects: raw.projects.map((p) => ({
       project: {
@@ -1812,13 +1803,46 @@ function applyIssues(
  * answer, a question or a status reads it back at once, and tells others, without "no answer yet"
  * (product-head, from back-word's decide). A write the record notes itself (record-writes' note)
  * needn't. A failure leaves it to the armed pass, as a push's: the commit has landed either way.
+ *
+ * Waited on for SETTLE_MS at most: past it the write answers, and the pass runs on (its engine call
+ * under the port's deadline), or the armed one does it. On a warm engine the pass takes well under a
+ * second; on a cold or stuck one, waiting on it held every commit to program's default branch until
+ * its caller gave up (githost.ai, 2026-12-16), though the commit had landed.
  */
 async function settle(access: Repo.ContextAccess, now: number): Promise<void> {
-  try {
-    await compute(access, now);
-  } catch (e) {
-    console.warn("record: reading a write at once failed, left to the pass", e);
-  }
+  const pass = compute(access, now).then(
+    () => true,
+    (e: unknown) => {
+      console.warn(
+        "record: reading a write at once failed, left to the pass",
+        e,
+      );
+      return true;
+    },
+  );
+  const late = Promise.withResolvers<false>();
+  const timer = setTimeout(() => {
+    late.resolve(false);
+  }, SETTLE_MS);
+  const done = await Promise.race([pass, late.promise]);
+  clearTimeout(timer);
+  if (!done)
+    console.warn(
+      `record: reading a write at once took over ${String(SETTLE_MS)} ms; answered, the pass runs on`,
+    );
+}
+
+/** How long a write waits to be read into the record before it answers anyway (settle). */
+const SETTLE_MS = 3_000;
+
+/** What a pass's ask is built from (issuesAsk): it changes whenever a pass applies. */
+function indexBase(sql: SqlStorage): string {
+  return JSON.stringify([
+    RecordSql.metaGet(sql, "issues_from") ?? null,
+    RecordSql.metaGet(sql, "issues_cursor") ?? null,
+    RecordSql.metaGet(sql, "issues_build") ?? null,
+    RecordSql.selectSummary(sql) === undefined,
+  ]);
 }
 
 /**
@@ -1837,6 +1861,11 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
     snap === undefined ? currentTips(sql) : (JSON.parse(snap) as Tips);
   const head = HEADS + context.entity.defaultBranch;
   const ask = issuesAsk(sql, tips, head);
+  // Where the index stood when this pass asked. The input gate opens across the engine's await, so
+  // a write's settle and the armed pass can both be out at once; whichever applies second would
+  // apply a diff from a base the first already moved (history twice, events and tells against the
+  // rows the first one wrote). It drops its answer and arms a pass from where the index is now.
+  const base = indexBase(sql);
   let raw: CodeRecordAnswer | null = null;
   if (tips.length > 0) {
     // A rebuild's later pages carry no summary, so no status document to render links for.
@@ -1916,6 +1945,13 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
         }),
   );
   context.storage.transactionSync(() => {
+    if (indexBase(sql) !== base) {
+      console.info(
+        "record/compute: another pass applied meanwhile; armed again",
+      );
+      arm(sql, now, now);
+      return;
+    }
     RecordSql.putWorkers(sql, [...workers], now);
     if (raw === null || raw.githost !== true) {
       // No branches, or no default branch: nothing to read. Kept as a row, so a read isn't pending.
@@ -2131,7 +2167,7 @@ function assignedOf(
   project: string,
   viewer: Record_.Viewer,
 ): Record_.Issues {
-  if (viewer.login === null) return { forYou: [], forYouMore: false };
+  if (viewer.login === null) return { assigned: [], assignedMore: false };
   const rows = RecordSql.selectAssigned(
     sql,
     project,
@@ -2143,9 +2179,9 @@ function assignedOf(
   const keys = new Map<string, Record_.IssueKeys>();
   const folder = issuesFolderOf(sql);
   const today = new Date().toISOString().slice(0, 10);
-  const forYou = rows
+  const assigned = rows
     .slice(0, Record_.ASSIGNED)
-    .map((r): Record_.ForYouIssue => {
+    .map((r): Record_.AssignedIssue => {
       const file = fileOf(r);
       const k = keys.get(r.project) ?? issueKeysOf(sql, r.project, folder);
       keys.set(r.project, k);
@@ -2165,8 +2201,8 @@ function assignedOf(
       };
     });
   return {
-    forYou,
-    forYouMore: rows.length > Record_.ASSIGNED,
+    assigned,
+    assignedMore: rows.length > Record_.ASSIGNED,
   };
 }
 
@@ -2273,9 +2309,6 @@ function summary(
     branchesTotal,
     branchesTruncated: branchesTotal > branches.length,
     activity: root ? (stored?.activity ?? []) : [],
-    forYou: viewer.owner
-      ? (stored?.forYou ?? []).filter((f) => within(f.project))
-      : [],
     project:
       here === undefined
         ? null

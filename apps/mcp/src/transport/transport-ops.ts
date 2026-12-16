@@ -10,6 +10,7 @@
 // Subrequests: the limiter, auth (≤), the session (≤), the tool's bound, and on grant-stale one
 // verify and one retried call (routes.ts MCP_FIXED_CALLS).
 import { reads } from "@githost/directory/read";
+import { sealExpiry } from "@githost/lib/claims";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import type { Meter } from "@githost/lib/ratelimit";
@@ -91,7 +92,7 @@ function meterOf(rpc: RpcRequest): Meter | null {
     return { resource: "core", cost: 1, write: false, conditional: false };
   if (rpc.method !== "tools/call") return null;
   const name = rpc.params.name;
-  // Before the caller is known, so a name both kinds of caller have (`decide`) goes by either's.
+  // Before the caller is known, so a name both kinds of caller have (`record`) goes by either's.
   const write = ALL_TOOLS.some((t) => t.name === name && t.write);
   return {
     resource: "core",
@@ -236,6 +237,22 @@ function isGrantStale(error: unknown): boolean {
   return refusal?.status === 401 && refusal.type === "grant-stale";
 }
 
+/**
+ * A Domain's 401 that says the seal ran out on the way: a tool that waited (a cold engine, a
+ * grant-pending wait) carried a cached seal past its exp. Refused at the Domain's door, before
+ * anything is written, so the call can be made again on a fresh one.
+ */
+function isExpired(error: unknown): boolean {
+  const refusal = refusalOf(error);
+  return refusal?.status === 401 && refusal.type === "claims-expired";
+}
+
+/**
+ * A seal with less than this left is re-verified before a Domain call (once per tool call): the
+ * cache hands out seals until 10 s before their exp, and a write may wait longer than that.
+ */
+const FRESH_MS = 30_000;
+
 /** A Domain's 503 that says the agent's newer grant hasn't reached its home yet: wait, don't re-verify. */
 function grantPendingOf(error: unknown): HttpError | undefined {
   const refusal = refusalOf(error);
@@ -265,8 +282,9 @@ class Reverified extends Error {
 
 /**
  * The tool's context: its one way to call a Domain, signing S(mcp, purpose) on the seal. A
- * `grant-stale` refusal forgets the seal, re-verifies once and retries the call once; a second
- * one, from any call of this tool, is thrown. A `grant-pending` refusal waits out its Retry-After
+ * `grant-stale` or `claims-expired` refusal re-verifies once and retries the call once, and a seal
+ * with less than FRESH_MS left is re-verified before the call; either way a tool call re-verifies
+ * at most once (1 subrequest), whatever its Domains' latency. A second refusal is thrown. A `grant-pending` refusal waits out its Retry-After
  * (capped at MAX_PENDING_WAIT_S) and retries once with the same seal, never re-verifying: the
  * seal is current, its home is behind (platform-lead, 2026-12-14). A second one is thrown.
  */
@@ -290,6 +308,16 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
     // isolate serves other requests while it waits (a timer holds no CPU).
     await new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
     return await again();
+  };
+  const renew = async (): Promise<void> => {
+    reverified = true;
+    const again = await reverify(call.env, call.credential, current, {
+      ...call.req,
+      now: Date.now(),
+    });
+    if (again.kind !== "caller") throw new Reverified(again);
+    current = again.caller;
+    seal = again.caller.seal;
   };
   const attempt = async <T>(
     callee: Parameters<ToolContext["call"]>[0],
@@ -324,20 +352,19 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
         !(tool.otherPurposes ?? []).includes(purpose)
       )
         throw new Error(tool.name + " doesn't call with purpose " + purpose);
+      if (
+        !reverified &&
+        (sealExpiry(seal) ?? Number.MAX_SAFE_INTEGER) - Date.now() < FRESH_MS
+      )
+        await renew();
       try {
         return await attempt(callee, fn, purpose);
       } catch (error) {
         if (grantPendingOf(error) !== undefined)
           return await retryPending(error, () => attempt(callee, fn, purpose));
-        if (!isGrantStale(error) || reverified) throw error;
-        reverified = true;
-        const again = await reverify(call.env, call.credential, current, {
-          ...call.req,
-          now: Date.now(),
-        });
-        if (again.kind !== "caller") throw new Reverified(again);
-        current = again.caller;
-        seal = again.caller.seal;
+        if (!(isGrantStale(error) || isExpired(error)) || reverified)
+          throw error;
+        await renew();
         try {
           return await attempt(callee, fn, purpose);
         } catch (retried) {

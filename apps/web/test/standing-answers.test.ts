@@ -10,7 +10,7 @@ import {
 } from "../src/lib/standing/answers.ts";
 
 import { titlesToAsk } from "../src/lib/standing/titles-ask.ts";
-import { backTo, shownFirst, toldIn } from "../src/lib/standing/told.ts";
+import { shownFirst, toldIn } from "../src/lib/standing/told.ts";
 
 const names = new Map([
   [1, "ada/maps"],
@@ -66,12 +66,11 @@ void test("one repository is asked about at most 50 guesses, each once", () => {
   assert.equal(toAsk([...many, ...many], repo, 1).get(1)?.length, 50);
 });
 
-void test("an answer the viewer may read links to it, and says whose it is", () => {
+void test("an answer the viewer may read says whose it is", () => {
   assert.deepEqual(answerOf(mark(10, 1), known, "30 days."), {
     at: 10,
     by: { login: "ada", type: "User" },
     byViewer: true,
-    href: "/ada/maps/decisions/assumption?agent=ada%2FWren&status=10&belief=2",
     words: "30 days.",
   });
   const stranger = answerOf(mark(10, 1, { byId: 4 }), known, null);
@@ -88,7 +87,6 @@ void test("where the viewer can't read the answer, only that there is one", () =
       at: 10,
       by: null,
       byViewer: false,
-      href: null,
       words: null,
     });
 });
@@ -97,9 +95,10 @@ const ref = (n: number, status = 7) => ({ agent: "ada/wren", status, n });
 
 void test("the address says which guess was just answered, and nothing else is taken for one", () => {
   const page = new URL("https://githost.test/agents?org=acme&told=old/one:1.1");
-  const back = backTo(page, ref(2));
-  assert.equal(back, "/agents?org=acme&told=ada%2Fwren%3A7.2#told");
-  assert.deepEqual(toldIn(new URL(back, page)), ref(2));
+  assert.deepEqual(
+    toldIn(new URL("/agents?org=acme&told=ada%2Fwren%3A7.2#told", page)),
+    ref(2),
+  );
   for (const told of ["", "wren:7.2", "ada/wren:7", "ada/wren:0.1", "//x:7.1"])
     assert.equal(
       toldIn(new URL(`/agents?told=${encodeURIComponent(told)}`, page)),

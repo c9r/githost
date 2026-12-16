@@ -161,6 +161,9 @@ interface CanFacts {
 
 type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant" | "latest">;
 
+/** A locked branch's refusal, which an admin lifts: what queued work waits out (merge-actor.ts). */
+const BRANCH_LOCKED = "protected: the branch is locked";
+
 function refuse(
   status: 401 | 403 | 404,
   type: Repo.ErrorType,
@@ -905,6 +908,12 @@ function skippedAt(
   ref: string,
   params: CanParams,
 ): string[] {
+  // Ended work moved by an administrator (checkRef's only bypass there).
+  if (
+    ref.startsWith(ENDED) &&
+    (params.create !== true || params.delete === true)
+  )
+    return ["ended_work"];
   const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
   const p = mostSpecific(ref, rules);
   if (p === null || params.delete === true) return [];
@@ -952,8 +961,19 @@ function checkRef(
     rule.ref === "write" &&
     (f.subject.kind === "agent" || f.subject.kind === "job") &&
     ref.startsWith(ENDED);
-  if (ended) checkEnded(f.subject, ref, params);
-  const outside = refScopes(f, ended).find((scope) => !matchesAny(ref, scope));
+  // An administrator here (and not stopped) may update, force or delete anyone's ended work, as on
+  // any branch: for cleanup, a secret, a rewrite. Never make it for another (a create stays its
+  // owner's alone), and the grant's and chain's ref limits hold as on any branch. Audited:
+  // skippedAt and the push's skippedRules name it `ended_work`.
+  const endedByAdmin =
+    ended &&
+    role === "admin" &&
+    f.stopped === null &&
+    (params.create !== true || params.delete === true);
+  if (ended && !endedByAdmin) checkEnded(f.subject, ref, params);
+  const outside = refScopes(f, ended && !endedByAdmin).find(
+    (scope) => !matchesAny(ref, scope),
+  );
   if (outside !== undefined)
     refuse(
       403,
@@ -985,13 +1005,13 @@ function checkRef(
     );
   // Branch protection, last: it never widens a token's or an agent's ref scope (above).
   const p = mostSpecific(ref, rules);
-  if (p === null) return null;
+  if (p === null) return endedByAdmin ? ENDED + "*" : null;
   const short = ref.replace(/^refs\/heads\//, "");
   if (p.lock)
     refuse(
       403,
       "forbidden",
-      "protected: the branch is locked",
+      BRANCH_LOCKED,
       "a maintainer unlocks it in its protection rule (lock_branch)",
       "branch_protected",
     );
@@ -1055,7 +1075,7 @@ function mergeBypass(
     refuse(
       403,
       "forbidden",
-      "protected: the branch is locked",
+      BRANCH_LOCKED,
       "a maintainer unlocks it in its protection rule (lock_branch)",
       "branch_protected",
     );
@@ -1377,6 +1397,7 @@ export type {
 };
 export {
   actOfMaker,
+  BRANCH_LOCKED,
   allows,
   forgetRoles,
   callerOf,

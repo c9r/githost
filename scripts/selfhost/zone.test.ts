@@ -8,7 +8,11 @@ const reach =
     Promise.resolve(
       names
         .filter((n) => n === name)
-        .map((n) => ({ name: n, account: { id: `account of ${n}` } })),
+        .map((n) => ({
+          id: `zone of ${n}`,
+          name: n,
+          account: { id: `account of ${n}` },
+        })),
     );
 
 void test("a hostname's possible zones, longest first", () => {

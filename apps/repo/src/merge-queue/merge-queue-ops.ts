@@ -462,7 +462,9 @@ function invalidateFrom(
   for (const d of dropped) {
     const by = entries.find((e) => e.groupRef === d.ref)?.by;
     if (by !== undefined)
-      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by);
+      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by, {
+        kind: "readable",
+      });
     CiDispatchOps.groupGone(access, d.ref, now);
   }
 }
@@ -638,6 +640,7 @@ function buildAsk(
         ? `${title} (#${String(e.number)})`
         : `Merge pull request #${String(e.number)} from ${pull.topic === null ? pull.headRef : Pulls.proposalRef(e.number)}\n\n${title}\n\nMerged by the merge queue into ${e.base}.`,
     enqueuer: e.enqueuer,
+    by: e.by,
   };
 }
 
@@ -1044,6 +1047,7 @@ function land(
         access,
         [{ ref: e.groupRef, old: ask.groupHead, new: null }],
         e.enqueuer,
+        { kind: "readable" },
       );
       CiDispatchOps.groupGone(access, e.groupRef, now);
     }

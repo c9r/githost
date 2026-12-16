@@ -13,6 +13,7 @@ import type * as Inbound from "@githost/lib/inbound";
 import type * as ForksPort from "../forks/forks-port.ts";
 import type * as BeaconPort from "./beacon-port.ts";
 import type * as CrossRefsPort from "./cross-refs-port.ts";
+import type * as ProjectFactsPort from "./project-facts-port.ts";
 import type {
   DurableObjectNamespace,
   DurableObjectState,
@@ -151,6 +152,11 @@ interface RepoView {
    * when the payer's Tenant didn't answer (the view doesn't fail for it).
    */
   readonly usage: Usage.UsageAnswer | null;
+  /**
+   * For a fork, the repository its network grew from (GitHub's `source`): the network's id, which
+   * is its first parent's repoId. Absent for a repository that isn't a fork.
+   */
+  readonly sourceId?: number;
 }
 
 /** PATCH / takes any of these. */
@@ -284,6 +290,8 @@ interface RepoPorts {
   readonly beacon: BeaconPort.Port;
   /** Cross-references to other repositories (issues-xref.ts): their ids, and telling them. */
   readonly crossRefs: CrossRefsPort.Port;
+  /** Project items (project-items-ops.ts): telling a Project its item's issue changed. */
+  readonly projectFacts: ProjectFactsPort.Port;
   /** Webhook deliveries' queue, and the names a delivery body carries (webhooks-port.ts). */
   readonly webhooks: WebhooksPort.Port;
   /** The hooks leaf (pushhooks-write.ts); absent: env's HooksService binding. */

@@ -30,6 +30,8 @@ interface Env {
   readonly SESSIONS: string;
 }
 
+/** ada/old-scribe, retired (test/mock/repo-worker.ts has its directory row). */
+const OLD_SCRIBE = 2 ** 40 + 40;
 const json = (body: string): Response =>
   new Response(body, { headers: { "content-type": "application/json" } });
 
@@ -509,6 +511,16 @@ const PUBLIC: Record<string, ReturnType<typeof view>> = {
       ownerId: 101,
     },
   ),
+  // Retired: auth still answers its reads (its tree says who retired it).
+  [`a${String(OLD_SCRIBE)}`]: view(
+    OLD_SCRIBE,
+    "ada/old-scribe",
+    "Bot",
+    "old-scribe",
+    {
+      ownerId: 101,
+    },
+  ),
 };
 
 /**
@@ -689,13 +701,17 @@ function sessionRoutes(
   ) {
     const accountId = Number(at.name.slice(1));
     const ownerId = accountId === 2 ** 40 + 2 ? 1 : 101;
+    // ada's old-scribe, which builder-1 made: ada retired it, and $3.25 went back to builder-1.
+    const scribe = accountId === OLD_SCRIBE;
     return json(
       JSON.stringify({
         accountId,
-        creatorId: 101,
-        chain: [101],
+        creatorId: scribe ? 2 ** 40 + 1 : 101,
+        chain: scribe ? [2 ** 40 + 1, 101] : [101],
         ownerId,
-        retiredAt: null,
+        retired: scribe
+          ? { at: Date.now() - 30 * 3_600_000, by: "ada", returned: 3_250_000 }
+          : null,
         cascade: null,
         stopped: stops.has(accountId)
           ? { reason: "stopped", at: stops.get(accountId), by: "ada" }
@@ -756,5 +772,21 @@ function sessionRoutes(
   }
   if (method === "GET" && path === "/budget")
     return json(JSON.stringify(fixture.budget));
+  if (method === "GET" && path === "/usage/goals")
+    return json(
+      JSON.stringify({
+        goals: [
+          {
+            goal: "acceptance/atlas#3",
+            microUsd: 1_250_000,
+            firstAt: 1_765_000_000_000,
+            lastAt: 1_765_000_600_000,
+          },
+        ],
+        others: 0,
+        notSaid: 300_000,
+        total: 1_550_000,
+      }),
+    );
   return undefined;
 }

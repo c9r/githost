@@ -1251,10 +1251,11 @@ legend {
   padding-block: 0.125rem;
   margin-block: -0.125rem;
 }
-/* An agent with whom it works for ("migration-planner-… agent for ines"): its full name is who did it, so
-   where the line runs out the name wraps inside its place in the row instead of ending in an ellipsis,
-   and the row stays one row: the mark, the name's first line, its kind and "for …" on one baseline. */
-.who:has(> .who-for) > a {
+/* An agent ("geo/migration-planner-…", with or without "for ines" after it): its full name is who did
+   it, so where the line runs out the name wraps inside its place in the row instead of ending in an
+   ellipsis, and the row stays one row: the mark, the name's first line, its kind and any "for …" on
+   one baseline. A person's login is short and the ellipsis stays. */
+.who.who-agent > a {
   white-space: normal;
   overflow-wrap: anywhere;
 }

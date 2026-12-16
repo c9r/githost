@@ -43,6 +43,7 @@ import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
+import * as UntakenActor from "./jobs/untaken-actor.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
 import type * as Ctx from "./runner-queue-context.ts";
@@ -68,7 +69,8 @@ const MIGRATIONS: readonly Migration[] = [
 type RunnerQueueMessage =
   | OutboxActor.Message
   | BootActor.Message
-  | ForgetActor.Message;
+  | ForgetActor.Message
+  | UntakenActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -81,6 +83,8 @@ async function receive(
       return BootActor.receive(access, message);
     case "boot/forget":
       return ForgetActor.receive(access, message);
+    case "jobs/untaken":
+      return UntakenActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -92,6 +96,7 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...OutboxActor.policies,
   ...BootActor.policies,
   ...ForgetActor.policies,
+  ...UntakenActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -110,11 +115,17 @@ class RunnerQueueDomain extends DurableObject<Env> {
   context: Ctx.Context | undefined;
   /** The ports the context carries: built once from env, or given by a test. */
   ports: Ctx.Ports | undefined;
+  /**
+   * When the runner last asked for work, ms: held in memory, not stored, since it asks every
+   * minute or less. Evidence that its githostd is alive even when its reports can't be written.
+   */
+  askedAt: number | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
     this.ports = undefined;
+    this.askedAt = undefined;
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -234,6 +245,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const answer = storage.transactionSync(() => {
           const queued = JobsOps.enqueue(context, enqueued, now);
           BootActor.queueAsk(context, now);
+          if (["start", "resume", "fresh"].includes(enqueued.spec.kind))
+            UntakenActor.queueDeadline(context, queued.jobId, now);
           return queued;
         });
         this.ready(context);
@@ -242,6 +255,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       case "GET /channel":
         return this.channel(request, context);
       case "POST /jobs/take":
+        this.askedAt = now;
         return json(
           storage.transactionSync(() => {
             // It asked for work, so its container is up: the boot is settled.
@@ -465,6 +479,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       jobs: JobsSql.selectRecent(sql, 20).map(JobsSql.stored),
       openJobs: JobsSql.countOpen(sql),
       jobsPrunedBefore: JobsSql.selectPrunedBefore(sql),
+      askedAt: this.askedAt,
     };
   }
 

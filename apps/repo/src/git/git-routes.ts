@@ -40,17 +40,23 @@ import {
   refusalOf,
 } from "./git.ts";
 import { planFetch } from "./git-fetch.ts";
-import { commitReceive, startReceive } from "./git-receive.ts";
+import { commitReceive, stageReceive, startReceive } from "./git-receive.ts";
 import * as GitSql from "./git-sql.ts";
 import {
   parseFetchHead,
   parseReceiveCommit,
+  parseReceiveStage,
   parseReceiveStart,
   parseRefsRequest,
 } from "./git-messages.ts";
 
 const json = (
-  body: RefsResult | FetchPlan | ReceiveStarted | { report: Report },
+  body:
+    | RefsResult
+    | FetchPlan
+    | ReceiveStarted
+    | { report: Report }
+    | { uploadId: string },
 ): Response =>
   new Response(JSON.stringify(body), {
     headers: { "Content-Type": "application/json" },
@@ -91,6 +97,13 @@ async function routeGit(
         await startReceive(
           access,
           parseReceiveStart(await readJson(routing.request)),
+        ),
+      );
+    case "receive/stage":
+      return json(
+        await stageReceive(
+          access,
+          parseReceiveStage(await readJson(routing.request)),
         ),
       );
     case "receive/commit":

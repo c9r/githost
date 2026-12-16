@@ -101,7 +101,8 @@ file.
   provenance follows reading the commit (`contents: read`): readers see it; outsiders get 404.
 - The `push` event and webhook (GitHub's `PushEvent`; `pusher` unchanged) gain `provenance:
   {pushed_by, on_behalf_of, session, sessions, sessions_truncated}`: the push's option and its
-  new commits' trailer sessions (≤20). The feed (`/api/events`)
+  new commits' trailer sessions (≤20). `sessions` are the whole push's: a push that moves several refs
+  lists the same sessions on each ref's `push`, not only those of the commits that ref gained. The feed (`/api/events`)
   names who pushed. `GET /api/v3/repos/{owner}/{repo}/activity` gives each ref update and its `actor`, not whom they acted
   for or their session. The acceptance
   log (`/acceptance/repos/<name>/log`) is unchanged: exactly `agent, ref, old, new`.

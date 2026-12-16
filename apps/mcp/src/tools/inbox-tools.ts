@@ -16,8 +16,10 @@ import * as InboxClient from "@githost/repo/inbox";
 import {
   WAIT_MAX_S,
   namedDelivery,
+  shapeThreads,
   takeWithin,
 } from "@githost/rest/notifications";
+import { shapeWatches } from "@githost/rest/watches";
 import {
   READ,
   badArguments,
@@ -30,7 +32,16 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
-import { INBOX_PURPOSE } from "./collab-kit.ts";
+import * as IssuesClient from "@githost/repo/issues-client";
+import {
+  COLLAB_PURPOSE,
+  INBOX_PURPOSE,
+  S,
+  collab,
+  isResult,
+  repoName,
+  resolve,
+} from "./collab-kit.ts";
 
 /** `notifications`' page and `watches`', as the gateway's were. */
 const THREADS_PAGE = 50;
@@ -87,7 +98,8 @@ const notifications: Tool = {
   ),
   annotations: { title: "Notifications", ...READ },
   purpose: INBOX_PURPOSE,
-  bound: 1,
+  // The Inbox's threads, then the directory batch of their names.
+  bound: 2,
   write: false,
   async handler(a, ctx) {
     const refused = firstPage(a);
@@ -117,8 +129,14 @@ const notifications: Tool = {
       reason === undefined
         ? answer.threads
         : answer.threads.filter((t) => t.reason === reason);
+    // As GET /notifications answers them (docs/api/v3.md): `id`, `updated_at`, `watch.id`.
+    const names = { origin: ctx.links, directory: ctx.directory };
+    const shaped = await shapeThreads(names, threads);
     return toolResult(false, {
-      threads,
+      threads: shaped.map(({ repository, ...t }) => ({
+        repo: repository?.full_name ?? null,
+        ...t,
+      })),
       next: answer.next,
       ...(answer.withheld === undefined ? {} : { withheld: answer.withheld }),
     });
@@ -196,9 +214,14 @@ const watches: Tool = {
   name: "watches",
   title: "Your watches",
   description:
-    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never); or, for one that answers once, `once`: the thing it waits on, why, and when it ends.",
+    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never); or, for one that answers once, `once`: the thing it waits on, why, and when it ends. With `repo`, also the issues and pull requests there you're subscribed to, each with what subscribed you (author, comment, assign, mention, status, manual) and when: unwatch one you're done with.",
   inputSchema: object(
     {
+      repo: {
+        ...S.repo,
+        description:
+          "Optional: owner/name, to list your subscriptions there too.",
+      },
       page: {
         type: "integer",
         minimum: 1,
@@ -209,7 +232,10 @@ const watches: Tool = {
   ),
   annotations: { title: "Your watches", ...READ },
   purpose: INBOX_PURPOSE,
-  bound: 1,
+  otherPurposes: [COLLAB_PURPOSE],
+  // The Inbox's watches and the directory batch of their names; with `repo`, the directory batch
+  // and the Repo's subscriptions.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const refused = firstPage(a);
@@ -221,9 +247,44 @@ const watches: Tool = {
         { cursor: null, limit: WATCHES_PAGE },
       ),
     );
+    // As GET /user/watches answers them (docs/api/v3.md): `id`, `repository`, `last_rang_at`.
+    const shaped = (
+      await shapeWatches(
+        { origin: ctx.links, directory: ctx.directory },
+        answer.watches,
+      )
+    ).map(({ repository, ...w }) => ({ repo: repository.full_name, ...w }));
+    if (a["repo"] === undefined || a["repo"] === null)
+      return toolResult(false, {
+        watches: shaped,
+        next: answer.next !== null,
+      });
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const names = await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
+    const repoId = names.repo.id;
+    const subs = await ctx.call(
+      "repo",
+      (token) =>
+        IssuesClient.listSubscriptions(
+          collab(ctx, token),
+          repoId,
+          0,
+          WATCHES_PAGE,
+        ),
+      COLLAB_PURPOSE,
+    );
     return toolResult(false, {
-      watches: answer.watches,
+      watches: shaped,
       next: answer.next !== null,
+      subscriptions: subs.subscriptions.map((x) => ({
+        repo: r.owner + "/" + r.name,
+        number: x.number,
+        reason: x.reason,
+        since: new Date(x.at).toISOString(),
+      })),
+      subscriptions_more: subs.next !== null,
     });
   },
 };
@@ -504,6 +565,7 @@ const receipts: Tool = {
 };
 
 export {
+  MAX_TO,
   ackDelivery,
   notifications,
   readNotification,

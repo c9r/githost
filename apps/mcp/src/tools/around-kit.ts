@@ -9,6 +9,7 @@
 // those beside it such a status is left out the same way. Whoever made an agent sees all it says.
 import { failureOf } from "../failure.ts";
 import type { Named } from "@githost/directory/read";
+import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
 import { answeredOf, iso, loginOf } from "./collab-kit.ts";
@@ -205,7 +206,40 @@ async function around(ctx: ToolContext): Promise<Near | null> {
 const issueOf = (s: Val): string | null =>
   s.issue === null ? null : Status.formatIssue(s.issue);
 
-/** An agent in a list: its name, and what it said, the issue and when. */
+/**
+ * Where the session a status was said in stands now, so an old status from a session that ended
+ * isn't read as current: live (`started`, `resumed`), `waiting` until a time, `failed` or `ended`,
+ * with a fixed word for why. Null when its session is unknown.
+ */
+function sessionNowView(
+  sent: Val["sessionNow"] | undefined,
+): Record<string, unknown> | null {
+  const now = sinceLastRelease(sent, null);
+  return now === null
+    ? null
+    : {
+        moment: now.moment,
+        why: now.why,
+        ...(now.until === null ? {} : { until: iso(now.until) }),
+        ...(now.detail === null ? {} : { detail: now.detail }),
+        at: iso(now.at),
+      };
+}
+
+/**
+ * The agent's newest session moment, only when it's of another session than the status's: the agent
+ * is at work (or not) in a newer session, and hasn't said anything since.
+ */
+function agentNowView(
+  s: Pick<Val, "session" | "agentNow">,
+): Record<string, unknown> {
+  const now = sinceLastRelease<Val["agentNow"]>(s.agentNow, null);
+  return now === null || now.session === s.session
+    ? {}
+    : { agent_now: { session: now.session, ...sessionNowView(now) } };
+}
+
+/** An agent in a list: its name, and what it said, the issue and when, and its session now. */
 function seenView(s: Seen, named: Named): Record<string, unknown> {
   const login = loginOf(named, s.agentId);
   if (s.status !== null)
@@ -214,6 +248,8 @@ function seenView(s: Seen, named: Named): Record<string, unknown> {
       text: s.status.text,
       issue: issueOf(s.status),
       at: iso(s.status.at),
+      session_now: sessionNowView(s.status.sessionNow),
+      ...agentNowView(s.status),
     };
   return {
     login,
@@ -278,4 +314,12 @@ function aroundView(near: Near | null, named: Named): Record<string, unknown> {
   };
 }
 
-export { AROUND_PURPOSES, around, aroundView, isMadeByPerson, withoutHidden };
+export {
+  AROUND_PURPOSES,
+  around,
+  aroundView,
+  isMadeByPerson,
+  agentNowView,
+  sessionNowView,
+  withoutHidden,
+};

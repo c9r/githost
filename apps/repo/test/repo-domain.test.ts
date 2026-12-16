@@ -24,7 +24,7 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 
 const ZERO = "0".repeat(40);
 import { enginePacks } from "./fixtures/engine-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
@@ -95,6 +95,7 @@ function fakes(
         },
       },
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       jobs: NO_JOBS,
@@ -162,6 +163,7 @@ function fakes(
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
         owns: async (_t, id) => tenant.owners.has(id),
+        issueTypes: async () => [],
         deliver: async (_t, b) => {
           if (!tenant.up) throw new Error("tenant unreachable");
           for (const e of b.events)
@@ -984,6 +986,10 @@ describe("Repo shell", () => {
       const f = fakes();
       const { stub, repoId } = await repo("private", f);
       storePacks(f, repoId);
+      // A flight's parts (clone-via-r2.md), and another repository's.
+      f.stored.add(`flights/r${String(repoId)}/f1/0`);
+      f.stored.add(`flights/r${String(repoId)}/f1/1`);
+      f.stored.add("flights/r999999/f2/0");
       const purge = (headers: Record<string, string>): Promise<Response> =>
         stub.fetch("https://repo/purge", { method: "POST", headers });
       expect((await purge(await as(OWNER))).status).toBe(409);
@@ -1016,7 +1022,7 @@ describe("Repo shell", () => {
       // The name is free at once; the packs wait out the grace (a fetch planned before the purge
       // may still be reading them), then go a page a step. Another repository's stay.
       expect(f.packCalls, how).toEqual([]);
-      expect(f.stored.size, how).toBe(6);
+      expect(f.stored.size, how).toBe(9);
       await runInDurableObject(
         stub,
         (_instance: RepoDomain, state: DurableObjectState) => {
@@ -1030,11 +1036,15 @@ describe("Repo shell", () => {
       expect([...f.stored], how).toEqual([
         "r999999/other.pack",
         "search/r999999/1-b.seg",
+        "flights/r999999/f2/0",
       ]);
       expect(f.packCalls, how).toEqual([
         "list search",
         "delete",
         "list search",
+        "list flights",
+        "delete",
+        "list flights",
         "list",
         "delete",
         "list",

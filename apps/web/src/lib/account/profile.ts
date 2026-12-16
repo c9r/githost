@@ -39,6 +39,7 @@ import type {
   AgentSession,
   Compact,
   Goal,
+  GoalSpend,
   LedgerEntry,
   Runner,
   Usage,
@@ -48,6 +49,7 @@ import type { Services } from "../services/request";
 import type { AccountRepo } from "../users";
 import { orgRepos } from "./orgs";
 import { listRunners } from "./runners";
+import { goalOfKey } from "../sessions";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 
 const accountAccess = async (s: Services, on: string | null) => ({
@@ -321,6 +323,29 @@ export interface ShownCredential {
   readonly expiresAt: number | null;
 }
 
+/** One part of an agent's budget: whose, and what of it is left, in dollars. */
+export interface FundedRow {
+  /** A login; null for the people who gave it money directly. */
+  readonly by: string | null;
+  /** Its maker, rather than another agent or a person who funded it. */
+  readonly made: boolean;
+  readonly part: number;
+}
+
+/** Who paid for an agent, oldest first; empty when its maker alone paid. */
+function fundedOf(
+  funded: Budget.View["funded"],
+  makerId: number | null,
+  who: (id: number) => string,
+): FundedRow[] {
+  if (funded.every((f) => f.by === makerId)) return [];
+  return funded.map((f) => ({
+    by: f.by === null ? null : who(f.by),
+    made: f.by !== null && f.by === makerId,
+    part: f.part / 1_000_000,
+  }));
+}
+
 /** An agent's sessions as its page shows them, where auth lets the viewer read them. */
 export interface ProfileSessions {
   /** Newest first. */
@@ -332,11 +357,35 @@ export interface ProfileSessions {
   readonly budget: WebBudget | null;
   /** On the Sessions tab: the latest changes to its budget, newest first. */
   readonly ledger: readonly LedgerEntry[];
+  /**
+   * On the Sessions tab: what it spent on each goal its sessions were set on, most first, and with
+   * none (not said); null when the viewer may not read its budget.
+   */
+  readonly goals: {
+    readonly goals: readonly GoalSpend[];
+    readonly others: number;
+    readonly notSaid: number;
+  } | null;
+  /**
+   * On the Sessions tab: who its budget came from, oldest first, in dollars. Empty when its maker alone paid.
+   */
+  readonly funded: readonly FundedRow[];
   /** A session's id, to who renewed it, by login. */
   readonly renewedBy: ReadonlyMap<string, string>;
 }
 
 /** What an agent's page reads, for its tab. */
+/** Its retirement, from auth's tree: when, by whom, and what it gave back. */
+export interface AgentRetired {
+  readonly at: number;
+  /** The login that retired it, as it was then; null when nobody named did. */
+  readonly by: string | null;
+  /** What its budget had left, in dollars, given back; null when it had no budget. */
+  readonly returned: number | null;
+  /** Who it went back to: its creator, when that's an agent; null when a person made it, and it simply isn't spent. */
+  readonly to: string | null;
+}
+
 export interface AgentProfile {
   readonly agent: DirectoryAgent;
   readonly name: string | null;
@@ -349,6 +398,8 @@ export interface AgentProfile {
   readonly stopped: { readonly org: string } | null;
   /** Someone stopped it (its Stop): on the overview, what that did; null when nobody has. */
   readonly halt: AgentHalt | null;
+  /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
+  readonly retired: AgentRetired | null;
   readonly cascade: Agents.Cascade | null;
   readonly narrowed: readonly Narrowed[];
   /** Its repositories on the first page its home lists; `more`: there are more. */
@@ -376,6 +427,93 @@ export interface AgentProfile {
     readonly names: readonly string[];
     readonly total: number;
   } | null;
+  /**
+   * The overview's stream, newest first: what it said, the notes steering it with whether it heard
+   * them, and its sessions' moments. Null off the overview, or where its home doesn't show the
+   * viewer its whole timeline (only those it answers to read it).
+   */
+  readonly stream: AgentStream | null;
+}
+
+/** How many of its stream's newest entries the overview reads, and how many it shows. */
+export const STREAM_READ = 24;
+export const STREAM_SHOWN = 8;
+
+/** One entry of an agent's stream (program#379), as its overview shows it. */
+export type StreamEntry =
+  | {
+      /** A note to it from someone it answers to (`send`), and when it heard it. */
+      readonly kind: "note";
+      readonly id: string;
+      readonly at: number;
+      readonly from: string;
+      readonly text: string;
+      readonly heard: {
+        readonly at: number;
+        readonly session: string | null;
+      } | null;
+    }
+  | {
+      /** What it wrote to a person. */
+      readonly kind: "said";
+      readonly id: string;
+      readonly at: number;
+      readonly to: string;
+      readonly text: string;
+    }
+  | {
+      readonly kind: "status";
+      readonly id: string;
+      readonly at: number;
+      readonly text: string;
+      /** One belief each, as it put them. */
+      readonly assuming: readonly string[];
+      /** Which of them someone has answered since, by place in `assuming` from 1. */
+      readonly answered: readonly number[];
+      /** The issue it's on, by its repository's name now; null for none, or one the viewer doesn't read. */
+      readonly issue:
+        | { readonly repo: string; readonly number: number }
+        | { readonly repo: string; readonly path: string }
+        | null;
+    }
+  | {
+      readonly kind: "session";
+      readonly id: string;
+      readonly at: number;
+      readonly session: string;
+      readonly moment: Tenant.Timeline.SessionEvent["moment"];
+      readonly why: Tenant.Timeline.SessionEvent["why"];
+      readonly until: number | null;
+      readonly detail: string | null;
+      /** Who stopped or retired it, for an end that says; null otherwise. */
+      readonly by: string | null;
+    };
+
+export interface AgentStream {
+  readonly entries: readonly StreamEntry[];
+  /** How many notes steering it it hasn't heard yet. */
+  readonly unheard: number;
+}
+
+/**
+ * The stream's entries the overview shows: notes steering it, what it said to a person, its
+ * statuses and its sessions' moments. Its messages to and from other agents are its own work, read
+ * on their pages, and a removed status says nothing.
+ */
+function streamShown(
+  events: readonly Tenant.Timeline.Event[],
+): Tenant.Timeline.Event[] {
+  return events
+    .filter((e) =>
+      e.kind === "message"
+        ? e.direction === "received"
+          ? e.steering
+          : e.toKind === "user"
+        : e.kind === "status"
+          ? e.status.removed === null
+          : e.kind === "session",
+    )
+    .slice(0, STREAM_SHOWN);
 }
 
 /**
@@ -443,7 +581,27 @@ function compactOf(live: Session.Detail | undefined): Compact {
   return { state: live.state, since: live.since, session: live.id };
 }
 
-function ledgerOf(e: Budget.Entry, who: (id: number) => string): LedgerEntry {
+/** Most goals the Sessions tab lists what it spent on. */
+const GOALS_LISTED = 10;
+
+/** auth's spend by goal, in dollars; a key that isn't a goal (none should be) counts as others. */
+function goalsOf(g: Session.Goals): NonNullable<ProfileSessions["goals"]> {
+  const usd = (n: number) => n / 1_000_000;
+  const goals = g.goals.flatMap((x) => {
+    const goal = goalOfKey(x.goal);
+    return goal === undefined
+      ? []
+      : [{ goal, spent: usd(x.microUsd), lastAt: x.lastAt }];
+  });
+  const listed = goals.reduce((sum, x) => sum + x.spent, 0);
+  return {
+    goals,
+    others: usd(g.total - g.notSaid) - listed,
+    notSaid: usd(g.notSaid),
+  };
+}
+
+function ledgerOf(e: Budget.Line, who: (id: number) => string): LedgerEntry {
   const usd = (n: number) => n / 1_000_000;
   return {
     id: String(e.id),
@@ -460,6 +618,14 @@ function ledgerOf(e: Budget.Entry, who: (id: number) => string): LedgerEntry {
     budget: e.budget === null ? null : usd(e.budget),
     spent: usd(e.spent),
     allotted: usd(e.allotted),
+    before:
+      e.before === null
+        ? null
+        : {
+            budget: e.before.budget === null ? null : usd(e.before.budget),
+            spent: usd(e.before.spent),
+            allotted: usd(e.before.allotted),
+          },
   };
 }
 
@@ -510,8 +676,8 @@ async function readableOf(
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
  * follows), 2, and, revoking, the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
- * 2. Then the names and the repositories 2, and, stopped and not revoking, the agents it started 1,
- * then which repositories the viewer reads 1: 15 at most.
+ * 2; on the overview its stream 1. Then the names and the repositories 2, and, stopped and not
+ * revoking, the agents it started 1, then which repositories the viewer reads 1: 16 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -520,7 +686,7 @@ export async function agentProfile(
   at: string | null,
   revoking = false,
 ): Promise<AgentProfile> {
-  const agent = await agentNamed(s, login);
+  const agent = await agentNamed(s, login, "retired-too");
   const ref = { accountId: agent.id };
   const home = { tenantId: agent.ownerId };
   const feedAt = tab === "activity" ? at : null;
@@ -579,83 +745,105 @@ export async function agentProfile(
     feedRead,
     made,
     left,
+    streamRead,
+    spentOn,
   ] = await Promise.all([
-      onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
-      onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
-      unlessRefused(
-        onAccount(s, "auth sessions", (a) =>
-          SessionClient.listSessions(a, ref, {
-            before: null,
-            limit: SESSIONS_LISTED,
-          }),
-        ),
-      ),
-      unlessRefused(
-        onAccount(s, "auth budget", (a) =>
-          BudgetClient.getBudget(a, ref, {
-            before: null,
-            limit: tab === "sessions" ? LEDGER_LISTED : 1,
-          }),
-        ),
-      ),
-      // Its Credentials card is the overview's; auth lists its tokens to whoever may manage them.
-      tab === "overview"
-        ? unlessRefused(
-            onAccount(s, "auth tokens", (a) =>
-              CredentialClient.listTokens(a, ref),
-            ),
-          )
-        : Promise.resolve(null),
-      listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
-        (e: unknown): Runner[] => {
-          // Another owner's runners aren't the viewer's to list: the page names a runner by id.
-          if (e instanceof HttpError && e.status < 500) return [];
-          throw e;
-        },
-      ),
-      unlessRefused(
-        s.withSeal(async (on) => {
-          s.budget.spend("tenant agent repos");
-          const access = await tenantAccess(s, on);
-          const ask = (after: string | null) =>
-            Tenant.agentRepos(access, home, {
-              accountId: agent.id,
-              after,
-              limit: AGENT_REPOS_PAGE,
-            });
-          const after = tab === "repositories" ? at : null;
-          return after === null
-            ? ask(null)
-            : unlessBadCursor(ask(after), () => ask(null));
+    onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
+    onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
+    unlessRefused(
+      onAccount(s, "auth sessions", (a) =>
+        SessionClient.listSessions(a, ref, {
+          before: null,
+          limit: SESSIONS_LISTED,
         }),
       ),
-      wantsFeed ? feedOf(feedAt) : Promise.resolve(null),
-      tab === "overview" && revoking
-        ? unlessRefused(
-            onAccount(s, "auth agents it made", (a) =>
-              AgentsClient.listAgents(
-                a,
-                { accountId: agent.ownerId },
-                // As many as a stopped agent's page asks about, so it asks once.
-                { after: null, limit: HALT_MADE, creator: agent.id },
-              ),
+    ),
+    unlessRefused(
+      onAccount(s, "auth budget", (a) =>
+        BudgetClient.getBudget(a, ref, {
+          before: null,
+          limit: tab === "sessions" ? LEDGER_LISTED : 1,
+        }),
+      ),
+    ),
+    // Its Credentials card is the overview's; auth lists its tokens to whoever may manage them.
+    tab === "overview"
+      ? unlessRefused(
+          onAccount(s, "auth tokens", (a) =>
+            CredentialClient.listTokens(a, ref),
+          ),
+        )
+      : Promise.resolve(null),
+    listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
+      (e: unknown): Runner[] => {
+        // Another owner's runners aren't the viewer's to list: the page names a runner by id.
+        if (e instanceof HttpError && e.status < 500) return [];
+        throw e;
+      },
+    ),
+    unlessRefused(
+      s.withSeal(async (on) => {
+        s.budget.spend("tenant agent repos");
+        const access = await tenantAccess(s, on);
+        const ask = (after: string | null) =>
+          Tenant.agentRepos(access, home, {
+            accountId: agent.id,
+            after,
+            limit: AGENT_REPOS_PAGE,
+          });
+        const after = tab === "repositories" ? at : null;
+        return after === null
+          ? ask(null)
+          : unlessBadCursor(ask(after), () => ask(null));
+      }),
+    ),
+    wantsFeed ? feedOf(feedAt) : Promise.resolve(null),
+    tab === "overview" && revoking
+      ? unlessRefused(
+          onAccount(s, "auth agents it made", (a) =>
+            AgentsClient.listAgents(
+              a,
+              { accountId: agent.ownerId },
+              // As many as a stopped agent's page asks about, so it asks once.
+              { after: null, limit: HALT_MADE, creator: agent.id },
             ),
-          )
-        : Promise.resolve(null),
-      // What a stop put down: its home answers 404 unless it's stopped, so the overview asks.
-      tab === "overview"
-        ? unlessRefused(
-            s.withSeal(async (on) => {
-              s.budget.spend("tenant stop left");
-              return Tenant.stopLeft(
-                await tenantAccess(s, on),
-                home,
-                agent.id,
-              );
-            }),
-          )
-        : Promise.resolve(null),
-    ]);
+          ),
+        )
+      : Promise.resolve(null),
+    // What a stop put down: its home answers 404 unless it's stopped, so the overview asks.
+    tab === "overview"
+      ? unlessRefused(
+          s.withSeal(async (on) => {
+            s.budget.spend("tenant stop left");
+            return Tenant.stopLeft(await tenantAccess(s, on), home, agent.id);
+          }),
+        )
+      : Promise.resolve(null),
+    // Its stream, for the overview's note box: its home shows it whole to those it answers to.
+    tab === "overview"
+      ? unlessRefused(
+          s.withSeal(async (on) => {
+            s.budget.spend("tenant agent stream");
+            return Tenant.agentTimeline(await tenantAccess(s, on), home, {
+              accountId: agent.id,
+              with: null,
+              kinds: ["message", "status", "session"],
+              steering: false,
+              before: null,
+              limit: STREAM_READ,
+            });
+          }),
+        )
+      : Promise.resolve(null),
+    // What it bought: its spend by goal, the Sessions tab's.
+    tab === "sessions"
+      ? unlessRefused(
+          onAccount(s, "auth goals", (a) =>
+            SessionClient.getUsageGoals(a, ref, { limit: GOALS_LISTED }),
+          ),
+        )
+      : Promise.resolve(null),
+  ]);
   const chain = [...tree.chain];
   const kept =
     feedRead === null
@@ -670,8 +858,17 @@ export async function agentProfile(
   const narrowed = tree.narrowed ?? [];
   const sessions = list?.sessions ?? [];
   const ledger = tab === "sessions" ? (budget?.ledger ?? []) : [];
+  const streamEvents =
+    streamRead === null ? [] : streamShown(streamRead.events);
   const ids = [
     ...eventIds(kept),
+    ...streamEvents.flatMap((e) =>
+      e.kind === "message"
+        ? [e.fromId, e.toId]
+        : e.kind === "session" && e.by !== null
+          ? [e.by]
+          : [],
+    ),
     ...chain,
     ...(tree.creatorId === null ? [] : [tree.creatorId]),
     ...(creatorLeft === null ? [] : [creatorLeft.orgId]),
@@ -681,6 +878,9 @@ export async function agentProfile(
       ...(e.by === null ? [] : [e.by]),
       ...(e.other === null ? [] : [e.other]),
     ]),
+    ...(tab === "sessions" && budget !== null
+      ? budget.funded.flatMap((f) => (f.by === null ? [] : [f.by]))
+      : []),
   ];
   const [who, repo, started] = await Promise.all([
     people(s, ids),
@@ -690,6 +890,11 @@ export async function agentProfile(
       ...(repos?.repos ?? []).map((r) => r.repoId),
       ...(left?.pulls ?? []).map((p) => p.repoId),
       ...(left?.runs ?? []).map((r) => r.repoId),
+      ...streamEvents.flatMap((e) =>
+        e.kind === "status" && e.status.issue !== null
+          ? [e.status.issue.repoId]
+          : [],
+      ),
     ]),
     // A stopped agent's page says which of the agents it started still work.
     halted !== null && tab === "overview" && made === null
@@ -745,6 +950,11 @@ export async function agentProfile(
     ...leftPulls.map((p) => p.repo),
     ...leftRuns.map((r) => r.repo),
     ...keptRefs.map((k) => k.repo),
+    ...streamEvents.flatMap((e) => {
+      if (e.kind !== "status" || e.status.issue === null) return [];
+      const name = repo(e.status.issue.repoId);
+      return name === undefined ? [] : [name];
+    }),
   ]);
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
@@ -760,8 +970,22 @@ export async function agentProfile(
     siteAdmin: account.siteAdmin,
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
-    stopped:
-      creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    retired:
+      tree.retired === null
+        ? null
+        : {
+            at: tree.retired.at,
+            by: tree.retired.by,
+            returned:
+              tree.retired.returned === null
+                ? null
+                : tree.retired.returned / 1_000_000,
+            to:
+              tree.creatorId === null || !loginOf(tree.creatorId).includes("/")
+                ? null
+                : loginOf(tree.creatorId),
+          },
     halt:
       halted === null
         ? null
@@ -842,6 +1066,11 @@ export async function agentProfile(
                 : sessionFrom(current, agent.login, loginOf).usage,
             budget: budget === null ? null : budgetFrom(budget.state),
             ledger: ledger.map((e) => ledgerOf(e, loginOf)),
+            goals: spentOn === null ? null : goalsOf(spentOn),
+            funded:
+              tab === "sessions" && budget !== null
+                ? fundedOf(budget.funded, tree.creatorId, loginOf)
+                : [],
             renewedBy: new Map(
               sessions.flatMap((d) =>
                 d.renewedBy === null
@@ -865,6 +1094,67 @@ export async function agentProfile(
               .slice(0, MADE_NAMED)
               .map((m) => m.key.name),
             total: made.total,
+          },
+    stream:
+      streamRead === null
+        ? null
+        : {
+            entries: streamEvents.map((e): StreamEntry => {
+              switch (e.kind) {
+                case "message":
+                  return e.direction === "received"
+                    ? {
+                        kind: "note",
+                        id: e.id,
+                        at: e.at,
+                        from: loginOf(e.fromId),
+                        text: e.text,
+                        heard: e.heard,
+                      }
+                    : {
+                        kind: "said",
+                        id: e.id,
+                        at: e.at,
+                        to: loginOf(e.toId),
+                        text: e.text,
+                      };
+                case "status": {
+                  const on = e.status.issue;
+                  const repoName = on === null ? undefined : repo(on.repoId);
+                  return {
+                    kind: "status",
+                    id: e.id,
+                    at: e.at,
+                    text: e.status.text,
+                    assuming: e.status.assuming,
+                    answered: e.status.answered.map((m) => m.n),
+                    issue:
+                      on === null || repoName === undefined || !reads(repoName)
+                        ? null
+                        : "number" in on
+                          ? { repo: repoName, number: on.number }
+                          : { repo: repoName, path: on.path },
+                  };
+                }
+                case "session":
+                  return {
+                    kind: "session",
+                    id: e.id,
+                    at: e.at,
+                    session: e.session,
+                    moment: e.moment,
+                    why: e.why,
+                    until: e.until,
+                    detail: e.detail,
+                    by: e.by === null ? null : loginOf(e.by),
+                  };
+                default:
+                  throw new Error(
+                    "the stream shows messages, statuses and sessions",
+                  );
+              }
+            }),
+            unheard: streamRead.unheard ?? 0,
           },
   };
 }
@@ -988,7 +1278,7 @@ export async function agentAct(
       return none;
     case "stop": {
       const r = await onAccount(s, "auth stop agent", (a) =>
-        SessionClient.stopAgent(a, ref),
+        SessionClient.stopAgent(a, ref, { why: null }),
       );
       return { resumed: false, session: r.session?.id ?? null };
     }

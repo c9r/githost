@@ -22,8 +22,12 @@ interface RepoEnv {
   readonly NetworkDomain: DurableObjectNamespace;
   /** A repository's keys, and who may use them (src/keys). */
   readonly KeysDomain: DurableObjectNamespace;
+  /** A Project, GitHub's (src/projects). */
+  readonly ProjectDomain: DurableObjectNamespace;
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
+  /** The readers, `reader-<i>`, which build fetches for any repository (git/readers.ts). */
+  readonly EngineReader: DurableObjectNamespace;
   readonly JobDomain: DurableObjectNamespace;
   readonly ContainerDomain: DurableObjectNamespace;
   /** The engine's and the hooks leaf's services (config/workers.ts: repo → {engine, hooks}). */
@@ -77,6 +81,13 @@ interface RepoEnv {
   readonly VAPID_SUBJECT: string;
   /** The documented operator setting: push service origins beyond the browser vendors' (comma-separated). */
   readonly PUSH_ORIGINS?: string | undefined;
+  /** Every host the instance answers on, comma-separated (config/worker-config.ts ownHostsOf). */
+  readonly OWN_HOSTS?: string | undefined;
+  /**
+   * How many readers build fetches (git/readers.ts): `reader-0` … `reader-<N-1>`. "" or "0": none,
+   * and every fetch that needs a build goes to the repository's own EngineDomain, as before.
+   */
+  readonly ENGINE_READERS?: string | undefined;
   /**
    * R2's S3 API, so import parts go straight to the packs bucket by presigned URL
    * (@githost/lib/presign): the account's endpoint and the bucket's name, as vars; an API token's

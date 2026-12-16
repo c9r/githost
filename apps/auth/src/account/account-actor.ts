@@ -55,6 +55,7 @@ async function receiveAccountMessage(
     case "budget/raised":
     case "budget/spend":
     case "budget/spent":
+    case "budget/tell":
       return await BudgetActor.receive(access, message);
     case "notice/page":
       return await NoticeActor.receive(access, message);
@@ -66,6 +67,8 @@ async function receiveAccountMessage(
     case "session/listed":
     case "session/line":
     case "session/stop":
+    case "session/waited":
+    case "session/retire":
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);

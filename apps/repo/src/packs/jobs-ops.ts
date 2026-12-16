@@ -92,9 +92,11 @@ function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
     for (const k of collect.older ?? []) out.add(k);
     for (const p of packs.slice(0, at + 1)) out.add(p.key);
   }
+  // A ready base needs none of its packs: what it holds is its own, and its ref keeps it.
   for (const cover of [
-    CoverSql.selectCoverReady(sql),
-    CoverSql.selectCoverBuilding(sql),
+    CoverSql.selectCoverReady(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "base"),
   ])
     for (const k of cover?.packs ?? []) out.add(k);
   return out;
@@ -481,8 +483,14 @@ function parseResult(v: unknown): JobResult {
                     isRecord(x) &&
                     typeof x.key === "string" &&
                     count(x.objects) &&
-                    count(x.bytes)
-                      ? { key: x.key, objects: x.objects, bytes: x.bytes }
+                    count(x.bytes) &&
+                    (x.hidden === undefined || typeof x.hidden === "boolean")
+                      ? {
+                          key: x.key,
+                          objects: x.objects,
+                          bytes: x.bytes,
+                          ...(x.hidden === true ? { hidden: true } : {}),
+                        }
                       : bad(
                           "a rewrite's extras name their key, objects and bytes",
                         ),
@@ -569,6 +577,16 @@ function parseResult(v: unknown): JobResult {
       };
     case "check": {
       const missing = value.missing;
+      // An object a check names: its id, and the root it hangs from (`is_root`: the root itself).
+      const namedObject = (
+        m: unknown,
+      ): { id: string; root: string; is_root: boolean } =>
+        isRecord(m) &&
+        typeof m.id === "string" &&
+        typeof m.root === "string" &&
+        typeof m.is_root === "boolean"
+          ? { id: m.id, root: m.root, is_root: m.is_root }
+          : bad("a checked object names its id, root and is_root");
       if (
         !count(value.objects) ||
         !count(value.roots) ||
@@ -587,14 +605,14 @@ function parseResult(v: unknown): JobResult {
           roots: value.roots,
           missing_total: value.missing_total,
           complete: value.complete,
-          missing: missing.map((m: unknown) =>
-            isRecord(m) &&
-            typeof m.id === "string" &&
-            typeof m.root === "string" &&
-            typeof m.is_root === "boolean"
-              ? { id: m.id, root: m.root, is_root: m.is_root }
-              : bad("a missing object names its id, root and is_root"),
-          ),
+          missing: missing.map(namedObject),
+          // An engine from before the split's check says nothing of these.
+          set_apart_total: count(value.set_apart_total)
+            ? value.set_apart_total
+            : 0,
+          set_apart: Array.isArray(value.set_apart)
+            ? value.set_apart.map(namedObject)
+            : [],
         },
       };
     }

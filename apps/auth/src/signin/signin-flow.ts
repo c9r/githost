@@ -196,7 +196,9 @@ const sessionCookie = (
     SESSION_COOKIE,
     opened.session,
     origin,
-    (opened.expiresAt - now) / 1000,
+    opened.slides
+      ? Credential.SESSION_COOKIE_S
+      : (opened.expiresAt - now) / 1000,
     "/",
   );
 
