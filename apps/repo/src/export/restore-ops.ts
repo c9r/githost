@@ -325,6 +325,8 @@ async function commit(
           defaultBranch: after.defaultBranch,
           renamedFrom: null,
           visibilityFrom: null,
+          // The log it brought replaced this repository's own, its creation included: this says who.
+          restore: true,
         },
       },
       now,

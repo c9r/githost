@@ -36,6 +36,7 @@ const REPO_SERVICE_ROUTES: readonly Route[] = [
     accepts: [
       service(["api", "mcp", "web"], "create"),
       service(["api"], "acceptance"),
+      service(["api"], "admin"),
     ],
     subrequests: 4,
     summary:
