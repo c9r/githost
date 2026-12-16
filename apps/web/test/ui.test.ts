@@ -1699,7 +1699,7 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     assert.match(
       page,
-      /<p class="hero-sub"[^>]*>See what every agent is doing/,
+      /<p class="hero-sub"[^>]*>githost is where a long-running program of agents works as one/,
     );
     // Joining is closed (no provider), so the front offers sign-in only.
     assert.doesNotMatch(page, /Get started/);
