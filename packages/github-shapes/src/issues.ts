@@ -2,6 +2,7 @@
 // own values (apps/repo's Issues.Val, CommentVal, LabelVal, MilestoneVal). The Facts interfaces
 // name exactly the fields these shapes read, with Repo's names and types, so Repo's values pass.
 import { nodeId } from "./ids.ts";
+import { issueSlug } from "@githost/lib/record-page";
 import {
   actor,
   person,
@@ -191,7 +192,7 @@ export function issueShape(
     html_url:
       i.file === undefined
         ? `${page}/${i.isPull ? "pull" : "issues"}/${i.number}`
-        : `${page}/issues/${i.file.path.split("/").map(encodeURIComponent).join("/")}`,
+        : `${page}/issues/${issueSlug(i.file.path).split("/").map(encodeURIComponent).join("/")}`,
     number: i.number,
     state: i.state,
     state_reason: i.stateReason,
