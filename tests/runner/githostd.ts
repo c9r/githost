@@ -20,6 +20,7 @@ import {
 } from "node:child_process";
 import {
   createWriteStream,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -747,6 +748,8 @@ async function main(): Promise<void> {
     },
   );
 
+  if (failed > 0)
+    console.log(`--- sessions\n${JSON.stringify(await state(), null, 1)}`);
   console.log(
     failed === 0
       ? "all checks passed"
@@ -791,6 +794,12 @@ try {
     rmSync(home, { recursive: true, force: true });
   } else {
     console.log(`kept for a look: ${tmp} and ${home}`);
+    // On GitHub's machines nobody can look, so the runner's log and records are printed.
+    for (const f of [join(tmp, "githostd.log"), join(home, "records.jsonl")])
+      if (existsSync(f))
+        console.log(
+          `--- ${f}\n${readFileSync(f, "utf8").split("\n").slice(-200).join("\n")}`,
+        );
   }
 }
 process.exitCode = failed === 0 ? 0 : 1;
