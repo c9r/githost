@@ -6,6 +6,7 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { capPerms, type JobPerms } from "@githost/lib/claims";
 import { pastCounting } from "@githost/lib/page-skip";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
@@ -616,7 +617,7 @@ function updateJob(
   sql.exec(
     "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
     CiSql.checkRank(u.status, u.conclusion),
-    before.headOid,
+    ProvenanceSql.codeOf(sql, before.headOid),
     before.name,
     before.checkId,
   );

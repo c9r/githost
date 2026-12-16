@@ -124,7 +124,7 @@ as `@owner/name`. A review and its line comments share one limit of 10 teams. A 
 still posted, and the answer says who wasn't told: REST in `x-githost-not-told` (the first 50 of
 their logins, comma-separated), MCP and the web in words. GraphQL doesn't say. A review also tells at
 most 50 people by name in all, and no answer says who was past that yet. Submitting a pending review
-reports its summary's names, and not its line comments'.
+reports the names in its summary and its line comments together.
 
 ### Issues
 

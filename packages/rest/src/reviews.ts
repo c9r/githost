@@ -114,7 +114,8 @@ async function ownPending(
 /**
  * `POST /repos/:owner/:repo/pulls/:number/reviews/:id/events {event, body?, reach?}`: the caller's pending
  * review sent with its verdict, as GitHub's. Whom its body and its comments mention is resolved here,
- * since nothing was told before; `reach` is ours, one ask for all of it. 5 calls: the repository, the drafts, the names, the write, the author.
+ * since nothing was told before; `reach` is ours, one ask for all of it. With the review, the texts it
+ * told: its summary and every draft. 5 calls: the repository, the drafts, the names, the write, the author.
  */
 export async function submitReview(
   deps: Deps,
@@ -156,7 +157,7 @@ export async function submitReview(
     ...(mentionedTeams.length === 0 ? {} : { mentionedTeams }),
     ...(Object.keys(asked).length === 0 ? {} : { reach: asked }),
   });
-  return await reviewOf(deps, d, v);
+  return { review: await reviewOf(deps, d, v), said };
 }
 
 /**
