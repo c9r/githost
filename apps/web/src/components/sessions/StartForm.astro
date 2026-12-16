@@ -133,7 +133,7 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
   </div>
   <div class="set-foot sf-foot">
     {choices.length <= 1 && (githost || !containers) && canStart && (
-      <span class="sf-on">{githost ? <>On githost, with {owner.mine ? "your" : `${owner.login}’s`} Claude key. </> : null}{githost && <a href={computersPage}>Run it on your own computer instead</a>}</span>
+      <span class="sf-on">{hasKey ? <>On githost, with {owner.mine ? "your" : `${owner.login}’s`} Claude key. </> : null}{githost && <a href={computersPage}>Run it on your own computer instead</a>}</span>
     )}
     {noKeyNote && <span class="sf-on">What you wrote is kept.{owner.mine ? <> <a href={computersPage}>Run it on your own computer instead</a></> : null}</span>}
     <Button href={cancel}>Cancel</Button>
