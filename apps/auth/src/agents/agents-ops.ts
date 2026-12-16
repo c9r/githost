@@ -42,6 +42,7 @@ import * as StreamOps from "../stream/stream-ops.ts";
 import * as TreeOps from "../tree/tree-ops.ts";
 import * as TreeSql from "../tree/tree-sql.ts";
 import * as AgentsClient from "./agents-client.ts";
+import * as DeputyOps from "./deputy-ops.ts";
 import * as CapsOps from "../caps/caps-ops.ts";
 import * as AgentsSql from "./agents-sql.ts";
 import * as Agents from "./agents.ts";
@@ -406,9 +407,11 @@ async function setGrant(
   if (entity.type !== "Bot") throw notAnAgent();
   if (isServiceClaim(access, "api", "admin"))
     return await setRestoredGrant(access, body.grant, now);
+  const principal = AccountOps.principalOf(access);
+  if (principal?.kind === "agent")
+    return await setGrantAsAgent(access, principal.id, body, now);
   AccountOps.requireNotSession(access);
   const within = AccountOps.agentsTokenOf(access, entity.ownerId);
-  const principal = AccountOps.principalOf(access);
   if (
     principal === undefined ||
     principal.kind !== "user" ||
@@ -456,6 +459,98 @@ async function setGrant(
   // Judged again after that call, and nothing is awaited from here to the write.
   const current = judge();
   return await writeGrant(access, current.version, body.grant, now);
+}
+
+/**
+ * PUT /grant from an agent: one above this agent in its chain, or a deputy of its organization
+ * (DeputyOps.deputyOf). It narrows freely; a grant reaching past what this agent's covers now lies
+ * wholly within what the caller's own covers (rev-authority's rule: widen only within yours). Never
+ * itself, nor one above it. On its full credential or a session's: a lead on a runner widens its
+ * workers. Within its creator's as any grant is (its GET /grant, 1, which is the caller's when it's
+ * the creator); one further up says what it covers at its Account (1); a deputy, its Tenant and its
+ * Account (2). The change is the grant's own: its version goes up and reaches the home Tenant.
+ */
+async function setGrantAsAgent(
+  access: Account.ContextAccess,
+  callerId: number,
+  body: Agents.GrantBody,
+  now: number,
+): Promise<Agents.GrantView> {
+  const { context } = access;
+  const { sql, entity } = context;
+  AccountOps.requireFullCredential(access);
+  const { version } = body;
+  if (version === null) throw invalid("version: the grant's version you read");
+  const creator = await creatorGrant(access);
+  const chain = AgentsSql.selectTree(sql, entity.accountId)?.chain ?? [];
+  const bound = await setterBound(access, creator, chain, callerId, now);
+  const judge = (): Agents.GrantView => {
+    if (context.entity.retiredAt !== null)
+      throw new HttpError({
+        status: 409,
+        type: "retired",
+        message: "This agent is retired for good: make a new one",
+      });
+    const held = AgentsSql.selectGrant(sql, entity.accountId);
+    if (held === undefined) throw notAnAgent();
+    if (held.version !== version)
+      throw grantChanged(
+        "This agent's grant changed since you read it (version " +
+          String(held.version) +
+          " now, not " +
+          String(version) +
+          "): read it again",
+      );
+    // An end stays or comes sooner: a person put it off or lifts it, signed in, never an agent.
+    requireEndKept(held.grant, body.grant);
+    const covers = coverOf(context, held.grant);
+    if (!isWithinGrant(covers, body.grant) && !isWithinGrant(bound, body.grant))
+      throw forbidden(
+        "An agent widens another's grant only within its own, and this holds more (" +
+          (bound === null || body.grant === null
+            ? "every repository"
+            : excessOf(bound, body.grant).join(", ")) +
+          "). It may narrow it; an owner of the organization may widen it",
+      );
+    requireWithinCreator(context, creator, body.grant);
+    return held;
+  };
+  const read = judge();
+  if (sameGrant(read.grant, body.grant)) return read;
+  return await writeGrant(access, read.version, body.grant, now);
+}
+
+/**
+ * What an agent setting this one's grant covers, or 403 when it may set none: one above it in its
+ * chain (its creator's read already, else its own Account, 1), or a deputy of the organization (2).
+ */
+async function setterBound(
+  access: Account.ContextAccess,
+  creator: CreatorGrant,
+  chain: readonly number[],
+  callerId: number,
+  now: number,
+): Promise<Agents.Grant | null> {
+  if (callerId !== access.context.entity.accountId && chain.includes(callerId))
+    return callerId === creator.creatorId && creator.held !== undefined
+      ? creator.held.covers
+      : (await grantAt(access, callerId)).covers;
+  const deputy = await DeputyOps.deputyOf(access, now);
+  if (deputy === undefined)
+    throw forbidden(
+      "Only an agent's owner, an agent above it or an agent of its organization with agents: write sets its grant",
+    );
+  return deputy.grant;
+}
+
+/** Whether `grant` lies wholly within `bound` (null: unrestricted, in either). */
+function isWithinGrant(
+  bound: Agents.Grant | null,
+  grant: Agents.Grant | null,
+): boolean {
+  if (bound === null) return true;
+  if (grant === null) return false;
+  return excessOf(bound, grant).length === 0;
 }
 
 /** An end set on an agent is put off or lifted by a person signed in, never on a token: 403. */
@@ -737,7 +832,7 @@ async function stoppedOf(
   ownerId: number,
   chain: readonly number[],
 ): Promise<Agents.Stopped | null> {
-  const mark = StopOps.factOf(access.context);
+  const mark = StopOps.saidOf(access.context);
   if (mark !== null) return { reason: "stopped", ...mark };
   const head = chain.at(-1);
   // A person's agent is headed by its owner; an organization's, by the person who made the first.
@@ -765,7 +860,14 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     creatorId: tree.creatorId,
     chain: tree.chain,
     ownerId: entity.ownerId,
-    retiredAt: entity.retiredAt,
+    retired:
+      entity.retiredAt === null
+        ? null
+        : {
+            at: entity.retiredAt,
+            by: TreeSql.selectRetiredBy(context.sql),
+            returned: BudgetOps.returnedOf(context),
+          },
     // A revocation running through its children; retirement's and stops come with their sagas.
     cascade: cascadeOf(context.sql, entity.retiredAt),
     stopped: await stoppedOf(access, entity.ownerId, tree.chain),
@@ -1887,6 +1989,7 @@ export {
   recordTokenAgent,
   replaceTokens,
   requireAgentsWrite,
+  grantAt,
   requireInReach,
   requireStartsAgents,
   selfKey,
@@ -1908,7 +2011,6 @@ export {
   parseAgentCreateBody,
   resolveAgent,
   getGrant,
-  grantAt,
   getTree,
   parseGrant,
   parseGrantBody,

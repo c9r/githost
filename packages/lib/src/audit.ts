@@ -33,6 +33,8 @@ type AuditWhy =
   | "organization-made"
   /** A repository's makers, with the repository. */
   | "repository-made"
+  /** What a repository's making gave the agents above its maker, taken back (reach 0019). */
+  | "chain-roles-removed"
   | "repository-purged"
   | "repository-transferred"
   /** A deleted repository's window ended; `act` is the deletion's. */

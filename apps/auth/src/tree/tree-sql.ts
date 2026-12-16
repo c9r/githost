@@ -9,7 +9,8 @@ import migration0004 from "../../migrations/tree/0004-rechain.sql";
 import migration0005 from "../../migrations/tree/0005-narrow.sql";
 import migration0006 from "../../migrations/tree/0006-heard.sql";
 import migration0007 from "../../migrations/tree/0007-work.sql";
-import migration0008 from "../../migrations/tree/0008-move.sql";
+import migration0008 from "../../migrations/tree/0008-retired-by.sql";
+import migration0009 from "../../migrations/tree/0009-move.sql";
 import * as Audit from "@githost/lib/audit";
 import * as Agents from "../agents/agents.ts";
 
@@ -22,7 +23,8 @@ const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 5, name: "narrow", sql: migration0005 },
   { aspect: "tree", version: 6, name: "heard", sql: migration0006 },
   { aspect: "tree", version: 7, name: "work", sql: migration0007 },
-  { aspect: "tree", version: 8, name: "move", sql: migration0008 },
+  { aspect: "tree", version: 8, name: "retired-by", sql: migration0008 },
+  { aspect: "tree", version: 9, name: "move", sql: migration0009 },
 ];
 
 const STATE_COLUMNS =
@@ -183,6 +185,25 @@ function setRevokedByAdmin(sql: SqlStorage, admin: boolean): void {
       admin ? 1 : 0,
     )
     .toArray();
+}
+
+/** Who retired this agent, by login as it was then; once, the first retirement's. */
+function setRetiredBy(sql: SqlStorage, login: string): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET retiredBy = ? WHERE id = 1 AND retiredBy IS NULL RETURNING id",
+      login,
+    )
+    .toArray();
+}
+
+/** Who retired this agent; null when it isn't retired, or nobody named did it. */
+function selectRetiredBy(sql: SqlStorage): string | null {
+  return sql
+    .exec<{ retiredBy: string | null }>(
+      "SELECT retiredBy FROM TreeState WHERE id = 1",
+    )
+    .one().retiredBy;
 }
 
 /** This agent's chain changed: its children hear it from the first, whatever was told before. */
@@ -662,9 +683,11 @@ export {
   rewindCascade,
   rewindRetire,
   selectHeard,
+  selectRetiredBy,
   selectState,
   setHeard,
   setQueued,
+  setRetiredBy,
   setRevokedByAdmin,
   advanceNarrow,
   advancePass,

@@ -893,6 +893,38 @@ describe("the budget an agent is made with", () => {
         .map((s) => s.method + " " + s.path)
         .filter((s) => s === "PUT /retired"),
     ).toEqual(["PUT /retired"]);
+    // Its tree says who retired it and what it gave back: $3 less its helper's $1 and the $0.50 spent.
+    const tree = await send(
+      worker.id,
+      await verified(maker.id, maker.token),
+      "GET",
+      "/tree",
+    );
+    expect(tree.status).toBe(200);
+    expect(tree.body).toMatchObject({
+      retired: { by: "mona/lead", returned: 1_500_000 },
+    });
+    // The maker's ledger says it: $1.50 back, and against the row before, the $1.50 gone with the
+    // worker: $0.50 it spent, and the dollar its helper still has.
+    const page = await send(
+      maker.id,
+      await verified(maker.id, maker.token),
+      "GET",
+      "/budget",
+    );
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({
+      ledger: [
+        {
+          kind: "returned",
+          amount: 1_500_000,
+          spent: 1_500_000,
+          before: { spent: 0, allotted: 3_000_000 },
+        },
+        { kind: "allot", before: { allotted: 0 } },
+        { kind: "set", amount: 5_000_000, before: null },
+      ],
+    });
     // $1.50 came back, and the helper, the lead's now, has its dollar.
     expect(await stateOf(maker.id)).toMatchObject({
       budget: 5_000_000,

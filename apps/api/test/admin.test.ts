@@ -199,6 +199,15 @@ describe("DELETE /api/admin/signin/links/<login>", () => {
   });
 });
 
+/** One entry of GET /api/admin/export/accounts, as the fake directory makes it. */
+const row = (name: string, id: number, type: string) => ({
+  name,
+  id,
+  type,
+  revoked: false,
+  createdAt: 1,
+});
+
 describe("an administrator's instance lists (GET /api/admin/repos, /export/accounts)", () => {
   it("answers a site administrator from the directory's primary, after auth says they are one", async () => {
     const w = fakeWorld();
@@ -231,29 +240,18 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
       auth,
     });
     expect(accounts.status).toBe(200);
+    // Owned agents by their "owner/name", from the directory's `agents` (`accounts` holds none),
+    // in login order with everyone else: "-" sorts before "/". A retired agent is listed too.
     expect(accounts.body).toEqual([
-      {
-        name: "acceptance",
-        id: 1,
-        type: "Organization",
-        revoked: false,
-        createdAt: 1,
-      },
-      {
-        name: "acceptance-agents",
-        id: 2,
-        type: "User",
-        revoked: false,
-        createdAt: 1,
-      },
-      { name: "mona", id: 101, type: "User", revoked: false, createdAt: 1 },
-      {
-        name: "octo-org",
-        id: 3,
-        type: "Organization",
-        revoked: false,
-        createdAt: 1,
-      },
+      row("acceptance", 1, "Organization"),
+      row("acceptance-agents", 2, "User"),
+      row("acceptance-agents/r", 2 ** 40 + 2, "Bot"),
+      row("acceptance-agents/w", 2 ** 40 + 1, "Bot"),
+      row("acceptance/deployer", 2 ** 40 + 2049, "Bot"),
+      row("mona", 101, "User"),
+      row("mona/gone", 2 ** 40 + 1026, "Bot"),
+      row("mona/scout", 2 ** 40 + 1025, "Bot"),
+      row("octo-org", 3, "Organization"),
     ]);
   });
 
@@ -271,18 +269,17 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
     const rest = await call(
       w,
       "GET",
-      "/api/admin/export/accounts?limit=2&after=acceptance-agents",
+      "/api/admin/export/accounts?limit=7&after=acceptance-agents",
       { auth },
     );
     expect(rest.body).toEqual([
-      { name: "mona", id: 101, type: "User", revoked: false, createdAt: 1 },
-      {
-        name: "octo-org",
-        id: 3,
-        type: "Organization",
-        revoked: false,
-        createdAt: 1,
-      },
+      row("acceptance-agents/r", 2 ** 40 + 2, "Bot"),
+      row("acceptance-agents/w", 2 ** 40 + 1, "Bot"),
+      row("acceptance/deployer", 2 ** 40 + 2049, "Bot"),
+      row("mona", 101, "User"),
+      row("mona/gone", 2 ** 40 + 1026, "Bot"),
+      row("mona/scout", 2 ** 40 + 1025, "Bot"),
+      row("octo-org", 3, "Organization"),
     ]);
     expect(rest.headers.get("link")).toBeNull();
     const repos = await call(w, "GET", "/api/admin/repos?limit=1", { auth });

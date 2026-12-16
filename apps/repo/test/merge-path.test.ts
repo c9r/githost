@@ -1448,6 +1448,87 @@ describe("MergePath", () => {
       off: ["merge.auto_merge_enabled", "merge.auto_merge_disabled"],
     });
   });
+
+  it("an agent's queue landing and auto-merge are judged with the chain it armed them with", async () => {
+    // As the Tenant answers: an organization's agent holds a role only through the person in its
+    // chain, so one judged with no chain holds nothing (reach-ops role(), unrooted).
+    const run = (armedChain: readonly number[]) =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged());
+        const { context } = w.access;
+        const asked: (readonly number[])[] = [];
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...context,
+            ports: {
+              ...context.ports,
+              tenant: {
+                ...context.ports.tenant,
+                role: async (
+                  _tenant: number,
+                  q: { chain: readonly number[] },
+                ) => {
+                  asked.push(q.chain);
+                  const rooted = q.chain.includes(OWNER);
+                  return {
+                    role: rooted ? "write" : null,
+                    inside: rooted,
+                    epoch: 1,
+                    refs: [],
+                    paths: [],
+                    countsAs: null,
+                    cappedBy: null,
+                    grantVersion: 3,
+                    grant: null,
+                    teams: [],
+                  };
+                },
+              },
+            },
+          },
+        };
+        const n = openPull(access);
+        const ask = {
+          number: n,
+          base: "main",
+          head: B,
+          groupBase: A,
+          groupHead: C,
+          method: "merge" as const,
+          enqueuer: { accountId: AGENT, ownerId: OWNER },
+          by: actOf(AGENT, OWNER, { chain: armedChain }),
+        };
+        const verdict = await MergePath.queuePrepareLand(access, ask);
+        return { verdict, asked };
+      });
+    const rooted = await run([OWNER]);
+    expect(rooted.verdict.ok).toBe(true);
+    expect(rooted.asked).toContainEqual([OWNER]);
+    // What every landing was judged with before: no chain, and so no role.
+    const bare = await run([]);
+    expect(bare.verdict).toMatchObject({ ok: false, refused: "merge" });
+  });
+
+  it("auto-merge keeps the act that turned it on", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const by = acting(AGENT, "write", OWNER);
+      MergeOps.enableAutoMerge(w.access, by, n, { method: "merge" }, T0);
+      const { sql } = w.access.context;
+      const act = sql
+        .exec<{ act: number }>("SELECT act FROM auto_merge WHERE number = ?", n)
+        .one().act;
+      return ActsSql.select(sql, act);
+    });
+    expect(out).toMatchObject({
+      accountId: AGENT,
+      ownerId: OWNER,
+      chain: [OWNER],
+      role: "write",
+    });
+  });
 });
 
 export type { Merge };
