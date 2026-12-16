@@ -159,3 +159,57 @@ describe("a message that throws", () => {
     });
   });
 });
+
+describe("a message whose type costs more than a whole invocation's budget", () => {
+  it("is held and logged as an error, never dropped, and the other lanes run", async () => {
+    await withQueue("queue-lanes-over-budget", async (context) => {
+      const now = Date.now() + HOUR_MS;
+      enqueue(context, { type: "billing/stripe", n: 1 }, now);
+      enqueue(context, { type: "session/stop", n: 2 }, now);
+      const ran: string[] = [];
+      const errors: unknown[] = [];
+      const error = console.error;
+      console.error = (...args: unknown[]) => {
+        errors.push(args[0]);
+      };
+      try {
+        const drained = await QueueOps.drain<Queue.Context, Message>(context, {
+          entity: "test",
+          receive: async (_access, message) => {
+            ran.push(message.type + " " + String(message.n));
+            await Promise.resolve();
+          },
+          // billing/stripe costs 18 against a budget of 17: no invocation could ever run it.
+          policies: { ...POLICIES, "billing/stripe": { ...POLICY, cost: 18 } },
+          now: () => now,
+          budget: 17,
+          budgetLeft: () => 17,
+          retryAfter: (attempts, retry) =>
+            Math.min(
+              retry.baseMs * 2 ** Math.max(0, attempts - 1),
+              retry.capMs,
+            ),
+        });
+        expect(ran).toEqual(["session/stop 2"]);
+        expect(drained).toEqual({ done: 1, dropped: 0, more: false });
+      } finally {
+        console.error = error;
+      }
+      expect(errors).toEqual([
+        expect.stringContaining(
+          "NEVER RUNS test billing/stripe #1: its type costs 18 subrequests, more than an invocation's whole budget of 17",
+        ),
+      ]);
+      // Kept, held a while, and not counted as an attempt: the deploy that fixes its cost runs it.
+      const row = context.sql
+        .exec<{ heldUntil: number; attempts: number }>(
+          "SELECT heldUntil, attempts FROM actor_queue WHERE type = 'billing/stripe'",
+        )
+        .one();
+      expect(row).toEqual({
+        heldUntil: now + QueueOps.OVER_BUDGET_HOLD_MS,
+        attempts: 0,
+      });
+    });
+  });
+});

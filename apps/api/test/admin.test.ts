@@ -1538,6 +1538,7 @@ describe("GET /api/instance", () => {
         providers: [{ id: "github", name: "GitHub" }],
         claim: false,
         plans: null,
+        version: null,
       });
       // The credential isn't verified: the sign-in info is the same for everyone.
       expect(w.sent.map((s) => [s.method, s.path])).toEqual([
@@ -1553,6 +1554,19 @@ describe("GET /api/instance", () => {
       expect(w.anon.keys).toHaveLength(1);
       expect(w.subrequests()).toBe(2);
     }
+  });
+
+  it("answers the commit the instance was deployed from as version, with no call for it", async () => {
+    const w = fakeWorld({
+      version: {
+        id: "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+        tag: "3ab1d77fd34f",
+      },
+    });
+    const r = await call(w, "GET", "/api/instance");
+    expect(r.status).toBe(200);
+    expect((r.body as { version: unknown }).version).toBe("3ab1d77fd34f");
+    expect(w.subrequests()).toBe(2);
   });
 
   it("refuses a write", async () => {
