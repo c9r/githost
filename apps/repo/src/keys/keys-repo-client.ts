@@ -4,10 +4,11 @@ import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Keys from "./keys.ts";
 
 /** What a person sends: the same bodies, less whose the repository is, which Repo adds. */
-type Save = Omit<Keys.SaveBody, keyof Keys.Owner>;
+type Save = Omit<Keys.SaveBody, keyof Keys.Write>;
 type Change = Pick<Keys.ChangeBody, "version"> &
   Partial<Omit<Keys.ChangeBody, keyof Keys.Owner | "version">>;
-type Give = Omit<Keys.GiveBody, keyof Keys.Owner>;
+/** `admin` is Repo's to say, from its can(). */
+type Give = Omit<Keys.GiveBody, keyof Keys.Write | "admin">;
 
 const keyPath = (ref: Keys.Ref): string => "/keys/" + String(ref.number);
 const userPath = (ref: Keys.Ref, agentId: number): string =>
