@@ -809,8 +809,9 @@ function fork(access: Repo.ContextAccess, ev: Events.Val): Shaped {
   const name = text(ev.payload, "name");
   if (id === undefined || ownerId === undefined || name === undefined)
     return () => null;
-  // A fork is made as visible as what it's a fork of (forks-ops.ts snapshot).
-  const { visibility } = access.context.entity;
+  // A fork is made as visible as what it's a fork of (forks-ops.ts snapshot), with its default
+  // branch: every branch it's given, or that one alone (default_branch_only).
+  const { visibility, defaultBranch } = access.context.entity;
   return (s) => {
     const owner = s.people(ownerId);
     return {
@@ -824,6 +825,7 @@ function fork(access: Repo.ContextAccess, ev: Events.Val): Shaped {
           },
         ),
         fork: true,
+        default_branch: defaultBranch.replace(/^refs\/heads\//, ""),
       },
     };
   };

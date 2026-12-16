@@ -6,21 +6,21 @@
 // id must be the account's), `<login>@noreply.<host>`, GitHub's `users.noreply.<host>` forms of both,
 // or the older `<login>@githost`. People and organizations are directory accounts, found by login
 // (an old login follows its redirect) and checked against the id when the address carries one;
-// an organization names no author. An agent is an owned agent (design/directory.md): its id is in
-// its owner's block (isAgentId), its login is `<owner>/<name>`, and its address is shown as a Bot
-// when the block's owner is the account the login's owner part names. The name itself is the
-// address's claim, as every commit email is.
+// an organization names no author. An agent is an owned agent (design/directory.md), found by its
+// login `<owner>/<name>`, which githost writes as `<owner>.<name>` in an address (each `.` is tried),
+// and checked against its id when the address carries one. The name itself is the address's
+// claim, as every commit email is.
 //
 // Display only: anyone can write any email into a commit, so never use this for access.
 //
-// Cost: at most 2 D1 reads, in parallel: the logins (and agents' owners' logins), and the agents'
-// blocks when an address names an agent. None when no address is this host's.
+// Cost: at most 2 D1 reads, in parallel: people by login, and agents by `owner/name`. Each is skipped
+// when nothing asks it (none when no address is this host's).
 
 import {
   MAX_LOOKUP,
   accountsByLogins,
+  agentsByLogins,
   isAgentId,
-  ownersOfAgents,
   type Reads,
 } from "./read.ts";
 
@@ -60,18 +60,21 @@ export function emailLogin(
     : undefined;
 }
 
-/** An agent's address: an agent id, and a login `<owner>/<name>`. */
-const agentParts = (
-  l: EmailLogin,
-): { id: number; owner: string; name: string } | undefined => {
-  if (l.id === undefined || !isAgentId(l.id)) return undefined;
-  const slash = l.login.indexOf("/");
-  if (slash <= 0 || slash === l.login.length - 1) return undefined;
-  return {
-    id: l.id,
-    owner: l.login.slice(0, slash),
-    name: l.login.slice(slash + 1),
-  };
+/**
+ * The `owner/name` logins an address's login may be: as written when it has a `/`, and where it
+ * has none, the `/` at each `.` (githost writes a scoped agent's `/` as `.`, docs/api/auth.md;
+ * a login may hold a `.` too, so each place is a candidate, and the directory says which is one).
+ */
+const agentLogins = (login: string): string[] => {
+  if (login.includes("/")) return [login];
+  const out: string[] = [];
+  for (
+    let i = login.indexOf(".");
+    i > 0 && i < login.length - 1;
+    i = login.indexOf(".", i + 1)
+  )
+    out.push(login.slice(0, i) + "/" + login.slice(i + 1));
+  return out;
 };
 
 /** For each email, the account it names on this host, or null. */
@@ -87,33 +90,35 @@ export async function commitPeople(
     const l = emailLogin(k, origin);
     if (l !== undefined) named.set(k, l);
   }
-  const agentIds = new Set<number>();
+  // People by login; agents by `owner/name` (retired ones too: a commit stays theirs).
   const logins = new Set<string>();
+  const agentAsked = new Set<string>();
   for (const l of named.values()) {
-    const a = agentParts(l);
-    if (a !== undefined) {
-      agentIds.add(a.id);
-      logins.add(a.owner);
-    } else if (l.id === undefined || !isAgentId(l.id)) logins.add(l.login);
+    if (l.id === undefined || !isAgentId(l.id)) logins.add(l.login);
+    if (l.id === undefined || isAgentId(l.id))
+      for (const a of agentLogins(l.login)) agentAsked.add(a);
   }
-  const [accounts, owners] = await Promise.all([
+  const [accounts, agents] = await Promise.all([
     accountsByLogins(r, [...logins].slice(0, MAX_LOOKUP)),
-    ownersOfAgents(r, [...agentIds].slice(0, MAX_LOOKUP)),
+    agentsByLogins(r, [...agentAsked].slice(0, MAX_LOOKUP), "retired-too"),
   ]);
   return (email) => {
     const l = named.get(email.trim().toLowerCase());
     if (l === undefined) return null;
-    const agent = agentParts(l);
-    if (agent !== undefined) {
-      const owner = accounts.get(agent.owner);
-      return owner !== undefined && owners.get(agent.id) === owner.id
-        ? { login: `${owner.login}/${agent.name}`, type: "Bot" }
-        : null;
+    // A person's login, when it is one and the address names no agent's id.
+    if (l.id === undefined || !isAgentId(l.id)) {
+      const a = accounts.get(l.login);
+      if (a !== undefined && a.type === "User")
+        return l.id === undefined || l.id === a.id
+          ? { login: a.login, type: "User" }
+          : null;
     }
-    if (l.id !== undefined && isAgentId(l.id)) return null;
-    const a = accounts.get(l.login);
-    if (a === undefined || a.type !== "User") return null;
-    if (l.id !== undefined && l.id !== a.id) return null;
-    return { login: a.login, type: "User" };
+    // An agent: the one its login names, whose id is the address's when the address carries one.
+    for (const asked of agentLogins(l.login)) {
+      const g = agents.get(asked);
+      if (g !== undefined && (l.id === undefined || l.id === g.id))
+        return { login: `${g.owner}/${g.name}`, type: "Bot" };
+    }
+    return null;
   };
 }

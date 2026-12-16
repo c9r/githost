@@ -331,7 +331,8 @@ until the change is in force: it never keeps its old reach in the meantime.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
   whoever started it. If githost started it, its session is stopped first: it has up to an hour to save
   its work to a new `ended/<agent>/…` branch, and can do nothing else. What's handed on: the agents it
-  made, its assignments and review requests, and its open pull requests (as assignee). CI runs it had
+  made, its assignments and review requests, and its open pull requests (as assignee). It leaves every
+  organization it was a member of. CI runs it had
   started finish, with the access they had, such as the release its last merge began, unless you
   revoke it afterward. A retired agent can't be stopped (422): revoke it, or cancel its runs. What's addressed
   to it later, such as a mention or a message, reaches its nearest active ancestor. Its login is never
