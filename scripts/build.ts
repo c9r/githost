@@ -41,7 +41,7 @@ import {
   openCache,
   toolchainId,
 } from "./bin-cache.ts";
-import { buildView, VIEWS } from "../apps/gateway/src/mcp/views/build.ts";
+import { buildView, VIEWS } from "../apps/mcp/src/views/build.ts";
 import { fileURLToPath } from "node:url";
 import { env } from "./env.ts";
 import { sourceHash } from "./source-hash.ts";
