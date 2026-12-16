@@ -53,7 +53,13 @@ import {
   type GraphqlSource,
 } from "./graphql-sources.ts";
 
-/** GitHub's own limit (docs.github.com/graphql/overview/rate-limits-and-node-limits). */
+/**
+ * GitHub's own limit (docs.github.com/graphql/overview/rate-limits-and-node-limits). What's built is
+ * bounded by the data, not this count: `gh project field-list` (410,200 nodes as counted) at a
+ * Project's most, 100 items × 50 fields with 1,024-character values and 10 labels and assignees each,
+ * builds a 5.9 MB answer in about 0.3 s locally (test/projects-size.test.ts), far inside a Worker's
+ * 128 MB.
+ */
 const MAX_NODES = 500_000;
 const MAX_DEPTH = 12;
 const MAX_PAGE = 100;
