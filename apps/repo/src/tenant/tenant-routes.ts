@@ -111,6 +111,15 @@ const TENANT_ROUTES: readonly Route[] = [
       "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing.",
   },
   {
+    aspect: "audit",
+    method: "GET",
+    path: "/audit",
+    accepts: [principal, service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "The audit log, newest first (?before=<seq>&limit=≤100&what=&why=): this Tenant's own entries and the copies its objects sent, each with where it was written and the names it needs as they were then. Reads at most 1000 rows a page, so a narrow filter answers a short page and `next`. The person whose Tenant it is or an org owner (administration:read on a token and grant for every repository), or a site administrator; 404 outside, 403 for a member.",
+  },
+  {
     aspect: "directory",
     method: "DELETE",
     path: "/directory/repos/:repoId",

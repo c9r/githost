@@ -4934,6 +4934,123 @@ describe("a site administrator's org people and teams (S(api, admin), backup.ts'
   });
 });
 
+describe("the audit log, read (GET /audit)", () => {
+  beforeEach(buildWorld);
+
+  const t = (): string => tenantName("org");
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "admin",
+    for: "stranger",
+  };
+  /** A repository's making, as repo/create copies it here: by the person, with its name. */
+  const made = (repoId: number, at: number): Audit.Copy["entry"] =>
+    JSON.stringify({
+      v: 1,
+      act: "made-" + String(repoId),
+      at,
+      by: { kind: "user", id: A.person, owner: null, chain: [] },
+      admin: false,
+      through: { kind: "signed-in", id: null, session: null },
+      from: { act: null, why: "repository-made" },
+      what: "role",
+      who: { kind: "account", id: A.person },
+      on: { kind: "repository", id: repoId },
+      before: null,
+      after: { role: "admin" },
+    });
+  const keepMade = async (): Promise<void> => {
+    await ok(t(), "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "r901",
+      copies: [
+        {
+          seq: 1,
+          entry: made(901, 1_000),
+          names: [{ id: A.person, name: "mona" }],
+        },
+      ],
+    });
+    await ok(t(), "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "r902",
+      copies: [{ seq: 1, entry: made(902, 2_000), names: [] }],
+    });
+  };
+
+  it("gives an owner the org's own entries and the copies sent it, newest first, filtered and paged", async () => {
+    await keepMade();
+    const all = (await ok(t(), "GET", "/audit", as("person"))) as Audit.Page;
+    // The world's membership changes, then the two copies, newest (the last kept) first.
+    expect(all.entries.length).toBeGreaterThan(2);
+    expect(all.next).toBeNull();
+    const seqs = all.entries.map((e) => e.seq);
+    expect(seqs).toEqual([...seqs].sort((a, b) => b - a));
+    const madeOnes = (await ok(
+      t(),
+      "GET",
+      "/audit?why=repository-made",
+      as("person"),
+    )) as Audit.Page;
+    expect(
+      madeOnes.entries.map((e) => [e.origin, e.entry.on, e.names]),
+    ).toEqual([
+      [
+        "r902",
+        { kind: "repository", id: 902 },
+        [{ id: A.person, name: "mona" }],
+      ],
+      [
+        "r901",
+        { kind: "repository", id: 901 },
+        [{ id: A.person, name: "mona" }],
+      ],
+    ]);
+    // One a page: the first says where the next begins, and the next is the older one.
+    const first = (await ok(
+      t(),
+      "GET",
+      "/audit?why=repository-made&limit=1",
+      as("person"),
+    )) as Audit.Page;
+    expect(first.entries.map((e) => e.origin)).toEqual(["r902"]);
+    expect(first.next).toBe(first.entries[0]?.seq);
+    const second = (await ok(
+      t(),
+      "GET",
+      "/audit?why=repository-made&limit=1&before=" + String(first.next),
+      as("person"),
+    )) as Audit.Page;
+    expect(second.entries.map((e) => e.origin)).toEqual(["r901"]);
+    const roles = (await ok(
+      t(),
+      "GET",
+      "/audit?what=bypass",
+      as("person"),
+    )) as Audit.Page;
+    expect(roles.entries).toEqual([]);
+  });
+
+  it("is for an owner and a site administrator only: a member 403, anyone outside 404, a service 401, a bad filter 400", async () => {
+    await keepMade();
+    expect(
+      ((await ok(t(), "GET", "/audit?why=repository-made", api)) as Audit.Page)
+        .entries,
+    ).toHaveLength(2);
+    expect((await call(t(), "GET", "/audit", as("member"))).status).toBe(403);
+    expect((await call(t(), "GET", "/audit", as("stranger"))).status).toBe(404);
+    expect((await call(t(), "GET", "/audit", repoSvc("audit"))).status).toBe(
+      401,
+    );
+    expect(
+      (await call(t(), "GET", "/audit", { ...api, purpose: "acceptance" }))
+        .status,
+    ).toBe(401);
+    expect(
+      (await call(t(), "GET", "/audit?what=DROP%20TABLE", as("person"))).status,
+    ).toBe(400);
+  });
+});
+
 describe("the feed and reviews, as a reader sees them", () => {
   beforeEach(buildWorld);
 
