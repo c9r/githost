@@ -10239,6 +10239,12 @@ jobs:
       await b.post("/seen", { at: "1" });
       await b.get("/settings/agents");
       await b.get("/-/front");
+      // Who started whom, at its worst case: a cursor auth refuses (read again from the top), and
+      // the part of the tree below one agent (its name read first).
+      await b.get("/agents/tree?after=stale");
+      await b.get(
+        `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
+      );
       // The routes a page's links, forms and islands ask for, which no page visit does.
       const atlas = "/acceptance/atlas";
       const asked = async (path: string, status: number): Promise<void> => {
