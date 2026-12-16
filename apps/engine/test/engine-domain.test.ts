@@ -363,6 +363,8 @@ void describe("EngineDomain", () => {
     const body = JSON.stringify({
       grant: await grant("code", scope),
       scope,
+      // Its only pack as lazy: the tree names a commit no other pack holds, so it's filled anyway.
+      lazy: [packKey],
       action: "tree",
       params: { commit: tip, path: "" },
     });
@@ -388,6 +390,7 @@ void describe("EngineDomain", () => {
         JSON.stringify({
           grant: await grant("code", scope),
           scope,
+          lazy: [],
           action: "archive",
           params: {
             commit: tip,
@@ -415,10 +418,10 @@ void describe("EngineDomain", () => {
     assert.equal((await sized.arrayBuffer()).byteLength, 0);
   });
 
-  void it("refuses a call whose grant is for another purpose, or whose scope was changed", async () => {
+  void it("refuses a call whose grant is for another purpose, whose scope was changed, or whose lazy packs it doesn't grant", async () => {
     const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
     const fetchGrant = await grant("fetch", scope);
-    const tree = { action: "tree", params: { commit: tip } };
+    const tree = { action: "tree", params: { commit: tip }, lazy: [] };
     const wrongPurpose = await domain(
       "/warm",
       JSON.stringify({ grant: await grant("job", scope), scope }),
@@ -435,6 +438,17 @@ void describe("EngineDomain", () => {
     assert.equal(widened.status, 401);
     const none = await domain("/code/tree", JSON.stringify(tree));
     assert.equal(none.status, 401);
+    // `lazy` narrows what's filled, never what's granted: a key the scope doesn't list is refused.
+    const outside = await domain(
+      "/code/tree",
+      JSON.stringify({
+        grant: await grant("code", scope),
+        scope,
+        ...tree,
+        lazy: [`${REPO}/other.pack`],
+      }),
+    );
+    assert.equal(outside.status, 400, await outside.clone().text());
   });
 
   void it("refuses a grant for another repository", async () => {
@@ -526,6 +540,7 @@ void describe("engine clients", () => {
         JSON.stringify({
           grant: g,
           scope,
+          lazy: [],
           action: "merge",
           params: {
             key: k,
@@ -1409,6 +1424,7 @@ void describe("engine clients", () => {
       JSON.stringify({
         grant: await grant("code", own, null, TARGET),
         scope: own,
+        lazy: [],
         action: "tree",
         params: { commit: main, path: "" },
       }),
