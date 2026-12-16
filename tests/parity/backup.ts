@@ -156,7 +156,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
+<<<<<<< HEAD
       system: "apps/api/src/rest/rest-ops.ts:457",
+=======
+      system: "apps/api/src/rest/rest-ops.ts:414",
+>>>>>>> op/main
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",

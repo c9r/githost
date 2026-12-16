@@ -144,7 +144,11 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:156",
     check:
       "Job token (`ghs_`, Basic with any username) acts on its own repository only while its job is live.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:236",
+=======
+    system: "apps/repo/src/repo/can.ts:237",
+>>>>>>> op/main
     anchor: "CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)",
     status: "same",
     how: "[G-git-11] Same since git-job-seal-1 (364a07459) and job-push-1 (b14480f1d): a job's token (its seal, in Basic with any username or as Bearer) goes from git to repo, which holds it to its own repository and to its job being live in the run's current attempt; a superseded attempt's is refused.",
@@ -262,7 +266,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/repo.ts:862",
     check: "A refusal made on cached owner facts is asked again, fresh, once.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:322",
+=======
+    system: "apps/repo/src/repo/can.ts:323",
+>>>>>>> op/main
     anchor: "const REACH_TTL_MS = ROLE_HELD_MS;",
     status: "different",
     how: "[G-git-21] A refusal is never held, so it's asked fresh each time: someone just added reads at once, as on main. Only a yes is held, for reads, and a change at the owner's Tenant has every repository holding one forget it (POST /roles/forget).",
@@ -309,7 +317,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:273",
     check: "Agent chain caps the role.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:308",
+=======
+    system: "apps/repo/src/repo/can.ts:309",
+>>>>>>> op/main
     anchor: "rank(reach.role) > rank(floor) ? reach.role : floor",
     status: "same",
     how: "[G-git-25] ",
@@ -333,7 +345,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:724",
     check:
       'Ref name validity per ref (crates/wire); a bad one is refused alone as "funny refname".',
-    system: "apps/repo/src/refs/refs.ts:270",
+    system: "apps/repo/src/refs/refs.ts:278",
     anchor: "utf8.encode(name).length >= MAX_REF_BYTES",
     status: "same",
     how: '[G-git-27] Same since refname-bytes-1: repo\'s isRefName refuses a name of 1024 UTF-8 bytes or more, as crates/wire did, and a bad ref is refused alone as "funny refname" (git-receive.ts), the rest of the push applying.',
@@ -390,7 +402,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:664",
     check: "refs/reviews/* is the server's.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:615",
+=======
+    system: "apps/repo/src/repo/can.ts:616",
+>>>>>>> op/main
     anchor:
       'refuse(403, "forbidden", "refs/reviews/* is managed by the server");',
     status: "same",
@@ -402,7 +418,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:669",
     check: "refs/archive/* (kept tips) is the server's: 403.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:641",
+=======
+    system: "apps/repo/src/repo/can.ts:642",
+>>>>>>> op/main
     anchor: 'if (ref.startsWith("refs/archive/"))',
     status: "same",
     how: "",
@@ -413,7 +433,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:677",
     check: "refs/heads/ended/<login>/<time>: an agent's own, create only.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:629",
+=======
+    system: "apps/repo/src/repo/can.ts:630",
+>>>>>>> op/main
     anchor: "if (ended) checkEnded(f.subject, ref, params);",
     status: "same",
     how: "[G-git-34] ",
@@ -424,7 +448,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:692",
     check: "Ref scopes (token, grant, collaborator grant, ancestors)",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:635",
+=======
+    system: "apps/repo/src/repo/can.ts:636",
+>>>>>>> op/main
     anchor: '"not permitted: outside this agent\'s ref scope",',
     status: "same",
     how: "[G-git-35] ",
@@ -435,7 +463,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:697",
     check: "Merge-queue refs (gh-readonly-queue) belong to the queue.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:641",
+=======
+    system: "apps/repo/src/repo/can.ts:642",
+>>>>>>> op/main
     anchor: 'if (ref.startsWith("refs/archive/"))',
     status: "same",
     how: "[G-git-36] ",
@@ -446,7 +478,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:710",
     check: "Protection: lock_branch.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:655",
+=======
+    system: "apps/repo/src/repo/can.ts:656",
+>>>>>>> op/main
     anchor: 'const short = ref.replace(/^refs\\/heads\\//, "");',
     status: "same",
     how: "[G-git-37] ",
@@ -457,7 +493,11 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:718",
     check: "Protection: deletions.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:664",
+=======
+    system: "apps/repo/src/repo/can.ts:665",
+>>>>>>> op/main
     anchor: "if (!p.deletions)",
     status: "same",
     how: "[G-git-38] ",
@@ -469,7 +509,11 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:733",
     check:
       "Protection: pull request required unless bypass-listed, in a bypass team, or admin without enforce_admins.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:615",
+=======
+    system: "apps/repo/src/repo/can.ts:616",
+>>>>>>> op/main
     anchor: '"forbidden",',
     status: "same",
     how: "[G-git-39] ",
@@ -583,7 +627,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:253",
+    system: "apps/repo/src/refs/refs-sql.ts:260",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -1702,7 +1746,11 @@ const RELEASES: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3.ts:286",
     check: "Token/grant narrowing and agent chain through authorize()/can()",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:729",
+=======
+    system: "apps/repo/src/repo/can.ts:730",
+>>>>>>> op/main
     anchor: "return bypass ? p.pattern : null;",
     status: "same",
     how: "[G-release-3] One can() door in both.",
@@ -2011,7 +2059,11 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:121",
     check: "JSON body must be an object, else 400.",
+<<<<<<< HEAD
     system: "apps/api/src/rest/rest-ops.ts:353",
+=======
+    system: "apps/api/src/rest/rest-ops.ts:310",
+>>>>>>> op/main
     anchor: "return pageResponse(deps.origin, call.url, page);",
     status: "same",
     how: "[G-release-29] ",
@@ -2109,7 +2161,11 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:3461",
     check:
       "Job token (GITHUB_TOKEN) acts only while its job is live: current attempt, not completed.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:231",
+=======
+    system: "apps/repo/src/repo/can.ts:232",
+>>>>>>> op/main
     anchor: 'if (c?.kind === "job")',
     status: "same",
     how: "[G-ci-6] ",
@@ -2166,7 +2222,11 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:201",
     check: "CI REST body capped at 1 MiB.",
+<<<<<<< HEAD
     system: "apps/api/src/rest/rest-ops.ts:478",
+=======
+    system: "apps/api/src/rest/rest-ops.ts:435",
+>>>>>>> op/main
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "same",
     how: "",
@@ -3498,7 +3558,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:451",
     check:
       "CI job tokens (`ghs_`) accepted on repository routes: write role on their own repository only while the job is live, else 401/404.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:231",
+=======
+    system: "apps/repo/src/repo/can.ts:232",
+>>>>>>> op/main
     anchor: 'if (c?.kind === "job")',
     status: "same",
     how: "[G-rest-13] api opens a job's token itself (apps/api/src/caller/job-caller.ts) and asks its repository, once a request, whether the job still runs: 401 once it doesn't, 404 at another repository. It writes as github-actions[bot], no account (JOB_ID). Merging with it is refused 403 (docs/using/ci.md).",
@@ -3567,7 +3631,11 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3.ts:745",
     check: "Route action checked with can() before the handler.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:729",
+=======
+    system: "apps/repo/src/repo/can.ts:730",
+>>>>>>> op/main
     anchor: "return bypass ? p.pattern : null;",
     status: "same",
     how: "[G-rest-19] Decided per route inside the Repo DO. The per-route action mapping is the other slices' work.",
@@ -3613,7 +3681,11 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:218",
     check: "Visibility floor: public -> read for anyone, private -> none.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:263",
+=======
+    system: "apps/repo/src/repo/can.ts:264",
+>>>>>>> op/main
     anchor: 'repo.visibility === "public" ||',
     status: "same",
     how: "[G-rest-23] SYSTEM adds `internal` (read for any signed-in account).",
@@ -3624,7 +3696,11 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:220",
     check: "Owner is admin, and an owned agent's owner (botOwner) is admin.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:273",
+=======
+    system: "apps/repo/src/repo/can.ts:274",
+>>>>>>> op/main
     anchor:
       'if (subject.kind === "user" && subject.accountId === repo.ownerId)',
     status: "same",
@@ -3740,7 +3816,11 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:662",
     check: "refs/for/* always writable by a writer; refs/reviews/* refused.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:613",
+=======
+    system: "apps/repo/src/repo/can.ts:614",
+>>>>>>> op/main
     anchor: 'if (ref.startsWith("refs/for/")) return null;',
     status: "same",
     how: "[G-rest-34] ",
@@ -3752,7 +3832,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:666",
     check:
       "refs/archive/* (kept tips) not writable, with a hint to use archived-refs/restore.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:641",
+=======
+    system: "apps/repo/src/repo/can.ts:642",
+>>>>>>> op/main
     anchor: 'if (ref.startsWith("refs/archive/"))',
     status: "same",
     how: "",
@@ -3764,7 +3848,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:677",
     check:
       "refs/heads/ended/<own-login>/<time>: create only, never update or delete.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:629",
+=======
+    system: "apps/repo/src/repo/can.ts:630",
+>>>>>>> op/main
     anchor: "if (ended) checkEnded(f.subject, ref, params);",
     status: "same",
     how: "[G-rest-36] ",
@@ -3776,7 +3864,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:323",
     check:
       "Ref scopes: the collaborator grant's refs only when other sources give less than write, plus the token's, the agent grant's and ancestors'.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:554",
+=======
+    system: "apps/repo/src/repo/can.ts:555",
+>>>>>>> op/main
     anchor:
       "function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {",
     status: "same",
@@ -3788,7 +3880,11 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:697",
     check: "Merge-queue refs gh-readonly-queue/* written only by the queue.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:641",
+=======
+    system: "apps/repo/src/repo/can.ts:642",
+>>>>>>> op/main
     anchor: 'if (ref.startsWith("refs/archive/"))',
     status: "same",
     how: "[G-rest-38] ",
@@ -3800,7 +3896,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:707",
     check:
       "Branch protection on writes: lock, deletions, PR required unless bypass user/team or (admin and not enforce_admins)",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:652",
+=======
+    system: "apps/repo/src/repo/can.ts:653",
+>>>>>>> op/main
     anchor:
       "// Branch protection, last: it never widens a token's or an agent's ref scope (above).",
     status: "same",
@@ -3813,7 +3913,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:358",
     check:
       "Path scopes: direct grant (when others < write), token, agent grant, ancestors'.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:565",
+=======
+    system: "apps/repo/src/repo/can.ts:566",
+>>>>>>> op/main
     anchor: "function pathScopes(f: CanFacts): PathScope[] {",
     status: "same",
     how: "[G-rest-40] ",
@@ -3848,7 +3952,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:513",
     check:
       "A refusal on cached owner facts is re-asked fresh once; writes ask fresh unless already admin.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:303",
+=======
+    system: "apps/repo/src/repo/can.ts:304",
+>>>>>>> op/main
     anchor: "read ? base.grantVersion : undefined,",
     status: "different",
     how: "[G-rest-43] Stricter: reads reuse a held Tenant answer for 60 s even when it was a refusal (main re-asked a refusal once, fresh); writes always ask. A collaborator added at t who read at t-10 s gets 404 on reads until about t+50 s. Availability only.",
@@ -3930,7 +4038,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "Request body over 100 MB (Content-Length) -> 413 before routing, in every mode.",
+<<<<<<< HEAD
     system: "apps/api/src/rest/rest-ops.ts:478",
+=======
+    system: "apps/api/src/rest/rest-ops.ts:435",
+>>>>>>> op/main
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "different",
     how: "[G-rest-50] Stricter: every REST JSON body api reads (bodyOf) is read as it streams and refused 413 past 1 MiB (rest-http.ts MAX_BODY_BYTES), a declared Content-Length unread; main's general cap was 100 MB. Asset uploads and job logs stream apart under their own bounds, and the edge's zone Maximum Upload Size still caps everything in production.",
@@ -3942,7 +4054,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
+<<<<<<< HEAD
     system: "apps/api/src/rest/rest-ops.ts:480",
+=======
+    system: "apps/api/src/rest/rest-ops.ts:437",
+>>>>>>> op/main
     anchor: 'if (text.trim() === "") return {};',
     status: "same",
     how: '[G-rest-51] bodyOf reads no body (or only whitespace) as {}, as main /api/v3 did and gh\'s POST forks needs; anything else must parse as a JSON object, else 400 "Problems parsing JSON".',
@@ -4734,7 +4850,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: "apps/repo/src/commits/commits-ops.ts:260",
+    system: "apps/repo/src/commits/commits-ops.ts:264",
     anchor: "answer.paths.check(",
     status: "same",
     how: "[G-rest-118] Same: commitFiles checks the edited paths, known whole, against the caller's path grants, and on the default branch refuses .githost/register.ts to a non-admin without a grant naming .githost/ (path-gate.ts pathGate), as main's pathsWritable did.",
@@ -4746,7 +4862,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
+<<<<<<< HEAD
     system: "apps/repo/src/commits/commits-ops.ts:462",
+=======
+    system: "apps/repo/src/commits/commits-ops.ts:460",
+>>>>>>> op/main
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -4758,7 +4878,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:176",
     check:
       "Push hooks judge the server-side commit; a change to the hooks registration (register.ts or builtins in .githost/config) by a non-admin without a .githost/ grant is refused.",
+<<<<<<< HEAD
     system: "apps/repo/src/commits/commits-ops.ts:389",
+=======
+    system: "apps/repo/src/commits/commits-ops.ts:386",
+>>>>>>> op/main
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "same",
     how: "[G-rest-120] Same since rev-git's hooks-wire: commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: registered hooks, builtins, and a change to the registration by a non-admin without a .githost/ grant refused), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite).",
@@ -4830,7 +4954,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5431",
     check: "commitNow: ref must pass validRefName and be under refs/heads/.",
-    system: "apps/repo/src/commits/commits-ops.ts:108",
+    system: "apps/repo/src/commits/commits-ops.ts:112",
     anchor:
       'fail(422, "validation", "branch: " + req.branch + " isn\'t a branch name");',
     status: "same",
@@ -4842,7 +4966,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:5437",
     check: "At most COMMIT_MAX_EDITS=100 files per server-side commit, 422.",
-    system: "apps/repo/src/commits/commits-ops.ts:110",
+    system: "apps/repo/src/commits/commits-ops.ts:114",
     anchor: "if (req.edits.length > Commits.MAX_EDITS)",
     status: "same",
     how: "The Repo's checkRequest: at most MAX_EDITS (100) files per commit, else 422.",
@@ -4853,7 +4977,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:5443",
     check: "At most COMMIT_MAX_BYTES=1 MiB of content per commit, 413.",
-    system: "apps/repo/src/commits/commits-ops.ts:131",
+    system: "apps/repo/src/commits/commits-ops.ts:135",
     anchor: "if (bytes > Commits.MAX_BYTES)",
     status: "same",
     how: "The Repo's checkRequest: at most MAX_BYTES (1 MiB) of content per commit, else 413. api reads a files body of at most 2 MiB (Base64's third more, and the paths), refused 413 before it's held whole.",
@@ -4865,7 +4989,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5472",
     check:
       "A new branch must not exist (422); without from, a missing branch is a 404 unless the repository is empty.",
-    system: "apps/repo/src/commits/commits-ops.ts:170",
+    system: "apps/repo/src/commits/commits-ops.ts:174",
     anchor: 'req.branch + " exists: commit to it, or name a new branch"',
     status: "same",
     how: "The Repo's parentAt: a new branch (from) that exists is 422; without from, a missing branch is 404 unless the repository is empty and expect is null.",
@@ -4877,7 +5001,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5491",
     check:
       "Compare-and-swap: the tip must equal expect when any edit has no base, else 409.",
-    system: "apps/repo/src/commits/commits-ops.ts:204",
+    system: "apps/repo/src/commits/commits-ops.ts:208",
     anchor: "if (!based && req.expect !== tip)",
     status: "same",
     how: "The Repo's parentAt: when any edit has no base, the tip must be expect, else 409; with every base given the commit goes on the tip now and the bases are checked there.",
@@ -4889,7 +5013,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5572",
     check:
       "Committer path rules: normalized (no empty, `.` or `..` segment, no leading or trailing /), no `.git` segment in any case, no NUL, no path given twice, file/dir clashes refused with 422.",
-    system: "apps/repo/src/commits/commits-ops.ts:120",
+    system: "apps/repo/src/commits/commits-ops.ts:124",
     anchor: "if (!validPath(e.path))",
     status: "same",
     how: "The Repo's checkRequest: no empty, . or .. segment, no .git segment in any case, no NUL, at most 4096 bytes, no path twice (422); the commit crate refuses a file/directory clash (422, commit.rs).",
@@ -4900,7 +5024,11 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5569",
     check: "Per-edit base conflict, 409 naming the files.",
+<<<<<<< HEAD
     system: "apps/repo/src/commits/commits-ops.ts:365",
+=======
+    system: "apps/repo/src/commits/commits-ops.ts:362",
+>>>>>>> op/main
     anchor: 'fail(409, "changed", "changed since you read it: " + named);',
     status: "same",
     how: "The commit crate checks each edit's base against the tip it commits on: 409 naming the files, nothing written. Typed changed, or gone when none of the files is there now, so a contents delete can answer 404.",
@@ -5099,7 +5227,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:258",
     check:
       "restore over an existing tip of a protected branch without allow_force_pushes and without bypass is refused, 422.",
+<<<<<<< HEAD
     system: "apps/repo/src/repo/can.ts:682",
+=======
+    system: "apps/repo/src/repo/can.ts:683",
+>>>>>>> op/main
     anchor: "params.force === true &&",
     status: "same",
     how: "[G-rest-149] Same decision. SYSTEM answers 403, MAIN 422.",

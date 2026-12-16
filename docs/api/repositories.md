@@ -87,12 +87,12 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
-  `bypass_pull_request_allowances.users|teams|apps`, and ours, `require_merger_approval`),
+  `bypass_pull_request_allowances.users|teams`, and ours, `require_merger_approval`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
-  Non-empty `restrictions` and `dismissal_restrictions` are refused with 422; use ref-scoped
-  grants instead. `bypass_pull_request_allowances.teams` names teams of the organization that
+  `restrictions` must be null, and `dismissal_restrictions` and the bypass list's `apps` empty, or it's
+  422: limit who may push with a role's or a token's refs instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
   no organization owns) is 422. Membership is read when the rule is checked. A merge or a push
@@ -195,4 +195,4 @@ These are GitHub's routes, under `/api/v3/repos/:owner/:repo`, in GitHub's shape
 | `GET …/readme`, `GET …/readme/:dir` | Rendered with `Accept: application/vnd.github.html` |
 | `GET …/tarball/:ref`, `GET …/zipball/:ref` | Up to 100,000 files and 1 GiB; past that, 413 |
 
-Blame and highlighted source are on the file's pages, not in the API.
+Blame is [`GET …/blame/{path}`](code.md). Highlighted source is on the file's pages, not in the API.

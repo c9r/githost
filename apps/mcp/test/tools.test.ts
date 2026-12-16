@@ -618,6 +618,7 @@ const RECORD = {
   projectsTotal: 1,
   projectActivity: [],
   activityMore: false,
+  workers: [],
   decisions: {
     open: [
       {
@@ -733,6 +734,11 @@ function repoAnswer(s: Sent): Answer {
         ],
         more: true,
       },
+    };
+  if (s.path === "/record/decisions" && s.method === "POST")
+    return {
+      status: 201,
+      body: { path: "decisions/named.md", commit: "c".repeat(40) },
     };
   if (s.path === "/commits" && s.method === "POST")
     return {
@@ -3156,9 +3162,9 @@ describe("the decision tools", () => {
     expect(at(out, "asked_by", "login")).toBe("mona");
   });
 
-  it("ask_decision commits the file as new (base null), front matter and sections", async () => {
+  it("ask_decision sends the question's parts, which the repo writes as a new file", async () => {
     const w = fakeWorld({ repo: repoAnswer });
-    await callTool(w, w.accounts.agent.token, "ask_decision", {
+    const r = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "decisions/new.md",
       title: "Ship it?",
@@ -3168,16 +3174,21 @@ describe("the decision tools", () => {
       for: ["mona"],
       means: { no: "Wait a week." },
     });
-    const commit = sent(w).find((c) => c.path === "/commits");
-    expect(at(commit?.body, "message")).toBe("Ask: Ship it?");
-    expect(at(commit?.body, "edits")).toEqual([
-      {
-        path: "decisions/new.md",
-        content:
-          "---\noptions:\n  - yes\n  - no\nrecommend: yes\nfor:\n  - mona\n---\n# Ship it?\n\nWhy.\n\n## no\n\nWait a week.\n",
-        base: null,
-      },
-    ]);
+    const asked = sent(w).find((c) => c.path === "/record/decisions");
+    expect(asked?.body).toEqual({
+      path: "decisions/new.md",
+      title: "Ship it?",
+      question: "Why.",
+      options: ["yes", "no"],
+      recommend: "yes",
+      for: ["mona"],
+      means: { no: "Wait a week." },
+    });
+    expect(sent(w).some((c) => c.path === "/commits")).toBe(false);
+    // The file is the one the repo says it wrote: it names it for one who can't push.
+    const answer = at(r.body, "result", "structuredContent");
+    expect(at(answer, "path")).toBe("decisions/named.md");
+    expect(at(answer, "page")).toMatch(/\/decisions\/decisions\/named\.md$/);
     const bad = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "notes/x.txt",

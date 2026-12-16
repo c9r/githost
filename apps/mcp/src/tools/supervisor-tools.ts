@@ -633,7 +633,7 @@ const retireAgent: Tool = {
   name: "retire_agent",
   title: "Retire an agent",
   description:
-    "End a report for good: its tokens and session end at once (its runner keeps its unpushed work on an ended branch), what it held moves up to you, and the agents it made become yours. It can't be restored.",
+    "End a report for good: its tokens end at once, what it held moves up to you, and the agents it made become yours. It can't be restored. If it has a live session, stop_agent first: retiring doesn't end the session, and stopping keeps its unpushed work.",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "Retire an agent", ...DESTRUCTIVE },
   purpose: "agents",

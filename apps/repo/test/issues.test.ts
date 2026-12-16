@@ -570,6 +570,7 @@ describe("actingOf", () => {
         withheld: [],
         bypass: null,
         act: actOf(accountId, null, { role }),
+        on: () => null,
         refs: [],
         paths: pathGate([], role, () => false, false),
       });
@@ -600,6 +601,7 @@ describe("actingOf", () => {
           withheld: [],
           bypass: null,
           act: Acts.nobody,
+          on: () => null,
           refs: [],
           paths: pathGate([], "write", () => false, false),
         });

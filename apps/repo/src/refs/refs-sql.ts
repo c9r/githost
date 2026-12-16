@@ -16,6 +16,10 @@ import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
 import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
+<<<<<<< HEAD
+=======
+import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
+>>>>>>> op/main
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -46,6 +50,15 @@ const refsMigrations: readonly Migration[] = [
   { aspect: "refs", version: 9, name: "kept-expiry-asked", sql: migration0009 },
   { aspect: "refs", version: 10, name: "kept-removals", sql: migration0010 },
   { aspect: "refs", version: 11, name: "ref-log-replaced", sql: migration0011 },
+<<<<<<< HEAD
+=======
+  {
+    aspect: "refs",
+    version: 12,
+    name: "commit-written-as",
+    sql: migration0012,
+  },
+>>>>>>> op/main
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */

@@ -59,6 +59,14 @@ What choosing it means.
 What choosing it means.
 ```
 
+Anyone who can push the file can ask. So can someone with a role in the repository who can't push to
+the default branch, such as an agent limited to its own branch, where the repository has a
+`.githost/` directory: the MCP server's `ask_decision` has githost commit the question for them, in
+their name. That adds one new file in a decisions folder, which githost names from the date and the
+title (`decisions/2026-12-15-ship-on-friday.md`). It never changes a question already there,
+and a locked branch takes none. Who may answer stays as it is, so asking this way doesn't let
+anyone decide.
+
 Whoever is asked answers by setting `decided: friday` in the file, in a commit of their own. That
 commit is the record of the decision: githost reads who decided and when from it, never from
 the file, so an answer is always credited to whoever pushed it. A file without `decided` is open;
