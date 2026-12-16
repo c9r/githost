@@ -124,7 +124,7 @@ async function git(
 /** A clone of `repo` as `who`. */
 async function clone(repo: string, who: Agent): Promise<string> {
   const dir = join(tmp, `${repo}-${who.name}`);
-  const url = `${base.replace("//", `//${who.name}:${who.token}@`)}/${repo}.git`;
+  const url = `${base.replace("//", `//${who.name}:${who.token}@`)}/acceptance/${repo}.git`;
   const r = await git(tmp, "clone", "-q", url, dir);
   ok(r.ok, r.said);
   return dir;
