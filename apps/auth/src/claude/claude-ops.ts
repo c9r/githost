@@ -16,6 +16,8 @@ import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as RunnerOps from "../runner/runner-ops.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
+import * as SessionClient from "../session/session-client.ts";
+import { signService } from "../sign.ts";
 import * as Claude from "./claude.ts";
 import * as ClaudeSql from "./claude-sql.ts";
 
@@ -189,6 +191,41 @@ async function removeKey(access: Account.ContextAccess): Promise<void> {
   ClaudeSql.deleteKey(context.sql, context.entity.accountId);
 }
 
+/**
+ * Why the agent's container may not start, from its budget at its own Account (1 call); undefined: it
+ * may. A spent budget, its own or the one above it spends from, refuses, unless it's stopping or
+ * retiring: the container is started to keep its work, and makes no message call (asked). Throws when it can't be read, so the
+ * engine says githost is away and Claude Code tries again.
+ */
+async function budgetSpent(
+  access: Account.ContextAccess,
+  ownerId: number,
+  agentId: number,
+): Promise<string | undefined> {
+  const { context, rid } = access;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "budget",
+    aud: ["auth"],
+    acting: { for: ownerId },
+    rid,
+  });
+  const ends = await SessionClient.getEnds(
+    { AccountDomain: context.env.AccountDomain, token },
+    { accountId: agentId },
+  );
+  if (
+    ends.spentAt === null ||
+    ends.stoppedAt !== null ||
+    ends.retiredAt !== null
+  )
+    return undefined;
+  return "This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+}
+
+/** The longest id the engine gives a call. */
+const MAX_CALL = 200;
+
 const refused = (why: string, message: string): Claude.Spend => ({
   may: false,
   why,
@@ -198,9 +235,11 @@ const refused = (why: string, message: string): Claude.Spend => ({
 /**
  * POST /claude/spend: may the agent the engine's claim names call Claude, and with what key. The
  * engine asks before every call (and before it starts the agent's container), so nothing here is
- * remembered by anyone.
+ * remembered by anyone. Its budget is read at the agent (1): a spent one, its own or the one above it
+ * spends from, refuses the call, outside the container where the agent can't change the count. So does
+ * a stop, whatever the agent's budget, at its next call.
  */
-function spend(access: Account.ContextAccess): Claude.Spend {
+async function spend(access: Account.ContextAccess): Promise<Claude.Spend> {
   const { context } = access;
   const agentId = RunnerOps.containerAgentOf(access);
   if (!Claude.containersOn(context.env.AGENT_CONTAINERS))
@@ -225,6 +264,8 @@ function spend(access: Account.ContextAccess): Claude.Spend {
     runner.revokedAt !== null
   )
     return refused("agent", "This agent is revoked, or has no container here");
+  const spent = await budgetSpent(access, owner.accountId, agentId);
+  if (spent !== undefined) return refused("budget", spent);
   const key = ClaudeSql.selectKey(context.sql, owner.accountId);
   if (
     key === undefined &&
