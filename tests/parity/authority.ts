@@ -6010,7 +6010,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1148",
       check:
         "Converting a pull to a draft turns its auto-merge off, so it needs re-enabling after it is ready again.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1257",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1261",
       anchor: '"the pull request was converted to a draft",',
       status: "same",
       how: "",
