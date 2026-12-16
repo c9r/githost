@@ -674,6 +674,16 @@ interface MessageAnswer {
   readonly to?: StandIn;
 }
 
+/**
+ * `GET /messages/:messageId`, asked by its sender (or this Inbox's owner): when it was sent, and when
+ * it was read, which for an agent is when its session took it in (ack_delivery). Null until then.
+ */
+interface MessageState {
+  readonly messageId: string;
+  readonly sentAt: number;
+  readonly readAt: number | null;
+}
+
 /** Who sends a message, as their credential says. */
 type Sender = Pick<
   ClaimsPrincipal,
@@ -706,6 +716,7 @@ export type {
   MarkAnswer,
   MessageBody,
   MessageAnswer,
+  MessageState,
   Sender,
   ForwardedDeliveries,
   ForwardedMessage,

@@ -120,6 +120,21 @@ interface KeyView {
   readonly users: readonly UserView[];
   /** Given to the repository's workflows; null: no CI job may use it. */
   readonly workflows: WorkflowsView | null;
+  /** The last use of it that ended, whoever has it now; null: none has. */
+  readonly taken: TakenView | null;
+}
+
+/**
+ * A use that ended: an agent's or the workflows', `by` whom (null: nobody, as when the repository changed hands,
+ * `why`) and `at` when. From the audit log, which keeps it.
+ */
+interface TakenView {
+  readonly who:
+    | { readonly kind: "agent"; readonly id: number }
+    | { readonly kind: "workflows" };
+  readonly by: number | null;
+  readonly at: number;
+  readonly why: "repository-transferred" | null;
 }
 
 /**
@@ -423,6 +438,7 @@ interface KeysContextAccess {
 }
 
 export type {
+  TakenView,
   RunsUsedAnswer,
   UsedRun,
   WorkflowsBody,
