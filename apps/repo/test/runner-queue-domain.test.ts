@@ -30,6 +30,7 @@ const A = ACCOUNTS;
 
 interface Fakes {
   readonly sent: Inbound.SessionMovedMessage[];
+  readonly disks: Inbound.RunnerDiskMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -53,6 +54,7 @@ interface Fakes {
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
   const f: Fakes = {
     sent: [],
+    disks: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -117,6 +119,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendMoves(messages) {
         if (f.failSends) throw new Error("queue unavailable");
         f.sent.push(...messages);
+      },
+      async sendDisk(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.disks.push(message);
       },
       async orgOwners(orgId, ids) {
         f.reads.push("owners " + String(orgId));
@@ -1922,6 +1928,46 @@ describe("a container runner", () => {
     });
     return job;
   }
+
+  it("tells its agent once as its disk drops past each mark, and again only once there's room", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const disk = 8e9; // standard-1's, the default
+    const free = async (fraction: number): Promise<void> => {
+      await ok(CN, "POST", "/report", seal, {
+        sessions: [],
+        folders: [],
+        disk_free: Math.round(disk * fraction),
+      });
+    };
+    const told = (): number[] => f.disks.map((d) => d.free / d.total);
+    await free(0.5);
+    expect(f.disks).toEqual([]);
+    // The send fails: told on the next report, a minute on.
+    f.failSends = true;
+    await free(0.14);
+    f.failSends = false;
+    expect(f.disks).toEqual([]);
+    await free(0.14);
+    expect(f.disks).toMatchObject([
+      { kind: "runner/disk", agentId: 901, runner: "c0ffee", total: disk },
+    ]);
+    await free(0.13);
+    await free(0.16); // not clearly clear of 15%: still told
+    await free(0.14);
+    expect(told()).toEqual([0.14]);
+    await free(0.04);
+    await free(0.06);
+    await free(0.04);
+    expect(told()).toEqual([0.14, 0.04]);
+    await free(0.1); // clear of 5% (past 8%), and under 15% still
+    await free(0.04);
+    expect(told()).toEqual([0.14, 0.04, 0.04]);
+    await free(0.3);
+    await free(0.12);
+    expect(told()).toEqual([0.14, 0.04, 0.04, 0.12]);
+  });
 
   it("wakes a session cut off in the middle, saying how, and gives up after three in a row", async () => {
     const f = await fresh(CN);
