@@ -33,10 +33,15 @@ const KEY: MirrorKey = {
 /** What the seams answer: the key given to the mirror (by name). */
 const seams = vi.hoisted(() => ({
   given: new Set<string>(["GITHUB_MIRROR"]),
+  giver: 11,
 }));
 vi.mock("../src/mirror/mirror-seams.ts", () => ({
   mirrorKeyOf: (_c: unknown, name: string) =>
-    Promise.resolve(seams.given.has(name) ? { ...KEY, name } : null),
+    Promise.resolve(
+      seams.given.has(name)
+        ? { key: { ...KEY, name }, givenBy: seams.giver }
+        : null,
+    ),
 }));
 
 const oid = (n: number): string => n.toString(16).padStart(40, "0");
@@ -264,6 +269,43 @@ describe("mirror", () => {
         now - 5_000 + MirrorOps.DELAY_MS,
       );
     });
+  });
+
+  it("is set up only by the key's giver; given again by someone else, or taken away, the next push stops", async () => {
+    const started: JobRequest[] = [];
+    await repository(9607, "public", started);
+    // Another admin can't point someone's key anywhere.
+    await expect(
+      inRepo(9607, (c) =>
+        MirrorOps.put(
+          c,
+          { remote: "github.com/b/private-thing", key: "GITHUB_MIRROR" },
+          12,
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 403, type: "not-giver" });
+    expect(await inRepo(9607, (c) => MirrorOps.view(c.sql, "main"))).toBe(null);
+    await inRepo(9607, (c) =>
+      MirrorOps.put(c, { remote: "github.com/b/x", key: "GITHUB_MIRROR" }, 11),
+    );
+    // Given to the mirror again, by someone else: it lapses until they set it up.
+    seams.giver = 12;
+    await pushNow(9607);
+    const lapsed = await inRepo(9607, (c) => MirrorSql.select(c.sql));
+    expect(lapsed?.lastPush?.error).toMatch(/by someone else since/);
+    expect(lapsed?.dueAt).toBe(null);
+    seams.giver = 11;
+    // Taken away by its giver (or the key removed): the next start finds no giving, and stops.
+    seams.given.delete("GITHUB_MIRROR");
+    await inRepo(9607, (c) => {
+      MirrorOps.pushNow(c);
+    });
+    await pushNow(9607);
+    const taken = await inRepo(9607, (c) => MirrorSql.select(c.sql));
+    expect(taken?.lastPush?.error).toMatch(/isn't given to the mirror/);
+    expect(taken?.dueAt).toBe(null);
+    seams.given.add("GITHUB_MIRROR");
+    expect(started).toHaveLength(0);
   });
 
   it("is refused for a private repository, and for a key not given to the mirror or not for the host", async () => {

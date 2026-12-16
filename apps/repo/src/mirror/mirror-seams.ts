@@ -4,11 +4,11 @@
 import type { MirrorKey } from "@githost/engine/contract";
 import type * as Repo from "../repo/repo.ts";
 
-/** The saved key `name` as a push takes it, or null unless it's given to the mirror now. */
+/** The saved key `name` as a push takes it, and who gave it to the mirror; null unless it's given to the mirror now. */
 async function mirrorKeyOf(
   _context: Repo.Context,
   _name: string,
-): Promise<MirrorKey | null> {
+): Promise<{ readonly key: MirrorKey; readonly givenBy: number } | null> {
   return await Promise.reject(
     new Error("a key can't be given to the mirror here yet"),
   );

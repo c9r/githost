@@ -139,9 +139,12 @@ function view(sql: SqlStorage, defaultBranch: string): Mirror.View | null {
 }
 
 /**
- * PUT /mirror: set up by `setBy`, a person. 409 for a
- * repository that isn't public (v1: a mirror publishes, so it publishes only what's public already);
- * 422 when the key isn't given to the mirror, or doesn't go to the remote's host. One call.
+ * PUT /mirror: set up by `setBy`, a person, who must be the one who gave the key to the mirror: one act,
+ * "mirror this repository to that remote with my key". A key given to the mirror goes to a host, not a
+ * remote, so another admin pointing it elsewhere would write with someone's key where they never said;
+ * so only its giver says where it goes, and each push checks its giver still is (start). 409 for a repository that isn't public (v1: a mirror publishes,
+ * so it publishes only what's public already); 422 when the key isn't given to the mirror, or doesn't go
+ * to the remote's host; 403 not-giver for anyone but its giver. One call.
  */
 async function put(
   context: Repo.Context,
@@ -162,15 +165,24 @@ async function put(
       type: "not-public",
       message: "Only a public repository is mirrored: a mirror publishes it",
     });
-  const key = await mirrorKeyOf(context, name);
-  if (key === null || !key.hosts.some((h) => h.toLowerCase() === remote.host))
+  const given = await mirrorKeyOf(context, name);
+  if (
+    given === null ||
+    !given.key.hosts.some((h) => h.toLowerCase() === remote.host)
+  )
     throw new HttpError({
       status: 422,
       type: "key-not-given",
       message:
-        key === null
+        given === null
           ? `Give the key ${name} to the mirror first`
           : `The key ${name} doesn't go to ${remote.host}`,
+    });
+  if (given.givenBy !== setBy)
+    throw new HttpError({
+      status: 403,
+      type: "not-giver",
+      message: `Only whoever gave the key ${name} to the mirror sets where it pushes`,
     });
   const now = Date.now();
   const { sql } = context;
@@ -280,11 +292,19 @@ async function start(context: Repo.Context): Promise<void> {
   const sha = shaOf(job.inputs[0]);
   let again = true;
   try {
-    const key = await mirrorKeyOf(context, row.keyName);
-    if (key === null) {
+    const given = await mirrorKeyOf(context, row.keyName);
+    if (given === null) {
       again = false;
       throw new Error(`the key ${row.keyName} isn't given to the mirror`);
     }
+    // Given again since by someone else: theirs goes only where they say, so its giver sets it up again.
+    if (given.givenBy !== row.setBy) {
+      again = false;
+      throw new Error(
+        `the key ${row.keyName} was given to the mirror by someone else since: they set the mirror up again`,
+      );
+    }
+    const { key } = given;
     await context.ports.engine.startJob({
       ...(await grantFor(context, "job", null, packs)),
       objects: objectsOf(packs),
