@@ -168,7 +168,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
 
     {created && (
       <Flash variant="success" title={`Token “${created.name}” created.`} focus>
-        <span class="token-once">Copy it now: it's shown only this once. Use it as the password for git over HTTPS, or as <code>Authorization: Bearer</code> for the API.{created.full && " It has full access: whoever holds it can do everything you can, so keep it like your password."}{created.backup && <> It's a backup token: give it to your backup job as <code>GITHOST_TOKEN</code> for <code>pnpm backup backup</code>. It reads this githost's whole export, every account and repository, so keep it as carefully as the backups themselves.</>}</span>
+        <span class="token-once">Copy it now: it's shown only this once. {created.backup ? <>Give it to your backup job as <code>GITHOST_TOKEN</code> for <code>pnpm backup backup</code>.</> : <>Use it as the password for git over HTTPS, or as <code>Authorization: Bearer</code> for the API.</>}{created.full && " It has full access: whoever holds it can do everything you can, so keep it like your password."}{created.backup && " It reads this githost's whole export, every account and repository, so keep it as carefully as the backups themselves."}</span>
         <CloneUrl id="new-token" url={created.secret} label="New token" labelHidden copyLabel="Copy token" class="token-secret" />
       </Flash>
     )}
@@ -418,7 +418,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
   form:has(input[name="access"][value="full"]:checked) .token-fine,
   form:has(input[name="access"][value="backup"]:checked) .token-fine,
   form:not(:has(input[name="access"][value="backup"]:checked)) .token-backup-note,
-  form:not(:has(input[name="access"][value="full"]:checked)) .token-set .token-full-note,
+  form:not(:has(input[name="access"][value="full"]:checked)) .token-set #token-full-note,
   form:not(:has(#token-expires option[value="never"]:checked)) .token-never { display: none; }
   /* Once it can make agents (full access, or Agents chosen), what its end means for them, by the end
      chosen. With no expiration there's none to say. */
