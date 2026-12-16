@@ -5093,6 +5093,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       assignees: [],
       requested: [],
       labelIds: [],
+      parent: null,
+      typeId: null,
       createdAt: 0,
       closedAt: null,
       mergedAt: null,
@@ -7761,6 +7763,34 @@ describe("the feed and reviews, as a reader sees them", () => {
       ).toBe(400);
   });
 
+  it("narrows by parent-issue: and by type: as the org names its types now", async () => {
+    const t = tenantName("org");
+    // The org's types as it starts: Task 1, Bug 2, Feature 3.
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", typeId: 2 }),
+      review(3, 2, { kind: "issue", parent: 1, typeId: 1 }),
+      review(4, 3, { kind: "issue", parent: 1 }),
+      review(5, 4, { kind: "issue" }),
+    ]);
+    const numbers = async (q: string) =>
+      reviewsOf(
+        await ok(t, "GET", "/reviews?state=all" + q, as("person")),
+      ).reviews.map((r) => r.number);
+    expect(await numbers("&parent=1")).toEqual([3, 2]);
+    expect(await numbers("&type=bug")).toEqual([1]);
+    expect(await numbers("&parent=1&type=Task")).toEqual([2]);
+    // A rename is the org's one row: search follows it.
+    await ok(t, "PUT", "/issue-types/2", as("person"), {
+      name: "Defect",
+      is_enabled: true,
+    });
+    expect(await numbers("&type=bug")).toEqual([]);
+    expect(await numbers("&type=defect")).toEqual([1]);
+    expect(
+      (await call(t, "GET", "/reviews?state=all&type=", as("person"))).status,
+    ).toBe(400);
+  });
+
   it("narrows by created, closed and merged times, and places each queued pull in its base's queue", async () => {
     const t = tenantName("org");
     const queue = (
@@ -9145,6 +9175,8 @@ describe("retention", () => {
           assignees: [A.person],
           requested: [],
           labelIds: [],
+          parent: null,
+          typeId: null,
           createdAt: 0,
           closedAt: null,
           mergedAt: null,
@@ -9170,6 +9202,8 @@ describe("retention", () => {
           assignees: [],
           requested: [],
           labelIds: [],
+          parent: null,
+          typeId: null,
           createdAt: 0,
           closedAt: null,
           mergedAt: null,
