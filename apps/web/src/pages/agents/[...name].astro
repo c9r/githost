@@ -9,6 +9,7 @@
 // Activity's acts 3 (4 for a refused cursor) or a later Repositories page 3 (4 for a refused key),
 // and the overview's tokens 1 (auth lists them to the person and an administrator): 9 at most.
 // A POST 2 (agentAct). Signed out: pages/-/profile.
+import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
@@ -48,9 +49,6 @@ if (!isAgent && served === undefined) {
 const here = served ?? agentPath(name);
 /** This page at a tab (`?tab=`, none for the overview). */
 const tabPath = (t?: ProfileTabKey) => (t !== undefined && t !== "overview" ? `${here}?tab=${t}` : here);
-
-/** A day tokens end on, as auth's notice says it. */
-const endDay = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 
 const confirm = Astro.url.searchParams.get("confirm");
 // Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake; fund it ("Budgets");
@@ -255,7 +253,7 @@ const who = short;
   )}
   {a !== null && a.pausedSince !== null && (
     <Flash variant="attention" title="Paused." class="profile-flash">
-      Its token ended on {endDay(a.pausedSince)}. Its work is where it was, on the computer it runs on.
+      Its token ended on {endDay(a.pausedSince)}. Its work is where it was{sessions.length === 0 && ", on the computer it runs on"}.
       {mayCarry && <> {carriedBy} Give it a new token instead if somebody else may have the old one.</>}
       {mayCarry && (
         <Fragment slot="actions">

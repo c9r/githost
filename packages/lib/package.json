@@ -24,6 +24,7 @@
     "./queue-ops": "./src/queue-ops.ts",
     "./claims": "./src/claims.ts",
     "./grant": "./src/grant.ts",
+    "./end-day": "./src/end-day.ts",
     "./key-place": "./src/key-place.ts",
     "./sealed-box": "./src/sealed-box.ts",
     "./claims-sign": "./src/claims-sign.ts",

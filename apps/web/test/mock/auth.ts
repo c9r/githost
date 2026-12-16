@@ -516,6 +516,10 @@ const endingAt = (now: number) => {
     one(2 ** 40 + 2, "acceptance/scout"),
     one(2 ** 40 + 1, "ada/builder-1"),
     one(2 ** 40 + 13, "elsewhere/bot"),
+    // More that start ticked than show before the rest fold away.
+    ...[1, 2, 3, 4, 5].map((n) =>
+      one(2 ** 40 + 20 + n, "ada/worker-" + String(n)),
+    ),
   ];
 };
 
