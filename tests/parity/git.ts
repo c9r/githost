@@ -26,7 +26,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:603",
     check:
       "A claims seal presented from outside is refused before anything reads the request.",
-    system: "apps/git/src/serve.ts:519",
+    system: "apps/git/src/serve.ts:541",
     anchor: "if (isSeal(credential))",
     status: "different",
     how: "[G-git-1] As strong since git-caller-auth-1 (49c9c465b) and git-job-seal-1 (364a07459): identify refuses any seal presented from outside with git's 401 challenge before the body is read, except a job's seal, which is the system's job token (main's ghs_) and goes to repo to be verified whole and held to its live job (can.ts); a Basic, Bearer or token credential past 256 characters is refused by auth (422), which git now answers with the same 401 challenge, never a 500.",
@@ -37,7 +37,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/index.ts:615",
     check: "Declared Content-Length over 100 MB gets 413.",
-    system: "apps/git/src/serve.ts:342",
+    system: "apps/git/src/serve.ts:363",
     anchor: "refsForInfo(route.repo, service, v2),",
     status: "same",
     how: "[G-git-2] Same 100 MB cap and the same text.",
@@ -48,7 +48,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/git.ts:482",
     check: "A chunked push body is counted and refused past 100 MB.",
-    system: "apps/git/src/serve.ts:347",
+    system: "apps/git/src/serve.ts:368",
     anchor: "if (isRefusedResult(r)) return refusedResponse(r, caller);",
     status: "same",
     how: "[G-git-3] Both count the raw (pre-gunzip) bytes.",
@@ -60,7 +60,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "upload-pack body is bounded only by the declared length reads it whole after gunzip.",
-    system: "apps/git/src/serve.ts:40",
+    system: "apps/git/src/serve.ts:44",
     anchor:
       "/** The longest git waits on one grant-pending, in seconds, whatever Retry-After says. */",
     status: "different",
@@ -85,7 +85,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:310",
     check:
       "GIT_PATH accepts `/<name>.git/…` (acceptance org) and `/<owner>/<name>.git/…`; parseRepo validates the name.",
-    system: "apps/git/src/serve.ts:43",
+    system: "apps/git/src/serve.ts:47",
     anchor:
       "/** The largest upload-pack request git reads whole: wants and haves, never a pack. */",
     status: "different",
@@ -98,7 +98,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:230",
     check:
       "info/refs takes only `service=git-upload-pack` or `git-receive-pack`; anything else is 403.",
-    system: "apps/git/src/serve.ts:221",
+    system: "apps/git/src/serve.ts:242",
     anchor: "repo: { owner: first, name: second },",
     status: "same",
     how: "[G-git-7] ",
@@ -109,7 +109,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/index.ts:239",
     check: "Wrong method or path is 404.",
-    system: "apps/git/src/serve.ts:221",
+    system: "apps/git/src/serve.ts:242",
     anchor: "repo: { owner: first, name: second },",
     status: "same",
     how: "[G-git-8] Status 405 instead of 404. Harmless.",
@@ -121,7 +121,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:89",
     check:
       'Credential places: Bearer, `token`, Basic, session cookie, and the ACCEPTANCE_TOKEN admin bearer. A malformed Authorization header is "invalid", so 401.',
-    system: "apps/git/src/serve.ts:483",
+    system: "apps/git/src/serve.ts:505",
     anchor: "if (credential === MALFORMED) return challenge();",
     status: "different",
     how: "[G-git-9] As strong since git-caller-auth-1 (49c9c465b): git reads Basic, `Bearer <t>` and `token <t>`, and a header nothing reads (another scheme, bad base64, a blank token) gets the 401 challenge, never anonymous service. Differences, none adding authority: a Basic pair without `:` is taken as a token alone (main refused it 401), so it still has to verify; a session cookie is not read over git, so its caller is anonymous (public reads only, which dropping the cookie gets anyway); the acceptance admin bearer has no git path and is challenged (stricter; nothing in the battery clones with it).",
@@ -192,7 +192,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:275",
     check:
       "Anonymous git: GitLimiter per IP (IPv6 /64), 200 per 10 s, 429 with Retry-After in plain words, charged only once the request is served.",
-    system: "apps/git/src/serve.ts:496",
+    system: "apps/git/src/serve.ts:518",
     anchor: "await deps.admitAnonymous(ip, start)",
     status: "different",
     how: "[G-git-15] Anonymous git has its own limits per IP (IPv6 /64), answered 429 with Retry-After, as main; both now split them (main alike): a GET info/refs begins a conversation, 100 per 10 s (GitStartLimiter), where git prints the refusal's words, and the POSTs that follow, 300 per 10 s (GitLimiter). Stricter: the system charges every anonymous request at identify, including git's credential-less probe and requests that end in a challenge or 404, so on one address authenticated git's probes can spend the bucket; main never charged a challenged probe.",
@@ -238,7 +238,7 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:608",
     check: "Anonymous callers only read; a push needs a credential.",
-    system: "apps/git/src/serve.ts:236",
+    system: "apps/git/src/serve.ts:257",
     anchor: 'case "forbidden":',
     status: "same",
     how: "[G-git-19] ",
@@ -604,7 +604,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1382",
     check:
       "Command list at most 1 MiB, refused as report-status `unpack <reason>` so git prints it.",
-    system: "apps/git/src/serve.ts:406",
+    system: "apps/git/src/serve.ts:427",
     anchor:
       'if (e instanceof ListTooLong && e.capabilities.includes("report-status"))',
     status: "same",
@@ -728,7 +728,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:208",
     check:
       "The upload-pack request is parsed by crates/wire; malformed gives 400.",
-    system: "apps/git/src/serve.ts:310",
+    system: "apps/git/src/serve.ts:331",
     anchor: "return answer;",
     status: "same",
     how: "[G-git-61] SYSTEM is slightly stricter on `deepen`.",
@@ -2568,7 +2568,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "Runner door: dispatch token covers only its repository and its dispatchId (221)",
-    system: "packages/lib/src/claims.ts:1551",
+    system: "packages/lib/src/claims.ts:1669",
     anchor: "if (sealed.repoId !== repoId || sealed.dispatch !== dispatch)",
     status: "same",
     how: "[G-ci-46] ",
@@ -3261,7 +3261,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "the dispatch token lives 24 h, ended early by the Repo DO's liveness check.",
-    system: "packages/lib/src/claims.ts:166",
+    system: "packages/lib/src/claims.ts:180",
     anchor: "const MAX_DISPATCH_CLAIMS_MS = MAX_JOB_CLAIMS_MS;",
     status: "same",
     how: "[G-ci-105] Same since ci-attempts-1 (7e4d60e9c in f8f82df5c): dispatch claims live 24 h, as main's token. The liveness half (ended with its run) is G-217's, still missing.",
@@ -3528,7 +3528,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/index.ts:603",
     check: "A claims seal presented from outside is refused before routing.",
-    system: "apps/api/src/caller/caller-ops.ts:108",
+    system: "apps/api/src/caller/caller-ops.ts:121",
     anchor: "let verified: Verified;",
     status: "same",
     how: "[G-rest-16] A seal sent as a bearer goes to auth's verify, which does not parse it as a token -> 401.",
@@ -3866,7 +3866,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:215",
     check:
       "A credential that doesn't verify is charged to the caller's IP (H4 4a)",
-    system: "apps/api/src/caller/caller-ops.ts:167",
+    system: "apps/api/src/caller/caller-ops.ts:186",
     anchor: "return await chargeRate(",
     status: "same",
     how: "[G-rest-45] Charged to a separate `verify:` key on the same AnonLimiter (60/min), so anonymous traffic doesn't starve verifies.",
