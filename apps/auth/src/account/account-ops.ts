@@ -56,7 +56,7 @@ function isId(value: unknown): value is number {
 }
 
 /** A request's JSON body, as unknown: 400 when it doesn't parse. */
-async function readJson(request: Request): Promise<unknown> {
+async function readJson(request: Request | Response): Promise<unknown> {
   try {
     return await request.json();
   } catch {
