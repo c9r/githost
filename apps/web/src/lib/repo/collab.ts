@@ -377,7 +377,11 @@ export function pullOf(
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
     assignees: i.assignees.map(who),
     requested_reviewers: p.requestedReviewers.map(who),
-    head: { ref: p.head.ref.replace(/^refs\/heads\//, ""), sha: p.head.oid },
+    head: {
+      ref: p.head.ref.replace(/^refs\/heads\//, ""),
+      sha: p.head.oid,
+      fork: p.head.repoId !== p.repoId,
+    },
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
     draft: p.draft,
     merged: p.merged !== null,

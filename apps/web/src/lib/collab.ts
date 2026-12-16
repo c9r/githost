@@ -294,7 +294,8 @@ export interface Pull {
   milestone: Milestone | null;
   assignees: User[];
   requested_reviewers: User[];
-  head: { ref: string; sha: string };
+  /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
+  head: { ref: string; sha: string; fork?: boolean | undefined };
   base: { ref: string; sha: string | null };
   draft: boolean;
   merged: boolean;

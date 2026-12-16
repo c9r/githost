@@ -260,11 +260,10 @@ GitHub's rules, so agents that push fast don't pile up superseded runs:
 - A group is held by at most **one running and one pending** run or job. Groups are per
   repository and case-insensitive; runs and jobs share them.
 - A newcomer to a held group waits (the run shows `queued`). A **newer pending one replaces an
-  older pending one**, which ends `cancelled`: "Canceling since a higher priority waiting request
-  for '<group>' exists".
+  older pending one**, which ends `cancelled`.
 - With `cancel-in-progress: true` (the newcomer's), the running one is **cancelled** as by the
   cancel API, and the newcomer runs once it has stopped.
-- A job whose group its own run holds would wait forever: it is cancelled at once ("deadlock").
+- A job whose group its own run holds would wait forever: it is cancelled at once.
 - A group that evaluates empty means no group. An expression that fails fails the run (or the
   job) with the error. Groups are at most 400 characters.
 - When the run's group is evaluated, `github.run_id` and `github.run_number` aren't known yet
@@ -649,7 +648,7 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 - Expressions see every context everywhere.
 - A waiting `concurrency:` run shows `queued`, not `pending`.
 - Runs from forks: approval is required whenever the author can't write (GitHub's
-  "first-time contributors" default is narrower), and org or team writers wait too.
+  "first-time contributors" default is narrower).
 
 <!-- The section below is the gateway's (apps/gateway/src/ci/). -->
 
@@ -722,8 +721,8 @@ and the run shows it is waiting for a runner; past that the run fails saying no 
   a group and asks for a place when it registers a run (or before it starts a job), then asks
   again every 2 s while it waits. Nothing fans out when a holder finishes; the waiting runner's
   next ask takes the place.
-- A run whose runner stops reporting for 10 minutes is ended: its unfinished jobs fail with
-  "Runner stopped reporting", or end `cancelled` if a cancel was pending.
+- A run whose runner says nothing for 15 minutes is ended: its unfinished jobs fail with
+  "The runner stopped answering".
 - **A failed run notifies** (reason `ci_activity`, in `GET /api/v3/notifications`) whoever
   triggered it, even though they are the actor, and for a pull request also its author. The
   thread's subject is the run's check suite: "<workflow> #<n> failed on <branch>" (or `#<PR>`;
@@ -793,11 +792,10 @@ required" (`action_required`), so the pull request shows it and required checks 
 starts and no secrets or token go out.
 
 - **Who waits** is decided live, each time a run registers (every push to the pull request), from
-  the author's access to this repository as the repository itself knows it: its owner and its direct
-  grants of write, maintain or admin. A writer who loses write waits from their next push on. The
-  pull request's `author_association` (as of its opening) doesn't decide. A writer only through an
-  organization or a team waits too, since the repository doesn't see memberships. That's safe; it asks
-  more often than needed.
+  the author's access to this repository, however they have it: as its owner, by a direct grant, or
+  through an organization or a team. An agent counts as a writer only if everyone in its chain is one
+  too. A writer who loses write waits from their next push on. The pull request's
+  `author_association` (as of its opening) doesn't decide.
 - **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
   run then goes to the runner and runs as its next attempt, with no secrets and a read-only
@@ -828,7 +826,5 @@ tags, it starts none for tags, as GitHub does. Every ref still updates.
 
 At most 20 dispatches of one repository are in flight at once: the runner took them, and either
 one of their runs hasn't completed yet or they were taken in the last 10 minutes with no run yet.
-Further runs wait as `queued`, and the run shows `waiting: this repository already has 20
-dispatches in progress`. They start as earlier ones finish. They still fail if they wait 6 hours,
-like a run no runner takes. The operator sets the number with `CI_MAX_INFLIGHT_DISPATCHES`
-([Deploying](../selfhost/deploy.md)); `0` means no limit.
+Further runs wait as `queued`. They start as earlier ones finish. They still fail if they wait 6 hours,
+like a run no runner takes.
