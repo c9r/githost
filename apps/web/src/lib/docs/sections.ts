@@ -37,11 +37,18 @@ export const MOVED: Readonly<Record<string, string>> = {
   "using/record": "using/overview",
 };
 
-/** Where a /docs path that isn't a page moved to, or undefined. */
+/**
+ * Where a /docs path that isn't a page goes instead, or undefined. A page that moved goes where it
+ * went. A page's file name, `/docs/using/hooks.md`, goes to the page: it's what the page's footer
+ * names and what people coming from GitHub write (`index.md` is its folder's page).
+ */
 export function movedTo(path: string): string | undefined {
-  const id = path.replace(/^\/docs\/?/, "").replace(/(?:\.html|\/)$/, "");
+  const bare = path.replace(/^\/docs\/?/, "").replace(/(?:\.html|\/)$/, "");
+  const file = /\.md$/i.test(bare);
+  const folder = bare.replace(/\.md$/i, "").replace(/(?:^|\/)index$/i, "");
+  const id = !file ? bare : folder === "" ? "index" : folder;
   const to = MOVED[id];
-  if (to === undefined) return undefined;
+  if (to === undefined) return file ? docsHref(id) : undefined;
   const [page = "", fragment] = to.split("#");
   return docsHref(page) + (fragment === undefined ? "" : `#${fragment}`);
 }

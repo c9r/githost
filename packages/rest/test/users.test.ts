@@ -105,6 +105,7 @@ void describe("getUser", () => {
             refs: ["refs/heads/main"],
             paths: null,
             expiresAt: at,
+            makesRepos: false,
           },
           version: 3,
         },

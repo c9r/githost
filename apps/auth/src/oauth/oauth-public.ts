@@ -136,7 +136,7 @@ async function authorize(
     );
   const resource = ConnectorOps.mcpResource(env);
   const named = q.get("resource");
-  if (named !== null && named !== resource)
+  if (named !== null && !ConnectorOps.namesMcp(env, named))
     return fail("invalid_target", "resource must be " + resource);
   const wanted = (q.get("scope") ?? "mcp").split(" ").filter((s) => s !== "");
   if (wanted.some((s) => !ConnectorOps.SCOPES.includes(s)))
@@ -189,7 +189,7 @@ async function token(access: FlowAccess, request: Request): Promise<Response> {
     );
   const resource = ConnectorOps.mcpResource(env);
   const named = fields.get("resource");
-  if (named !== null && named !== resource)
+  if (named !== null && !ConnectorOps.namesMcp(env, named))
     return oauthError(400, "invalid_target", "resource must be " + resource);
   const clientId = fields.get("client_id") ?? "";
   if (clientId === "")

@@ -12,7 +12,12 @@ import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
-import { KNOWN_KEYS, keyShapeOf } from "@githost/lib/known-keys";
+import {
+  KNOWN_KEYS,
+  keyShapeOf,
+  knownKeyByValue,
+  type KnownKey,
+} from "@githost/lib/known-keys";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
@@ -340,6 +345,35 @@ async function save(
     return viewOf(context, key, []);
   });
 }
+
+/**
+ * The service an answer's value looks like the key of, when `where` goes nowhere that service is: an agent's ask
+ * can name one service and be answered with another's key, so the person sees it before the key leaves. Hosts
+ * are compared whole. Undefined when it looks like no known key, or goes where its service is.
+ */
+function looksElsewhere(
+  value: string,
+  where: KeyPlace.Place,
+): KnownKey | undefined {
+  const known = knownKeyByValue(value);
+  if (known === undefined) return undefined;
+  if (where.hosts.some((host) => known.where.hosts.includes(host)))
+    return undefined;
+  return known;
+}
+
+const looksRefused = (known: KnownKey, where: KeyPlace.Place): HttpError =>
+  refusal(
+    422,
+    "looks-elsewhere",
+    "This looks like a key for " +
+      known.service +
+      "; it would go to " +
+      where.hosts.join(", ") +
+      ", not " +
+      known.where.hosts.join(", ") +
+      ". Send it again with sure: true if that's what you mean",
+  );
 
 const changedMeanwhile = (): HttpError =>
   refusal(
@@ -1054,6 +1088,9 @@ async function answer(
       "where: where this key may go, said by you; the ask's is only the agent's suggestion",
     );
   requireElsewhere(context, where);
+  // Sent on despite looking like another service's key: said in the key's audit entry, as the person's choice.
+  const despite = looksElsewhere(value, where);
+  if (despite !== undefined && !body.sure) throw looksRefused(despite, where);
   requireRoomFor(sql, asked.name);
   await admit(context, body.tenantId, user);
   const number = storage.transactionSync(() => {
@@ -1064,16 +1101,20 @@ async function answer(
   return write(access, body, now, () => {
     requireRoomFor(sql, asked.name);
     if (KeysSql.selectAsk(sql, id) === undefined) throw notFound();
-    const key = KeysSql.insertKey(sql, {
-      number,
-      name: asked.name,
-      about: asked.why,
-      box,
-      place: where,
-      shape: keyShapeOf(value, where.hosts),
-      savedBy: by,
-      savedAt: now,
-    });
+    const key = KeysSql.insertKey(
+      sql,
+      {
+        number,
+        name: asked.name,
+        about: asked.why,
+        box,
+        place: where,
+        shape: keyShapeOf(value, where.hosts),
+        savedBy: by,
+        savedAt: now,
+      },
+      despite?.service ?? null,
+    );
     KeysSql.upsertUser(sql, {
       number,
       agentId: asked.agentId,

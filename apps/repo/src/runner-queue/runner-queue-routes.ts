@@ -119,9 +119,9 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/ended",
     accepts: [runner],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The container is gone: its sessions are asleep, and with `cut` one that was running is woken. The engine's alone: api passes on no container's or computer's own call to it.",
+      "The container is gone: its sessions are asleep, and with `cut` one that was running is woken. With `ran_from` and `ran_to`, its minutes are charged to its owner's (the Tenant's usage/ci/charge, 1), once by its start, before anything else. The engine's alone: api passes on no container's or computer's own call to it.",
   },
 ];
 

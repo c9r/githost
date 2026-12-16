@@ -25,6 +25,7 @@ import migration0014 from "../../../migrations/reach/0014-agent-stops.sql";
 import migration0015 from "../../../migrations/reach/0015-agent-keys.sql";
 import migration0016 from "../../../migrations/reach/0016-audit.sql";
 import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
+import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -58,6 +59,7 @@ const reachMigrations: readonly Migration[] = [
   // After the audit log's own (tenant-domain.ts MIGRATIONS): its triggers write there.
   { aspect: "reach", version: 16, name: "audit", sql: migration0016 },
   { aspect: "reach", version: 17, name: "agent-resumed", sql: migration0017 },
+  { aspect: "reach", version: 18, name: "made-repos", sql: migration0018 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -1834,19 +1836,24 @@ function grantRowOf(row: StoredGrantRow): GrantRow {
 function putGrant(
   sql: SqlStorage,
   accountId: number,
-  grant: Omit<GrantRow, "retiredAt">,
+  grant: Omit<GrantRow, "retiredAt"> & {
+    /** The grant as auth sent it, when `limits` adds what the agent made; null: the same. */
+    readonly given: string | null;
+  },
 ): GrantRow {
-  const { version, limits, stopped, resumedAt, endedAt } = grant;
+  const { version, limits, given, stopped, stoppedBy, resumedAt, endedAt } =
+    grant;
   sql
     .exec(
-      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by, resumed_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, " +
+      "INSERT INTO agent_grants (account_id, version, limits, given, stopped_at, stopped_by, resumed_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, given = excluded.given, " +
         "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by, resumed_at = excluded.resumed_at, " +
         "ended_at = COALESCE(excluded.ended_at, agent_grants.ended_at) " +
         "WHERE excluded.version >= agent_grants.version RETURNING account_id",
       accountId,
       version,
       limits,
+      given,
       stopped?.at ?? null,
       stoppedBy,
       resumedAt,
@@ -1901,6 +1908,96 @@ function insertAgentKeys(
 }
 
 /** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
+/**
+ * `repoId` was made by `agentIds` (the maker and its chain's agents homed here): recorded for each,
+ * and added to the list of each whose grant makes repositories and names its repositories, its
+ * grant as auth sent it kept beside (given). Two statements however long the chain.
+ */
+function insertMadeRepo(
+  sql: SqlStorage,
+  agentIds: readonly number[],
+  repoId: number,
+): void {
+  const ids = JSON.stringify(agentIds);
+  sql
+    .exec(
+      "INSERT OR IGNORE INTO agent_made_repos (agent_id, repo_id) SELECT value, ? FROM json_each(?) RETURNING agent_id",
+      repoId,
+      ids,
+    )
+    .toArray();
+  sql
+    .exec(
+      "UPDATE agent_grants SET given = COALESCE(given, limits), limits = json_set(limits, '$.repos[#]', CAST(?1 AS INTEGER)) " +
+        "WHERE account_id IN (SELECT value FROM json_each(?2)) AND json_extract(limits, '$.makesRepos') = 1 " +
+        "AND json_type(limits, '$.repos') = 'array' " +
+        "AND NOT EXISTS (SELECT 1 FROM json_each(limits, '$.repos') r WHERE r.value = ?1) RETURNING account_id",
+      repoId,
+      ids,
+    )
+    .toArray();
+}
+
+/** The repositories here `agentId` made, or an agent it started did, go: revoked or retired. */
+function deleteMadeRepos(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM agent_made_repos WHERE agent_id = ? RETURNING repo_id",
+      agentId,
+    )
+    .toArray();
+}
+
+/** `repoId` left this home (purged, or moved away): the agents that made it, whose rows went. */
+function deleteMadeRepo(sql: SqlStorage, repoId: number): number[] {
+  return sql
+    .exec<{ agentId: number }>(
+      "DELETE FROM agent_made_repos WHERE repo_id = ? RETURNING agent_id AS agentId",
+      repoId,
+    )
+    .toArray()
+    .map((r) => r.agentId);
+}
+
+/** An agent's grant as auth sent it (`given`, else `limits`); undefined without a row. */
+function selectGiven(
+  sql: SqlStorage,
+  agentId: number,
+): string | null | undefined {
+  return sql
+    .exec<{ given: string | null }>(
+      "SELECT COALESCE(given, limits) AS given FROM agent_grants WHERE account_id = ?",
+      agentId,
+    )
+    .toArray()[0]?.given;
+}
+
+/** Set an agent's effective limits, its grant as given with what it made, keeping its version. */
+function updateLimits(
+  sql: SqlStorage,
+  agentId: number,
+  limits: string | null,
+): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET limits = ? WHERE account_id = ? RETURNING account_id",
+      limits,
+      agentId,
+    )
+    .toArray();
+}
+
+/** The repositories here `agentId` made, or an agent it started did. */
+function selectMadeRepos(sql: SqlStorage, agentId: number): number[] {
+  return sql
+    .exec<{ repoId: number }>(
+      "SELECT repo_id AS repoId FROM agent_made_repos WHERE agent_id = ? ORDER BY repo_id",
+      agentId,
+    )
+    .toArray()
+    .map((r) => r.repoId);
+}
+
 function deleteAgentKeys(sql: SqlStorage, agentId: number): void {
   sql
     .exec(
@@ -1968,6 +2065,12 @@ export type {
   TeamRow,
 };
 export {
+  deleteMadeRepo,
+  deleteMadeRepos,
+  selectGiven,
+  updateLimits,
+  insertMadeRepo,
+  selectMadeRepos,
   limitsInForce,
   listAccess,
   reachMigrations as migrations,

@@ -25,6 +25,7 @@ const OWN: Agents.Grant = {
   refs: ["refs/heads/work/*"],
   paths: ["src/"],
   expiresAt: Date.UTC(2100, 0, 1),
+  makesRepos: false,
 };
 const NARROWER: Agents.Grant = {
   ...OWN,

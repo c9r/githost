@@ -195,10 +195,10 @@ impl Sandbox {
         if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
             candidates.push(Kind::SandboxExec);
         }
-        if cfg!(target_os = "linux") {
-            if let Some(b) = which("bwrap") {
-                candidates.push(Kind::Bwrap(b));
-            }
+        if cfg!(target_os = "linux")
+            && let Some(b) = which("bwrap")
+        {
+            candidates.push(Kind::Bwrap(b));
         }
         let mut why = if candidates.is_empty() {
             if cfg!(target_os = "linux") { "bwrap isn't installed".to_string() } else { "no sandbox tool on this OS".to_string() }

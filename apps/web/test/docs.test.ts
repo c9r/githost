@@ -13,6 +13,7 @@ import { shotTags, frontMatter } from "../src/lib/docs/loader.ts";
 import { buildIndex, plain } from "../src/lib/docs/index-build.ts";
 import { search, words } from "../src/lib/docs/search.ts";
 import { API_ROUTES } from "../../api/src/routes.ts";
+import { movedTo } from "../src/lib/docs/sections.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -325,4 +326,13 @@ void test("every /api route the docs name is one api serves", () => {
     [],
     "these are right now: delete their lines from apps/web/test/docs-dead-routes.tsv",
   );
+});
+
+// A page's file name goes to the page: the footer names it, and people coming from GitHub write it.
+void test("a docs page's file name goes to its page", () => {
+  assert.equal(movedTo("/docs/using/hooks.md"), "/docs/using/hooks");
+  assert.equal(movedTo("/docs/index.md"), "/docs");
+  assert.equal(movedTo("/docs/selfhost/index.md"), "/docs/selfhost");
+  assert.equal(movedTo("/docs/using/mcp.md"), "/docs/api/mcp");
+  assert.equal(movedTo("/docs/using/hooks"), undefined);
 });

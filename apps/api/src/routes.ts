@@ -4285,6 +4285,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/users/:agent/budget",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{budget_usd, was_usd}: set the agent's budget to a number, from the one the caller saw (409 with it as it stands when that changed): the agent by login (1), auth's PUT /budget (1), which decides who may; or, an agent raising one it made, auth's PUT /budget/children/:id (1).",
+  },
+  {
+    aspect: "principals",
     method: "GET",
     path: "/api/v3/users/:agent/usage",
     accepts: [raw],
