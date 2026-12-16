@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2006",
+    system: "apps/auth/src/session/session-ops.ts:2010",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -5142,7 +5142,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-pushhooks.ts:16",
     check:
       "push-hooks paging: per_page clamped 1..100; before must be a safe integer, else 422.",
-    system: "apps/repo/src/pushhooks/pushhooks-http.ts:17",
+    system: "apps/repo/src/pushhooks/pushhooks-http.ts:21",
     anchor: "function pageOf(",
     status: "same",
     how: "",

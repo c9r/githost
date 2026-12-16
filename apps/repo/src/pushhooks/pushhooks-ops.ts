@@ -11,6 +11,7 @@ import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import { nameOf } from "./pushhooks-about.ts";
 import type * as PushHooksEvents from "./pushhooks-events.ts";
 import * as PushHooksJudge from "./pushhooks-judge.ts";
+import * as PushHooksSchedule from "./pushhooks-schedule.ts";
 import {
   SKIP_OPTION,
   type Landing,
@@ -85,9 +86,7 @@ function registerIfApplied(
     register(sql, v.registration, landing, now);
 }
 
-/**
- * Write a registration with who landed it.
- */
+/** Write a registration with how it landed, and plan its schedule hooks. */
 function register(
   sql: SqlStorage,
   write: RegistrationWrite,
@@ -95,6 +94,7 @@ function register(
   now: number,
 ): void {
   PushHooksSql.writeRegistration(sql, write, landing, now);
+  // Its schedule hooks planned again: local SQL only, whatever register.ts says.
   PushHooksSchedule.plan(sql, write.registration, now);
 }
 
