@@ -8,6 +8,7 @@ const acme = {
   id: 3,
   login: "acme",
   name: "Acme",
+  description: "Makes everything",
   createdAt: Date.UTC(2026, 0, 2),
 };
 
@@ -23,6 +24,7 @@ void describe("organizations", () => {
     assert.equal(o.url, ORIGIN + "/api/v3/orgs/acme");
     assert.equal(o.members_url, ORIGIN + "/api/v3/orgs/acme/members{/member}");
     assert.equal(o.name, "Acme");
+    assert.equal(o.description, "Makes everything");
     assert.equal(o.created_at, "2026-01-02T00:00:00Z");
     assert.equal(o.type, "Organization");
     assert.equal("default_repository_permission" in o, false);
@@ -31,10 +33,11 @@ void describe("organizations", () => {
   void it("shows a member the base role and their own", () => {
     const o = orgShape(
       ORIGIN,
-      { ...acme, name: "" },
+      { ...acme, name: "", description: "" },
       { member: true, role: "member", baseRole: null },
     );
     assert.equal(o.name, null);
+    assert.equal(o.description, null);
     assert.deepEqual(
       {
         default_repository_permission: o.default_repository_permission,

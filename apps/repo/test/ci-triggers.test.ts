@@ -20,9 +20,9 @@ describe("CiTriggers", () => {
       canStart: false,
       unsupportedEvents,
     });
-    expect(unstarted("on: release")).toEqual(never("release"));
-    expect(unstarted("on: [release, pushh]")).toEqual(
-      never("release", "pushh"),
+    expect(unstarted("on: workflow_run")).toEqual(never("workflow_run"));
+    expect(unstarted("on: [workflow_run, pushh]")).toEqual(
+      never("workflow_run", "pushh"),
     );
     expect(unstarted("on: { merge_group: { types: [destroyed] } }")).toEqual(
       never("merge_group: destroyed"),
@@ -36,6 +36,7 @@ describe("CiTriggers", () => {
       "[push, pull_request, merge_group, workflow_dispatch]",
       "{ push: { branches: [main] }, issues: , issue_comment: { types: [created] } }",
       "{ schedule: [{ cron: '0 4 * * *' }] }",
+      "{ release: { types: [published, released] } }",
     ])
       expect(unstarted("on: " + on), on).toEqual(fine);
     // What can't be read isn't judged here: its run says what's wrong.

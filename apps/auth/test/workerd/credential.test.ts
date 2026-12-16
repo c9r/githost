@@ -1,5 +1,7 @@
 // The credential aspect beyond its fixtures (fixtures.test.ts): what verify's seal says where it's
 // opened, and what rotating a token ends.
+import { NOBODY } from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { credentialHash } from "@githost/lib/claims-cache";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
@@ -510,7 +512,9 @@ describe("verify through the service scope", () => {
     // Revoked with the version up, as revoking an agent's token does: stale too, and verify refuses.
     await bump();
     await runInDurableObject(stubOf("agent"), (_instance, state) => {
-      CredentialSql.revokeAll(state.storage.sql, ACCOUNTS.agent, Date.now());
+      AuditSql.act(state.storage, { actor: NOBODY, now: Date.now() }, () =>
+        CredentialSql.revokeAll(state.storage.sql, ACCOUNTS.agent, Date.now()),
+      );
     });
     expect((await charge(after)).status).toBe(401);
     expect(
@@ -590,6 +594,67 @@ describe("a fine-grained token", () => {
         full: false,
       }),
     ).toBe(201);
+  });
+
+  it("says in the account's audit log who made a token, with what it reaches, and who revoked it", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    expect(
+      await asToken("person", "person", "session", "POST", "/tokens", {
+        ...FULL_TOKEN,
+        full: false,
+        permissions: { contents: "read" },
+      }),
+    ).toBe(201);
+    const log = () =>
+      runInDurableObject(stubOf("person"), (_instance, state) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 50).map((r) => r.entry),
+      );
+    const [made] = await log();
+    const tokenId = String(made?.after?.["token"]);
+    expect(
+      await asToken(
+        "person",
+        "person",
+        "session",
+        "DELETE",
+        "/tokens/" + tokenId,
+      ),
+    ).toBe(204);
+    const entries = await log();
+    expect(
+      entries.map((e) => [
+        e.what,
+        e.by?.id,
+        e.through?.kind,
+        e.who?.id,
+        e.on.kind,
+        e.before?.["token"] ?? null,
+        e.after?.["token"] ?? null,
+      ]),
+    ).toEqual([
+      [
+        "token",
+        ACCOUNTS.person,
+        "signed-in",
+        ACCOUNTS.person,
+        "account",
+        null,
+        tokenId,
+      ],
+      [
+        "token",
+        ACCOUNTS.person,
+        "signed-in",
+        ACCOUNTS.person,
+        "account",
+        tokenId,
+        null,
+      ],
+    ]);
+    expect([
+      entries[0]?.after?.["permissions"],
+      entries[0]?.after?.["full"],
+    ]).toEqual([{ contents: "read" }, false]);
   });
 
   it("a site administrator's makes no token for another account, nor their full one; they do, signed in", async () => {
