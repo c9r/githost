@@ -22,6 +22,7 @@ import * as InvolvedSql from "../involved/involved-sql.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as SlotsOps from "../slots/slots-ops.ts";
+import * as TimelineOps from "../timeline/timeline-ops.ts";
 import * as ThreadsSql from "./threads-sql.ts";
 
 /** The most a message may be, in UTF-8 bytes: it's delivered whole. */
@@ -136,8 +137,11 @@ function messageOf(body: Readonly<Record<string, unknown>>): Inbox.MessageBody {
 const topOf = (chain: readonly number[] | undefined): number | undefined =>
   chain?.at(-1);
 
-/** Why a sender may message this account. */
-type Reachable = "near" | "shared";
+/**
+ * Why a sender may message this account (`by`), and where it's homed (`home`, the directory's root:
+ * an agent's owner, a person themself), which keeps the message in its timeline when it's an agent.
+ */
+type Reachable = { readonly by: "near" | "shared"; readonly home: number };
 
 /**
  * Who may message whom; anyone else is told there's no such account (404), so a stranger can't
@@ -161,8 +165,11 @@ async function requireMessageable(
     sender.owner,
   );
   if (ends === undefined) return noOne();
-  if (await isNear(context, sender, ends)) return "near";
-  return (await worksWith(context, sender, ends.root)) ? "shared" : noOne();
+  const home = ends.root;
+  if (await isNear(context, sender, ends)) return { by: "near", home };
+  return (await worksWith(context, sender, ends.root))
+    ? { by: "shared", home }
+    : noOne();
 }
 
 /** By whose they are: one owner, or an organization and who runs it or made the agent. */
@@ -260,33 +267,55 @@ function message(
     [...crypto.getRandomValues(new Uint8Array(8))]
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
-  deliver(context, {
-    event: "message:" + id,
-    repo: null,
-    subject: {
-      type: "Message",
+  // The message and its timeline copies are one write: what's delivered is also kept.
+  const at = context.ports.now();
+  context.storage.transactionSync(() => {
+    deliverIn(
+      context,
+      {
+        event: "message:" + id,
+        repo: null,
+        subject: {
+          type: "Message",
+          id,
+          title: messageTitle(m.text),
+          // The sender's page: who it's from is the way to answer.
+          url:
+            sender.kind === "agent"
+              ? agentPage(sender.login)
+              : "/" + sender.login,
+        },
+        reason: "message",
+        involved: null,
+        actor: {
+          accountId: sender.id,
+          kind: sender.kind === "agent" ? "Bot" : "User",
+          ownerId: sender.owner,
+          // Who answers for the sender may ask whether it was read (SlotsOps.messageState).
+          ...(sender.kind === "agent" ? { above: [...sender.chain] } : {}),
+        },
+        retiredMentionId: meantFor,
+        watch: null,
+        state: { v: 1, now: { message: m.text }, was: { message: "" } },
+        look: false,
+        admin: false,
+        wakes: how.by === "near",
+        at,
+      },
+      at,
+    );
+    TimelineOps.keep(context, {
       id,
-      title: messageTitle(m.text),
-      // The sender's page: who it's from is the way to answer.
-      url:
-        sender.kind === "agent" ? agentPage(sender.login) : "/" + sender.login,
-    },
-    reason: "message",
-    involved: null,
-    actor: {
-      accountId: sender.id,
-      kind: sender.kind === "agent" ? "Bot" : "User",
-      ownerId: sender.owner,
-      // Who answers for the sender may ask whether it was read (SlotsOps.messageState).
-      ...(sender.kind === "agent" ? { above: [...sender.chain] } : {}),
-    },
-    retiredMentionId: meantFor,
-    watch: null,
-    state: { v: 1, now: { message: m.text }, was: { message: "" } },
-    look: false,
-    admin: false,
-    wakes: how === "near",
-    at: context.ports.now(),
+      at,
+      from: {
+        id: sender.id,
+        kind: sender.kind,
+        home: sender.owner ?? sender.id,
+      },
+      to: { id: context.entity.accountId, home: how.home },
+      text: m.text,
+      session: sender.session,
+    });
   });
   return { messageId: id };
 }

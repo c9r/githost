@@ -134,7 +134,7 @@ export function baselineRule({
   };
   const ATOMIC = /^inline-(block|flex|grid|table)$/;
   const SKIP =
-    ".mark, .sr-only, svg, script, style, template, [hidden], [aria-hidden='true']";
+    ".mark, .sr-only, [data-ui-hidden], svg, script, style, template, [hidden], [aria-hidden='true']";
   // Measured ascents, by text node (see above).
   const measured = new Map<Text, number>();
   {
@@ -518,7 +518,9 @@ export function baselineRule({
   const icons = [...root.querySelectorAll("svg")].filter(
     (svg) =>
       (svg.parentElement === null ||
-        svg.parentElement.closest("svg, .mark, .sr-only, [hidden]") === null) &&
+        svg.parentElement.closest(
+          "svg, .mark, .sr-only, [data-ui-hidden], [hidden]",
+        ) === null) &&
       svg.getBoundingClientRect().height <= 24,
   );
   for (const box of [...root.querySelectorAll(BOXES), ...icons]) {
@@ -687,7 +689,7 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
         (t.nodeValue ?? "").trim() !== "" &&
         t.parentElement !== null &&
         t.parentElement.closest(
-          ".sr-only, svg, .mark, [aria-hidden='true'], .swatch",
+          ".sr-only, [data-ui-hidden], svg, .mark, [aria-hidden='true'], .swatch",
         ) === null
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_REJECT,
@@ -974,6 +976,22 @@ export function squareRule(): Inset[] {
 // over a short line rides the words to the top (Notifications' chips at 390 once sat 4.9px high).
 // Painted controls only (a border, or a fill of their own), one line each. Layout is in CSS px, so
 // a page measured at 1x reads the same at 2x and 3x. The font's own metrics come from a canvas.
+// Visually hidden words (a control's name kept for screen readers, clipped to nothing: clip-path
+// inset(50%), or the old clip rect at 1px) aren't on the page for the eye, so no rule measures them,
+// as none measures .sr-only. A control left with only an icon is then judged as an icon button.
+// Tags them data-ui-hidden, which every rule skips beside .sr-only; run after details are opened.
+export function tagHidden(): void {
+  for (const e of document.querySelectorAll("body *")) {
+    const s = getComputedStyle(e);
+    const r = e.getBoundingClientRect();
+    const clipped =
+      s.clipPath.replaceAll(" ", "") === "inset(50%)" ||
+      (s.clip.startsWith("rect(") && r.width <= 1 && r.height <= 1);
+    if (clipped || (r.width <= 1 && r.height <= 1 && s.overflow === "hidden"))
+      e.setAttribute("data-ui-hidden", "");
+  }
+}
+
 export function centerRule({ tolerance = 1.5 } = {}): Inset[] {
   const c = document.createElement("canvas").getContext("2d");
   if (c === null) return [];
@@ -1007,14 +1025,18 @@ export function centerRule({ tolerance = 1.5 } = {}): Inset[] {
   for (const e of document.querySelectorAll(
     "main :is(button, summary, .btn, nav a, [role='tab'])",
   )) {
-    if (!e.checkVisibility() || e.closest(".sr-only") !== null) continue;
+    if (
+      !e.checkVisibility() ||
+      e.closest(".sr-only, [data-ui-hidden]") !== null
+    )
+      continue;
     const r = e.getBoundingClientRect();
     if (r.height < 20 || r.height > 56 || !painted(e)) continue;
     const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) =>
         (n.textContent ?? "").trim() !== "" &&
         n.parentElement !== null &&
-        n.parentElement.closest(".sr-only, svg") === null &&
+        n.parentElement.closest(".sr-only, [data-ui-hidden], svg") === null &&
         n.parentElement.checkVisibility()
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_SKIP,
@@ -1269,7 +1291,7 @@ export function seatRule({ tolerance = 3 } = {}): Inset[] {
       acceptNode: (n) =>
         (n.textContent ?? "").trim() !== "" &&
         n.parentElement !== null &&
-        n.parentElement.closest(".sr-only, svg") === null &&
+        n.parentElement.closest(".sr-only, [data-ui-hidden], svg") === null &&
         n.parentElement.checkVisibility()
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_SKIP,
@@ -1284,7 +1306,11 @@ export function seatRule({ tolerance = 3 } = {}): Inset[] {
     ),
   );
   for (const p of document.querySelectorAll("main :is(.label, .state)")) {
-    if (!p.checkVisibility() || p.closest(".sr-only") !== null) continue;
+    if (
+      !p.checkVisibility() ||
+      p.closest(".sr-only, [data-ui-hidden]") !== null
+    )
+      continue;
     const t = textOf(p);
     if (t === null || t.parentElement === null) continue;
     const r = document.createRange();
@@ -1334,7 +1360,7 @@ export function seatRule({ tolerance = 3 } = {}): Inset[] {
 }
 
 // The trailing edge (the owner's catch, 2026-12-14): a head row over its content (a column's, a
-// sheet's, a section's) ends where it starts. Its last control or count stands as far in from the
+// sheet's, a section's) ends where it starts; over a list of bordered cards, on the cards' edge. Its last control or count stands as far in from the
 // content's right edge as its first words (or lead mark) stand from the left: on a sheet's inset
 // both sides for a head above a sheet or inside one, on --head-inset both sides for a board
 // column. A control hidden in the row holds no room: a reserved, undrawn slot leaves the visible
@@ -1379,7 +1405,7 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
       if (
         (t.nodeValue ?? "").trim() === "" ||
         t.parentElement === null ||
-        t.parentElement.closest(".sr-only") !== null
+        t.parentElement.closest(".sr-only, [data-ui-hidden]") !== null
       )
         continue;
       if (!shows(t.parentElement)) continue;
@@ -1492,13 +1518,36 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
       if (words !== "") return words;
       return e.getAttribute("aria-label") ?? e.tagName.toLowerCase();
     };
-    const lead = from - cb.left;
-    const trail = cb.right - lr.right;
+    // Over a list of bordered boxes (a board column's cards, a card grid), the boxes draw the
+    // column's edge, so the control's box ends on their outer edge; its own padding insets the
+    // glyph about as far as the title's words sit in (design-head, 2026-12-15, the owner's
+    // alignment on the board). Over words or a sheet, the inset mirrors the title's.
+    const cards = [...c.children].filter(shows);
+    // An empty list (a lane's column with no cards yet, held open by a min-height) draws no edge
+    // of its own to end on: nothing to hold the head to.
+    if (cards.length === 0 && c.matches("ol, ul")) continue;
+    const boxed =
+      cards.length > 0 &&
+      cards.every((k) => {
+        const ks = getComputedStyle(k);
+        return (
+          (parseFloat(ks.borderLeftWidth) > 0 &&
+            parseFloat(ks.borderRightWidth) > 0) ||
+          ks.boxShadow !== "none"
+        );
+      });
+    const lead = boxed ? 0 : from - cb.left;
+    const trail =
+      (boxed
+        ? Math.max(...cards.map((k) => k.getBoundingClientRect().right))
+        : cb.right) - lr.right;
     const offset = Math.round((lead - trail) * 100) / 100;
     if (Math.abs(offset) > tolerance)
       out.push({
         selector: `${describe(last)} in ${describe(h)} over ${describe(c)}`,
-        text: `"${said(last)}" ends ${Math.round(trail * 100) / 100}px in from the right, the head starts ${Math.round(lead * 100) / 100}px in from the left`,
+        text: boxed
+          ? `"${said(last)}" ends ${Math.round(trail * 100) / 100}px in from its cards' outer edge`
+          : `"${said(last)}" ends ${Math.round(trail * 100) / 100}px in from the right, the head starts ${Math.round(lead * 100) / 100}px in from the left`,
         offset,
       });
   }

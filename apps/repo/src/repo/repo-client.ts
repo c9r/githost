@@ -1,6 +1,8 @@
 // The repo aspect's typed client (backend-client): the repository object `r<repoId>` itself. The
 // caller passes the seal it acts with, or none for an anonymous read; whether the caller may read
 // the repository is the object's to decide (not-found for one who can't).
+import type { CodeVersion } from "@githost/lib/code-version";
+import { HttpError } from "@githost/lib/http-error";
 import type { PitrAnswer, PitrTarget } from "@githost/lib/pitr";
 import type * as AgentWork from "../agent-work/agent-work.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
@@ -12,6 +14,24 @@ async function getRepo(
   repoId: number,
 ): Promise<Repo.View> {
   return (await callRepo(access, repoId, "GET", "/")).json<Repo.View>();
+}
+
+/**
+ * `GET /version` (anyone): which upload of the repo Worker the object runs. Undefined where it
+ * answers 404: its code is older than the route, so not this deploy's. One subrequest.
+ */
+async function getRepoVersion(
+  access: CollabAccess,
+  repoId: number,
+): Promise<CodeVersion | undefined> {
+  try {
+    return await (
+      await callRepo(access, repoId, "GET", "/version")
+    ).json<CodeVersion>();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -124,7 +144,8 @@ async function forgetRoles(
   await callRepo(access, repoId, "POST", "/roles/forget");
 }
 
-async function stopAgent(
+/** `GET /agent-work/:agentId` (S(repo, agent-work)): the merges it set to happen by themselves there, and its unfinished runs. */
+async function agentWorkOf(
   access: CollabAccess,
   repoId: number,
   agentId: number,
@@ -138,6 +159,7 @@ export {
   agentWorkOf as agentWork,
   forgetRoles,
   getRepo as get,
+  getRepoVersion as version,
   pitrRepo as pitr,
   restartRepo as restart,
   transferRepo as transfer,

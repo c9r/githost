@@ -792,8 +792,10 @@ function promoteItem(
 }
 
 /**
- * Reopening a pull request, by any route (PATCH /issues/:n or /pulls/:n): never a merged one, and
- * not past MAX_TRACKING open pulls on its head branch (a push moves each, all in that push).
+ * Reopening a pull request, by any route (PATCH /issues/:n or /pulls/:n): never a merged one, nor
+ * one whose commits a removal let go of (packs/removal-ops.ts: it keeps none of them, so open it
+ * would show what isn't there), and not past MAX_TRACKING open pulls on its head branch (a push
+ * moves each, all in that push).
  */
 function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   const { sql } = access.context;
@@ -801,6 +803,10 @@ function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   if (pull === undefined) return;
   if (pull.mergedAt !== null)
     invalid("a merged pull request cannot be reopened");
+  if (PullsSql.isLetGo(sql, row.number))
+    invalid(
+      "this pull request's commits were removed for good: it cannot be reopened",
+    );
   // A proposal heads no branch, so no push moves it with others.
   if (pull.topic !== null) return;
   const heads = PullsSql.selectOpenPullsWithHead(

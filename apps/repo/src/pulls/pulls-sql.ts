@@ -22,10 +22,10 @@ import migration0009 from "../../migrations/pulls/0009-review-comments-review.sq
 import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
 import migration0011 from "../../migrations/pulls/0011-code-oid.sql";
 import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
+import migration0013 from "../../migrations/pulls/0013-let-go.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
-import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import * as Pulls from "./pulls.ts";
@@ -49,6 +49,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 10, name: "counts-unknown", sql: migration0010 },
   { aspect: "pulls", version: 11, name: "code-oid", sql: migration0011 },
   { aspect: "pulls", version: 12, name: "merged-into", sql: migration0012 },
+  { aspect: "pulls", version: 13, name: "let-go", sql: migration0013 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1021,22 +1022,17 @@ function selectOpenRequestsOf(
     .map((r) => r.number);
 }
 
-/** Pull `number`'s requested reviewers that are accounts, with who asked each; null where githost didn't keep it. */
+/** Pull `number`'s requested reviewers that are accounts, with the act that asked each. */
 function selectRequested(
   sql: SqlStorage,
   number: number,
 ): {
   readonly accountId: Repo.AccountId;
-  readonly by: Repo.AccountId | null;
-  readonly standing: Events.Standing | null;
+  readonly act: Acts.Id;
 }[] {
   return sql
-    .exec<{
-      accountId: number;
-      by: number | null;
-      standing: Events.Standing | null;
-    }>(
-      "SELECT reviewer_id AS accountId, requested_by AS by, standing FROM pull_reviewers WHERE number = ? AND kind = 'account' ORDER BY reviewer_id LIMIT ?",
+    .exec<{ accountId: number; act: number }>(
+      "SELECT reviewer_id AS accountId, act FROM pull_reviewers WHERE number = ? AND kind = 'account' ORDER BY reviewer_id LIMIT ?",
       number,
       Pulls.MAX_REQUESTED,
     )
@@ -1054,29 +1050,26 @@ function countReviewers(sql: SqlStorage, number: number): number {
 }
 
 /**
- * Request a review, keeping who asked and what they were here as then (acting.ts standingOf): a mod's
- * start: {reviewer} starts only an agent a writer asked.
+ * Request a review, keeping the act that asked: a hook's start: {reviewer} starts only an agent a
+ * writer asked.
  */
 function insertReviewer(
   sql: SqlStorage,
   number: number,
   kind: "account" | "team",
   reviewerId: number,
-  by: {
-    readonly accountId: Repo.AccountId | null;
-    readonly standing: Events.Standing;
-  },
+  act: Acts.Def,
   at: Repo.Millis,
 ): boolean {
   return (
     sql
       .exec(
-        "INSERT OR IGNORE INTO pull_reviewers (number, kind, reviewer_id, requested_by, standing, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING number",
+        "INSERT OR IGNORE INTO pull_reviewers (number, kind, reviewer_id, requested_by, act, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING number",
         number,
         kind,
         reviewerId,
-        by.accountId,
-        by.standing,
+        act.accountId,
+        ActsSql.put(sql, act),
         at,
       )
       .toArray().length > 0
@@ -2407,20 +2400,142 @@ function selectMergedBy(
 
 /**
  * What the pull requests keep reachable (reclaim's roots, packs/reclaim-ops.ts): each one's head
- * and base, and the commit a merge made. A head from a fork is the base's only copy once merged.
- * SELECTs of `oid` that reclaim runs inside its own SQL.
+ * and base, and the commit a merge made, until a removal lets go of them (let_go_at). A head from a
+ * fork is the base's only copy once merged. SELECTs of `oid` that reclaim runs inside its own SQL.
  */
-const ROOTS: readonly string[] = [
-  "SELECT rowid AS k, head_oid AS oid FROM pulls",
-  "SELECT rowid AS k, base_oid AS oid FROM pulls",
-  "SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
+const rootsWhere = (which: string): readonly string[] => [
+  `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE let_go_at IS NULL AND ${which}`,
+  `SELECT rowid AS k, base_oid AS oid FROM pulls WHERE let_go_at IS NULL AND ${which}`,
+  `SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL AND let_go_at IS NULL AND ${which}`,
+];
+const ROOTS: readonly string[] = rootsWhere("true");
+
+/**
+ * ROOTS in two, for removing a commit for good (packs/holders.ts): what open pulls keep, which only
+ * a person can clear, and what closed and merged ones do. One is the other's exact opposite, so no
+ * pull is in neither.
+ */
+const OPEN =
+  "merged_at IS NULL AND EXISTS (SELECT 1 FROM issues i WHERE i.number = pulls.number AND i.state = 'open')";
+const OPEN_ROOTS: readonly string[] = rootsWhere(`(${OPEN})`);
+const DONE_ROOTS: readonly string[] = rootsWhere(`NOT (${OPEN})`);
+
+/**
+ * The pulls, open or done (closed or merged) as `which` says, whose head, base or merge is one of
+ * `oids` (a JSON array, at most a few hundred), by number, with the one it is. Those let go of
+ * already are left out: they hold nothing. One scan.
+ */
+function selectPullsAt(
+  sql: SqlStorage,
+  oids: string,
+  which: "open" | "done",
+): { readonly number: number; readonly oid: string }[] {
+  return sql
+    .exec<{ number: number; oid: string }>(
+      `SELECT number, CASE WHEN head_oid IN (SELECT value FROM json_each(?1)) THEN head_oid WHEN base_oid IN (SELECT value FROM json_each(?1)) THEN base_oid ELSE merged_oid END AS oid FROM pulls WHERE let_go_at IS NULL AND ${which === "open" ? `(${OPEN})` : `NOT (${OPEN})`} AND (head_oid IN (SELECT value FROM json_each(?1)) OR base_oid IN (SELECT value FROM json_each(?1)) OR merged_oid IN (SELECT value FROM json_each(?1))) ORDER BY number`,
+      oids,
+    )
+    .toArray();
+}
+
+/**
+ * The commits review comments were made on that still carry diff text (a hunk), for removing a
+ * commit for good (packs/removal-ops.ts): a hunk of a commit that descends from it may quote it.
+ * SELECTs of `oid` run inside packs' SQL, as ROOTS are; never roots for reclaim.
+ */
+const COMMENT_ROOTS: readonly string[] = [
+  "SELECT rowid AS k, original_commit_oid AS oid FROM review_comments WHERE diff_hunk != ''",
+  "SELECT rowid AS k, commit_oid AS oid FROM review_comments WHERE diff_hunk != ''",
+  "SELECT rowid AS k, commit_oid AS oid FROM pending_comments WHERE diff_hunk != ''",
 ];
 
-/** The newest pulls' heads, at most `limit`. */
+/** Whether any comment still carries a hunk: COMMENT_ROOTS has a root. */
+function hasCommentRoots(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM review_comments WHERE diff_hunk != '' UNION ALL SELECT 1 FROM pending_comments WHERE diff_hunk != '' LIMIT 1",
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * Clear the hunks of the comments made on any of `oids` (a JSON array, at most a few hundred): their
+ * commits descend from one removed for good. → how many comments.
+ */
+function clearHunksAt(sql: SqlStorage, oids: string): number {
+  return (
+    sql.exec(
+      "UPDATE review_comments SET diff_hunk = '' WHERE diff_hunk != '' AND (original_commit_oid IN (SELECT value FROM json_each(?1)) OR commit_oid IN (SELECT value FROM json_each(?1)))",
+      oids,
+    ).rowsWritten +
+    sql.exec(
+      "UPDATE pending_comments SET diff_hunk = '' WHERE diff_hunk != '' AND commit_oid IN (SELECT value FROM json_each(?1))",
+      oids,
+    ).rowsWritten
+  );
+}
+
+/** How many comments with a hunk were made on any of `oids` (a JSON array). */
+function countHunksAt(sql: SqlStorage, oids: string): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT (SELECT count(*) FROM review_comments WHERE diff_hunk != '' AND (original_commit_oid IN (SELECT value FROM json_each(?1)) OR commit_oid IN (SELECT value FROM json_each(?1)))) + (SELECT count(*) FROM pending_comments WHERE diff_hunk != '' AND commit_oid IN (SELECT value FROM json_each(?1))) AS n",
+      oids,
+    )
+    .one().n;
+}
+
+/** Whether a removal let go of pull `number`'s commits: it can't be reopened then. */
+function isLetGo(sql: SqlStorage, number: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM pulls WHERE number = ? AND let_go_at IS NOT NULL",
+        number,
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * A removal lets go of closed or merged pull `number`'s commits, at `at`: it keeps none reachable
+ * from now on, and the copies of its diff go, its review comments' and pending comments' hunks and
+ * the discarded pending reviews kept for restoring. → the kept versions' bytes it freed, which come
+ * off the repository's stored bytes; null if it isn't one (open, or let go already). In the
+ * caller's transaction.
+ */
+function letGo(sql: SqlStorage, number: number, at: number): number | null {
+  const done =
+    sql.exec(
+      `UPDATE pulls SET let_go_at = ? WHERE number = ? AND let_go_at IS NULL AND NOT (${OPEN})`,
+      at,
+      number,
+    ).rowsWritten > 0;
+  if (!done) return null;
+  sql.exec(
+    "UPDATE review_comments SET diff_hunk = '' WHERE number = ? AND diff_hunk != ''",
+    number,
+  );
+  sql.exec(
+    "UPDATE pending_comments SET diff_hunk = '' WHERE diff_hunk != '' AND review_id IN (SELECT review_id FROM pending_reviews WHERE number = ?)",
+    number,
+  );
+  return sql
+    .exec<{ bytes: number }>(
+      "DELETE FROM pulls_versions WHERE thing_id LIKE 'pending/%' AND json_extract(prior, '$.number') = ? RETURNING bytes",
+      number,
+    )
+    .toArray()
+    .reduce((n, r) => n + r.bytes, 0);
+}
+
+/** The newest pulls' heads, at most `limit`; not a let-go pull's, which is gone. */
 function selectHeads(sql: SqlStorage, limit: number): Repo.Oid[] {
   return sql
     .exec<{ oid: string }>(
-      "SELECT head_oid AS oid FROM pulls ORDER BY number DESC LIMIT ?",
+      "SELECT head_oid AS oid FROM pulls WHERE let_go_at IS NULL ORDER BY number DESC LIMIT ?",
       limit,
     )
     .toArray()
@@ -2462,6 +2577,15 @@ export {
   selectShows,
   countReviewComments,
   ROOTS,
+  OPEN_ROOTS,
+  selectPullsAt,
+  letGo,
+  isLetGo,
+  COMMENT_ROOTS,
+  hasCommentRoots,
+  clearHunksAt,
+  countHunksAt,
+  DONE_ROOTS,
   selectHeads,
   selectDrafts,
   selectOpenAtHead,
