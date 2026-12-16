@@ -9,7 +9,11 @@ import type {
   Message,
   MessageBatch,
 } from "@cloudflare/workers-types";
-import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  type Principal,
+} from "@githost/lib/claims";
 import type * as Inbound from "@githost/lib/inbound";
 import {
   env,
@@ -88,6 +92,24 @@ async function program(
       else await state.storage.put("roles", how);
     },
   );
+}
+
+/** The principal a seal from auth names. */
+async function principalIn(bearer: string): Promise<Principal> {
+  const opened = await getAuthClaims(
+    new Request("https://auth/", {
+      headers: { Authorization: "Bearer " + bearer },
+    }),
+    {
+      keys: await importIssuerKeys(
+        env.PRINCIPAL_PUBLIC_KEYS,
+        env.SERVICE_PUBLIC_KEYS,
+      ),
+      self: "auth",
+    },
+  );
+  if (opened?.claims.kind !== "agent") throw new Error("not an agent's seal");
+  return opened.claims;
 }
 
 const seal = (as: FixtureAccount): Promise<string> =>
@@ -1548,6 +1570,67 @@ describe("a session's token", () => {
     await move(moveOf(id, 2, "ended", { why: "stopped" }));
     expect(await ask("r1")).toEqual({ refused: "ended" });
     expect((await verify()).status).toBe(401);
+  });
+
+  it("from the stop, only reads, reports its usage and saves its work; one verified just before is stale", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const minted = await call(
+      AGENT,
+      await runnerSeal("r1", "person"),
+      "GET",
+      "/session/token?session=" + id,
+      null,
+    );
+    const token = text(minted.body, "token");
+    const verified = async (): Promise<string> =>
+      text(
+        (
+          await call(AGENT, token, "POST", "/verify", {
+            aud: ["auth", "repo"],
+            rid: "t",
+            meter: null,
+          })
+        ).body,
+        "seal",
+      );
+    const before = await verified();
+    expect((await principalIn(before)).stopped).toBeUndefined();
+    expect(
+      (await call(AGENT, await seal("person"), "DELETE", "/session", null))
+        .status,
+    ).toBe(204);
+
+    const after = await verified();
+    expect((await principalIn(after)).stopped).toEqual({ at: anyNumber });
+    // Reading is as before.
+    expect((await call(AGENT, after, "GET", "/session", null)).status).toBe(
+      200,
+    );
+    // Making, starting and retiring agents, and its own tokens, aren't.
+    for (const [method, path] of [
+      ["POST", "/agents"],
+      ["POST", "/session"],
+      ["POST", "/session/wake"],
+      ["PUT", "/session/goal"],
+      ["POST", "/retire"],
+      ["POST", "/tokens/replace"],
+      ["POST", "/budget/fund"],
+      ["PATCH", "/"],
+    ] as const)
+      expect(
+        await call(AGENT, after, method, path, {}),
+        method + " " + path,
+      ).toMatchObject({ status: 403, body: { type: "agent-stopped" } });
+    // What it spent before it heard the stop still counts.
+    expect(
+      (await call(AGENT, after, "POST", "/session/usage", {})).status,
+    ).not.toBe(403);
+    // The statement it held from before the stop names an older grant version.
+    expect((await principalIn(after)).grantVersion).toBe(
+      ((await principalIn(before)).grantVersion ?? 0) + 1,
+    );
   });
 
   it("a retired agent's stopping session keeps it for the hour after the retire", async () => {

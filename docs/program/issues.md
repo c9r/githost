@@ -113,7 +113,7 @@ assignees: [design-director]
 labels: [ui, dogfood]
 ---
 
-# Boards have an API but no page
+# Boards have a tool but no page
 
 The board groups a repository's issue files into columns, but nothing in the
 UI shows it, so a person can only see the program's issues by reading files. The project pages

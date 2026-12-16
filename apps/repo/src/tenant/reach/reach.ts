@@ -37,6 +37,12 @@ interface GrantScope {
   readonly patterns: readonly string[];
 }
 
+/** An agent a required review counts another as, with its login for a refusal's words. */
+interface CountsAs {
+  readonly accountId: number;
+  readonly login: string;
+}
+
 interface RoleAnswer {
   readonly role: Role | null;
   /**
@@ -55,6 +61,12 @@ interface RoleAnswer {
    * grant is only where nothing else gives write.
    */
   readonly hooks: boolean;
+  /**
+   * Whom a required review counts the principal as, where that isn't itself: an agent an agent made,
+   * holding no role here that somebody gave it, counts as the nearest agent above it that was given
+   * one, and as the topmost agent if none was. An agent a person made counts as itself.
+   */
+  readonly countsAs: CountsAs | null;
   /**
    * For an agent, its grant's version at its home Tenant: read from this Tenant's own rows when
    * it's the agent's home, else from the home's `GET /reach/grants/:accountId` inside this route
@@ -556,6 +568,24 @@ interface TeamReposAnswer {
   readonly next: number | null;
 }
 
+/** A CountsAs as kept or sent (JSON, parsed); null where it isn't one: the account itself. */
+function countsAsOf(v: unknown): CountsAs | null {
+  return typeof v === "object" &&
+    v !== null &&
+    "accountId" in v &&
+    typeof v.accountId === "number" &&
+    "login" in v &&
+    typeof v.login === "string"
+    ? { accountId: v.accountId, login: v.login }
+    : null;
+}
+
+/** The account a required review counts `accountId` as. */
+const countedAs = (
+  accountId: number,
+  countsAs: CountsAs | null | undefined,
+): number => countsAs?.accountId ?? accountId;
+
 export type {
   TeamRepo,
   TeamReposAnswer,
@@ -578,6 +608,7 @@ export type {
   Role,
   MemberRole,
   RoleQuery,
+  CountsAs,
   RoleAnswer,
   GrantScope,
   AgentGrant,
@@ -613,6 +644,8 @@ export type {
   Refusal,
 };
 export {
+  countedAs,
+  countsAsOf,
   MAX_MENTION_TEAMS,
   MAX_TEAM_MENTION_MEMBERS,
   MAX_BULK_GRANTS,

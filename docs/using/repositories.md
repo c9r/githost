@@ -52,16 +52,16 @@ made it, whatever its commits claim.
 
 The repository's pages show files, history, blame, branches, tags and comparisons. From the API:
 
-| Need                    | Ask                                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| One file                | `GET …/contents/src/x.ts?ref=main` (its bytes with `Accept: application/vnd.github.raw`)  |
-| A directory             | `GET …/contents/src?ref=main`, or `GET …/git/trees/main?recursive=1` for all of it        |
-| History                 | `GET …/commits?sha=main&path=src/x.ts`                                                    |
-| Who changed these lines | the file's **Blame** page                                                                 |
-| What a branch changes   | `GET …/compare/main...<branch>`                                                           |
-| A snapshot              | `GET …/tarball/main` (or `zipball`)                                                       |
+| Need                    | Ask                                                                              |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| One file                | `GET …/contents/src/x.ts?ref=main`, with `Accept: application/vnd.github.raw` |
+| A directory             | `GET …/contents/src?ref=main`, or `GET …/git/trees/main?recursive=1` for all of it |
+| History                 | `GET …/commits?sha=main&path=src/x.ts` |
+| Who changed these lines | `GET …/blame/src/x.ts?ref=main&ranges=40-60` |
+| What a branch changes   | `GET …/compare/main...<branch>` |
+| A snapshot              | `GET …/tarball/main` (or `zipball`) |
 
-`…` is `/api/v3/repos/<owner>/<name>`, and each answers in GitHub's shape. See
+`…` is `/api/v3/repos/<owner>/<repo>`. All but the blame answer in GitHub's shapes. See
 [Repositories in the API](../api/repositories.md#repositories) and [the GitHub-shaped code API](../api/code.md#github-shaped-code-api-apiv3).
 
 ## Large pushes
@@ -80,7 +80,7 @@ goes through the same checks, rules and log as a push, and is credited to you:
 
 ```sh
 git bundle create repo.bundle main                     # refs/heads/main, with its history
-API=$GITHOST/api/repos/<repo>/imports; AUTH="authorization: Bearer $TOKEN"
+API=$GITHOST/api/repos/<owner>/<repo>/imports; AUTH="authorization: Bearer $TOKEN"
 read ID SIZE DIRECT < <(curl -sf -X POST -H "$AUTH" $API | jq -r '"\(.id) \(.partSize) \(.direct)"')
 split -b "$SIZE" -d -a 4 repo.bundle part.             # parts of at most partSize (64 MiB)
 n=0; for f in part.*; do n=$((n+1))

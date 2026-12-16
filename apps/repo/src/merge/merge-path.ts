@@ -942,6 +942,8 @@ function queueWriteRefs(
       chain: [],
       // A group holds what its enqueuer could merge, checked as it was enqueued.
       accepted: true,
+      // No pull request's head: the queue's refs alone.
+      countsAs: null,
     },
     Date.now(),
     true,

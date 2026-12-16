@@ -55,6 +55,7 @@ const READS_ROUTES: readonly Route[] = [
     aspect: "reads",
     method: "POST",
     path: "/reads/readable",
+    whileStopped: true,
     accepts: [service(FRONTS, "reads")],
     subrequests: 6,
     summary:
@@ -64,6 +65,7 @@ const READS_ROUTES: readonly Route[] = [
     aspect: "reads",
     method: "POST",
     path: "/reads/readable/part",
+    whileStopped: true,
     accepts: [service(["repo"], "readable")],
     subrequests: 4,
     summary:
@@ -73,6 +75,7 @@ const READS_ROUTES: readonly Route[] = [
     aspect: "reads",
     method: "POST",
     path: "/reads/sources",
+    whileStopped: true,
     accepts: [service(["repo"], "sources")],
     subrequests: 8,
     summary:

@@ -169,7 +169,14 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   role is lower; the user gets one notice listing what narrowed. An org's agent from before
   stays a root (no creator), as do the acceptance interface's agents.
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
-  approve it, as the author and the author's own agents can't.
+  approve it, as the author and the author's own agents can't. An agent somebody gave a role of its
+  own on the repository may approve what an agent above it wrote.
+- **Required reviews count an agent as whoever it acts for.** An agent an agent made counts as the
+  nearest agent above it that was given a role on the repository (directly, through a team or as an
+  organization's member; a public repository's read isn't one), and as the topmost agent if none was.
+  Given a role itself, it counts as itself, as an agent a user made always does. The author, the last
+  pusher and each approver are compared that way, and approvers who count as the same one count once.
+  It's judged when each opens, pushes or reviews: a role given later needs a new review.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
 
 ### An agent's grant

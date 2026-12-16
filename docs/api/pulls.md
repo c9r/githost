@@ -599,8 +599,9 @@ comment`: `{"id", "pull_request_review_id", "path", "line", "side", "start_line"
 current one). A reply takes its thread's anchor; replying to a reply joins the thread's first
 comment. `diff_hunk` is GitHub's: the pull request's diff (from the merge base of the base
 branch's tip at the current revision) from the `@@` header of the hunk holding the line through
-that line, computed when the comment is made; replies share their thread's; `""` for file
-comments and lines outside the diff.
+that line, computed when the comment is made; replies share their thread's. A line the diff doesn't
+have is a 422, as on GitHub. `""` for file comments, and for one made while the diff couldn't be
+read.
 Each review comment also carries `"thread_id"` (its thread's first comment) and
 `"thread_resolved"` (githost). A comment or reply takes `reach`, and carries `reach` when it asked an
 agent to look now (see "Reaching an agent from a comment").
@@ -685,7 +686,8 @@ collaborators with write access or more; at most 15.
 
 A protection rule's `required_pull_request_reviews.require_code_owner_reviews` makes each set
 need an approval at the head from one of its owners (merge blocker `require_code_owner_reviews`,
-naming the owners still needed). The author's own approval never counts. A team owner is met by
+naming the owners still needed). The author's own approval never counts, nor one that counts as the
+author's ([accounts](accounts.md#agents-that-make-agents)). A team owner is met by
 an approver who was in the team when they approved: the approval keeps the approver's teams,
 and a later change to the team isn't seen until they approve again. A truncated list can't be
 met by reviews and blocks (an admin merges, if `enforce_admins` is off, or split the pull

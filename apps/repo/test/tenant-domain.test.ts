@@ -22,7 +22,7 @@ import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
-import type * as Reach from "../src/tenant/reach/reach.ts";
+import * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
 import * as ViewsSql from "../src/tenant/views/views-sql.ts";
@@ -7436,31 +7436,32 @@ describe("an agent an agent made", () => {
     );
 
   /** What can() is told for one of its requests. */
-  async function role(
+  const answered = (
+    object: string,
+    repoId: number,
+    id: number,
+    chain: readonly number[],
+  ): Promise<unknown> =>
+    ok(
+      object,
+      "GET",
+      "/reach/role?repoId=" +
+        String(repoId) +
+        "&accountId=" +
+        String(id) +
+        "&chain=" +
+        chain.join(",") +
+        "&homeId=" +
+        String(A.person),
+      repoSvc("authorize"),
+    );
+  const role = async (
     object: string,
     repoId: number,
     id = WORKER,
     chain: readonly number[] = [A.agent, A.person],
-  ): Promise<unknown> {
-    return Reflect.get(
-      Object(
-        await ok(
-          object,
-          "GET",
-          "/reach/role?repoId=" +
-            String(repoId) +
-            "&accountId=" +
-            String(id) +
-            "&chain=" +
-            chain.join(",") +
-            "&homeId=" +
-            String(A.person),
-          repoSvc("authorize"),
-        ),
-      ),
-      "role",
-    );
-  }
+  ): Promise<unknown> =>
+    Reflect.get(Object(await answered(object, repoId, id, chain)), "role");
 
   /** What a list that has only its id is told. */
   async function listed(
@@ -7695,6 +7696,40 @@ describe("an agent an agent made", () => {
     // Up to a person: what it had through its makers is gone, and nothing was left in its place.
     await moved(5, [A.person]);
     expect(await role(home, REPOS.personRepo, CHILD, [A.person])).toBe(null);
+  });
+
+  it("counts in a required review as the nearest agent above it that was given a role, and as itself once it's given one", async () => {
+    await desk();
+    const CHILD = WORKER + 1;
+    const chain = [WORKER, A.agent, A.person];
+    await made(WORKER, [A.agent, A.person]);
+    await made(CHILD, chain);
+    const counted = async (
+      id: number,
+      above: readonly number[],
+      repoId = DESK,
+    ): Promise<number | null> =>
+      Reach.countsAsOf(
+        Reflect.get(
+          Object(await answered(home, repoId, id, above)),
+          "countsAs",
+        ),
+      )?.accountId ?? null;
+    // Nobody in it holds a role: the topmost agent, never the person.
+    expect(await counted(CHILD, chain)).toBe(A.agent);
+    await give(home, DESK, A.agent, "write");
+    expect(await counted(CHILD, chain)).toBe(A.agent);
+    expect(await counted(WORKER, [A.agent, A.person])).toBe(A.agent);
+    expect(await counted(A.agent, [A.person])).toBe(null);
+    await give(home, DESK, WORKER, "write");
+    expect(await counted(CHILD, chain)).toBe(WORKER);
+    expect(await counted(WORKER, [A.agent, A.person])).toBe(null);
+    await give(home, DESK, CHILD, "read");
+    expect(await counted(CHILD, chain)).toBe(null);
+    // What a public repository lets anyone read is no role given.
+    expect(await counted(WORKER, [A.agent, A.person], REPOS.personRepo)).toBe(
+      A.agent,
+    );
   });
 
   it("leaves the lists when it's retired", async () => {

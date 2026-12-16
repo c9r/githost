@@ -59,6 +59,7 @@ import {
   type LimitedBy,
   type Person,
   type Role,
+  type CountsAs,
   type RoleAnswer,
   type RoleQuery,
   type Source,
@@ -94,6 +95,26 @@ function loginOf(context: Tenant.Context, accountId: number): string {
     DirectorySql.selectAccount(context.sql, accountId)?.login ??
     "account " + String(accountId)
   );
+}
+
+/** RoleAnswer.countsAs for `accounts[0]`, the rest being its chain: at most one read a link. */
+function countsAs(
+  context: Tenant.Context,
+  repoId: number,
+  accounts: readonly number[],
+): CountsAs | null {
+  const at = accounts.findIndex(
+    (id, i) =>
+      !ReachSql.inherits(accounts, i) ||
+      ReachSql.rankOn(context.sql, repoId, id, {
+        public: false,
+        direct: true,
+      }) > 0,
+  );
+  const id = accounts[at];
+  return at < 1 || id === undefined
+    ? null
+    : { accountId: id, login: loginOf(context, id) };
 }
 
 /**
@@ -159,6 +180,7 @@ async function role(
     refs,
     paths,
     hooks,
+    countsAs: countsAs(context, q.repoId, accounts),
     grantVersion: home?.version ?? null,
     grant:
       home === null || home.grant === null

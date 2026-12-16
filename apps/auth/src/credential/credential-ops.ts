@@ -375,6 +375,10 @@ async function verifySessionToken(
       token: null,
       credential: { kind: "session" },
       session: token.session,
+      // Stopping: from now on it reads and saves its work, and nothing else.
+      ...(session?.state === "stopping"
+        ? { stopped: { at: session.since } }
+        : {}),
     },
     params,
     token.expiresAt,

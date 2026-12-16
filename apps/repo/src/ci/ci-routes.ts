@@ -674,6 +674,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/logs/claim",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
@@ -683,6 +684,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/claim",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary: "As /ci/runs/:id/logs/claim, for one attempt.",
@@ -691,6 +693,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/built",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
@@ -700,6 +703,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/release",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
