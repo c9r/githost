@@ -309,8 +309,7 @@ async function change(
       throw new HttpError({
         status: 422,
         type: "key-needed",
-        message:
-          "This lets the key go further than before, so paste the key again with it",
+        message: "This change needs the key: paste it again with it",
       });
   }
   const box =
