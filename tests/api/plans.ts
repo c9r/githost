@@ -521,7 +521,7 @@ async function main(system: System): Promise<void> {
       const warned = await push(w, url);
       eq(warned.code, 0, "pushes go on");
       expect(
-        /remote: githost: storage \d+ kB of 300 kB \(8\d%\) on the Free plan\. Over 330 kB, pushes and uploads are refused\. Free space or upgrade\./.test(
+        /remote: githost: storage \d+ kB of 300 kB \(8\d%\) on the Free plan\. Over 330 kB, pushes and uploads are refused\. Free space or upgrade: /.test(
           warned.stderr,
         ) && warned.stderr.includes(PAGE),
         `the push says so: ${warned.stderr}`,
