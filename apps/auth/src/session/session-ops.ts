@@ -834,16 +834,20 @@ async function startSession(
     if (live !== undefined) throw busy();
     resumes = resumable(sql, accountId, body);
   }
-  let runner = renewed?.runner ?? resumes?.runner ?? body.runner;
-  let container: Runner.Container | null = null;
-  if (runner === null) {
-    ({ id: runner, container } = await pickRunner(access, agent, by.id));
-    // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
-    // and nothing has been recorded yet, so nothing is left live.
-    agent = requireRunnable(context);
-    live = SessionSql.selectLive(sql, accountId);
-    if (live !== undefined) throw busy();
-  }
+  // Asked of the owner whether a runner is named or not: a computer takes only those its list allows,
+  // a resumed or renewed session's included.
+  const { id: runner, container } = await pickRunner(
+    access,
+    agent,
+    by,
+    renewed?.runner ?? resumes?.runner ?? body.runner,
+  );
+  // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
+  // and nothing has been recorded yet, so nothing is left live.
+  agent = requireRunnable(context, was.budget);
+  live = SessionSql.selectLive(sql, accountId);
+  if (renewed === undefined ? live !== undefined : live?.id !== renewed.id)
+    throw busy();
   const ref = { accountId, id: newSessionId() };
   // A role set anew while this one's guide was read is the session's now, its guide just read too.
   const current = renewed ?? resumes;
@@ -997,13 +1001,15 @@ const busy = (): HttpError =>
   });
 
 /**
- * The owner's pick of a runner for this agent's start (1 call): its container, or one of the owner's
- * computers; 422, with what to do about it, when there's neither.
+ * The owner's pick of a runner for this agent's start (1 call): the one named, its container, or one
+ * of the owner's computers that `by` may start agents on; 422, with what to do about it, when there's
+ * none, or the one named won't take `by`.
  */
 async function pickRunner(
   access: Account.ContextAccess,
   agent: Account.BotDef,
-  by: number,
+  by: { readonly id: number; readonly login: string },
+  runner: string | null,
 ): Promise<{
   readonly id: string;
   readonly container: Runner.Container | null;
@@ -1019,8 +1025,26 @@ async function pickRunner(
   const picked = await RunnerClient.pickRunner(
     { AccountDomain: context.env.AccountDomain, token },
     { accountId: agent.ownerId },
-    { agentId: agent.accountId, by, runner: null },
+    { agentId: agent.accountId, by: by.id, runner },
   );
+  if (!picked.picked && picked.why === "not-allowed") {
+    // Said so it can be passed on in a sentence: whose computer, who adds, and whom.
+    const { name, owner } = picked;
+    const adder = owner ?? "whoever registered it";
+    throw new HttpError({
+      status: 422,
+      type: "not-allowed",
+      message:
+        `${name} is ${owner === null ? "a computer whose" : owner + "'s computer, whose"} list doesn't have ` +
+        `${by.login} on it. Ask ${adder} to add ${by.login} on ${name}'s page`,
+    });
+  }
+  if (!picked.picked && runner !== null)
+    throw new HttpError({
+      status: 422,
+      type: "no-runner",
+      message: "There's no such runner of this agent's owner",
+    });
   if (!picked.picked)
     throw new HttpError({
       status: 422,
@@ -1540,11 +1564,16 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
     throw notFound();
   const tree = AgentsSql.selectTree(context.sql, agent.accountId);
   const chain = tree?.chain ?? [];
+  const grant = AgentsSql.selectGrant(context.sql, agent.accountId)?.grant;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   return {
     ownerId: agent.ownerId,
     creatorId: tree?.creatorId ?? null,
     chain,
+    grant:
+      grant === undefined || grant === null
+        ? null
+        : { repos: grant.repos, refs: grant.refs, paths: grant.paths },
     session: live === undefined ? null : { state: live.state, goal: live.goal },
     exhausted:
       (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,

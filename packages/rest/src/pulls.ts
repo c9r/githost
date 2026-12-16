@@ -21,7 +21,7 @@ import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
 import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
-import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
+import { dequeue, enqueue, readQueue } from "@githost/repo/merge-queue-client";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
@@ -83,6 +83,7 @@ export const BOUNDS = {
   getThread: 3,
   isMerged: 2,
   enqueuePull: 3,
+  dequeuePull: 2,
   mergeQueue: 3,
 } as const;
 
@@ -482,8 +483,8 @@ export async function listCommitPulls(
   ref: string,
 ) {
   const d = await repoNamed(deps, owner, name);
-  const oid = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)
-    ? ref
+  const oid = /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(ref)
+    ? ref.toLowerCase()
     : await branchTip(deps.collab, d.id, ref);
   if (oid === undefined) throw invalid("No commit found for SHA: " + ref);
   const { items } = await commitPulls(deps.collab, d.id, oid);
@@ -689,6 +690,9 @@ export function lineCommentOf(c: unknown, field: string): WireLineComment {
     side: oneOf(b, "side", sides),
     startLine: count(b, "start_line"),
     startSide: oneOf(b, "start_side", sides),
+    // The head the commenter read: the Repo refuses the comment once that has moved (409), rather
+    // than put it on a line that may say something else.
+    commitOid: text(b, "commit_id"),
     inReplyTo: count(b, "in_reply_to"),
   };
 }
@@ -848,7 +852,7 @@ export async function listReviewComments(
 
 /**
  * `POST /repos/:owner/:repo/pulls/:number/comments {body, path, line, side?, start_line?,
- * start_side?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
+ * start_side?, commit_id?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
  */
 export async function createReviewComment(
   deps: Deps,
@@ -1056,7 +1060,7 @@ export async function isMerged(
 }
 
 /**
- * `PUT /repos/:owner/:repo/pulls/:number/queue {expected_head_oid?, jump?}`: the pull into its
+ * `PUT /repos/:owner/:repo/pulls/:number/queue {expected_head_sha?, jump?}`: the pull into its
  * base's merge queue. Ours: GitHub's merge queue is GraphQL's enqueuePullRequest. 3 calls.
  */
 export async function enqueuePull(
@@ -1067,13 +1071,27 @@ export async function enqueuePull(
   b: Body,
 ) {
   const ask: MergeQueue.Enqueue = {
-    expectedHead: text(b, "expected_head_oid"),
+    expectedHead: text(b, "expected_head_sha"),
     jump: flag(b, "jump"),
   };
   const d = await repoNamed(deps, owner, name);
   const e = await enqueue(deps.collab, d.id, number, ask);
   const names = await namesOf(deps, [], actorIds(e.enqueuer));
   return queueEntryShape(shapingOf(deps, d, names), e);
+}
+
+/**
+ * `DELETE /repos/:owner/:repo/pulls/:number/queue`: out of its base's merge queue, or nothing when
+ * it isn't in one. The Repo lets its enqueuer, its author and whoever could merge it. 2 calls.
+ */
+export async function dequeuePull(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+): Promise<void> {
+  const d = await repoNamed(deps, owner, name);
+  await dequeue(deps.collab, d.id, number);
 }
 
 /** `GET /repos/:owner/:repo/merge-queue?branch=`: a base's queue and its configuration. 3 calls. */

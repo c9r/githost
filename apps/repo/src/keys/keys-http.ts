@@ -6,6 +6,7 @@
 //   githost, where nothing here can undo it.
 // - Saving a new key and removing one take whatever may manage secrets: neither gives a key to anyone.
 // - Taking a use away does too, since it only makes things safer.
+import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -15,6 +16,7 @@ import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
+import type * as Keys from "./keys.ts";
 import * as KeysClient from "./keys-client.ts";
 import * as KeysParse from "./keys-parse.ts";
 import { REPO_KEYS_ROUTES } from "./keys-routes.ts";
@@ -62,7 +64,11 @@ async function routeKeys(
     }),
   };
   const home = { repoId: entity.repoId };
-  const { tenantId, generation } = entity;
+  const by: Keys.Write = {
+    tenantId: entity.tenantId,
+    generation: entity.generation,
+    actor: Audit.actorOf(openedOf(access)),
+  };
   const ref = { number: Number(params["number"]) };
   const agentId = Number(params["agentId"]);
   switch (route.method + " " + route.path) {
@@ -70,10 +76,7 @@ async function routeKeys(
       return json(await KeysClient.list(keys, home));
     case "POST /keys": {
       const body = KeysParse.readSave(await readObject(request));
-      return json(
-        await KeysClient.save(keys, home, { ...body, tenantId, generation }),
-        201,
-      );
+      return json(await KeysClient.save(keys, home, { ...body, ...by }), 201);
     }
     case "GET /keys/:number(\\d+)":
       return json(await KeysClient.view(keys, home, ref));
@@ -83,13 +86,12 @@ async function routeKeys(
       return json(
         await KeysClient.change(keys, home, ref, {
           ...body,
-          tenantId,
-          generation,
+          ...by,
         }),
       );
     }
     case "DELETE /keys/:number(\\d+)":
-      await KeysClient.remove(keys, home, ref);
+      await KeysClient.remove(keys, home, ref, by);
       return new Response(null, { status: 204 });
     case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
       requireSignedIn(access);
@@ -97,14 +99,13 @@ async function routeKeys(
       return json(
         await KeysClient.give(keys, home, ref, agentId, {
           ...body,
-          tenantId,
-          generation,
+          ...by,
           admin,
         }),
       );
     }
     case "DELETE /keys/:number(\\d+)/users/:agentId(\\d+)":
-      await KeysClient.takeAway(keys, home, ref, agentId);
+      await KeysClient.takeAway(keys, home, ref, agentId, by);
       return new Response(null, { status: 204 });
     default:
       throw new HttpError({

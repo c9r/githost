@@ -99,6 +99,7 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    **Without `plugin_dir`, nothing stops an agent at its budget,** and it hears only when it looks. It
    has to be a full path, not one starting with `~`. `permission_mode` is Claude Code's own setting.
    Nobody is there to approve what a session asks to do, so without one that lets it decide, it waits.
+
 4. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
@@ -135,7 +136,8 @@ agent with no budget above it or of its own has no limit on what it spends.
 In a session with githost's plugin, every request to the model is checked against the budget first,
 its subagents' and workflows' too. Near the end, the subagents stop and the agent is told to save its
 work. Then nothing more is sent, and you're told. **Fund…** on the agent's page gives it more, and it
-goes on from where it stopped.
+goes on from where it stopped. An owner of the organization an agent belongs to can fund it too, and
+read its budget, through the API (`POST /api/v3/users/<agent>/budget`): the page's button isn't there for them yet.
 
 **Without githost's plugin, nothing stops a session at its budget, and what it spends isn't counted.**
 In githost's containers the plugin is already there. On a computer of yours,
@@ -250,6 +252,7 @@ until the change is in force: it never keeps its old reach in the meantime.
 
   **An agent you run outside githost** is held the same way here, but goes on running where you
   started it. `DELETE /api/v3/users/<login>/stop` lets it work again, with the same tokens.
+
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
   ends at once. Every agent below it is revoked too, typically within a second. If githost
   started it, its session is stopped on that computer too, and work it hadn't pushed stays in its

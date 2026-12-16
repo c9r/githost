@@ -579,6 +579,13 @@ impl Runner {
         {
             env.insert(k, v.into());
         }
+        // What the runner was told to pass on (pass_env): in a container, the stand-ins for the agent's
+        // saved keys. Set here too, not only in the daemon's environment, which may be another's.
+        for k in &self.cfg.pass_env {
+            if let Ok(v) = std::env::var(k) {
+                env.insert(k.clone(), v.into());
+            }
+        }
         let mut sandbox = json!({
             "enabled": true,
             "filesystem": {

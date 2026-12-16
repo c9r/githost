@@ -418,6 +418,19 @@ async function putQueue(
   return json(await Pulls.enqueuePull(deps, owner, name, n, body), 201);
 }
 
+/** @route DELETE /api/v3/repos/:owner/:repo/pulls/:number/queue */
+async function deleteQueue(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps } = await writing(call);
+  await Pulls.dequeuePull(deps, owner, name, n);
+  return new Response(null, { status: 204 });
+}
+
 /** @route GET /api/v3/repos/:owner/:repo/merge-queue */
 async function getMergeQueue(
   call: RestCall,
@@ -468,6 +481,7 @@ export {
   postReply,
   postReview,
   putMerge,
+  deleteQueue,
   putQueue,
   writing,
 };
