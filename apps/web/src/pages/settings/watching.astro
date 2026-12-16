@@ -31,7 +31,7 @@ if (Astro.request.method === "POST") {
   if (String(form.get("action") ?? "") === "unwatch" && id !== "" && Number.isSafeInteger(repoId) && repoId > 0) {
     try {
       await unwatch(services, repoId, id);
-      return Astro.redirect(withQ({ done: `Unwatched${repo !== "" ? ` in ${repo}` : ""}. Notifications it already sent stay in Notifications.` }), 303);
+      return Astro.redirect(withQ({ done: `Unwatched${repo !== "" ? ` in ${repo}` : ""}. Notifications it already sent stay in Notifications.`, gone: `${repoId}:${id}`, at: String(Date.now()) }), 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
@@ -48,10 +48,15 @@ try {
   throw e;
 }
 const links = keyLinks(Astro.url, at, watchPage.next);
-const list = watchPage.items;
+// The Inbox hears of an Unwatch a moment after the repository does it: the one just ended is left out
+// for a minute, or the page would say it's done and still list it. No longer: the same id may be
+// watched again, and this address reloaded.
+const ended = Date.now() - Number(Astro.url.searchParams.get("at") ?? 0);
+const gone = ended >= 0 && ended < 60_000 ? Astro.url.searchParams.get("gone") : null;
+const list = watchPage.items.filter((w) => `${w.repoId}:${w.id}` !== gone);
 // The Inbox gives no total: the first page counts exactly when it's the only one, else at least
 // what it holds and one more; a later page counts only its own (the trail is the browser's to send).
-const n = watchPage.items.length;
+const n = list.length;
 const total = at.after === null ? (watchPage.next === null ? exactly(n) : atLeast(n + 1)) : atLeast(n);
 const why = at.after === null ? "Counted to this page: the rest are on the pages after it" : "Counted on this page: the ones before it aren't counted again";
 const note = flash(Astro.url);
