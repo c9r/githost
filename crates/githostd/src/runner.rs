@@ -500,8 +500,10 @@ impl Runner {
         };
         let api = Client::new(cfg.runner_host(), runner_token);
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("githostd"));
+        // A refusal's body says why (stopped, not in the grant): ended.rs reads it.
         let git_http: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
+            .http_status_as_error(false)
             .build()
             .into();
         Arc::new(Runner {
@@ -1325,6 +1327,14 @@ impl Runner {
             let args: Vec<String> = vec![
                 "clone".into(),
                 "-q".into(),
+                // Fifty commits of every branch, not the whole history: a fresh container clones
+                // each repository at every start, and a record grows without end (githost.ai's
+                // was 300 MB). `git fetch --deepen`/`--unshallow` brings more. Measured on
+                // run.githost.ai: branches, checkout, push and deepen all work; a blob filter
+                // didn't (its pack left out a commit).
+                "--depth".into(),
+                "50".into(),
+                "--no-single-branch".into(),
                 r.url.clone(),
                 dest.display().to_string(),
             ];
