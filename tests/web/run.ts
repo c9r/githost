@@ -6618,6 +6618,166 @@ jobs:
   );
 
   await check(
+    "the roadmap: bars from start to due, grouped by goal with its milestone, a late child and a due-only item marked, the undated folded; a bar's dates post as one commit",
+    async () => {
+      const { url: rurl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "rdm", writers: ["builder"], readers: [] } },
+      );
+      const rremote = rurl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const rw = join(tmp, "rdm");
+      await git(tmp, "init", "-q", "-b", "main", rw);
+      mkdirSync(join(rw, "issues"), { recursive: true });
+      const day = (d: number) =>
+        new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+      writeFileSync(join(rw, "STATUS.md"), "# Status\n\nShipping.\n");
+      const file = (name: string, front: string, title: string) =>
+        writeFileSync(
+          join(rw, "issues", name),
+          `---\n${front}\n---\n# ${title}\n`,
+        );
+      file(
+        "ship.md",
+        `state: doing\nrank: 1\nstart: ${day(-5)}\ndue: ${day(10)}`,
+        "Ship the release",
+      );
+      file(
+        "build.md",
+        `state: doing\nrank: 2\nparent: ship.md\nstart: ${day(-3)}\ndue: ${day(3)}\nassignees: [builder]`,
+        "Build the installer",
+      );
+      file(
+        "docs.md",
+        `state: todo\nrank: 3\nparent: ship.md\nstart: ${day(5)}\ndue: ${day(14)}`,
+        "Write the docs",
+      );
+      file(
+        "notes.md",
+        `state: todo\nrank: 4\nparent: ship.md\ndue: ${day(6)}`,
+        "Draft the notes",
+      );
+      file(
+        "icons.md",
+        "state: todo\nrank: 5\nparent: ship.md",
+        "Redraw the icons",
+      );
+      await git(rw, "add", ".");
+      await git(rw, "commit", "-qm", "Plan the release");
+      await git(rw, "push", "-q", rremote, "main");
+      await until(
+        () =>
+          api<{ pending: boolean; columns: unknown[] }>(
+            "GET",
+            "/api/repos/rdm/record/board",
+          ),
+        (s) => !s.pending && s.columns.length > 0,
+        "the board built from the push",
+      );
+      const page = "/acceptance/rdm/projects?layout=roadmap";
+      const r = await b.get(page);
+      expect(r.status === 200, `the roadmap: ${r.status}`);
+      expect(
+        /<section class="rm rm-z-month"/.test(r.html) ||
+          /class="rm rm-z-month[^"]*"/.test(r.html),
+        "the timeline is drawn",
+      );
+      expect(
+        /<nav[^>]*aria-label="Layout"[\s\S]*?>Roadmap<\/span>/.test(r.html),
+        "Roadmap is in the layout switch",
+      );
+      expect(
+        /class="rm-gname"[^>]*>Ship the release</.test(r.html),
+        "grouped by goal: the parent heads its group",
+      );
+      expect(
+        /class="rm-mile-t"[^>]*>Ship the release<span class="rm-mile-d"[^>]*> · [A-Z][a-z]{2} \d{1,2}(, \d{4})? · 1 ends after it/.test(
+          r.html,
+        ),
+        `the goal's date is a milestone on the ruler, with its late child: ${/class="rm-mile-t"[\s\S]{0,200}/.exec(r.html)?.[0]}`,
+      );
+      expect(
+        /aria-label="Write the docs: [^"]*ends after Ship the release/.test(
+          r.html,
+        ),
+        "a child that ends after its goal says so",
+      );
+      // It says so on the bar too, in words that don't read as overdue, and its title sits inside whenever it fits.
+      expect(
+        /ends after its goal/.test(r.html) &&
+          !/rm-late-w[^>]*> · late</.test(r.html),
+        "ending after the goal is said as that, never as late",
+      );
+      expect(
+        /aria-label="Draft the notes: due [A-Z][a-z]{2} \d{1,2}(, \d{4})?, no start/.test(
+          r.html,
+        ),
+        "an item with only a due date says it has no start",
+      );
+      expect(
+        /1 not scheduled/.test(r.html),
+        "the undated item is folded and counted",
+      );
+      expect(
+        /class="rm-agenda"/.test(r.html),
+        "the phone's agenda is drawn too",
+      );
+      // The same fixed reads as the board, however many items or months (the Projects page's ceiling, 9).
+      const cost = Number(
+        (
+          await fetch(BASE + page, {
+            headers: { cookie: b.cookie },
+            redirect: "manual",
+          })
+        ).headers.get("x-githost-web-subrequests"),
+      );
+      const boardCost = Number(
+        (
+          await fetch(BASE + "/acceptance/rdm/projects", {
+            headers: { cookie: b.cookie },
+            redirect: "manual",
+          })
+        ).headers.get("x-githost-web-subrequests"),
+      );
+      expect(
+        cost > 0 && cost <= boardCost && cost <= 9,
+        `the roadmap costs what the board does: ${cost} against the board's ${boardCost}`,
+      );
+      const v = await audit(page, r.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The dates form: one commit, then the roadmap with the item where it was put.
+      const set = await b.post(page, {
+        op: "dates",
+        path: "issues/icons.md",
+        start: day(1),
+        due: day(4),
+      });
+      expect(set.status === 303, `the dates post redirects: ${set.status}`);
+      const after = await b.get(set.location ?? page);
+      expect(
+        after.html.includes("Dates set:") &&
+          /aria-label="Redraw the icons: [A-Z][a-z]{2} \d{1,2}(, \d{4})? – [A-Z][a-z]{2} \d{1,2}(, \d{4})?, 4 days/.test(
+            after.html,
+          ),
+        "the item has its new dates, said as a commit by you",
+      );
+      const cleared = await b.post(page, {
+        op: "dates",
+        path: "issues/notes.md",
+        clear: "1",
+      });
+      const afterClear = await b.get(cleared.location ?? page);
+      expect(
+        cleared.status === 303 && afterClear.html.includes("Dates cleared"),
+        `Clear dates removes both: ${cleared.status}`,
+      );
+    },
+  );
+
+  await check(
     "a card whose file its project's branch and main both changed says so, linking main's version, and so does its issue page",
     async () => {
       const { url: durl } = await api<{ url: string }>(
