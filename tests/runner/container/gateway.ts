@@ -62,7 +62,7 @@ createServer((req, res) => {
     if (path === "/mcp") {
       const answer = await fetch(mcp.url, {
         method: req.method ?? "POST",
-        ...(req.method === "POST" ? { body: await body(req) } : {}),
+        ...(req.method === "POST" ? { body: new Uint8Array(await body(req)) } : {}),
       });
       res.writeHead(answer.status, {
         "content-type": answer.headers.get("content-type") ?? "application/json",
