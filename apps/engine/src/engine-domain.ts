@@ -30,6 +30,7 @@ import {
   mintEgress,
   mintKeyGrants,
 } from "./egress-auth.ts";
+import { PARTS_MAX } from "./flight-bounds.ts";
 import {
   JOB_DEADLINE_MS,
   LAST_CHOICE,
@@ -800,6 +801,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return this.receivePack(req, keys);
       case "upload-pack":
         return this.uploadPack(req, keys);
+      case "flight":
+        if (action !== "follow")
+          throw new HttpError({
+            status: 404,
+            message: "No such flight action",
+          });
+        return this.follow(req, keys);
       case "code":
         if (action === undefined || action === "")
           throw new HttpError({ status: 404, message: "No action" });
@@ -871,10 +879,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         : undefined;
     const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
-    if (action === "archive") return this.archive(v, own);
+    const lazy = lazyOf(body, v.scope.keys);
+    if (action === "archive") return this.archive(v, own, lazy);
     if (action === "merge" || action === "make")
-      return this.writing(v, action, own);
-    return this.codeCall(v, action, own, null);
+      return this.writing(v, action, own, lazy);
+    return this.codeCall(v, action, own, null, lazy);
   }
 
   /**
@@ -887,6 +896,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     v: Verified,
     action: "merge" | "make",
     own: Record<string, unknown>,
+    lazy: readonly string[],
   ): Promise<Response> {
     const repo = v.claim.repo;
     const key = own["key"];
@@ -909,13 +919,15 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
   /**
    * The Container's code action, with the packs and the egress grants added, and the prefix it may
-   * write: a merge's or a made object's, null for every read.
+   * write: a merge's or a made object's, null for every read. `lazy` are the packs it fills only
+   * if the read names an object the others lack (lazyOf).
    */
   private async codeCall(
     v: Verified,
     action: string,
     own: Record<string, unknown>,
     write: string | null,
+    lazy: readonly string[],
   ): Promise<Response> {
     const egress = await this.egressFor(v, write !== null);
     const payload = JSON.stringify({
@@ -923,6 +935,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       write,
       repo: v.claim.repo,
       packs: v.scope.keys,
+      lazy,
       egress_grants: Object.fromEntries(egress.grants),
     } satisfies Record<string, unknown>);
     const headers = new Headers({ "content-type": "application/json" });
@@ -1007,6 +1020,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   private async archive(
     v: Verified,
     own: Record<string, unknown>,
+    lazy: readonly string[],
   ): Promise<Response> {
     const { head, ...params } = own;
     const commit = params.commit;
@@ -1017,6 +1031,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         "archive",
         { ...params, force },
         null,
+        lazy,
       );
       if (!built.ok) return built;
       const a: unknown = await built.json();
@@ -1702,6 +1717,40 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 
   /**
+   * POST /flight/follow: framed (UploadPackHead, then `{hash, from}`), under the grant the
+   * upload-pack carried. The engine answers from its own flight registry: its NDJSON events as
+   * they come, or a 404 when it has no such flight. Only part numbers pass through here, never a
+   * pack's bytes, so a reset of this object cuts a follow the caller opens again, not a clone.
+   */
+  protected async follow(req: Request, keys: IssuerKeys): Promise<Response> {
+    if (req.body === null)
+      throw new HttpError({ status: 400, message: "No body" });
+    const { head, rest } = await readFramed(req.body);
+    const v = await this.verified(head, keys, "upload-pack");
+    const asked: unknown = await new Response(rest).json();
+    const hash: unknown = Reflect.get(Object(asked), "hash");
+    const from: unknown = Reflect.get(Object(asked), "from");
+    if (
+      typeof hash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(hash) ||
+      typeof from !== "number" ||
+      !Number.isSafeInteger(from) ||
+      from < 0 ||
+      from >= PARTS_MAX
+    )
+      throw new HttpError({
+        status: 400,
+        message: "A follow names a flight's hash and the part it's from",
+      });
+    return this.forward(
+      v,
+      `/flight/${hash}?follow&from=${String(from)}`,
+      new Headers(),
+      null,
+    );
+  }
+
+  /**
    * How long the engine's gate may queue this build (eng-flight): a repository's own engine is
    * always the last choice, nothing spills from it, so it queues rather than answer busy.
    */
@@ -1728,6 +1777,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     if (h.deepenNot.length > 0)
       headers.set("x-githost-deepen-not", h.deepenNot.join(","));
+    if (h.follow === true) headers.set("x-githost-follow", "1");
     for (const [k, val] of Object.entries(this.waitHeaders(v, req)))
       headers.set(k, val);
     const body = joined(
