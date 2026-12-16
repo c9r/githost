@@ -93,6 +93,8 @@ type ReceiveStarted =
         readonly hooksRule: readonly string[];
         /** The writer is an admin: past a rule that doesn't enforce admins, it may force-push. */
         readonly admin: boolean;
+        /** The writer may choose an empty repository's default branch (RefsOps.mayChoose). */
+        readonly choosesDefault: boolean;
         /** Whom a required review counts the writer as (can()'s); null, itself. */
         readonly countsAs: Reach.CountsAs | null;
         /** What RepoService judges the push's updates by (pushhooks.ts). */
@@ -159,6 +161,8 @@ interface ReceiveCommit {
   readonly hooksRule: readonly string[];
   /** The writer is an admin (start's `admin`). */
   readonly admin: boolean;
+  /** Start's `choosesDefault`. */
+  readonly choosesDefault: boolean;
   /** Start's `countsAs`: a proposal's author, and a pushed head's, keep it. */
   readonly countsAs: Reach.CountsAs | null;
   readonly outcome: ReceiveOutcome;

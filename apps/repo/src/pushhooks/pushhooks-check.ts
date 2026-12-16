@@ -4,6 +4,7 @@
 // and answer anything at all. The runtime's caps and shapes are a courtesy to honest code; the
 // repo holds them here, and nothing the sandbox answers is trusted further than this file says.
 import {
+  EVENTS,
   type Effect,
   type Outcome,
   PUSHED_CAPS,
@@ -54,8 +55,11 @@ function hookProblem(h: unknown): string | null {
     RESERVED.has(h.name)
   )
     return `a hook's name is 1 to ${NAME_CHARS} characters, and not githost, keep-comments or register.ts`;
-  if (h.event !== "push" && h.event !== "pushed")
-    return `${h.name}: the event is "push" or "pushed"`;
+  if (!EVENTS.some((e) => e === h.event))
+    return `${h.name}: githost has no such event for a hook`;
+  // Absent from one registered before issues could be reacted to.
+  if (h.from !== undefined && h.from !== null && h.from !== "anyone")
+    return `${h.name}: from is "anyone" or left out`;
   const r =
     globs(h.ref, REF_GLOB_CHARS, `${h.name}: ref`) ??
     globs(h.paths, 1024, `${h.name}: paths`);
@@ -96,6 +100,7 @@ export function checkRegistered(
       content: x.content,
       partial: x.partial,
       catches: x.catches,
+      from: x.from === "anyone" ? "anyone" : null,
     });
   }
   const total = out.reduce(

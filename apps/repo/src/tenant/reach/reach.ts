@@ -561,6 +561,16 @@ interface GrantsAnswer {
   readonly next: number | null;
 }
 
+/** `GET /reach/repos/:repoId/shut-out`: the agents kept out of a repository, for its export. */
+interface ShutOutAnswer {
+  readonly accountIds: readonly number[];
+  /** The last account's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
+/** `PUT /reach/restore/:repoId/:accountId`: a grant as it was, or a null role for an agent shut out. */
+type RestorePut = GrantPut | { readonly role: null };
+
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
   readonly teams: readonly (Team & { readonly role: Role })[];
@@ -654,6 +664,8 @@ export type {
   Team,
   GrantPut,
   GrantsAnswer,
+  RestorePut,
+  ShutOutAnswer,
   GrantChange,
   InvitationKind,
   InvitationAsk,

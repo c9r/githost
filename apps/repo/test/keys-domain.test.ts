@@ -754,6 +754,8 @@ describe("changing a key", () => {
         key: TEST_KEYS.repoPrivate,
         sub: { kind: "service", purpose: "keys", for: by },
       });
+    const look = () =>
+      ok(asPerson<Keys.View>(repoId, "GET", "/keys/" + String(key.number)));
     const change = async (by: number, body: object) =>
       call<Keys.View & { type?: string }>(
         keysOf(repoId),
@@ -763,6 +765,7 @@ describe("changing a key", () => {
         {
           tenantId: OWNER,
           generation: 0,
+          version: (await look()).version,
           ...body,
         },
       );
@@ -784,6 +787,15 @@ describe("changing a key", () => {
     expect(await use(key, agent, { path: "/sites/other" })).toMatchObject({
       may: false,
     });
+    // Its saver, still looking at the key as it was, can't undo that without knowing, nor with the key.
+    for (const body of [{ where: WHERE }, { where: WHERE, value: VALUE }])
+      expect(
+        await change(OWNER, { ...body, version: key.version }),
+      ).toMatchObject({ status: 409, body: { type: "key-changed" } });
+    expect(await change(OWNER, { where: WHERE, version: null })).toMatchObject({
+      status: 422,
+    });
+    expect((await look()).where).toEqual(narrower);
     // Whoever saved it.
     expect(await change(OWNER, { where: elsewhere })).toMatchObject(needed);
     expect(
@@ -837,6 +849,7 @@ describe("the list", () => {
     const said = await ok(
       asPerson<Keys.View>(repoId, "PUT", "/keys/" + String(first.number), {
         about: "Something else",
+        version: first.version,
       }),
     );
     expect(said).toMatchObject({
@@ -888,7 +901,10 @@ describe("what's refused", () => {
         where: WHERE,
         ...part,
       });
-    expect((await tried({ name: "site_token" })).status).toBe(409);
+    expect(await tried({ name: "site_token" })).toMatchObject({
+      status: 409,
+      body: { type: "name-taken" },
+    });
     for (const part of [
       { name: "1X" },
       { name: "GITHUB_X" },
@@ -910,10 +926,14 @@ describe("what's refused", () => {
     const key = await save(repoId);
     const outside = await makeAgent(repoId, { role: null });
     const cut = await makeAgent(repoId, { grant: NO_GRANT });
-    for (const agent of [outside, cut, { ...cut, id: 2 ** 40 + 999_999 }])
+    for (const [agent, type] of [
+      [outside, "agent-no-access"],
+      [cut, "agent-stopped"],
+      [{ ...cut, id: 2 ** 40 + 999_999 }, "agent-stopped"],
+    ] as const)
       expect(await give(repoId, key, agent)).toMatchObject({
         status: 422,
-        body: { type: "agent-cant" },
+        body: { type },
       });
     // Named as someone else's, it isn't theirs to answer for.
     const agent = await makeAgent(repoId);
