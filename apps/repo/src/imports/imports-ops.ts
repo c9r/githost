@@ -68,6 +68,7 @@ import {
   type PartTarget,
   type PartUrl,
 } from "./imports.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 const NOTHING = "nothing to update: give updates, or upload a bundle with refs";
 
@@ -223,12 +224,7 @@ async function finish(
     bytes: size,
     use: "push",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   const now = Date.now();
   const receive = crypto.randomUUID();
   const prefix = storageKey(repo.repoId);
