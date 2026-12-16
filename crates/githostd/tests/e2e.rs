@@ -1431,3 +1431,54 @@ fn a_remove_job_frees_a_folder_inside_the_agents_and_nothing_outside() {
     assert_eq!(a["ok"], true, "{a}");
     assert_eq!(a["reclaimed"]["bytes"], 0);
 }
+
+#[test]
+fn a_stop_answers_when_nothing_can_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = Fake::start();
+    fake.agent("kim", "x");
+    let url = fake.repo("work");
+    let r = start_runner(&fake, json!({}), json!({}));
+    let folder = r.home.join("agents/kim");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".fake-claude.json"),
+        json!({ "waitFor": ["work"], "write": { "work/new.txt": "not committed\n" }, "stayAlive": true, "idleMs": 500 })
+            .to_string(),
+    )
+    .unwrap();
+    fake.push_job(json!({ "id": "k1", "kind": "start", "agent": { "login": "kim" }, "session": "s-kim-1", "repos": [{ "url": url }] }));
+    assert_eq!(ack_of(&fake, "k1", 60)["ok"], true);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !folder.join("work/new.txt").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // As on a full disk: nothing new can be written in githostd's home or the agent's folder.
+    let mode = |p: &Path, m: u32| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    struct Back(Vec<PathBuf>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+    let locked = vec![
+        r.home.clone(),
+        folder.clone(),
+        folder.join("work"),
+        folder.join("work/.git"),
+    ];
+    for p in &locked {
+        mode(p, 0o555);
+    }
+    let _back = Back(locked);
+    fake.push_job(json!({ "id": "k2", "kind": "stop", "agent": { "login": "kim" }, "session": "s-kim-1", "by": "owner" }));
+    let a = ack_of(&fake, "k2", 120);
+    assert_eq!(
+        a["ok"], true,
+        "the stop is answered, and the session ends: {a}"
+    );
+}

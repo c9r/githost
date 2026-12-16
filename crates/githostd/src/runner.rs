@@ -196,6 +196,9 @@ fn disk_note(folder: &Path) -> String {
     )
 }
 
+/// How long a job's answer waits for the save before it: past this, it's answered unsaved.
+const SAVE_BEFORE_ANSWER: Duration = Duration::from_secs(90);
+
 /// Beside a clone that couldn't be made: why.
 fn failed_note(dest: &Path) -> PathBuf {
     let mut n = dest.as_os_str().to_owned();
@@ -800,7 +803,10 @@ impl Runner {
     /// Change the state, then write state.json, outside the state lock (newest wins).
     fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
         let (r, at, bytes) = {
-            let mut g = self.state.lock().unwrap();
+            let mut g = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let r = f(&mut g);
             *self.creds.write().unwrap() = Arc::new(creds_of(&g));
             let at = self.state_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -818,9 +824,38 @@ impl Runner {
     /// a job is done, because from then on the container may be stopped. False: it isn't saved, and
     /// what changed since the last save is only on this disk.
     fn save(&self) -> bool {
-        let Some(m) = &self.memory else { return true };
+        self.save_within(None).unwrap_or(false)
+    }
+
+    /// The memory, waiting at most `within` for a save another thread is making (`None`: as long as
+    /// it takes). None when it's still busy then. A lock a panicking thread left is taken as it is:
+    /// what's in it is the last state written, and a job must still answer.
+    fn memory_within(&self, within: Option<Duration>) -> Option<std::sync::MutexGuard<'_, Memory>> {
+        let m = self.memory.as_ref()?;
+        let Some(within) = within else {
+            return Some(m.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        };
+        let until = Instant::now() + within;
+        loop {
+            match m.try_lock() {
+                Ok(g) => return Some(g),
+                Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(std::sync::TryLockError::WouldBlock) => return None,
+            }
+        }
+    }
+
+    /// `save`, waiting at most `within` for one already under way. None: still busy then.
+    fn save_within(&self, within: Option<Duration>) -> Option<bool> {
+        if self.memory.is_none() {
+            return Some(true);
+        }
         let from = std::time::Instant::now();
-        match m.lock().unwrap().save() {
+        let mut m = self.memory_within(within)?;
+        Some(match m.save() {
             Ok(s) => {
                 if s.sent > 0 {
                     eprintln!(
@@ -843,7 +878,7 @@ impl Runner {
                 warnings.push(w);
                 false
             }
-        }
+        })
     }
 
     /// Whether a session sleeps here that githost still takes for running. One woken or ended since
@@ -960,13 +995,18 @@ impl Runner {
     }
 
     fn session(&self, id: &str) -> Option<Session> {
-        self.state.lock().unwrap().sessions.get(id).cloned()
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .get(id)
+            .cloned()
     }
 
     pub fn sessions(&self) -> Vec<Session> {
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .values()
             .cloned()
@@ -1340,7 +1380,12 @@ impl Runner {
     }
 
     fn running(&self) -> usize {
-        running_in(&self.state.lock().unwrap())
+        running_in(
+            &self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     fn at_capacity(&self) -> Res<()> {
@@ -1415,9 +1460,33 @@ impl Runner {
 
     /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
     /// clone, start or keep never delays it.
+    /// `handle`, answering even when it panics: a job thread that dies takes its answer with it, and
+    /// githost offers the job again for ever (keys-lead's stop, on a full disk).
+    pub fn answer(&self, job: &Job) -> serde_json::Value {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(job))) {
+            Ok(v) => v,
+            Err(p) => {
+                let why = p
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| p.downcast_ref::<&str>().copied())
+                    .unwrap_or("a panic");
+                let v =
+                    json!({ "ok": false, "error": format!("githostd failed on this job: {why}") });
+                record(
+                    &self.home,
+                    json!({ "job": job.id, "kind": job.kind, "agent": job.agent.login, "panicked": why }),
+                );
+                v
+            }
+        }
+    }
+
     pub fn handle(&self, job: &Job) -> serde_json::Value {
         let lock = self.agent_lock(&job.agent.login);
-        let _g = lock.lock().unwrap();
+        let _g = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Every job brings the agent's current identity; a session taken back from githost
         // learns its name and email here.
         if !job.agent.email.is_empty() {
@@ -1454,7 +1523,13 @@ impl Runner {
 
     fn start(&self, job: &Job) -> Res<serde_json::Value> {
         let session = job.session.clone().ok_or("a start job needs a session")?;
-        if let Some(s) = self.state.lock().unwrap().sessions.get(&session) {
+        if let Some(s) = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .get(&session)
+        {
             return Ok(
                 json!({ "ok": true, "native_id": s.native.session_id, "workdir": s.workdir }),
             );
@@ -1462,7 +1537,7 @@ impl Runner {
         if let Some(other) = self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .values()
             .find(|s| s.agent.login == job.agent.login)
@@ -1590,10 +1665,21 @@ impl Runner {
     /// on one clone. What it returns is for the agent: a paragraph for each clone still waiting
     /// (empty when there's none), so it doesn't work on in a clone it takes to be whole.
     fn wake_clones(&self, s: &Session) -> String {
-        let Some(m) = &self.memory else {
+        self.wake_clones_of(s, false)
+    }
+
+    /// `wake_clones`; for a stop (`ending`), only clones with no objects at all, which have nothing
+    /// to keep until they're back, and not while a save holds the memory: a clone left readable can
+    /// be kept as it is, and a stop mustn't wait minutes on a fetch or a save (keys-lead's stops on
+    /// a full disk went unanswered).
+    fn wake_clones_of(&self, s: &Session, ending: bool) -> String {
+        let bound = ending.then_some(Duration::from_secs(30));
+        let Some(mut waiting) = self.memory_within(bound).map(|m| m.waiting_clones()) else {
             return String::new();
         };
-        let waiting = m.lock().unwrap().waiting_clones();
+        if ending {
+            waiting.retain(|g| !g.join("objects").is_dir());
+        }
         let env = if waiting.is_empty() {
             Vec::new()
         } else {
@@ -1754,7 +1840,14 @@ impl Runner {
         let Some(b) = self.behind.lock().unwrap().remove(session) else {
             return;
         };
-        let Some(s) = self.state.lock().unwrap().sessions.get(session).cloned() else {
+        let Some(s) = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .get(session)
+            .cloned()
+        else {
             return;
         };
         if b.wake {
@@ -1784,7 +1877,12 @@ impl Runner {
             .join(&c.name);
         let live = || {
             !self.stopping.load(Ordering::Relaxed)
-                && self.state.lock().unwrap().sessions.contains_key(&s.session)
+                && self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sessions
+                    .contains_key(&s.session)
         };
         record(
             &self.home,
@@ -1868,7 +1966,13 @@ impl Runner {
     /// same folder and says why. Either way the ack says which (`resumed`).
     fn resume(&self, job: &Job) -> Res<serde_json::Value> {
         let session = job.session.clone().ok_or("a resume job needs a session")?;
-        if let Some(s) = self.state.lock().unwrap().sessions.get(&session) {
+        if let Some(s) = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .get(&session)
+        {
             return Ok(
                 json!({ "ok": true, "native_id": s.native.session_id, "workdir": s.workdir, "resumed": s.files_of.is_some() }),
             );
@@ -1887,7 +1991,11 @@ impl Runner {
             return fresh("its folder was reclaimed".into());
         };
         self.check_budget(job)?;
-        let ended_with = (self.state.lock().unwrap().ended)
+        let ended_with = (self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ended)
             .get(&job.agent.login)
             .is_some_and(|f| f.plugin);
         let plugin = self.resumes_with_plugin(ended_with);
@@ -1901,7 +2009,7 @@ impl Runner {
         let files_of = self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .ended
             .get(&job.agent.login)
             .and_then(|e| e.files_of.clone());
@@ -1998,7 +2106,14 @@ impl Runner {
 
     fn wake(&self, job: &Job) -> Res<serde_json::Value> {
         let session = job.session.clone().ok_or("a wake job needs a session")?;
-        let Some(mut s) = self.state.lock().unwrap().sessions.get(&session).cloned() else {
+        let Some(mut s) = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .get(&session)
+            .cloned()
+        else {
             // Nothing here can resume it; say so once, as ended, rather than failing every wake.
             self.unresumable(
                 &session,
@@ -2098,7 +2213,12 @@ impl Runner {
         let why = format!("renewed by {}", job.by.as_deref().unwrap_or("githost"));
         let mut ended = json!(null);
         if let Some(old) = &job.ends
-            && self.state.lock().unwrap().sessions.contains_key(old)
+            && self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sessions
+                .contains_key(old)
         {
             ended = self.end(old, &why)?;
             if ended["ok"] == json!(false) {
@@ -2112,7 +2232,13 @@ impl Runner {
 
     fn stop(&self, job: &Job) -> Res<serde_json::Value> {
         let session = job.session.clone().ok_or("a stop job needs a session")?;
-        if !self.state.lock().unwrap().sessions.contains_key(&session) {
+        if !self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .contains_key(&session)
+        {
             return Ok(json!({ "ok": true, "note": "not running on this runner" }));
         }
         self.end(
@@ -2199,7 +2325,7 @@ impl Runner {
         let live = self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .values()
             .find(|s| &s.agent.login == login)
@@ -2211,7 +2337,13 @@ impl Runner {
             )?,
             None => json!({ "ok": true }),
         };
-        let folder = self.state.lock().unwrap().ended.get(login).cloned();
+        let folder = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ended
+            .get(login)
+            .cloned();
         let Some(f) = folder else {
             v["note"] = json!("no folder on this runner");
             return Ok(v);
@@ -2244,7 +2376,7 @@ impl Runner {
         let s = self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .get(session)
             .cloned()
@@ -2296,7 +2428,7 @@ impl Runner {
                 };
                 // A clone still without its objects (the container came up for this stop, with no
                 // session to wake them) has nothing to push until they're back.
-                let waiting = self.wake_clones(&s);
+                let waiting = self.wake_clones_of(&s, true);
                 if !waiting.is_empty() {
                     eprintln!("githostd: ending {session}:{waiting}");
                 }
@@ -2595,7 +2727,7 @@ impl Runner {
         let ended: Vec<(String, EndedFolder)> = self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .ended
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -2610,7 +2742,15 @@ impl Runner {
             let Ok(_g) = lock.try_lock() else {
                 continue;
             };
-            if self.state.lock().unwrap().ended.get(&login).map(|e| e.at) != Some(f.at) {
+            if self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .ended
+                .get(&login)
+                .map(|e| e.at)
+                != Some(f.at)
+            {
                 continue;
             }
             match disk::remove(&root, &f.workdir) {
@@ -2654,7 +2794,7 @@ impl Runner {
         let ended: Vec<(String, EndedFolder)> = self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .ended
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -2688,7 +2828,13 @@ impl Runner {
                     let Ok(_g) = lock.try_lock() else {
                         continue;
                     };
-                    if self.state.lock().unwrap().sessions.contains_key(&sid) {
+                    if self
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .sessions
+                        .contains_key(&sid)
+                    {
                         let v = self
                             .end(&sid, "ended: githost doesn't expect it to run")
                             .unwrap_or_else(|e| json!({ "ok": false, "error": e }));
@@ -2910,7 +3056,12 @@ impl Runner {
         let rows = self.claude.list(&self.base_env()).unwrap_or_default();
         for k in known {
             if (k.state != "running" && k.state != "asleep")
-                || self.state.lock().unwrap().sessions.contains_key(&k.session)
+                || self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sessions
+                    .contains_key(&k.session)
             {
                 continue;
             }
@@ -3060,10 +3211,19 @@ impl Runner {
                     // start, keeping its work) never holds up another's start, stop or retire.
                     let me = self.clone();
                     jobs.push(std::thread::spawn(move || {
-                        let v = me.handle(&job);
+                        let mut v = me.answer(&job);
                         let first = me.saves_before_answering(&job);
                         if first {
-                            me.save();
+                            // Bounded: an answer that waits on a save never ending (a full disk, a
+                            // save of gigabytes under way) isn't heard, and the job comes again.
+                            let saved = me.save_within(Some(SAVE_BEFORE_ANSWER));
+                            if saved != Some(true) && v.is_object() {
+                                v["saved"] = json!(false);
+                                v["save_failed"] = json!(match saved {
+                                    None => "a save already under way didn't finish in time",
+                                    _ => "the save failed (the record and the next report say why)",
+                                });
+                            }
                         }
                         if let Err(e) = me.api.ack(&job.id, &v) {
                             record(
@@ -3166,6 +3326,58 @@ mod tests {
         let memory = Memory::new(&root, vec![], Box::new(store));
         let r = Runner::new(root.join("home"), Config::default(), "t", Some(memory));
         (r, manifests)
+    }
+
+    #[test]
+    fn a_save_under_way_holds_an_answer_only_so_long() {
+        let (r, _) = with_storage_away("busy-save", 0);
+        let held = Arc::new(std::sync::Barrier::new(2));
+        let (r2, h2) = (r.clone(), held.clone());
+        // Another thread's save that doesn't end soon (gigabytes, or a disk that's full).
+        let saver = std::thread::spawn(move || {
+            let _m = r2.memory.as_ref().unwrap().lock().unwrap();
+            h2.wait();
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        held.wait();
+        let began = Instant::now();
+        assert_eq!(r.save_within(Some(Duration::from_millis(500))), None);
+        assert!(began.elapsed() < Duration::from_secs(2));
+        // A stop doesn't wait on it to wake clones either.
+        let s: Session = serde_json::from_value(json!({
+            "session": "s1", "agent": { "login": "a1", "name": "a1", "email": "a1@x.example" },
+            "native": { "id": "", "session_id": "n1" }, "nonce": "n", "workdir": "/w",
+            "state": "running", "started": 0
+        }))
+        .unwrap();
+        let began = Instant::now();
+        assert_eq!(r.wake_clones_of(&s, true), "");
+        assert!(began.elapsed() < Duration::from_secs(35));
+        saver.join().unwrap();
+        assert_eq!(r.save_within(Some(Duration::from_millis(500))), Some(true));
+    }
+
+    #[test]
+    fn a_job_that_panics_is_answered() {
+        let r = Runner::new(
+            std::env::temp_dir().join(format!("githostd-panic-{}", std::process::id())),
+            Config::default(),
+            "t",
+            None,
+        );
+        // A poisoned state lock, as a panic while holding it leaves: later jobs still run.
+        let r2 = r.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = r2.state.lock().unwrap();
+            panic!("on purpose");
+        })
+        .join();
+        let job: Job = serde_json::from_value(json!({
+            "id": "j1", "kind": "stop", "agent": { "login": "a1" }, "session": "nowhere"
+        }))
+        .unwrap();
+        let v = r.answer(&job);
+        assert_eq!(v["ok"], true, "{v}");
     }
 
     #[test]
