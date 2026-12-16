@@ -6,7 +6,17 @@
 import { env } from "cloudflare:workers";
 import type { Verified } from "@githost/auth/credential";
 import type { State as RateState } from "@githost/lib/ratelimit";
-import type { D1Like } from "@githost/directory/read";
+import type {
+  D1Like,
+  Query,
+  accountsByIdsQuery,
+  accountsByLoginsQuery,
+  agentsByIdsQuery,
+  agentsByLoginsQuery,
+  repoByNameQuery,
+  reposByIdsQuery,
+} from "@githost/directory/read";
+import type * as Reads from "@githost/repo/reads";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -324,7 +334,13 @@ const DIRECTORY = {
   ],
 } as const;
 
-function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
+/** The row a directory query's statement answers, as its typed query says. */
+type RowOf<F extends (...args: never[]) => Query<unknown[]>> =
+  ReturnType<F> extends Query<(infer R)[]> ? R : never;
+
+function accountRow(
+  a: (typeof DIRECTORY.accounts)[number],
+): RowOf<typeof accountsByIdsQuery> {
   return {
     id: a.id,
     login: a.login,
@@ -337,15 +353,36 @@ function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
   };
 }
 
-function agentRow(g: (typeof DIRECTORY.agents)[number]) {
+function agentRow(
+  g: (typeof DIRECTORY.agents)[number],
+): RowOf<typeof agentsByIdsQuery> {
   const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
   return {
     id: g.id,
     owner_id: g.owner_id,
     owner: owner?.login ?? "",
-    owner_type: "User",
+    owner_type: owner?.type ?? "User",
     name: g.name,
     retired_at: null,
+    revoked: 0,
+    created_at: 1,
+  };
+}
+
+/** A repository's row as the directory's reads by id and by name answer it. */
+function repoRow(
+  r: (typeof DIRECTORY.repos)[number],
+  owner: (typeof DIRECTORY.accounts)[number],
+): RowOf<typeof reposByIdsQuery> {
+  return {
+    id: r.id,
+    owner_id: r.owner_id,
+    owner: owner.login,
+    owner_type: owner.type,
+    name: r.name,
+    created_at: 1,
+    login_v: 0,
+    redirected: 0,
   };
 }
 
@@ -366,25 +403,21 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
     return DIRECTORY.repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)
-        ? [
-            {
-              id: r.id,
-              owner_id: r.owner_id,
-              owner: o.login,
-              owner_type: o.type,
-              name: r.name,
-              created_at: 1,
-              login_v: 0,
-              redirected: 0,
-            },
-          ]
+        ? [repoRow(r, o) satisfies RowOf<typeof repoByNameQuery>]
         : [];
     });
   }
   if (sql.startsWith("WITH asked (lc)")) {
     const asked = jsonParam(params).map(lc);
     return DIRECTORY.accounts.flatMap((a) =>
-      asked.includes(a.login) ? [{ asked: a.login, ...accountRow(a) }] : [],
+      asked.includes(a.login)
+        ? [
+            {
+              asked: a.login,
+              ...accountRow(a),
+            } satisfies RowOf<typeof accountsByLoginsQuery>,
+          ]
+        : [],
     );
   }
   if (sql.includes("FROM json_each(?) p")) {
@@ -395,7 +428,12 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
       return DIRECTORY.agents.flatMap((g) => {
         const row = agentRow(g);
         return row.owner === owner && g.name === name
-          ? [{ ...row, asked: row.owner + "/" + g.name }]
+          ? [
+              {
+                ...row,
+                asked: row.owner + "/" + g.name,
+              } satisfies RowOf<typeof agentsByLoginsQuery>,
+            ]
           : [];
       });
     });
@@ -404,20 +442,7 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
     const ids = jsonParam(params);
     return DIRECTORY.repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
-      return o !== undefined && ids.includes(r.id)
-        ? [
-            {
-              id: r.id,
-              owner_id: r.owner_id,
-              owner: o.login,
-              owner_type: o.type,
-              name: r.name,
-              created_at: 1,
-              login_v: 0,
-              redirected: 0,
-            },
-          ]
-        : [];
+      return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
     });
   }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
@@ -535,7 +560,10 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const inbox = options.inbox ?? (() => NO_CONTENT);
   const reads =
     options.reads ??
-    (() => ({ status: 200, body: { repos: [], cursor: null } }));
+    (() => ({
+      status: 200,
+      body: { repos: [], cursor: null } satisfies Reads.ReposAnswer,
+    }));
   const repo = options.repo ?? (() => NO_CONTENT);
   const tenant = options.tenant ?? (() => NO_CONTENT);
   const account = options.account ?? (() => NO_CONTENT);

@@ -3,6 +3,7 @@
 // re-verified once and never more.
 import { describe, expect, it, vi } from "vitest";
 import { handleMcpRequest } from "../src/service.ts";
+import type * as Inbox from "@githost/repo/inbox";
 import {
   REVOKED_MESSAGE,
   REVOKED_TOKEN,
@@ -26,7 +27,10 @@ const GRANT_PENDING = {
   headers: { "Retry-After": "0" },
 };
 
-const THREADS = { status: 200, body: { threads: [], next: null } };
+const THREADS = {
+  status: 200,
+  body: { threads: [], next: null } satisfies Inbox.ThreadsAnswer,
+};
 
 describe("the 401 and the metadata", () => {
   it("no Authorization is 401 with the WWW-Authenticate claude.ai starts its flow from", async () => {
