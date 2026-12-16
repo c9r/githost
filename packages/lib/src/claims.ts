@@ -447,6 +447,12 @@ type ClaimsCredential =
     }
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
+  /**
+   * An agent's session in its container's browser (`ghw_`, a cookie that session's token got for
+   * githost's pages alone): the session token's identity and authority, and its limits (`session`
+   * names the session), for pages only. Never git's, the API's or MCP's.
+   */
+  | { readonly kind: "browser" }
   /** A connected app's access token. */
   | { readonly kind: "connector"; readonly app: string };
 
@@ -1016,12 +1022,29 @@ function parseToken(value: unknown): ClaimsToken | undefined {
   };
 }
 
+/**
+ * Whether `p` is an agent on its own token: a token it was given, its session's token (`session`),
+ * or that session's browser cookie (`browser`), which is the same authority as the session's token.
+ * Every gate that admits "an agent on its own token" asks this, so no gate weighs the kinds itself
+ * and a new kind can't be forgotten in one. What outlasts a session is refused apart, by the seal's
+ * `session` (auth's requireNotSession).
+ */
+function isOwnAgentToken(p: ClaimsPrincipal): boolean {
+  return (
+    p.kind === "agent" &&
+    (p.credential.kind === "token" ||
+      p.credential.kind === "session" ||
+      p.credential.kind === "browser")
+  );
+}
+
 /** A principal's credential, or undefined: an absent or unknown one never reads as signed in. */
 function parseCredential(value: unknown): ClaimsCredential | undefined {
   if (!isRecord(value)) return undefined;
   switch (value.kind) {
     case "signed-in":
     case "session":
+    case "browser":
       return hasOnly(value, ["kind"]) ? { kind: value.kind } : undefined;
     case "connector":
       return hasOnly(value, ["kind", "app"]) && isName(value.app)
@@ -1921,6 +1944,7 @@ export type {
   PacksPurpose,
 };
 export {
+  isOwnAgentToken,
   longestLifetime,
   CLAIMS_KID,
   CLAIMS_MS,

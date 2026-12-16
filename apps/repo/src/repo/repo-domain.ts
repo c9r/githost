@@ -520,7 +520,8 @@ class RepoDomain extends DurableObject<Env> {
         return json(await RepoOps.viewRepo(access));
       case "PATCH": {
         const edit = Messages.parseEdit(await readJson(routing.request));
-        return json(await RepoOps.editRepo(access, edit, now));
+        const edited = await RepoOps.editRepo(access, edit, now);
+        return json(edited);
       }
       case "DELETE":
         await RepoOps.removeRepo(access, now);
