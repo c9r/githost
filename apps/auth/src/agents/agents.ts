@@ -270,12 +270,28 @@ interface TreeAdopted {
   readonly chain: readonly number[];
 }
 
+/**
+ * Why a child moves to another creator: absent, its creator retired and it moves up; "reassigned", its
+ * creator handed it to another of its own agents; "passed", its creator was stopped and it moves up.
+ */
+type TreeMoveKind = "reassigned" | "passed";
+
+/** POST /tree/children/:id/reassign, at a creator: the child is to answer to `to`, another of its own. */
+interface TreeReassignBody {
+  readonly to: number;
+}
+
+/** POST /tree/children/:id/reassign's answer (202): the child, and the creator it moves to. */
+interface TreeReassigned {
+  readonly agent: number;
+  readonly to: number;
+}
+
 /** POST /tree/children, at the creator's object. */
 interface TreeChildBody {
   readonly childId: number;
   /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
   readonly tokenId: string | null;
-        readonly from: number;
   /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
   readonly grantVersion?: number | undefined;
   /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
@@ -526,6 +542,9 @@ export type {
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,
   TreeChildBody as ChildBody,
+  TreeMoveKind as MoveKind,
+  TreeReassignBody as ReassignBody,
+  TreeReassigned as Reassigned,
   TreeMakingBody as MakingBody,
   TreeMaking as Making,
   TreeNarrowBody as NarrowBody,

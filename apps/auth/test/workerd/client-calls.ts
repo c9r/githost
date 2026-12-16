@@ -444,6 +444,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.rechainAgent(access, ref, f.body);
   },
+  "POST /tree/children/:id/reassign": (
+    f: Fixture<Agents.ReassignBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.reassignAgent(access, ref, Number(arg(f, 0)), f.body);
+  },
   "DELETE /tree/children/:id": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

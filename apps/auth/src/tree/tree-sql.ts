@@ -8,6 +8,8 @@ import migration0003 from "../../migrations/tree/0003-revoked-by-admin.sql";
 import migration0004 from "../../migrations/tree/0004-rechain.sql";
 import migration0005 from "../../migrations/tree/0005-narrow.sql";
 import migration0006 from "../../migrations/tree/0006-heard.sql";
+import migration0007 from "../../migrations/tree/0007-move.sql";
+import type * as Agents from "../agents/agents.ts";
 
 /** The tree aspect's migrations, spread into the Domain's list. Append only. */
 const treeMigrations: readonly Migration[] = [
@@ -17,12 +19,13 @@ const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 4, name: "rechain", sql: migration0004 },
   { aspect: "tree", version: 5, name: "narrow", sql: migration0005 },
   { aspect: "tree", version: 6, name: "heard", sql: migration0006 },
+  { aspect: "tree", version: 7, name: "move", sql: migration0007 },
 ];
 
 const STATE_COLUMNS =
   "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
   "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen, " +
-  "narrowAfter, narrowGen";
+  "narrowAfter, narrowGen, passAfter, passBy";
 
 /** Where a retirement's hand-back stands. */
 type RetirePhase = "children" | "repos";
@@ -47,6 +50,8 @@ type StateRow = {
   rechainGen: number;
   narrowAfter: number | null;
   narrowGen: number;
+  passAfter: number | null;
+  passBy: number | null;
 };
 
 /** What a revocation still owes, here. */
@@ -77,6 +82,10 @@ interface TreeState {
   /** Children past this are still to hear this agent's narrower grant; null when none are. */
   readonly narrowAfter: number | null;
   readonly narrowGen: number;
+  /** Children past this are still to pass up to this stopped agent's creator; null when none are. */
+  readonly passAfter: number | null;
+  /** Who stopped it, for the moves' record. */
+  readonly passBy: number | null;
 }
 
 function fromRow(row: StateRow): TreeState {
@@ -99,6 +108,8 @@ function fromRow(row: StateRow): TreeState {
     rechainGen: row.rechainGen,
     narrowAfter: row.narrowAfter,
     narrowGen: row.narrowGen,
+    passAfter: row.passAfter,
+    passBy: row.passBy,
   };
 }
 
@@ -349,6 +360,138 @@ function advanceRetireRepos(
     .toArray();
 }
 
+/** This agent was stopped by `by`: its children pass up, from the first. */
+function startPass(sql: SqlStorage, by: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET passAfter = 0, passBy = ? WHERE id = 1 RETURNING id",
+      by,
+    )
+    .toArray();
+}
+
+/** A child joined this stopped agent at `childId`: it passes up too, the cursor going back before it. */
+function rewindPass(sql: SqlStorage, childId: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET passAfter = min(coalesce(passAfter, ?1), ?1) WHERE id = 1 RETURNING id",
+      childId - 1,
+    )
+    .toArray();
+}
+
+/**
+ * A page of children passed up: the cursor at `after`, done when no child is past it, or at once when
+ * `end` (it retired or was revoked, and its saga has them).
+ */
+function advancePass(sql: SqlStorage, after: number, end: boolean): void {
+  const more =
+    !end &&
+    sql
+      .exec("SELECT childId FROM TreeChild WHERE childId > ? LIMIT 1", after)
+      .toArray().length > 0;
+  sql
+    .exec(
+      "UPDATE TreeState SET passAfter = ? WHERE id = 1 RETURNING id",
+      more ? after : null,
+    )
+    .toArray();
+}
+
+/** A child's move to another creator, as written when it started (TreeMove). */
+interface TreeMove {
+  readonly childId: number;
+  readonly toId: number;
+  /** The chain it heads, toId first. */
+  readonly chain: readonly number[];
+  readonly kind: Agents.MoveKind;
+  readonly byId: number | null;
+  readonly at: number;
+}
+
+type MoveRow = {
+  childId: number;
+  toId: number;
+  chain: string;
+  kind: Agents.MoveKind;
+  byId: number | null;
+  at: number;
+};
+
+const MOVE_COLUMNS = "childId, toId, chain, allotted, back, kind, byId, at";
+
+function fromMoveRow(row: MoveRow): TreeMove {
+  const value: unknown = JSON.parse(row.chain);
+  const list: readonly unknown[] = Array.isArray(value) ? value : [];
+  const chain = list.filter((v): v is number => typeof v === "number");
+  if (chain.length === 0 || chain.length !== list.length)
+    throw new Error("TreeMove: malformed chain");
+  return { ...row, chain };
+}
+
+/** Write a child's move; false when one is pending for it already (that one stands). */
+function insertMove(sql: SqlStorage, move: TreeMove): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO TreeMove (" +
+          MOVE_COLUMNS +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (childId) DO NOTHING RETURNING childId",
+        move.childId,
+        move.toId,
+        JSON.stringify(move.chain),
+        move.kind,
+        move.byId,
+        move.at,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The child's pending move; undefined when none is. */
+function selectMove(sql: SqlStorage, childId: number): TreeMove | undefined {
+  const row = sql
+    .exec<MoveRow>(
+      "SELECT " + MOVE_COLUMNS + " FROM TreeMove WHERE childId = ?",
+      childId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromMoveRow(row);
+}
+
+/** The pending moves, by child id, at most `limit`. */
+function pageMoves(sql: SqlStorage, limit: number): TreeMove[] {
+  return sql
+    .exec<MoveRow>(
+      "SELECT " + MOVE_COLUMNS + " FROM TreeMove ORDER BY childId LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map(fromMoveRow);
+}
+
+/** Whether any move is pending. */
+function hasMoves(sql: SqlStorage): boolean {
+  return sql.exec("SELECT childId FROM TreeMove LIMIT 1").toArray().length > 0;
+}
+
+/** The child arrived at its new creator: its move and its record here go. */
+function finishMove(sql: SqlStorage, childId: number): void {
+  sql
+    .exec("DELETE FROM TreeMove WHERE childId = ? RETURNING childId", childId)
+    .toArray();
+  deleteChild(sql, childId);
+}
+
+/** Whether `childId` is one of this account's children. */
+function hasChild(sql: SqlStorage, childId: number): boolean {
+  return (
+    sql
+      .exec("SELECT childId FROM TreeChild WHERE childId = ?", childId)
+      .toArray().length > 0
+  );
+}
+
 /** Whether a tree/step message is queued: set it, and the failures in a row before the next. */
 function setQueued(sql: SqlStorage, queued: boolean, attempt: number): void {
   sql
@@ -397,7 +540,7 @@ function pageChildren(sql: SqlStorage, after: number, limit: number): number[] {
     .map((r) => r.childId);
 }
 
-export type { RetirePhase, TreeState as State };
+export type { RetirePhase, TreeMove as Move, TreeState as State };
 export {
   treeMigrations as migrations,
   advanceCascade,
@@ -417,6 +560,15 @@ export {
   setQueued,
   setRevokedByAdmin,
   advanceNarrow,
+  advancePass,
+  finishMove,
+  hasChild,
+  hasMoves,
+  insertMove,
+  pageMoves,
+  rewindPass,
+  selectMove,
+  startPass,
   startNarrow,
   startRechain,
   startCascade,
