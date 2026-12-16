@@ -5,6 +5,7 @@
 // allowed for its own repository, and the engine asks only about a key this object gave it.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
@@ -17,6 +18,8 @@ import * as KeysOps from "./keys-ops.ts";
 import * as KeysParse from "./keys-parse.ts";
 import { KEYS_ROUTES } from "./keys-routes.ts";
 import * as KeysSql from "./keys-sql.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
+import { Shared } from "./shared.ts";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -27,6 +30,8 @@ const json = (body: unknown, status = 200): Response =>
 const noContent = (): Response => new Response(null, { status: 204 });
 
 class KeysDomain extends DurableObject<Env> {
+  private readonly standings = new Shared<Reach.KeyStanding>();
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
   }
@@ -73,13 +78,17 @@ class KeysDomain extends DurableObject<Env> {
       await this.ctx.storage.deleteAll();
       return noContent();
     }
-    applyAspectMigrations(this.ctx.storage, KeysSql.migrations);
+    applyAspectMigrations(this.ctx.storage, [
+      ...AuditSql.migrations,
+      ...KeysSql.migrations,
+    ]);
     const access: Keys.ContextAccess = {
       context: {
         env: this.env,
         storage: this.ctx.storage,
         sql: this.ctx.storage.sql,
         ref: this.home(),
+        standings: this.standings,
       },
       opened,
     };
@@ -87,7 +96,11 @@ class KeysDomain extends DurableObject<Env> {
     const agentId = Number(params["agentId"]);
     switch (route.method + " " + route.path) {
       case "PUT /owner":
-        KeysOps.moved(access, KeysParse.parseOwner(await readObject(request)));
+        KeysOps.moved(
+          access,
+          KeysParse.parseOwner(await readObject(request)),
+          Date.now(),
+        );
         return noContent();
       case "GET /keys":
         return json(KeysOps.list(access));
@@ -102,22 +115,52 @@ class KeysDomain extends DurableObject<Env> {
         return json(await KeysOps.change(access, ref, body, Date.now()));
       }
       case "DELETE /keys/:number(\\d+)":
-        KeysOps.remove(access, ref);
+        KeysOps.remove(
+          access,
+          ref,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
         return noContent();
       case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
         const body = KeysParse.parseGive(await readObject(request));
         return json(await KeysOps.give(access, ref, agentId, body, Date.now()));
       }
       case "DELETE /keys/:number(\\d+)/users/:agentId(\\d+)":
-        KeysOps.takeAway(access, ref, agentId);
+        KeysOps.takeAway(
+          access,
+          ref,
+          agentId,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
         return noContent();
-      case "POST /use":
+      case "GET /agents/:agentId(\\d+)":
+        return json(KeysOps.givenTo(access, agentId, Date.now()));
+      case "GET /held":
+        return json(await KeysOps.held(access));
+      case "POST /use": {
+        const body = await readObject(request);
+        // The engine says whose uses these are by its claim: an agent's (`key`, for it) or a job's.
         return json(
-          await KeysOps.use(
+          opened?.claims.kind === "service" &&
+            opened.claims.purpose === "job-key"
+            ? KeysOps.jobUse(access, KeysParse.parseJobUse(body), Date.now())
+            : await KeysOps.use(access, KeysParse.parseUse(body)),
+        );
+      }
+      case "PUT /jobs/:jobId(\\d+)":
+        return json(
+          KeysOps.startJob(
             access,
-            KeysParse.parseUse(await readObject(request)),
+            Number(params["jobId"]),
+            KeysParse.parseJob(await readObject(request)),
+            Date.now(),
           ),
         );
+      case "DELETE /jobs/:jobId(\\d+)":
+        KeysOps.endJob(access, Number(params["jobId"]));
+        return noContent();
       default:
         throw new HttpError({
           status: 404,

@@ -9,6 +9,7 @@ import migration0003 from "../../migrations/credential/0003-made-by.sql";
 import migration0004 from "../../migrations/credential/0004-agents-org.sql";
 import migration0005 from "../../migrations/credential/0005-token-runner.sql";
 import migration0006 from "../../migrations/credential/0006-ending.sql";
+import migration0007 from "../../migrations/credential/0007-made-with.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Credential from "./credential.ts";
 
@@ -30,11 +31,17 @@ const credentialMigrations: readonly Migration[] = [
     sql: migration0005,
   },
   { aspect: "credential", version: 6, name: "ending", sql: migration0006 },
+  {
+    aspect: "credential",
+    version: 7,
+    name: "made-with",
+    sql: migration0007,
+  },
 ];
 
 const TOKEN_COLUMNS =
   "accountId, tokenId, kind, name, hash, full, permissions, repositories, refs, paths, " +
-  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg";
+  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg, madeBy, madeWith";
 
 /** When a token ended: the earlier of its revocation and its expiry (TokenEnded's expression). */
 const ENDED =
@@ -77,17 +84,16 @@ function selectToken(
   return row === undefined ? undefined : Credential.fromRow(row);
 }
 
-/** A new token; `madeBy`: who minted it (null: a session, or no principal). */
+/** A new token. */
 function insertToken(
   sql: SqlStorage,
   params: Credential.Def & Partial<Credential.Val>,
-  madeBy: number | null = null,
 ): Credential.Val {
   const row = sql
     .exec<Credential.Row>(
       "INSERT INTO Token (" +
         TOKEN_COLUMNS +
-        ", madeBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         TOKEN_COLUMNS,
       params.accountId,
       params.tokenId,
@@ -105,7 +111,8 @@ function insertToken(
       params.createdAt ?? Date.now(),
       params.openedBy,
       params.agentsOrg,
-      madeBy,
+      params.madeBy,
+      params.madeWith,
     )
     .one();
   return Credential.fromRow(row);

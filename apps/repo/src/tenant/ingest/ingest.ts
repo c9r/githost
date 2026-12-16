@@ -4,6 +4,7 @@
 // answers how far it has applied, or where to resend from when the batch doesn't follow on. The
 // sender's retention never prunes an event the Tenant hasn't acked.
 
+import type * as Audit from "@githost/lib/audit";
 import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reach from "../reach/reach.ts";
@@ -148,8 +149,10 @@ interface RepoCreatedEvent extends StreamEventBase {
 interface RepoMadeEvent extends StreamEventBase {
   readonly type: "repo/made";
   readonly repoId: number;
-  /** The agent that made it, then its chain's agents: at most 1 + MAX_CHAIN. */
+  /** The agent that made it, then its chain, creator first, up to the person: at most 1 + MAX_CHAIN. */
   readonly makers: readonly number[];
+  /** The act that made it, for the audit log's entries of the roles it gives here. */
+  readonly cause: Audit.Cause | null;
 }
 
 /**
@@ -209,6 +212,9 @@ interface RepoLabelEvent extends StreamEventBase {
 interface RepoRemovedEvent extends StreamEventBase {
   readonly type: "repo/removed";
   readonly repoId: number;
+  readonly why: "repository-purged" | "repository-transferred";
+  /** The act that did it, for the audit log's entries of the access it ends here. */
+  readonly cause: Audit.Cause | null;
 }
 
 /**

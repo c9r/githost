@@ -60,6 +60,8 @@ interface TriggerMessage {
   readonly type: "ci/trigger";
   /** The event, in the repository's log. */
   readonly seq: number;
+  /** Whose act it was (events/record.ts); absent: a stranger's. Its runs carry it. */
+  readonly standing?: Events.Standing | undefined;
   readonly tried?: Tried | undefined;
 }
 
@@ -121,6 +123,7 @@ function recorded(
   repo: Repo.Val,
   event: Events.Def & { readonly seq: number },
   now: number,
+  by: Events.By,
 ): void {
   const { sql } = context;
   const person =
@@ -151,7 +154,7 @@ function recorded(
     CiDefaultSql.unread(sql, refOf(repo)) !== undefined ||
     CiDefaultSql.listening(sql, on.event, on.action).length > 0
   )
-    enqueue(sql, { type: "ci/trigger", seq: event.seq }, now);
+    enqueue(sql, { type: "ci/trigger", seq: event.seq, standing }, now);
 }
 
 /** A fork, inside its construction: its parent's schedules are read, and left disabled. */
@@ -284,6 +287,7 @@ async function learn(
       CiDefaultSql.schedules(sql).map((s) => [s.path + "\n" + keyOf(s), s]),
     );
     CiDefaultSql.clearListeners(sql);
+    CiRunsSql.clearAsks(sql);
     for (const { path, content } of files) {
       const on = listeningOf(content);
       // A file that doesn't parse listens for nothing: its push's run says what's wrong with it.
@@ -295,6 +299,7 @@ async function learn(
         { path, name },
         now,
       );
+      CiRunsSql.setAsks(sql, path, on.asks);
       for (const e of on.events)
         CiDefaultSql.insertListener(sql, e.event, path, e.types);
       const wanted = new Map(on.schedules.map((s) => [keyOf(s), s]));
@@ -371,6 +376,7 @@ function refuse(
       },
       actorId: by?.accountId ?? context.entity.ownerId,
       actorOwnerId: by?.ownerId ?? null,
+      act,
     },
     { path, name },
     now,
@@ -441,6 +447,7 @@ async function receiveTrigger(
       headTitle: titleOf(payload),
     },
     event.actor,
+    message.act,
     now,
   );
 }
@@ -460,6 +467,7 @@ function dispatch(
   eventId: string | null,
   body: Dispatch.Body,
   by: Repo.Actor,
+  act: Acts.Id,
   now: number,
 ): void {
   context.storage.transactionSync(() => {
@@ -471,6 +479,7 @@ function dispatch(
         body,
         actorId: by.accountId,
         actorOwnerId: by.ownerId,
+        standing,
       },
       now,
       now,
@@ -522,6 +531,7 @@ function fireDue(
             CiRunsSql.workflowAt(sql, entity.repoId, s.path)?.name ?? s.path,
         },
         s.actor,
+        s.act,
         now,
       );
     }

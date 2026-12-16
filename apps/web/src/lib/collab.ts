@@ -233,6 +233,8 @@ export interface IssueEvent {
   requested_reviewer?: User;
   /** Retiring an agent: the one whose work this hands back (assigned, unassigned, review_requested, review_request_removed, auto_merge_disabled). */
   handed_from?: User | undefined;
+  /** Stopping an agent: whose merge this put down, and the login of who stopped it, null when it was revoked or retired (auto_merge_disabled, removed_from_merge_queue). */
+  stopped?: { agent: User; by: string | null } | undefined;
   rename?: { from: string; to?: string };
   /** An issue file's moved (the column) or reordered (the rank): before and after. */
   from?: string | null;
@@ -1088,14 +1090,13 @@ function roleRules(
     );
   let merge: Can = yes;
   if (pull !== null) {
-    const head = pull.head.sha;
     const iApproved =
       me !== null &&
       reviews.some(
         (r) =>
           r.user.login === me.name &&
           r.state === "APPROVED" &&
-          r.commit_id === head,
+          r.revision === pull.revision,
       );
     const isProtected = repo.protected.some(
       (p) =>

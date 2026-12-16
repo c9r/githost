@@ -69,9 +69,9 @@ const KEYS_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [MANAGE],
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped or agent-no-access when the Tenant (1) says it couldn't.",
+      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped, agent-ended or agent-no-access when the Tenant (1) says it couldn't. Its home notes the repository first (1).",
   },
   {
     aspect: "keys",
@@ -83,13 +83,49 @@ const KEYS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "keys",
-    method: "POST",
-    path: "/use",
-    // The engine names the agent from how it started the container, never from what the container says.
+    method: "GET",
+    path: "/agents/:agentId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "What one agent was given here and hasn't run out: Keys.Given[], at most one a key. Not whether it may use them now. For its home's list of all it has.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/held",
     accepts: [service(["engine"], "key")],
     subrequests: 1,
     summary:
-      "May this agent's request carry this key now: Keys.UseBody to Keys.UseAnswer. Asks the Tenant (1).",
+      "The keys this agent may use now, for its container's stand-ins: Keys.HeldAnswer. Asks the Tenant (1).",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/use",
+    // The engine names the agent from how it started the container, never from what the container says.
+    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
+    subrequests: 1,
+    summary:
+      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1). On the engine's job-key claim, a CI job's: Keys.JobUseBody, judged by the job's row here, with no call.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/jobs/:jobId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "As Repo's ci/pump starts a trusted plan's job: Keys.JobBody. Keys.JobAnswer: the saved keys its workflow names, less any a workflow secret of that name shadows (named in `shadowed`), at most 32. The job may use them until endsAt or DELETE. Repeating it is the same.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/jobs/:jobId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "The job is over or stopped: its next use fails. 204, also when there was no such job.",
   },
 ];
 

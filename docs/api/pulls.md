@@ -114,8 +114,9 @@ action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest",
 the actor is left out).
 
 **Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
-the repository is the organization's and the writer is its member (so a CI job's own token tells none). It counts in an issue's or a pull
-request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
+the repository is the organization's and the writer is its member (so a CI job's own token tells
+none). Where the owner has an agent of that name, `@owner/name` is the agent, as its link shows. It
+counts in an issue's or a pull request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
 submitted. An edited body tells only the teams it adds, and an edited comment tells no one. Everyone
 on a team is told: the first 100 people with the write, the rest within moments.
 
@@ -124,7 +125,7 @@ as `@owner/name`. A review and its line comments share one limit of 10 teams. A 
 still posted, and the answer says who wasn't told: REST in `x-githost-not-told` (the first 50 of
 their logins, comma-separated), MCP and the web in words. GraphQL doesn't say. A review also tells at
 most 50 people by name in all, and no answer says who was past that yet. Submitting a pending review
-reports its summary's names, and not its line comments'.
+reports the names in its summary and its line comments together.
 
 ### Issues
 
@@ -420,7 +421,8 @@ auto-merge on a pull request that could merge now ("clean status"); here the req
 and the pull request merges at once through the same path, so an agent can always say "merge
 this when it may" without first checking whether it already may. DELETE (the enabler, the pull
 request's author, or whoever may merge) → 204. Auto-merge also turns off when the pull request
-is closed, when the enabler loses the right to merge, and when someone without write access
+is closed, when the enabler loses the right to merge, when the enabler is an agent that's
+[stopped](../using/agents.md#revoke-restore-retire), revoked or retired, and when someone without write access
 pushes a new head, as on GitHub; here also when whoever pushed is held to branches that leave the
 base out, or proposed changes outside the paths they're held to. A push from a fork by anyone but
 the enabler turns it off. Each change is a `pull_request` event (`auto_merge_enabled`,
@@ -454,8 +456,9 @@ A pull request enters the queue in one of two ways:
 Either way, the pull request must satisfy the rest of the rule first, including the required
 checks at its head.
 
-**Leaving.** GraphQL's `dequeuePullRequest` takes it out, as does the pull request's page; the enqueuer,
-the author, or anyone who may merge can do this. REST has no route for it yet.
+**Leaving.** `DELETE /pulls/:number/queue` takes it out and answers 204, whether or not it was in the
+queue, as do GraphQL's `dequeuePullRequest` and the pull request's page. The enqueuer, the author, or
+anyone who may merge can do this.
 
 **Reading the queue.**
 
@@ -504,7 +507,9 @@ the author, or anyone who may merge can do this. REST has no route for it yet.
   - **The branch moving outside the queue** (a bypass push) rebuilds every group.
 - **Events.** Each entry and removal is a `pull_request` event (`enqueued`, and `dequeued` with
   GitHub's `reason`). The timeline gets `added_to_merge_queue` and
-  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`).
+  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`). A pull request an agent entered leaves
+  once the agent is stopped, as `MANUAL` with no actor: when its group is next built or lands, or when the
+  pull request or the queue is next read.
 
 **Who owns the temporary refs.** They are the queue's alone: pushes to them are refused
 wherever the branch has a queue. Elsewhere such a name is an ordinary branch. Their creation,

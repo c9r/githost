@@ -87,6 +87,12 @@ function stopOf(v: unknown): Reach.AgentStop | null | undefined {
     : undefined;
 }
 
+/** What auth tells the home of an agent revoked or retired: a grant of nothing. */
+const isNoGrant = (grant: Reach.AgentGrant): boolean =>
+  grant.repos !== "all" &&
+  grant.repos.length === 0 &&
+  Object.keys(grant.scopes).length === 0;
+
 /** A stored row's `limits` column: its JSON, or NULL for unrestricted. */
 function storedGrant(
   limits: string | null,
@@ -99,6 +105,22 @@ function storedGrant(
     return undefined;
   }
   return v === null ? undefined : grantOf(v);
+}
+
+/**
+ * May the agent do nothing but save its work: stopped, or with a grant that allows nothing, which is
+ * what its home is told while it's revoked or retired. One that doesn't read allows nothing either.
+ */
+function isCutOff(held: {
+  readonly grant: Reach.AgentGrant | null | undefined;
+  readonly stopped: Reach.AgentStop | null;
+}): boolean {
+  const { grant, stopped } = held;
+  return (
+    stopped !== null ||
+    grant === undefined ||
+    (grant !== null && grant.repos !== "all" && grant.repos.length === 0)
+  );
 }
 
 /**
@@ -115,4 +137,4 @@ function noGrant(): never {
   });
 }
 
-export { grantOf, noGrant, stopOf, storedGrant };
+export { grantOf, isCutOff, isNoGrant, noGrant, stopOf, storedGrant };

@@ -39,6 +39,12 @@ branch isn't on the default branch yet.
 
 The Overview tab itself is described in [Overview](../using/overview.md).
 
+Each project has an overview of its own, under the repository's **Projects** tab: what waits for you,
+its status, what's been decided, its plan, the issues being worked in board order, and the latest
+changes and notes.
+
+![A project's overview: its status, decisions, plan and the work in hand](../shots/project.webp)
+
 **For you.** Lines under a heading "For you" in any status or plan file (at any level), up to
 the next heading of the same or a higher level, show on the Overview tab to the repository's administrators. It's how a
 program asks a person for something without a separate channel: write the ask in the file, and

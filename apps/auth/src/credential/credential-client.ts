@@ -103,6 +103,15 @@ async function createToken(
   return response.json<Credential.TokenCreated>();
 }
 
+/** `POST /tokens` from auth itself (`S(auth, issue)`): a new agent's first token, for its creator. */
+async function issueToken(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.IssueBody,
+): Promise<Credential.TokenCreated> {
+  return await createToken(access, ref, body);
+}
+
 /**
  * `POST /tokens/full`: a person's full-access token, its text shown once. `access.token` is their web
  * session's own text, not a seal: auth checks it's a session they signed in to themselves.
@@ -326,6 +335,7 @@ export {
   listTokenRunners,
   addTokenRunner,
   createToken,
+  issueToken,
   createFullToken,
   revokeToken,
   revokeTokensMadeBy,

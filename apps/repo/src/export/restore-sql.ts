@@ -469,16 +469,19 @@ function commit(
     const keep = Object.entries(identity).filter(
       ([c]) => cols.has(c) && !REPO_SETTINGS.includes(c),
     );
-    if (sql.exec("SELECT 1 FROM repo").toArray().length === 0)
-      sql.exec(
-        `INSERT INTO repo (${keep.map(([c]) => q(c)).join(", ")}) VALUES (${keep.map(() => "?").join(", ")})`,
-        ...keep.map(([, v]) => v),
-      );
-    else
-      sql.exec(
-        `UPDATE repo SET ${keep.map(([c]) => q(c) + " = ?").join(", ")}`,
-        ...keep.map(([, v]) => v),
-      );
+    // Put in whole, never by an update: the export's owner and visibility were never this
+    // repository's, and the audit log (repo/0002) would say they changed.
+    const row = Object.entries({
+      ...sql
+        .exec<Record<string, SqlStorageValue>>("SELECT * FROM repo")
+        .toArray()[0],
+      ...Object.fromEntries(keep),
+    });
+    sql.exec("DELETE FROM repo");
+    sql.exec(
+      `INSERT INTO repo (${row.map(([c]) => q(c)).join(", ")}) VALUES (${row.map(() => "?").join(", ")})`,
+      ...row.map(([, v]) => v),
+    );
   }
   // Event numbers climb past any this repository recorded already.
   sql.exec(

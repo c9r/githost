@@ -6,8 +6,12 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { capPerms, type JobPerms } from "@githost/lib/claims";
 import { pastCounting } from "@githost/lib/page-skip";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as Events from "../events/events.ts";
 import type * as Ci from "./ci.ts";
+import * as RecordSql from "../record/record-sql.ts";
+import * as CiAsks from "./ci-asks.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -34,15 +38,18 @@ type WorkflowRow = {
   readonly state: Ci.WorkflowState;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly asks: string;
 };
 
 const WORKFLOW_COLUMNS =
-  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt";
+  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt, asks";
 
-const fromWorkflowRow = (repoId: number, r: WorkflowRow): Ci.WorkflowVal => ({
-  repoId,
-  ...r,
-});
+/** A workflow as read; `filed` is whether the repository keeps its issues as files (RecordSql.hasRecord). */
+const fromWorkflowRow = (
+  repoId: number,
+  filed: boolean,
+  { asks, ...r }: WorkflowRow,
+): Ci.WorkflowVal => ({ repoId, ...r, ...CiAsks.unstarted(asks, filed) });
 
 /** What a workflow is when a run first comes from it: its file and its `name:`. */
 interface WorkflowInsert {
@@ -70,7 +77,7 @@ function registerWorkflow(
       now,
     )
     .one();
-  return fromWorkflowRow(repoId, row);
+  return fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
 }
 
 function selectWorkflow(
@@ -84,7 +91,9 @@ function selectWorkflow(
       workflowId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromWorkflowRow(repoId, row);
+  return row === undefined
+    ? undefined
+    : fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
 }
 
 function workflowAt(
@@ -98,7 +107,9 @@ function workflowAt(
       path,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromWorkflowRow(repoId, row);
+  return row === undefined
+    ? undefined
+    : fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
 }
 
 /** The paths of the workflows that are off. */
@@ -110,6 +121,23 @@ function disabledPaths(sql: SqlStorage): ReadonlySet<string> {
       )
       .toArray()
       .map((r) => r.path),
+  );
+}
+
+/** Forget what every workflow asks for: the default branch's are about to be read again. */
+function clearAsks(sql: SqlStorage): void {
+  sql.exec("UPDATE ci_workflows SET asks = '[]' WHERE asks != '[]'");
+}
+
+function setAsks(
+  sql: SqlStorage,
+  path: string,
+  asks: readonly CiAsks.Ask[],
+): void {
+  sql.exec(
+    "UPDATE ci_workflows SET asks = ? WHERE path = ?",
+    CiAsks.stored(asks),
+    path,
   );
 }
 
@@ -136,6 +164,7 @@ function selectWorkflows(
   limit: number,
   skip = 0,
 ): Ci.WorkflowVal[] {
+  const filed = RecordSql.hasRecord(sql);
   return sql
     .exec<WorkflowRow>(
       "SELECT " +
@@ -146,7 +175,7 @@ function selectWorkflows(
       skip,
     )
     .toArray()
-    .map((r) => fromWorkflowRow(repoId, r));
+    .map((r) => fromWorkflowRow(repoId, filed, r));
 }
 
 /** The most workflows a repository's count walks. */
@@ -263,6 +292,39 @@ interface RunInsert {
   readonly triggeringActor: Repo.Actor;
   readonly status: Ci.Status;
   readonly pulls: readonly number[];
+  /** Its dispatch's. */
+  readonly standing: Events.Standing;
+}
+
+/** The act that set run `runId`'s latest attempt going; nobody's for a run not here. */
+function selectAct(sql: SqlStorage, runId: number): Acts.Id {
+  return (
+    sql
+      .exec<{ act: number }>("SELECT act FROM ci_runs WHERE run_id = ?", runId)
+      .toArray()[0]?.act ?? Acts.NOBODY
+  );
+}
+
+/**
+ * Whose act what run `runId` does is, for register.ts's hooks: whoever set it going's, and a
+ * stranger's for a run of a fork's code, whoever started it.
+ */
+function selectBy(sql: SqlStorage, repoId: number, runId: number): Events.By {
+  const row = sql
+    .exec<{ act: number; fork: number }>(
+      "SELECT act, event = 'pull_request' AND EXISTS (SELECT 1 FROM pulls p " +
+        "WHERE p.number = json_extract(r.pulls, '$[0]') AND p.head_repo_id <> ?) AS fork " +
+        "FROM ci_runs r WHERE run_id = ?",
+      repoId,
+      runId,
+    )
+    .toArray()[0];
+  if (row === undefined) return { act: Acts.NOBODY };
+  // Run again by a writer, what a stranger set off is still a stranger's.
+  const stranger = ActsSql.selectCauses(sql, ActsSql.select(sql, row.act)).some(
+    (a) => Acts.standingOf(a) === "stranger",
+  );
+  return { act: row.act, foreign: row.fork === 1 || stranger };
 }
 
 /** A run, its suite, and its number: the workflow's next. */
@@ -288,8 +350,8 @@ function insertRun(
     .exec<{ runId: number }>(
       "INSERT INTO ci_runs (workflow_id, run_number, title, event, head_oid, head_branch, actor_id, " +
         "actor_owner_id, triggering_actor_id, triggering_actor_owner_id, status, suite_id, pulls, created_at, " +
-        "updated_at, started_at) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
-        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13) " +
+        "updated_at, started_at, standing) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
+        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14) " +
         "RETURNING run_id AS runId",
       run.workflowId,
       run.title,
@@ -304,6 +366,7 @@ function insertRun(
       suiteId,
       JSON.stringify(run.pulls),
       now,
+      run.standing,
     )
     .one();
   sql.exec(
@@ -314,6 +377,25 @@ function insertRun(
   const made = selectRun(sql, repoId, runId);
   if (made === undefined) throw new Error("run missing after insert");
   return made;
+}
+
+/**
+ * The people a run acts for: its actor (who pushed, dispatched, or last set its schedule) and
+ * whoever set it off or ran it again. What its jobs write counts as theirs where a required review
+ * asks for someone else (merge-gate.ts). [] for a run not here.
+ */
+function selectPeople(sql: SqlStorage, runId: number): Repo.AccountId[] {
+  const row = sql
+    .exec<{ actorId: number | null; triggeringActorId: number | null }>(
+      "SELECT actor_id AS actorId, triggering_actor_id AS triggeringActorId FROM ci_runs WHERE run_id = ?",
+      runId,
+    )
+    .toArray()[0];
+  if (row === undefined) return [];
+  const ids = [row.actorId, row.triggeringActorId].filter(
+    (id): id is number => id !== null,
+  );
+  return [...new Set(ids)];
 }
 
 function selectRun(
@@ -560,29 +642,78 @@ function selectJob(
 }
 
 /**
- * Is job `job` of run `run`, attempt `attempt` still running, for its GITHUB_TOKEN (can())? Its
- * run's current attempt, and neither it nor the run completed: a token dies with its job, as
- * GitHub's does (main's jobLive). One indexed read.
+ * Whose a running job's attempt is, and when they set it going: who it acts for (can()). That's when
+ * the dispatch was made, which may have waited long before its run was.
+ */
+interface LiveJob {
+  readonly triggeringActor: Repo.Actor;
+  readonly setGoingAt: number;
+}
+
+/**
+ * Job `job` of run `run`, attempt `attempt` while it's still running, for its GITHUB_TOKEN (can()):
+ * its run's current attempt, and neither it nor the run completed, since a token dies with its job,
+ * as GitHub's does (main's jobLive). Who set the attempt going, and when. One indexed
+ * read.
  */
 function jobLive(
   sql: SqlStorage,
   run: number,
   job: number,
   attempt: number,
-): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
-          "WHERE c.check_id = ? AND c.kind = 'job' AND c.run_id = ? AND c.attempt = ? " +
-          "AND r.attempt = ? AND c.status != 'completed' AND r.status != 'completed'",
-        job,
-        run,
-        attempt,
-        attempt,
+): LiveJob | undefined {
+  const row = sql
+    .exec<{ id: number; ownerId: number | null; setGoingAt: number }>(
+      "SELECT r.triggering_actor_id AS id, r.triggering_actor_owner_id AS ownerId, " +
+        "COALESCE((SELECT d.created_at FROM ci_registrations g JOIN ci_dispatches d " +
+        "ON d.dispatch_id = g.dispatch_id WHERE g.run_id = r.run_id AND g.attempt = r.attempt), " +
+        "r.started_at) AS setGoingAt FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+        "WHERE c.check_id = ? AND c.kind = 'job' AND c.run_id = ? AND c.attempt = ? " +
+        "AND r.attempt = ? AND c.status != 'completed' AND r.status != 'completed'",
+      job,
+      run,
+      attempt,
+      attempt,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : {
+        triggeringActor: { accountId: row.id, ownerId: row.ownerId },
+        setGoingAt: row.setGoingAt,
+      };
+}
+
+/**
+ * The runs `accountId` set going that haven't finished: how many, and the newest `limit` by name. An
+ * index range a status, over what's unfinished now.
+ */
+function selectUnfinishedOf(
+  sql: SqlStorage,
+  accountId: number,
+  limit: number,
+): {
+  readonly running: number;
+  readonly runs: { readonly runId: number; readonly name: string }[];
+} {
+  const unfinished =
+    "FROM ci_runs r WHERE r.triggering_actor_id = ? AND r.status IN (" +
+    "'queued', 'in_progress', 'waiting', 'requested', 'pending')";
+  return {
+    running: sql
+      .exec<{ n: number }>("SELECT count(*) AS n " + unfinished, accountId)
+      .one().n,
+    runs: sql
+      .exec<{ runId: number; name: string }>(
+        "SELECT r.run_id AS runId, (SELECT w.name FROM ci_workflows w " +
+          "WHERE w.workflow_id = r.workflow_id) AS name " +
+          unfinished +
+          " ORDER BY r.run_id DESC LIMIT ?",
+        accountId,
+        limit,
       )
-      .toArray().length > 0
-  );
+      .toArray(),
+  };
 }
 
 /** What a runner's report sets on a job: its state, its steps, and when it started and ended. */
@@ -616,7 +747,7 @@ function updateJob(
   sql.exec(
     "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
     CiSql.checkRank(u.status, u.conclusion),
-    before.headOid,
+    ProvenanceSql.codeOf(sql, before.headOid),
     before.name,
     before.checkId,
   );
@@ -724,6 +855,8 @@ function startAttempt(
   sql.exec(
     "UPDATE ci_runs SET attempt = ?, status = 'queued', conclusion = NULL, cancel_requested = 0, " +
       "triggering_actor_id = ?, triggering_actor_owner_id = ?, version = version + 1, updated_at = ?, " +
+      // Asking for it again makes a hook's build someone's own; a stranger's code stays a stranger's.
+      "standing = CASE standing WHEN 'mod' THEN 'writer' ELSE standing END, " +
       "started_at = ? WHERE run_id = ?",
     attempt,
     by.accountId,
@@ -743,7 +876,14 @@ function requestCancel(sql: SqlStorage, runId: number, now: number): void {
   );
 }
 
-export type { WorkflowInsert, RunInsert, RunFilter, JobUpdate, JobState };
+export type {
+  LiveJob,
+  WorkflowInsert,
+  RunInsert,
+  RunFilter,
+  JobUpdate,
+  JobState,
+};
 /**
  * A job's log, stored: its size and when (not pruned, whatever an earlier upload's was), and the
  * job's version moved so readers see it.
@@ -782,6 +922,11 @@ function setApproved(
 }
 
 export {
+  clearAsks,
+  setAsks,
+  selectAct,
+  selectBy,
+  selectPeople,
   setApproved,
   RUN_WINDOW,
   setJobLog,
@@ -801,6 +946,7 @@ export {
   countJobs,
   selectJob,
   jobLive,
+  selectUnfinishedOf,
   updateJob,
   selectJobPerms,
   selectJobStates,

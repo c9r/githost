@@ -146,6 +146,12 @@ type Change =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  /** A merge the agent had arranged here was put down when `by` stopped it. */
+  | {
+      readonly kind: "merge_off";
+      readonly what: "auto_merge" | "queue";
+      readonly by: string;
+    }
   /** A connected app recorded this answer as you. */
   | { readonly kind: "answered"; readonly to: string }
   /** The app it was done through. */
@@ -283,6 +289,8 @@ interface ThreadsQuery {
    * (account notices and messages: GET /api/v3/user/notices); both when not given.
    */
   readonly place?: ThreadPlace | undefined;
+  /** Only threads there for this reason. */
+  readonly reason?: Reason | undefined;
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;

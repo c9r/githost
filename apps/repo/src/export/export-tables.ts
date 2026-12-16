@@ -199,7 +199,9 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   push_hook_registering:
     "push hooks' registrations per day: a rate limit's count, started afresh on the target",
   push_hook_pushed:
-    "which `pushed` hooks have acted on which of the source's ref updates: delivery bookkeeping for updates the target never saw",
+    "which hooks have acted on which of the source's events: delivery bookkeeping for events the target never saw",
+  push_hook_spent:
+    "what each hook has done about one cause lately: a limit's count, started afresh on the target",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",
@@ -208,6 +210,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   stored:
     "stored-bytes accounting with the payer: the restore reserves and counts its own",
 
+  // The audit log: who could reach the source, and who changed it. It stays with the source and its
+  // owner's Tenant, where nobody can alter it; a file somebody holds isn't a record of that.
+  audit_log: "the audit log of the source's access: kept there",
+  audit_names: "what the accounts in the source's audit log were called",
+  audit_act: "the audit log's act in force: empty between changes",
+  audit_out: "audit entries in flight to the source's Tenant",
   // Objects made through the API that no ref reaches yet.
   made_objects:
     "objects nothing points at, which go after 7 days: an export carries what its refs reach",
@@ -233,6 +241,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   forks: "a fork network's members: a restore is a repository of its own",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
+  fork_held:
+    "packs borrowed for a deleted fork's pulls: a restore is a repository of its own, with every object its pulls reach in its own packs",
   pull_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
 
@@ -365,9 +375,6 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
   },
-  commit_pushes: {
-    chain: "array of account ids (an agent's chain, creator first), or null",
-  },
   // ? Payloads differ by type and are untyped (Events.Def payload). Known: {askedBy, holder, from}
   //   on decisions.*, {assignee, handedFrom: {accountId, ownerId}} on *.assigned, {reviewer, team}
   //   on *.review_requested, {sourceRepoId} (repo) on cross-references, {parentId} (repo) on
@@ -376,13 +383,13 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   //   A test should walk every emit site.
   repo_events: {
     payload:
-      "per type: account ids (askedBy, holder, from, assignee, reviewer, handedFrom.{accountId, ownerId}, ownerId, other.{agentId, ownerId}, accountId), repo ids (sourceRepoId, parentId, forkId)",
+      "per type: account ids (askedBy, holder, from, assignee, reviewer, handedFrom.{accountId, ownerId}, stopped.{accountId, ownerId}, tell[].accountId, ownerId, other.{agentId, ownerId}, accountId), repo ids (sourceRepoId, parentId, forkId)",
     mentions: "array of account ids, or null",
   },
   // ? sourceRepoId names the source's repository (this one, or another the target may not have):
   //   this one maps to the target's id, others can't be resolved. `team` is a team id.
   issue_events: {
-    data: "per event: assignee (account) and handedFrom {accountId, ownerId} on assigned/unassigned; reviewer (account), team (team id) and handedFrom on review_requested/review_request_removed; handedFrom on auto_merge_disabled; holder and from (accounts) on decision; sourceRepoId (repo) on cross-referenced",
+    data: "per event: assignee (account) and handedFrom {accountId, ownerId} on assigned/unassigned; reviewer (account), team (team id) and handedFrom on review_requested/review_request_removed; handedFrom on auto_merge_disabled; stopped {accountId, ownerId} on auto_merge_disabled/removed_from_merge_queue; holder and from (accounts) on decision; sourceRepoId (repo) on cross-referenced",
   },
   issue_comments: {
     reach:

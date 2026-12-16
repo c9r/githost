@@ -681,6 +681,21 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
     f: RunnerF.capacity,
     call: (sent) => CALLS["PUT /runners/:id/capacity"](RunnerF.capacity, sent),
   },
+  allowAgent: {
+    f: RunnerF.allowAgent,
+    call: (sent) =>
+      CALLS["PUT /runners/:id/allowed/:accountId"](RunnerF.allowAgent, sent),
+  },
+  allowedList: {
+    f: RunnerF.allowedList,
+    call: (sent) =>
+      CALLS["GET /runners/:id/allowed"](RunnerF.allowedList, sent),
+  },
+  disallow: {
+    f: RunnerF.disallow,
+    call: (sent) =>
+      CALLS["DELETE /runners/:id/allowed/:accountId"](RunnerF.disallow, sent),
+  },
   remove: {
     f: RunnerF.remove,
     call: (sent) => CALLS["DELETE /runners/:id"](RunnerF.remove, sent),
@@ -829,6 +844,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   ask: {
     f: SessionF.ask,
     call: (sent) => CALLS["POST /budget/ask"](SessionF.ask, sent),
+  },
+  belowAsk: {
+    f: SessionF.belowAsk,
+    call: (sent) => CALLS["POST /budget/below/ask"](SessionF.belowAsk, sent),
   },
   sessionById: {
     f: SessionF.sessionById,

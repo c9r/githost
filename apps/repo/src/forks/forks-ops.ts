@@ -23,6 +23,7 @@ import * as PullsOps from "../pulls/pulls-ops.ts";
 import { MAX_TRACKING } from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import { recorded } from "../repo/acting.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { allows, can, canAsCaller, canStill, subjectOf } from "../repo/can.ts";
@@ -138,6 +139,7 @@ async function snapshot(
         },
       },
       now,
+      { act: ActsSql.put(context.sql, answer.act) },
     );
     const page: Forks.RefsPage = req.defaultBranchOnly
       ? defaultOnly(context.sql, entity.defaultBranch)
@@ -826,7 +828,9 @@ function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
 
 /**
  * One step of forks/head-gone, for one base: it lists this repository's packs and marks its pulls
- * from here (1); then the ledger records its borrow (≤1), so this repository's purge leaves them.
+ * from here (1); then the ledger records its borrow (≤1), so this repository's purge leaves them. A
+ * private head's are the base's to borrow (forks/adopt's first step), since it gives them back too:
+ * borrowed from here, one could reach the ledger after its release and stay for good.
  * Told first, so a base that's gone borrows nothing; a lost step runs again whole, each part
  * idempotent, and the purge waits the restore window. A base with more pulls to mark is asked
  * again. 2 subrequests.
@@ -840,7 +844,7 @@ async function headGoneStep(
   const networkId = ForksSql.selectNetwork(context.sql);
   // The base lists a public head's packs, which show no one anything they couldn't read. A private
   // one's hold whatever else it kept (rev-git F2): the base only adopts from them what each pull's
-  // head reaches beyond it (forks/adopt), and the ledger holds them for it until then.
+  // head reaches beyond it (forks/adopt), and borrows them in the ledger until then.
   const packs = networkId === undefined ? [] : keptBy(context.sql, base);
   const answer = await context.ports.forks.headGone(
     base,
@@ -848,7 +852,12 @@ async function headGoneStep(
     packs,
     context.entity.visibility === "public",
   );
-  if (answer !== "gone" && networkId !== undefined && packs.length > 0)
+  if (
+    answer !== "gone" &&
+    networkId !== undefined &&
+    packs.length > 0 &&
+    context.entity.visibility === "public"
+  )
     await context.ports.forks.borrow(
       networkId,
       base,
@@ -870,7 +879,7 @@ async function headGoneStep(
 
 /**
  * POST /forks/head-gone, in a base: repository `head` was deleted. Its `packs` are listed here
- * (the head borrows them for this repository next), and its pulls here are marked head-gone, ≤
+ * (the head borrows a public one's for this repository next), and its pulls here are marked head-gone, ≤
  * HEAD_GONE_STEP a call (`more` when others remain). No subrequest.
  */
 function headGone(

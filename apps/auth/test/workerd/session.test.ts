@@ -290,6 +290,23 @@ async function wakeCheck(
   return answer.body;
 }
 
+/** Let `who` start agents on the person's computer, r1, as the person would on its page. */
+async function allowOnLaptop(who: number): Promise<void> {
+  await inAccount(ACCOUNTS.person, (context) => {
+    RunnerSql.changeAllowed(
+      context.sql,
+      { accountId: ACCOUNTS.person, id: "r1" },
+      {
+        allowedId: who,
+        change: "added",
+        changedBy: ACCOUNTS.person,
+        through: "session",
+        at: Date.now(),
+      },
+    );
+  });
+}
+
 function inAccount<R>(
   id: number,
   run: (context: Account.Context) => R | Promise<R>,
@@ -616,6 +633,7 @@ describe("starting", () => {
   it("a job says its agent has a budget, so a runner that can't keep one refuses it", async () => {
     await world();
     await inAccount(AGENT, (c) => {
+      Money.given(c, 5_000_000);
     });
     expect((await start()).status).toBe(201);
     expect((await jobs()).at(-1)).toMatchObject({
@@ -623,7 +641,7 @@ describe("starting", () => {
     });
   });
 
-  it("a stranger is told there's no such agent; a site administrator may start it", async () => {
+  it("a stranger is told there's no such agent; a site administrator may start it, on a computer that lets them", async () => {
     await world();
     const stranger = await call(
       AGENT,
@@ -633,6 +651,25 @@ describe("starting", () => {
       startBody(),
     );
     expect(stranger.status).toBe(404);
+    // Not on the person's laptop, which takes only those the person adds.
+    const refused = await call(
+      AGENT,
+      await seal("admin"),
+      "POST",
+      "/session",
+      startBody(),
+    );
+    expect(refused.status).toBe(422);
+    expect(refused.body).toEqual({
+      type: "not-allowed",
+      message:
+        "laptop is mona's computer, whose list doesn't have " +
+        "ada" +
+        " on it. Ask mona to add " +
+        "ada" +
+        " on laptop's page",
+    });
+    await allowOnLaptop(ACCOUNTS.admin);
     const admin = await call(
       AGENT,
       await seal("admin"),
@@ -961,6 +998,13 @@ describe("an agent revoked or retired while its session runs", () => {
       null,
     );
     expect(lift).toMatchObject({ status: 422, body: { type: "revoked" } });
+    // Nor does stopping it answer as if it cut off what it was left to finish. Revoking it does.
+    const stop = async () =>
+      await call(AGENT, await seal("person"), "PUT", "/stop", null);
+    expect(await stop()).toMatchObject({
+      status: 422,
+      body: { type: "revoked" },
+    });
     const after = await verify(held);
     expect((await principalIn(text(after.body, "seal"))).stopped).toEqual(by);
     await move(moveOf(id, 2, "ended", { why: "stopped" }));
@@ -969,10 +1013,21 @@ describe("an agent revoked or retired while its session runs", () => {
     // Its work is saved: its home holds nothing for it any more.
     await runDurableObjectAlarm(stubOf("agent"));
     expect(await grantTold()).toMatchObject({ grant: { repos: [] } });
+    expect((await stop()).status).toBe(422);
+    const revoked = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/revoke",
+      {},
+    );
+    expect(revoked.status, JSON.stringify(revoked.body)).toBeLessThan(300);
+    expect(await told("account/revoked")).toMatchObject([{ accountId: AGENT }]);
   });
 
   it("retired, ends when its runner hasn't stopped it in an hour, and its home hears", async () => {
     const { id, held } = await running();
+    let tries = 0;
     await call(AGENT, await seal("person"), "POST", "/retire", {});
     await runDurableObjectAlarm(stubOf("agent"));
     expect(await newest()).toMatchObject({ id, state: "stopping" });
@@ -991,8 +1046,26 @@ describe("an agent revoked or retired while its session runs", () => {
           id,
         )
         .toArray();
-      await SessionOps.tellStop(c, { session: id });
+      await SessionOps.tellStop(
+        {
+          ...c,
+          env: {
+            ...c.env,
+            RunnerQueueDomain: answering(
+              c.env.RunnerQueueDomain,
+              503,
+              "down",
+              () => {
+                tries++;
+              },
+            ),
+          },
+        },
+        { session: id },
+      );
     });
+    // Its runner is told a last time, and reached or not, the session is over.
+    expect(tries).toBe(1);
     expect(await newest()).toMatchObject({
       id,
       state: "ended",
@@ -1074,6 +1147,53 @@ describe("an agent revoked or retired while its session runs", () => {
       await SessionOps.tellStop(c, { session: id, attempt: 3 });
       expect(queued()).toEqual([]);
     });
+  });
+});
+
+describe("a renewal that fails while its agent is stopped or ended", () => {
+  it("has the session it was renewing stopped, not put back to work", async () => {
+    for (const way of ["stopped", "revoked", "retired"] as const) {
+      await world();
+      const id = await started();
+      await move(moveOf(id, 1, "running"));
+      await inAccount(AGENT, async (c) => {
+        const by = { id: ACCOUNTS.person, login: "mona" };
+        const now = Date.now();
+        const meanwhile = (): void => {
+          if (way === "revoked")
+            AccountSql.update(c.sql, { accountId: AGENT, revokedAt: now });
+          if (way === "retired")
+            AccountSql.update(c.sql, { accountId: AGENT, retiredAt: now });
+          SessionOps.stopEnded(c, by, now);
+          if (way === "stopped")
+            StopOps.putStop(c, { ...by, rank: "person" }, now);
+          if (way === "retired") StopOps.putRetired(c, by, now);
+        };
+        const queue = c.env.RunnerQueueDomain;
+        const access: Account.ContextAccess = {
+          context: {
+            ...c,
+            env: {
+              ...c.env,
+              RunnerQueueDomain: answering(queue, 503, "down", meanwhile),
+            },
+          },
+          caller: { kind: "claims", opened: await open(await seal("person")) },
+          rid: "test",
+        };
+        await expect(
+          SessionOps.startSession(access, startBody({ fresh: true }), now),
+        ).rejects.toThrow();
+        expect(SessionSql.selectOpen(c.sql, AGENT), way).toMatchObject({
+          id,
+          state: "stopping",
+        });
+        await SessionOps.tellStop(c, { session: id, by: "mona" });
+      });
+      expect((await jobs()).at(-1), way).toMatchObject({
+        spec: { kind: "stop", session: id, by: "mona" },
+      });
+    }
   });
 });
 
@@ -1768,6 +1888,7 @@ function answering(
   namespace: DurableObjectNamespace,
   status: number,
   type = "status-" + String(status),
+  meanwhile: () => void = () => {},
 ): DurableObjectNamespace {
   return new Proxy(namespace, {
     get(target, prop): unknown {
@@ -1782,10 +1903,12 @@ function answering(
               const value: unknown = Reflect.get(stub, key);
               return value;
             }
-            return () =>
-              Promise.resolve(
+            return () => {
+              meanwhile();
+              return Promise.resolve(
                 Response.json({ type, message: "No" }, { status }),
               );
+            };
           },
         });
     },
@@ -2472,7 +2595,7 @@ describe("the owner's list, when its push fails", () => {
 });
 
 describe("retention", () => {
-  it("lets go of pruned sessions' usage rows, keeping the totals; only a session not ended reports", async () => {
+  it("keeps what a pruned session spent; a session ended reports late until it's pruned", async () => {
     await world();
     await inAccount(AGENT, (c) => {
       SessionSql.insert(
@@ -2515,6 +2638,36 @@ describe("retention", () => {
         }),
       );
     expect((await report("old")).status).toBe(200);
+    const fromSession = async (on: string, session: string): Promise<number> =>
+      (
+        await call(
+          AGENT,
+          await principalSeal("agent", "full", false, on),
+          "POST",
+          "/session/usage",
+          {
+            session,
+            turns: [
+              {
+                turn: "t-old",
+                state: "idle",
+                at: 1,
+                usage: [
+                  {
+                    model: "claude-opus-5-5",
+                    input: 0,
+                    output: 10,
+                    cacheCreation: 0,
+                    cacheRead: 0,
+                  },
+                ],
+              },
+            ],
+          },
+        )
+      ).status;
+    // Another session's token never reports for a session still going.
+    expect(await fromSession("later", "old")).toBe(403);
     // Its usage, by id and in the list.
     const byId = await call(
       AGENT,
@@ -2544,13 +2697,19 @@ describe("retention", () => {
       SessionSql.move(c.sql, { accountId: AGENT, id: "old" }, "ended", 1, {
         why: "stopped",
       });
+    });
+    // Ended, it still takes what it used and couldn't report before: the same turn counts once.
+    const counted = () => inAccount(AGENT, (c) => Money.stateOf(c).spent);
+    expect(await counted()).toBe(200);
+    expect((await report("old")).status).toBe(200);
+    expect(await counted()).toBe(200);
+    // A later session's own token reports it late too.
+    expect(await fromSession("later", "old")).toBe(200);
+    await inAccount(AGENT, (c) => {
       for (let i = 0; i < Session.KEEP_SESSIONS; i++)
         endedSession(c, "kept-" + String(i), 10 + i);
     });
-    expect((await report("old")).status).toBe(404);
-    const before = await inAccount(AGENT, (c) =>
-      UsageSql.selectTotals(c.sql, AGENT),
-    );
+    const before = await inAccount(AGENT, Money.stateOf);
     await started();
     const after = await inAccount(AGENT, (c) => ({
       session: SessionSql.select(c.sql, { accountId: AGENT, id: "old" }),
@@ -2560,6 +2719,8 @@ describe("retention", () => {
     expect(after.session).toBeUndefined();
     expect(after.budget).toEqual(before);
     expect(after.kept).toBeDefined();
+    // Pruned, it's no session at all.
+    expect((await report("old")).status).toBe(404);
   });
 });
 
@@ -2980,6 +3141,7 @@ describe("each route's calls, within its row", () => {
     await world();
     // The worst a guard asks: the chain's membership (1), then the administrator's check (1).
     await setChain("agent", ["admin"]);
+    await allowOnLaptop(ACCOUNTS.admin);
     const repo = await site({ days: null });
     const admin = await seal("admin");
     const self = "a" + String(ACCOUNTS.admin);

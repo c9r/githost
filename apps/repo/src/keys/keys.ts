@@ -7,8 +7,12 @@ import type {
   DurableObjectStorage,
 } from "@cloudflare/workers-types";
 import type * as KeyPlace from "@githost/lib/key-place";
+import type * as KnownKeys from "@githost/lib/known-keys";
+import type * as Audit from "@githost/lib/audit";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type { Env } from "../cloudflare.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
+import type { Shared } from "./shared.ts";
 
 /** Most keys one repository keeps, as GitHub's secrets. */
 const MAX_KEYS = 100;
@@ -16,6 +20,8 @@ const MAX_KEYS = 100;
 const MAX_USERS = 100;
 /** A key's value, at most, in characters: it travels in one header. */
 const MAX_VALUE = 8 * 1024;
+/** Most keys one agent is told of as it starts. */
+const MAX_HELD = 32;
 /** What a key is for, in a person's sentence: at most, in characters. */
 const MAX_ABOUT = 200;
 /** How many of a key's agents the list names; the key's own page has them all. */
@@ -42,6 +48,7 @@ interface KeyDef extends KeyRef {
   /** Sealed to the engine: nothing in this Worker opens it. */
   readonly box: string;
   readonly place: KeyPlace.Place;
+  readonly shape: KnownKeys.Shape;
   readonly savedBy: number;
   readonly savedAt: number;
 }
@@ -77,6 +84,18 @@ interface UserView {
   readonly givenAt: number;
   readonly until: number | null;
   readonly mayPassOn: boolean;
+}
+
+/** A key one agent was given, for a list of all it has: where it goes, and who gave it when. */
+interface KeyGiven {
+  /** The key's id. */
+  readonly key: string;
+  readonly number: number;
+  readonly name: string;
+  readonly hosts: readonly string[];
+  readonly givenBy: number;
+  readonly givenAt: number;
+  readonly until: number | null;
 }
 
 /** A key as people see it: never the key, nor its box. */
@@ -124,8 +143,16 @@ interface KeysOwner {
   readonly generation: number;
 }
 
+/**
+ * Every write from Repo says who makes it, as their seal had it, for the entry written with it
+ * (migrations/keys/0003-audit.sql): the claim it comes on names them by id alone.
+ */
+interface KeysWrite extends KeysOwner {
+  readonly actor: Audit.Actor;
+}
+
 /** POST /keys, from Repo. */
-interface SaveBody extends KeysOwner {
+interface SaveBody extends KeysWrite {
   readonly name: string;
   readonly about: string;
   readonly value: string;
@@ -133,7 +160,7 @@ interface SaveBody extends KeysOwner {
 }
 
 /** PUT /keys/:number, from Repo: what's to be different; null for what isn't. */
-interface ChangeBody extends KeysOwner {
+interface ChangeBody extends KeysWrite {
   /**
    * The key's version that whoever asks was looking at. Required: a change made from an older one could
    * put back what someone narrowed meanwhile, with neither of them knowing.
@@ -145,24 +172,59 @@ interface ChangeBody extends KeysOwner {
 }
 
 /** PUT /keys/:number/users/:agentId, from Repo. */
-interface GiveBody extends KeysOwner {
+interface GiveBody extends KeysWrite {
   readonly ownerId: number;
   readonly until: number | null;
   /** As a change's: a person who administers the repository gives a key whose agent has retired. */
   readonly admin: boolean;
 }
 
-/** POST /use, from the engine: the agent is the claim's. */
-interface UseBody extends KeyPlace.Request {
+/** A request that would carry a key: each header it was found in. */
+interface Use extends KeyPlace.Request {
   /** The key's id. */
   readonly key: string;
 }
 
+/** Most uses one question asks about: the requests of a container's that wait on it together. */
+const MAX_USES = 32;
+
+/** POST /use, from the engine: the agent is the claim's, and every key this repository's. */
+interface UseBody {
+  /** 1 to MAX_USES. */
+  readonly uses: readonly Use[];
+}
+
+/** POST /use for a CI job, on the engine's `job-key` claim: whose uses these are, by the job's id. */
+interface JobUseBody extends UseBody {
+  readonly job: number;
+}
+
 /**
- * POST /use's answer: may this agent's request carry this key now, and the key, sealed to the engine. A
- * refusal's `message` is for whoever reads the program's output.
+ * PUT /jobs/:jobId, from Repo's ci/pump as it starts a trusted plan's job: the names of the secrets the
+ * job's workflow uses (null: all of them), the names among those that are the workflow's own secrets, and
+ * when the job must be over (its time limit).
  */
-type UseAnswer =
+interface JobBody {
+  readonly names: readonly string[] | null;
+  readonly secrets: readonly string[];
+  readonly endsAt: number;
+}
+
+/**
+ * What a job may use, for its container's stand-ins: at most MAX_HELD keys. `shadowed`: names that are a
+ * saved key here and a workflow secret too, where the workflow secret is what the job gets, so its log can
+ * say so.
+ */
+interface JobAnswer {
+  readonly keys: readonly KeyHeld[];
+  readonly shadowed: readonly string[];
+}
+
+/**
+ * May this agent's request carry this key now, and the key, sealed to the engine. Each is judged by
+ * itself, whatever came of those asked with it. A refusal's `message` is for whoever reads the program's output.
+ */
+type UseVerdict =
   | {
       readonly may: true;
       readonly box: string;
@@ -171,11 +233,37 @@ type UseAnswer =
     }
   | { readonly may: false; readonly message: string };
 
+/** POST /use's answer: one for each use, in the order they were asked. */
+interface UseAnswer {
+  readonly answers: readonly UseVerdict[];
+}
+
+/** A key an agent may use, for the engine to put a stand-in in its container as it starts. */
+interface KeyHeld {
+  /** Its id. */
+  readonly key: string;
+  /** The variable its programs look for. */
+  readonly name: string;
+  readonly shape: KnownKeys.Shape;
+  readonly hosts: readonly string[];
+}
+
+/**
+ * GET /held: the keys the claim's agent may use now. None for an agent that may use none, whatever the
+ * reason. `more`: it has been given others, past MAX_HELD, that it isn't told of.
+ */
+interface KeysHeldAnswer {
+  readonly keys: readonly KeyHeld[];
+  readonly more: boolean;
+}
+
 interface KeysContext {
   readonly env: Env;
   readonly storage: DurableObjectStorage;
   readonly sql: SqlStorage;
   readonly ref: KeysRef;
+  /** The questions to a Tenant about an agent that are being asked now, one for all who wait. */
+  readonly standings: Shared<Reach.KeyStanding>;
 }
 
 interface KeysContextAccess {
@@ -187,6 +275,9 @@ export type {
   ChangeBody,
   GiveBody,
   KeyDef as Def,
+  KeyGiven as Given,
+  KeyHeld as Held,
+  KeysHeldAnswer as HeldAnswer,
   KeyRef as Ref,
   KeyRow as Row,
   KeyVal as Val,
@@ -195,10 +286,16 @@ export type {
   KeysContext as Context,
   KeysContextAccess as ContextAccess,
   KeysOwner as Owner,
+  KeysWrite as Write,
   KeysRef as Home,
   SaveBody,
+  Use,
   UseAnswer,
   UseBody,
+  JobAnswer,
+  JobBody,
+  JobUseBody,
+  UseVerdict,
   UserRef,
   UserVal,
   UserView,
@@ -207,8 +304,10 @@ export {
   CLAUDE_HOST,
   LISTED_USERS,
   MAX_ABOUT,
+  MAX_HELD,
   MAX_KEYS,
   MAX_USERS,
+  MAX_USES,
   MAX_VALUE,
   keysName,
 };

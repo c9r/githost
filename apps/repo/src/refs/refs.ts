@@ -101,6 +101,12 @@ interface RefCounts {
   readonly tags: number;
 }
 
+/** The code commit under one or more issue commits, and how many of those there are. */
+interface StandsFor {
+  readonly oid: string;
+  readonly since: number;
+}
+
 /** Who moves the refs and why: recorded on each command's ref_log row. */
 interface RefWrite {
   readonly by: Repo.Actor | null;
@@ -108,33 +114,22 @@ interface RefWrite {
   readonly reason: Repo.RefReason;
   /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
-  readonly chain: readonly Repo.AccountId[];
-  /**
-   * can()'s `countsAs`: whom a required review counts `by` as; null, itself. Never left out: a write
-   * that forgot it would count an agent nobody gave a role as itself.
-   */
-  readonly countsAs: Reach.CountsAs | null;
-  /**
-   * can()'s `refs`: the branches `by` is held to, [] for any. A push to a pull's head by someone held
-   * to branches without its base turns its auto-merge off; so does one where this is absent.
-   */
-  readonly refs?: readonly (readonly string[])[] | null | undefined;
-  /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
-  readonly login?: string | null | undefined;
-  /** The app a person's connection made it through (CanSubject.app). Absent: none. */
-  readonly app?: string | null | undefined;
   /**
    * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
    * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
    */
   readonly choosesDefault?: boolean | undefined;
-  /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
-  readonly hook?: string | undefined;
   /**
    * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
-   * commit; nothing that reacts to a push does (push workflows, `pushed` hooks).
+   * commit; nothing that reacts to a push does (push workflows, `push` hooks).
    */
   readonly as?: "issue" | undefined;
+  /**
+   * The commit this one stands for, where an issue route made it and checked that every path it writes
+   * is an issue's or a question's Markdown: it changes no code, so checks and approvals there hold
+   * here, and the pulls it heads move quietly. Never set for a pushed commit, whatever it changes.
+   */
+  readonly standsFor?: StandsFor | undefined;
 }
 
 /**
@@ -315,6 +310,7 @@ export type {
   RefResult as Result,
   RefLogQuery as LogQuery,
   RefWrite as Write,
+  StandsFor,
   RefListQuery as ListQuery,
   RefCounts as Counts,
   Branch,

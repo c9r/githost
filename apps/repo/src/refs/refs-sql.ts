@@ -17,6 +17,7 @@ import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
+import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -52,6 +53,12 @@ const refsMigrations: readonly Migration[] = [
     version: 12,
     name: "commit-written-as",
     sql: migration0012,
+  },
+  {
+    aspect: "refs",
+    version: 13,
+    name: "commit-stands-for",
+    sql: migration0013,
   },
 ];
 
@@ -166,6 +173,18 @@ function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
   if (first === undefined) return [];
   const second = seek(">", first);
   return second === undefined ? [first] : [first, second];
+}
+
+/** Every object a ref shows its readers: each one's target, and an annotated tag's own object. */
+function selectTargets(sql: SqlStorage): Set<string> {
+  const rows = sql
+    .exec<{ oid: string; peeled: string | null }>(
+      "SELECT oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
+    )
+    .toArray();
+  return new Set(
+    rows.flatMap((r) => (r.peeled === null ? [r.oid] : [r.oid, r.peeled])),
+  );
 }
 
 /** The branches whose tip is `oid`, by name, at most `limit`: a seek of refs_target. */
@@ -493,6 +512,53 @@ function selectAcceptanceLog(
     .toArray();
 }
 
+/** The act that last put `oid` at the tip of `ref`, as its log says; undefined when none did. */
+function selectPushAct(
+  sql: SqlStorage,
+  ref: string,
+  oid: string,
+): Acts.Val | undefined {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM ref_log WHERE new = ? AND ref = ? ORDER BY seq DESC LIMIT 1",
+      oid,
+      ref,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : ActsSql.select(sql, row.act);
+}
+
+/** The act that last moved `ref`, as its log says; nobody's when no account did, or it never moved. */
+function lastMover(sql: SqlStorage, ref: string): Acts.Val {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM ref_log WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+      ref,
+    )
+    .toArray()[0];
+  return ActsSql.select(sql, row?.act ?? Acts.NOBODY);
+}
+
+/**
+ * When `ref` first moved on from `from`, as its log says; from null, or a tip it never had: when it
+ * last moved. Null: it never did.
+ */
+function movedFromAt(
+  sql: SqlStorage,
+  ref: string,
+  from: Repo.Oid | null,
+): number | null {
+  return sql
+    .exec<{ at: number | null }>(
+      "SELECT coalesce(" +
+        "(SELECT at FROM ref_log WHERE ref = ?1 AND seq > (SELECT max(seq) FROM ref_log WHERE ref = ?1 AND new = ?2) ORDER BY seq LIMIT 1), " +
+        "(SELECT at FROM ref_log WHERE ref = ?1 ORDER BY seq DESC LIMIT 1)) AS at",
+      ref,
+      from,
+    )
+    .one().at;
+}
+
 /** The log's last seq now, 0 for none. */
 function lastLogSeq(sql: SqlStorage): number {
   return (
@@ -818,6 +884,7 @@ export {
   selectNamed,
   targetsWithPrefix,
   branchesAt,
+  selectTargets,
   selectTips,
   selectKeptOids,
   countRefs as count,
@@ -835,6 +902,8 @@ export {
   selectRefLog as selectLog,
   selectAcceptanceLog,
   lastLogSeq,
+  lastMover,
+  movedFromAt,
   selectKept,
   selectKeptMany,
   selectKeptDeleted,

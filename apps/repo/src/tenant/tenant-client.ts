@@ -13,6 +13,7 @@ import {
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import type * as Audit from "@githost/lib/audit";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
@@ -23,6 +24,7 @@ import type * as Reviews from "./reviews/reviews.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
 import type * as Usage from "./usage/usage.ts";
+import type * as Stops from "./stops/stops.ts";
 import type * as Views from "./views/views.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
@@ -160,8 +162,20 @@ async function unlistTenantRepo(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
+  cause: Audit.Cause | null,
 ): Promise<void> {
-  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId));
+  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId), {
+    cause,
+  });
+}
+
+/** `POST /audit/copies` (repo `audit`): 204, the copies already here included. */
+async function keepTenantAudit(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Audit.CopiesBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/audit/copies", body);
 }
 
 /** `POST /directory/accounts/which` (repo `accounts` only: it answers who's held here). */
@@ -194,6 +208,7 @@ async function tenantRole(
           accountId: q.accountId,
           chain: q.chain.join(","),
           homeId: q.homeId,
+          writes: q.writes ? 1 : null,
         }),
     )
   ).json<Reach.RoleAnswer>();
@@ -201,15 +216,22 @@ async function tenantRole(
 
 /**
  * `GET /reach/grants/:accountId` (repo `authorize`): an agent's grant and its version at its home.
- * 404 when the home holds none: refuse the agent (fail closed).
+ * 404 when the home holds none: refuse the agent (fail closed). `writes`: the repository it's asked
+ * for a write in, which the home notes, or null.
  */
 async function tenantGrant(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   accountId: number,
+  writes: number | null,
 ): Promise<Reach.GrantAnswer> {
   return (
-    await callTenant(access, ref, "GET", "/reach/grants/" + seg(accountId))
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/grants/" + seg(accountId) + query({ writes }),
+    )
   ).json<Reach.GrantAnswer>();
 }
 
@@ -236,6 +258,46 @@ async function tenantKeyGrant(
   return (
     await callTenant(access, ref, "GET", "/reach/key-grant" + keyQuery(q))
   ).json<Reach.KeyGrant>();
+}
+
+/** `PUT /reach/agent-keys/:accountId` (repo `authorize`), at the agent's home. */
+async function tenantNoteAgentKeys(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  repoId: number,
+): Promise<void> {
+  await callTenant(access, ref, "PUT", "/reach/agent-keys/" + seg(accountId), {
+    repoId,
+  });
+}
+
+/** `GET /reach/agent-keys/:accountId` (a front's or auth's `reach`), at the agent's home. */
+async function tenantAgentKeys(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Reach.AgentKeys> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/agent-keys/" + seg(accountId))
+  ).json<Reach.AgentKeys>();
+}
+
+/** `GET /reach/agent-keys/:accountId/uses` (a principal who may read the agent's pages), at its home. */
+async function tenantAgentKeyUses(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  after: number | null = null,
+): Promise<Reach.AgentKeyUses> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/agent-keys/" + seg(accountId) + "/uses" + query({ after }),
+    )
+  ).json<Reach.AgentKeyUses>();
 }
 
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
@@ -632,6 +694,20 @@ async function tenantAgentRepos(
         }),
     )
   ).json<Views.AgentReposAnswer>();
+}
+
+/**
+ * `GET /stops/:accountId`, at the home (the agent, its chain, the Tenant's owners): what stopping an
+ * agent put down, and the CI runs it had started. 404 when it isn't stopped, revoked or retired.
+ */
+async function tenantStopLeft(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Stops.Left> {
+  return (
+    await callTenant(access, ref, "GET", "/stops/" + seg(accountId))
+  ).json<Stops.Left>();
 }
 
 /**
@@ -1163,7 +1239,10 @@ export {
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,
+  tenantAgentKeyUses as agentKeyUses,
+  tenantAgentKeys as agentKeys,
   tenantKeyGrant as keyGrant,
+  tenantNoteAgentKeys as noteAgentKeys,
   tenantKeyStanding as keyStanding,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
@@ -1172,6 +1251,7 @@ export {
   tenantPeople as people,
   tenantUsers as users,
   tenantAgentRepos as agentRepos,
+  tenantStopLeft as stopLeft,
   tenantAgentActivity as agentActivity,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
@@ -1182,4 +1262,5 @@ export {
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
+  keepTenantAudit as audit,
 };

@@ -28,9 +28,17 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { MAX_MERGED_SKIP, skipParam } from "@githost/lib/page-skip";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  applyAspectMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as Queue from "@githost/lib/queue";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "./audit-acts.ts";
+import * as AuditCopies from "./audit-copies.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
   actingAgent,
@@ -102,6 +110,7 @@ import * as UsageSql from "./usage/usage-sql.ts";
 import * as FactsOps from "./facts/facts-ops.ts";
 import * as AgentReachOps from "./views/agent-reach-ops.ts";
 import * as FactsSql from "./facts/facts-sql.ts";
+import * as StopsOps from "./stops/stops-ops.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
@@ -112,6 +121,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
   ...TenantSql.migrations,
   ...DirectorySql.migrations,
+  ...AuditSql.migrations,
   ...ReachSql.migrations,
   ...IngestSql.migrations,
   ...FeedSql.migrations,
@@ -510,6 +520,8 @@ class TenantDomain extends DurableObject<Env> {
 
   /** The Domain's context if constructed, else undefined. */
   initContext(): Tenant.Context | undefined {
+    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
+    if (!hasTable(this.ctx.storage.sql, "tenant")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = TenantSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
@@ -579,6 +591,9 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "ingest":
         return json(IngestOps.deliver(context, await readObject(request)));
+      case "audit":
+        AuditCopies.keep(context, await readObject(request), Date.now());
+        return noContent();
       case "directory":
         return this.directory(access, key, url, params, request);
       case "reach": {
@@ -597,6 +612,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.usage(access, key, request);
       case "feed":
         return this.feed(access, key, url);
+      case "stops":
+        return json(StopsOps.left(access, param(params, "accountId")));
       case "views":
         return this.views(access, key, params, request);
       case "reviews":
@@ -639,7 +656,7 @@ class TenantDomain extends DurableObject<Env> {
     if (opened === undefined || context === undefined || c === undefined)
       return null;
     if (c.owner === null) return null;
-    const home = await TenantAuth.homeGrant(context, c.id, c.owner);
+    const home = await TenantAuth.homeGrant(context, c.id, c.owner, null);
     checkGrantVersion(opened.claims, home.version);
     return home.grant;
   }
@@ -693,8 +710,22 @@ class TenantDomain extends DurableObject<Env> {
       // as on GitHub (and main); the built-in ownerless org grants nothing by membership.
       // (Only an organization has a first owner.)
       if (firstOwner !== null) {
-        ReachSql.putMember(storage.sql, firstOwner, "owner");
-        ReachSql.putBase(storage.sql, "read");
+        const by: Audit.By = {
+          kind: "user",
+          id: firstOwner,
+          owner: null,
+          chain: [],
+        };
+        AuditActs.following(
+          { storage },
+          Date.now(),
+          "organization-made",
+          () => {
+            ReachSql.putMember(storage.sql, firstOwner, "owner");
+            ReachSql.putBase(storage.sql, "read");
+          },
+          AuditActs.causeBy(by),
+        );
       }
       return entity;
     });
@@ -776,7 +807,11 @@ class TenantDomain extends DurableObject<Env> {
           ),
         );
       case "DELETE /directory/repos/:repoId":
-        DirectoryOps.unlist(context, param(params, "repoId"));
+        DirectoryOps.unlist(
+          context,
+          param(params, "repoId"),
+          Audit.parseCause((await readObject(request))["cause"]),
+        );
         return noContent();
       case "POST /directory/accounts/which":
         return json(
@@ -819,11 +854,20 @@ class TenantDomain extends DurableObject<Env> {
               homeId === null || homeId === ""
                 ? null
                 : requiredIntParam(url, "homeId"),
+            writes: url.searchParams.get("writes") === "1",
           }),
         );
       }
       case "GET /reach/grants/:accountId":
-        return json(ReachOps.grantOf(context, param(params, "accountId")));
+        return json(
+          ReachOps.grantOf(
+            context,
+            param(params, "accountId"),
+            url.searchParams.has("writes")
+              ? requiredIntParam(url, "writes")
+              : null,
+          ),
+        );
       case "GET /reach/key-standing":
         return json(await ReachKeysOps.keyStanding(context, keyQueryOf(url)));
       case "GET /reach/key-grant": {
@@ -832,6 +876,29 @@ class TenantDomain extends DurableObject<Env> {
           ReachKeysOps.keyGrant(context, q.accountId, q.repoId, Date.now()),
         );
       }
+      case "PUT /reach/agent-keys/:accountId": {
+        const { repoId } = await readObject(request);
+        ReachKeysOps.noteAgentKeys(
+          context,
+          param(params, "accountId"),
+          isInt(repoId) && repoId > 0
+            ? repoId
+            : contract("repoId must be an id"),
+        );
+        return new Response(null, { status: 204 });
+      }
+      case "GET /reach/agent-keys/:accountId/uses":
+        return json(
+          await ReachKeysOps.agentKeyUses(
+            access,
+            param(params, "accountId"),
+            intParam(url, "after", 0),
+          ),
+        );
+      case "GET /reach/agent-keys/:accountId":
+        return json(
+          ReachKeysOps.agentKeys(context, param(params, "accountId")),
+        );
       case "POST /reach/members/which": {
         if (!isService(access.opened)) TenantAuth.requireInside(access);
         return json(ReachOps.which(context, idsOf(await readObject(request))));
@@ -901,7 +968,7 @@ class TenantDomain extends DurableObject<Env> {
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
         const put = ReachOps.restoreMember(
-          context,
+          access,
           param(params, "accountId"),
           body.role,
           now,
@@ -1189,7 +1256,7 @@ class TenantDomain extends DurableObject<Env> {
         const grants = bulkGrantsOf(body.grants);
         if (grants === undefined)
           return contract("grants must be a list of {id, role: write or read}");
-        ReachOps.bulkAccess(context, repoId, grants);
+        ReachOps.bulkAccess(access, repoId, grants);
         return noContent();
       }
       case "PUT /reach/access/:repoId/:accountId": {
@@ -1210,21 +1277,22 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (body.base !== null && !isRole(body.base))
           return contract("base must be a repository role or null");
-        ReachOps.restoreBase(context, body.base);
+        ReachOps.restoreBase(access, body.base);
         return noContent();
       }
       case "PUT /reach/restore/:repoId/:accountId": {
         const body = await readObject(request);
         if (body.role === null) {
           ReachOps.restoreShutOut(
-            context,
+            access,
             param(params, "repoId"),
             param(params, "accountId"),
+            now,
           );
           return noContent();
         }
         await ReachOps.restoreAccess(
-          context,
+          access,
           param(params, "repoId"),
           param(params, "accountId"),
           {

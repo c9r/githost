@@ -189,6 +189,18 @@ async function issueAt(
   return issue ?? gone("issue");
 }
 
+/** Issue file `number` (≤ 2); undefined when no file holds it, or its file is gone. */
+async function issueNumbered(
+  context: Repo.Context,
+  number: number,
+): Promise<Issues.Val | undefined> {
+  const f = fileAt(context.sql, number);
+  return f === undefined ||
+    RecordSql.selectFileRow(context.sql, "record_files", f.path) === undefined
+    ? undefined
+    : issueAt(context, f.path);
+}
+
 /** A comment file as a comment on issue `number`. */
 function commentOf(
   repoId: number,
@@ -380,10 +392,7 @@ async function pusherOf(
   const direct = await ifAllowed(
     writer(access).then((a) => RecordWrites.writerOf(access.context, a, to)),
   );
-  return direct?.paths.check("refs/heads/" + direct.branch, [path], true).ok ===
-    true
-    ? direct
-    : null;
+  return direct?.paths.check([path], true).ok === true ? direct : null;
 }
 
 /**
@@ -452,10 +461,8 @@ async function askerOf(
 /** The one path githost may write for someone who can't push. */
 const onlyPath = (path: string): CanAnswer["paths"] => ({
   limited: false,
-  hooksGranted: false,
   scopes: [],
-  needed: () => false,
-  check: (_ref, changed) =>
+  check: (changed) =>
     changed.every((p) => p === path)
       ? { ok: true }
       : {
@@ -738,6 +745,17 @@ function commentAt(context: Repo.Context, path: string): Issues.CommentVal {
   return row === undefined || number === undefined
     ? gone("comment")
     : commentOf(context.entity.repoId, number, row);
+}
+
+/** The comment file of id `id`; undefined when none has it, or it's gone. */
+function commentNumbered(
+  context: Repo.Context,
+  id: number,
+): Issues.CommentVal | undefined {
+  const row = RecordSql.selectCommentById(context.sql, id);
+  return row === undefined || row.issue === null
+    ? undefined
+    : commentAt(context, row.path);
 }
 
 /** What an edit by number may set: a list of names given whole, or added to or taken from. */
@@ -1091,6 +1109,8 @@ export {
   editorOf,
   speakerOf,
   open,
+  issueNumbered,
+  commentNumbered,
   fileAt,
   notOfAFile,
   isFileComment,

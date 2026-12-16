@@ -61,6 +61,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ActsSql from "../acts/acts-sql.ts";
 import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -72,12 +73,19 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  applyAspectMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { portsFromEnv } from "./ports.ts";
 import * as RepoActor from "./repo-actor.ts";
+import * as Parse from "../issues/issues-parse.ts";
+import * as AgentWorkOps from "../agent-work/agent-work-ops.ts";
 import * as Messages from "./repo-messages.ts";
 import { REPO_ROUTES } from "./repo-routes.ts";
 import { can, forgetRoles } from "./can.ts";
@@ -98,6 +106,8 @@ import { RECEIVE_HEADER } from "../git/git-receive.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  // Before every aspect whose triggers write to it.
+  ...AuditSql.migrations,
   ...RepoSql.migrations,
   ...ActsSql.migrations,
   ...EventsSql.migrations,
@@ -276,6 +286,8 @@ class RepoDomain extends DurableObject<Env> {
 
   /** The Domain's context if constructed (whatever its state), else undefined. */
   initContext(): Repo.Context | undefined {
+    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
+    if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
@@ -360,6 +372,17 @@ class RepoDomain extends DurableObject<Env> {
         );
         forgetRoles(context);
         return new Response(null, { status: 204 });
+      case "agent-work": {
+        const { route, params } = matchRoute(
+          REPO_ROUTES,
+          routing.request.method,
+          routing.url.pathname,
+        );
+        requireAccepted(route, opened);
+        return json(
+          AgentWorkOps.held(access, Parse.numberParam(params, "agentId")),
+        );
+      }
       case "transfer":
         return this.routeTransfer(access, next, opened);
       case "events":
@@ -419,7 +442,7 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const { def, reservationId, fork, by, makers, restorer } =
+      const { def, reservationId, fork, act, makers, cause, restorer } =
         Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
@@ -428,6 +451,7 @@ class RepoDomain extends DurableObject<Env> {
         now,
         fork === null ? null : { init: fork, act },
         makers,
+        cause,
         restorer,
       );
       const context = this.initContext();

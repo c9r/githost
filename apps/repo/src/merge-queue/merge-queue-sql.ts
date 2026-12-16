@@ -94,6 +94,17 @@ function selectEntry(
     : entryOf(row, ActsSql.select(sql, row.act));
 }
 
+/** The pulls `accountId`, an agent, entered. At most MAX_ENTRIES rows a queue. */
+function selectEnteredBy(sql: SqlStorage, accountId: number): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM merge_queue_entries WHERE enqueuer_id = ?",
+      accountId,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 /** A base's entries in order: at most MAX_ENTRIES, so every step over them is bounded. */
 function selectBase(sql: SqlStorage, base: string): MergeQueue.Entry[] {
   const rows = sql
@@ -232,6 +243,15 @@ function markBuilding(
       number,
       gen,
     ).rowsWritten > 0
+  );
+}
+
+/** The entry merges this head from now on; its group, if any, is the caller's to rebuild. */
+function setHead(sql: SqlStorage, number: number, head: Repo.Oid): void {
+  sql.exec(
+    "UPDATE merge_queue_entries SET head = ? WHERE number = ?",
+    head,
+    number,
   );
 }
 
@@ -397,6 +417,7 @@ export {
   mergeQueueMigrations as migrations,
   MAX_ENTRIES,
   selectEntry,
+  selectEnteredBy,
   selectBase,
   selectPositions,
   selectBasesAfter,
@@ -407,6 +428,7 @@ export {
   deleteEntry,
   markBuilding,
   markBuilt,
+  setHead,
   markBuildFailed,
   setState,
   retryStep,

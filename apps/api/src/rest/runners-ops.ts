@@ -11,10 +11,17 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): an org's id from the directory (1); then list 2
 // (auth's list, the creators' names), register 2 (auth, the queue's construct), show 3 (auth's
-// runner and the queue's view together, the names), update 3 (auth, the queue, the name), remove 2.
+// runner and the queue's view together, the names), update 3 (auth, the queue, the name), remove 2;
+// who may start agents on a computer 2 (auth's list, the names), and a change to it 3 (the account's
+// id from the directory, auth's change, the names).
 import * as RunnerClient from "@githost/auth/runner-client";
 import type * as AuthRunner from "@githost/auth/runner";
-import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
+import {
+  accountByLogin,
+  agentsByLogins,
+  namedByIds,
+  reads,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
@@ -302,6 +309,87 @@ async function remove(
   return new Response(null, { status: 204 });
 }
 
+/** A computer's list as REST answers it: whoever registered it, and the others, by login. */
+async function allowedOut(
+  call: RestCall,
+  list: AuthRunner.AllowedList,
+): Promise<Response> {
+  const login = await loginsOf(call, [
+    list.createdBy,
+    ...list.allowed.flatMap((a) => [a.allowedId, a.addedBy]),
+  ]);
+  return json({
+    registered_by: login(list.createdBy),
+    allowed: list.allowed.map((a) => ({
+      login: login(a.allowedId),
+      added_by: login(a.addedBy),
+      added_at: iso(a.addedAt),
+    })),
+  });
+}
+
+/** A person's login, or an agent's `owner/name`, to its id; 404 for none. */
+async function idOfLogin(call: RestCall, login: string): Promise<number> {
+  const found = login.includes("/")
+    ? (await agentsByLogins(reads(call.env.directory), [login])).get(
+        login.toLowerCase(),
+      )
+    : await accountByLogin(reads(call.env.directory), login);
+  if (found === undefined) throw notFound();
+  return found.id;
+}
+
+/**
+ * Who may start agents on a computer: GET the list; PUT or DELETE `…/allowed/<login>` to add someone,
+ * a person or an agent (`owner/name`), or take them off. Whoever registered it is always on it.
+ *
+ * @route GET /api/v3/user/runners/:runner_id/allowed
+ * @route PUT /api/v3/user/runners/:runner_id/allowed/:login
+ * @route DELETE /api/v3/user/runners/:runner_id/allowed/:login
+ * @route GET /api/v3/orgs/:org/runners/:runner_id/allowed
+ * @route PUT /api/v3/orgs/:org/runners/:runner_id/allowed/:login
+ * @route DELETE /api/v3/orgs/:org/runners/:runner_id/allowed/:login
+ */
+async function allowedRoute(
+  call: RestCall,
+  owner: Owner,
+  id: string,
+  login: string | undefined,
+): Promise<Response> {
+  const m = call.request.method;
+  const runnerId = runnerIdOf(id);
+  if (login === undefined && m === "GET") {
+    const o = await resolve(call, owner, false);
+    return await allowedOut(
+      call,
+      await RunnerClient.listAllowed(
+        accountAccess(call, o.seal),
+        { accountId: o.accountId },
+        runnerId,
+      ),
+    );
+  }
+  if (login !== undefined && (m === "PUT" || m === "DELETE")) {
+    const o = await resolve(call, owner, true);
+    const allowedId = await idOfLogin(call, login);
+    return await allowedOut(
+      call,
+      await RunnerClient.changeAllowed(
+        accountAccess(call, o.seal),
+        { accountId: o.accountId },
+        runnerId,
+        allowedId,
+        m === "PUT" ? "added" : "removed",
+      ),
+    );
+  }
+  throw new HttpError({
+    status: 405,
+    type: "method",
+    message: "Method Not Allowed",
+  });
+}
+
 /**
  * @route GET /api/v3/user/runners
  * @route POST /api/v3/user/runners
@@ -336,4 +424,4 @@ async function runnersRoute(
 }
 
 export type { Owner };
-export { bodyOf, iso, resolve, runnersRoute };
+export { allowedRoute, bodyOf, iso, resolve, runnersRoute };

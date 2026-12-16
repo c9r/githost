@@ -29,8 +29,9 @@ import * as RecordText from "../src/record/record-text.ts";
 import * as RecordViews from "../src/record/record-views.ts";
 import * as ViewsFile from "../src/record/record-views-file.ts";
 import * as RecordWrites from "../src/record/record-writes.ts";
-import * as PushHooksActor from "../src/pushhooks/pushhooks-actor.ts";
-import type * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
+import * as RecordEvent from "../src/events/record.ts";
+import * as PushHooksEvents from "../src/pushhooks/pushhooks-events.ts";
+import * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { HooksService } from "@githost/hooks/client";
 import { MIGRATED } from "../src/protection/protection.ts";
@@ -198,7 +199,6 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
               epoch: 1,
               refs: [],
               paths: [],
-              hooks: false,
               countsAs: null,
               grantVersion: q.accountId === AGENT ? 3 : null,
               grant: null,
@@ -248,7 +248,7 @@ function owner(): CanAnswer {
     act: actOf(OWNER, null, { login: "octo", role: "admin" }),
     on: () => null,
     refs: [],
-    paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
+    paths: pathGate([]),
   };
 }
 
@@ -719,12 +719,7 @@ describe("record: writes", () => {
     const limited: CanAnswer = {
       ...owner(),
       role: "write",
-      paths: pathGate(
-        [{ source: "this token", paths: ["src/"] }],
-        "write",
-        (ref) => ref === "refs/heads/main",
-        false,
-      ),
+      paths: pathGate([{ source: "this token", paths: ["src/"] }]),
     };
     const out = await withCollab(async (plain) => {
       const access = withFake(plain, fake);
@@ -1048,7 +1043,7 @@ describe("record: writes", () => {
     expect(out.behalf).toEqual([403, false, 201, true]);
     expect(out.held).toEqual([
       [true, null],
-      [false, "project/api is locked, so nothing on it changes."],
+      [false, "project/api is locked."],
       // Protected, not locked: githost commits the move.
       [true, null],
       [false, "Its branch, project/api, is gone."],
@@ -1854,6 +1849,13 @@ describe("record: writes", () => {
       const written = ViewsFile.writeViews(null, add);
       if ("refused" in written) throw new Error(written.refused);
       await keep(fake, added.path, written.text);
+      // Beside the issues, and not Markdown: a push like any other, so checks start over.
+      const { sql } = access.context;
+      const pushed = ProvenanceSql.selectCommitPushes(sql, [added.commit]).get(
+        added.commit,
+      );
+      expect(pushed).toMatchObject({ as: null });
+      expect(ProvenanceSql.standsFor(sql, added.commit)).toBeNull();
       const read = await RecordViews.readViews(access, owner(), "");
       // Someone saved it meanwhile: a save from the older read is refused.
       const stale = await refused(
@@ -2193,8 +2195,8 @@ describe("record: writes", () => {
 });
 
 // Suggestions commit through the same commit path these fakes serve (commits-ops.ts commitFiles).
-describe("record: a pushed hook's comment on an issue file", () => {
-  it("commits it as the pusher, naming the hook, sets off no pushed hook, and marks the run when a write is refused", async () => {
+describe("record: a hook's comment on an issue file", () => {
+  it("commits it as the writer it names, naming the hook, sets off no hook, and marks the run when a write is refused", async () => {
     const fake: Fake = {
       files: new Map([
         ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
@@ -2249,7 +2251,29 @@ describe("record: a pushed hook's comment on an issue file", () => {
         ...base,
         context: {
           ...base.context,
-          ports: { ...base.context.ports, hooks: leaf },
+          ports: {
+            ...base.context.ports,
+            hooks: leaf,
+            engine: {
+              ...base.context.ports.engine,
+              code: async <T>(
+                ...asked: Parameters<Engine.Port["code"]>
+              ): Promise<Engine.Answer<T>> =>
+                // What a push's webhook body reads: the commits it brought.
+                ["log", "commit", "compare"].includes(asked[1])
+                  ? { ok: false, status: 404, message: "not here" }
+                  : base.context.ports.engine.code<T>(...asked),
+            },
+            webhooks: {
+              ...base.context.ports.webhooks,
+              names: async () => ({
+                people: new Map([
+                  [OWNER, { id: OWNER, login: "octo", type: "User" as const }],
+                ]),
+                forks: new Map(),
+              }),
+            },
+          },
         },
       };
       const { sql } = access.context;
@@ -2265,7 +2289,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
                 {
                   module: "register.ts",
                   name: "say",
-                  event: "pushed",
+                  event: "push",
                   ref: null,
                   paths: null,
                   content: false,
@@ -2278,99 +2302,73 @@ describe("record: a pushed hook's comment on an issue file", () => {
             },
             code: "export default () => {};",
           },
+          {
+            act: actOf(OWNER, null, { login: "octo" }),
+            ref: "refs/heads/main",
+            old: ZERO,
+            new: A,
+            pull: null,
+          },
           T0,
         ),
       );
-      const queued = (type: string) =>
+      const queued = <T>(type: string): T[] =>
         sql
           .exec<{ payload: string }>(
             "SELECT payload FROM actor_queue WHERE type = ? ORDER BY messageId",
             type,
           )
           .toArray()
-          .map(
-            (r) => JSON.parse(r.payload) as PushHooksEffects.CommentFileMessage,
-          );
-      const pushedBefore = queued("pushhooks/pushed").length;
+          .map((r) => JSON.parse(r.payload) as T);
+      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/event'");
       const tip = RefsSql.select(sql, "refs/heads/main")?.oid ?? A;
-      await PushHooksActor.receivePushed(access, {
-        type: "pushhooks/pushed",
-        event: "7:refs/heads/main",
-        ref: "refs/heads/main",
-        old: A,
-        new: tip,
-        pusher: { name: "octo", kind: "user", accountId: OWNER, ownerId: null },
-        attempt: 1,
-      });
-      const files = queued("pushhooks/comment-file");
-      // The first as the pusher, who may; the second as a stranger, who may not.
+      RecordEvent.event(
+        access.context,
+        {
+          type: "refs.pushed",
+          actor: { accountId: OWNER, ownerId: null },
+          subject: { kind: "ref", id: "refs/heads/main" },
+          payload: { ref: "refs/heads/main", old: A, new: tip },
+        },
+        T0,
+        byOf(access.context.sql, "writer"),
+      );
+      for (const m of queued<PushHooksEvents.EventMessage>("pushhooks/event"))
+        await PushHooksEvents.receiveEvent(access, m);
+      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/event'");
+      for (const m of queued<PushHooksEffects.EffectsMessage>(
+        "pushhooks/effects",
+      ))
+        await PushHooksEffects.receiveEffects(access, m);
+      const files = queued<PushHooksEffects.CommentFileMessage>(
+        "pushhooks/comment-file",
+      );
+      // The first as whoever landed it, who may; the second as a stranger, who may not.
       const [mine, theirs] = files;
       if (mine === undefined || theirs === undefined)
         throw new Error("two file comments queued");
-      await PushHooksActor.receiveCommentFile(access, mine);
-      await PushHooksActor.receiveCommentFile(access, {
+      await PushHooksEffects.receiveCommentFile(access, mine);
+      await PushHooksEffects.receiveCommentFile(access, {
         ...theirs,
         landing: ActsSql.put(sql, actOf(9)),
       });
-      const loops = queued("pushhooks/pushed").length - pushedBefore;
+      const loops = queued("pushhooks/event").length;
       const count = () =>
         RecordOps.conversation(access, issue.path, "admin").comments.length;
       const before = count();
       // An agent's: refused where the credential it landed the file with can't write files.
       const byAgent = async (scopes: Acts.Credential["scopes"]) => {
         const act = actOf(AGENT, OWNER);
-        await PushHooksActor.receiveCommentFile(access, {
+        await PushHooksEffects.receiveCommentFile(access, {
           ...theirs,
-          run: null,
-          writer: { accountId: AGENT, ownerId: OWNER, grantVersion },
+          landing: ActsSql.put(sql, {
+            ...act,
+            credential: { ...act.credential, scopes },
+          }),
         });
         return count() - before;
       };
       const agents = [await byAgent({ issues: "write" }), await byAgent(null)];
-      // The push itself keeps that version, from the seal it was made with.
-      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
-      const sealed: Repo.ContextAccess = {
-        ...access,
-        iss: "auth",
-        claims: {
-          kind: "agent",
-          id: AGENT,
-          login: "octo/helper",
-          owner: OWNER,
-          chain: [OWNER],
-          token: null,
-          credential: { kind: "token", id: "t-agent", expiresAt: null },
-          grantVersion: 3,
-          session: null,
-        },
-      };
-      access.context.storage.transactionSync(() =>
-        RefsOps.apply(
-          sealed,
-          [{ name: "refs/heads/side", old: ZERO, new: A }],
-          {
-            by: { accountId: AGENT, ownerId: OWNER },
-            kind: "agent",
-            reason: "push",
-            session: null,
-            chain: [OWNER],
-            countsAs: null,
-          },
-          T0 + 9_000,
-          true,
-        ),
-      );
-      const armed = sql
-        .exec<{ payload: string }>(
-          "SELECT payload FROM actor_queue WHERE type = 'pushhooks/pushed'",
-        )
-        .toArray()
-        .map(
-          (r) =>
-            (JSON.parse(r.payload) as PushHooksActor.PushedMessage).pusher
-              .grantVersion,
-        );
-      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
         comments: RecordOps.conversation(
@@ -2381,8 +2379,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
         loops,
         before,
         agents,
-        armed,
-        runs: PushHooksSql.selectRuns(sql, 10, null).map((r) => [
+        runs: PushHooksSql.selectRuns(sql, 10, null, true).map((r) => [
           r.hook,
           r.event,
           r.outcome,
@@ -2399,15 +2396,14 @@ describe("record: a pushed hook's comment on an issue file", () => {
     expect(out.before).toBe(1);
     expect(out.agents).toEqual([0, 1]);
     expect(out.comments).toHaveLength(2);
-    expect(out.armed).toEqual([3]);
     expect(out.loops).toBe(0);
     expect(out.runs).toEqual([
       [
         "say",
-        "pushed",
+        "push",
         "threw",
         expect.stringMatching(
-          /^couldn't comment on #9999: not an issue; #\d+: /,
+          /^couldn't comment on #9999: not an issue; couldn't comment on #\d+: /,
         ),
       ],
     ]);
@@ -2680,16 +2676,20 @@ describe("pulls: applying suggestions", () => {
       records: [first()],
       calls: [],
     };
-    const limitedTo = (paths: string[]): CanAnswer => ({
-      ...owner(),
-      role: "write",
-      paths: pathGate(
-        [{ source: "this token", paths }],
-        "write",
-        (ref) => ref === "refs/heads/main",
-        false,
-      ),
-    });
+    const limitedTo = (paths: string[]): CanAnswer => {
+      const { act, ...rest } = owner();
+      const scopes = [{ source: "this token", paths }];
+      return {
+        ...rest,
+        role: "write",
+        paths: pathGate(scopes),
+        act: {
+          ...act,
+          role: "write",
+          credential: { ...act.credential, paths: scopes },
+        },
+      };
+    };
     const out = await withCollab(async (plain) => {
       const access = withFake(plain, fake);
       await started(access);
@@ -3197,6 +3197,22 @@ describe("record: issue files by number", () => {
         as: "issue",
         act: { role: "read" },
       });
+      // It stands for the code under the owner's issue and this comment, so checks there hold here;
+      // the owner's, who could push it, is marked the same, with their role.
+      const opened = ProvenanceSql.selectCommitPushes(sql, [made.commit]).get(
+        made.commit,
+      );
+      expect(opened).toMatchObject({ as: "issue", act: { role: "admin" } });
+      const under = ProvenanceSql.standsFor(sql, made.commit);
+      expect(under?.since).toBe(1);
+      expect(ProvenanceSql.standsFor(sql, row?.added_sha ?? "")).toEqual({
+        oid: under?.oid,
+        since: 2,
+      });
+      // Markdown anywhere else, or anything but Markdown beside an issue, is code's.
+      for (const p of ["README.md", "issues/views.yaml", "docs/issues/a.md"])
+        expect(RecordOps.changesNoCode(sql, [path, p])).toBe(false);
+      expect(RecordOps.changesNoCode(sql, [path])).toBe(true);
       await keep(fake, path, RecordText.commentText(forged));
 
       // Her own comment is hers to change, and nobody else's is; a triager's role doesn't change hers.

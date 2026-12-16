@@ -94,8 +94,8 @@ rhythm (each week).
   [Notifications](../using/notifications.md).
 - **A webhook** to a service the program already runs, on `push`, does the same from the other
   direction.
-- **A push can tell it.** A `pushed` hook on `main` can `$.notify` the evaluator, and a
-  comment that mentions it reaches it as any comment does ([Hooks](../using/hooks.md#react-after-a-push-pushed)).
+- **A hook can tell it.** A `push` hook on `main` can `$.notify` the evaluator, and a comment that
+  mentions it reaches it as any comment does ([Hooks](../using/hooks.md#react-to-what-happens)).
 - **A schedule:** a workflow with `on: schedule` runs each week, say
   ([CI and workflows](../using/ci.md#schedules-and-issues)). To start an agent, it needs a token
   you keep as a secret: a job's own token reaches only its repository.

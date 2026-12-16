@@ -1162,6 +1162,8 @@ export interface CodeActions {
         additions: number;
         deletions: number;
         partial?: true | undefined;
+        /** The commit both share; absent when they share none. */
+        base?: string | undefined;
       };
     };
   };
@@ -1228,7 +1230,11 @@ export interface CodeActions {
       conflictsTotal: number;
       conflictCommit?: string;
       commits?: number;
-      pack?: { key: string; objects: number; bytes: number };
+      pack?: {
+        key: string;
+        objects: number;
+        bytes: number;
+      };
       /**
        * Rebase: each commit it wrote, as [original, new], in order (a commit dropped as already
        * applied has no pair). Empty otherwise: a merge or squash writes the one commit, `oid`.
@@ -1257,7 +1263,11 @@ export interface CodeActions {
       oid: string;
       kind: MakeObject["kind"];
       /** Null: every object was stored already, and nothing was written. */
-      pack: { key: string; objects: number; bytes: number } | null;
+      pack: {
+        key: string;
+        objects: number;
+        bytes: number;
+      } | null;
       /** The ids it names directly: holding it holds them. */
       names: string[];
       /** The object as its own read answers it (`commit`, `gitTag`, `object`); null for a blob. */
@@ -1569,7 +1579,8 @@ export interface RewriteResult extends RepackResult {
 /**
  * POST /adopt: bring objects from another repository of the network into this one (a fork's pull
  * request head into its base; a parent's branch into a fork). A `push` grant whose `read` holds the
- * source's prefix. Synchronous: the caller waits on it (forks.rs adopt).
+ * source's prefix, and whose keys are the source's packs and this repository's own: only what those
+ * hold of `have` is left out. Synchronous: the caller waits on it (forks.rs adopt).
  */
 export interface AdoptRequest extends Granted, Sizing {
   /** The repository the head lives in, and its live packs. */
@@ -1582,8 +1593,13 @@ export interface AdoptRequest extends Granted, Sizing {
   ancestor: string | null;
   /** Key for the new pack, under the grant's write prefix. */
   key: string;
+  /** Most bytes the new pack may have; a larger one isn't stored (`tooLarge`). Absent: no limit. */
+  maxBytes?: number | undefined;
 }
-/** `objects: 0`: nothing new, nothing stored. */
+/**
+ * `objects: 0`: nothing stored: nothing new; with `tooLarge`, more than `maxBytes`; with
+ * `headMissing`, a head that none of the listed packs hold, which the same packs answer again.
+ */
 export interface AdoptResult extends Forgotten {
   key: string;
   objects: number;
@@ -1591,6 +1607,8 @@ export interface AdoptResult extends Forgotten {
   duplicates: number;
   commits: string[];
   fastForward: boolean;
+  tooLarge: boolean;
+  headMissing: boolean;
 }
 
 /**
