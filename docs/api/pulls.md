@@ -114,8 +114,9 @@ action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest",
 the actor is left out).
 
 **Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
-the repository is the organization's and the writer is its member (so a CI job's own token tells none). It counts in an issue's or a pull
-request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
+the repository is the organization's and the writer is its member (so a CI job's own token tells
+none). Where the owner has an agent of that name, `@owner/name` is the agent, as its link shows. It
+counts in an issue's or a pull request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
 submitted. An edited body tells only the teams it adds, and an edited comment tells no one. Everyone
 on a team is told: the first 100 people with the write, the rest within moments.
 
@@ -455,8 +456,9 @@ A pull request enters the queue in one of two ways:
 Either way, the pull request must satisfy the rest of the rule first, including the required
 checks at its head.
 
-**Leaving.** GraphQL's `dequeuePullRequest` takes it out, as does the pull request's page; the enqueuer,
-the author, or anyone who may merge can do this. REST has no route for it yet.
+**Leaving.** `DELETE /pulls/:number/queue` takes it out and answers 204, whether or not it was in the
+queue, as do GraphQL's `dequeuePullRequest` and the pull request's page. The enqueuer, the author, or
+anyone who may merge can do this.
 
 **Reading the queue.**
 
@@ -505,8 +507,9 @@ the author, or anyone who may merge can do this. REST has no route for it yet.
   - **The branch moving outside the queue** (a bypass push) rebuilds every group.
 - **Events.** Each entry and removal is a `pull_request` event (`enqueued`, and `dequeued` with
   GitHub's `reason`). The timeline gets `added_to_merge_queue` and
-  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`). A pull request an agent entered leaves when
-  the agent is stopped, as `MANUAL` with no actor.
+  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`). A pull request an agent entered leaves
+  once the agent is stopped, as `MANUAL` with no actor: when its group is next built or lands, or when the
+  pull request or the queue is next read.
 
 **Who owns the temporary refs.** They are the queue's alone: pushes to them are refused
 wherever the branch has a queue. Elsewhere such a name is an ordinary branch. Their creation,

@@ -23,7 +23,7 @@ import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsOps from "../views/views-ops.ts";
-import { isCutOff, storedGrant } from "./reach-grant.ts";
+import { isCutOff, isNoGrant, storedGrant } from "./reach-grant.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as MadeOps from "./made-ops.ts";
@@ -279,6 +279,13 @@ function putGrant(
     limits: next.grant === null ? null : JSON.stringify(next.grant),
     stopped,
     resumedAt: began ? now : (old?.resumedAt ?? null),
+    // Revoked or retired: what it was given until now isn't its again if it's restored.
+    endedAt:
+      next.grant !== null &&
+      next.grant !== "unreadable" &&
+      isNoGrant(next.grant)
+        ? now
+        : null,
   });
 }
 

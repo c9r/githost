@@ -542,6 +542,8 @@ describe("can: a job an agent's run started", () => {
               triggeringActor: by,
               status: "in_progress",
               pulls: [],
+              act: Acts.NOBODY,
+              noSecrets: null,
             },
             STARTED,
           );

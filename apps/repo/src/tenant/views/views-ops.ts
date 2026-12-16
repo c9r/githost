@@ -904,6 +904,7 @@ function agentRepos(
 }
 
 export {
+  requireAgentReader,
   MAX_SOURCES,
   acted,
   reworded,
@@ -917,7 +918,6 @@ export {
   receive,
   received,
   repoGone,
-  requireAgentReader,
   sources,
   standingChanged,
   uninvited,

@@ -2,6 +2,7 @@
 // teams, the base role, direct grants and invitations are written (program design/tenant.md).
 // Principals are account ids. Every change to a rule input bumps the Tenant's `epoch`, so a cache
 // keyed by it can never serve an older answer.
+import type * as Keys from "../../keys/keys.ts";
 
 /** A role on a repository, lowest first. */
 type Role = "read" | "triage" | "write" | "maintain" | "admin";
@@ -22,8 +23,6 @@ interface RoleQuery {
   readonly chain: readonly number[];
   /** For an agent, its home Tenant (its owner's id, from the seal); null for a person. */
   readonly homeId: number | null;
-  /** It's asked for a write. */
-  readonly writes: boolean;
 }
 
 const MAX_CHAIN = 8;
@@ -120,6 +119,8 @@ interface GrantAnswer {
   readonly version: number;
   readonly grant: AgentGrant | null;
   readonly stopped: AgentStop | null;
+  /** Who stopped it last, by login, kept once it begins again; null when it was revoked or retired. */
+  readonly stoppedBy: string | null;
   /**
    * When it last began again after a stop or a revocation, as its home heard it; null if never. What
    * it set going before then stays off.
@@ -141,17 +142,54 @@ interface KeyQuery {
   readonly homeId: number;
 }
 
-/** Cut off, itself or an agent above it; or without access to the repository. */
-type KeyRefusal = "agent" | "repository";
+/** Cut off, itself or an agent above it; stopped for now; or without access to the repository. */
+type KeyRefusal = "agent" | "stopped" | "repository";
 
+/** `endedAt`: when the agent last had no grant at all. What it was given before then isn't its any more. */
 type KeyStanding =
-  | { readonly may: true }
+  | { readonly may: true; readonly endedAt: number | null }
   | { readonly may: false; readonly why: KeyRefusal };
 
 /** `GET /reach/key-grant`, at the agent's home: its half of that, with who is above it. */
 type KeyGrant =
-  | { readonly may: true; readonly chain: readonly number[] }
+  | {
+      readonly may: true;
+      readonly chain: readonly number[];
+      readonly endedAt: number | null;
+    }
   | { readonly may: false; readonly why: KeyRefusal };
+
+/** `GET /reach/agent-keys/:accountId`: every repository where the agent may have a key, and maybe others. */
+interface AgentKeys {
+  readonly repoIds: readonly number[];
+  readonly more: boolean;
+  /** Whether an agent below it may have one: it can start those, and tell them what to do with it. */
+  readonly below: boolean;
+}
+
+/** One repository's keys an agent has. */
+interface AgentKeyRepo {
+  readonly repoId: number;
+  /**
+   * Whether the reader's role there lets them take these away: a hint for a page, which the repository
+   * settles when they try (an agent's own grant may refuse it). Null when the repository is another
+   * owner's, whose Tenant wasn't asked.
+   */
+  readonly mayTakeAway: boolean | null;
+  readonly keys: readonly Keys.Given[];
+}
+
+/**
+ * `GET /reach/agent-keys/:accountId/uses`: the keys an agent has, read from each repository as it is now.
+ * It doesn't say whether the agent may use them this moment: a stopped one may not, and has them again
+ * once it's started.
+ */
+interface AgentKeyUses {
+  /** Those with any; a page may have none and still have a `next`. */
+  readonly repos: readonly AgentKeyRepo[];
+  /** The `after` of the next page; null: that's all. */
+  readonly next: number | null;
+}
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
 interface WhichBody {
@@ -656,8 +694,11 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  AgentKeyUses,
+  AgentKeyRepo,
   KeyGrant,
   KeyQuery,
+  AgentKeys,
   KeyRefusal,
   KeyStanding,
   TeamRepo,
