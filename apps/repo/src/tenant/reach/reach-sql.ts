@@ -22,6 +22,7 @@ import migration0011 from "../../../migrations/reach/0011-invitations-made.sql";
 import migration0012 from "../../../migrations/reach/0012-role-askers.sql";
 import migration0013 from "../../../migrations/reach/0013-agents-made.sql";
 import { isAgentId } from "@githost/directory/read";
+import migration0014 from "../../../migrations/reach/0014-audit.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -49,6 +50,8 @@ const reachMigrations: readonly Migration[] = [
   },
   { aspect: "reach", version: 12, name: "role-askers", sql: migration0012 },
   { aspect: "reach", version: 13, name: "agents-made", sql: migration0013 },
+  // After the audit log's own (tenant-domain.ts MIGRATIONS): its triggers write there.
+  { aspect: "reach", version: 14, name: "audit", sql: migration0014 },
 ];
 
 const RANKED: readonly Reach.Role[] = [

@@ -5,6 +5,8 @@
 // recorded in `refused` and acked past, never retried.
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
 import { ZERO_OID } from "../../refs/refs.ts";
@@ -480,6 +482,8 @@ function applyEvent(
       return true;
     case "account/deleted":
       DirectorySql.removeAccount(sql, e.accountId);
+      // The audit log keeps the id, and no longer says whose it was.
+      AuditSql.removeNames(sql, "account", e.accountId);
       MadeOps.gone(context, e.accountId);
       return true;
     case "account/plan":
@@ -567,8 +571,10 @@ function applyEvent(
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
-      ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
-        DirectorySql.removeRepo(sql, e.repoId),
+      AuditActs.following(context, Date.now(), "repository-purged", () =>
+        ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
+          DirectorySql.removeRepo(sql, e.repoId),
+        ),
       );
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);
