@@ -2636,7 +2636,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:946",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:952",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2673,7 +2673,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:917",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:923",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
@@ -3212,7 +3212,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:31",
     check:
       'the charge unit is each job\'s run time rounded up to a whole minute (at least 1), excluding carried jobs and the "(runner)" job.',
-    system: "apps/repo/src/ci/ci-runs-sql.ts:765",
+    system: "apps/repo/src/ci/ci-runs-sql.ts:788",
     anchor: "SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000))",
     status: "same",
     how: "[G-ci-101] Same since ci-attempts-1 (a2d5a83ad in f8f82df5c): each job's run time rounded up to a whole minute (at least 1) on its own, jobs carried from an earlier attempt (started before it) and the fork-approval stand-in excluded.",
