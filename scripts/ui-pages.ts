@@ -218,6 +218,11 @@ export function shots(s: Seed): Shot[] {
       path: "/agents?org=routing",
     },
     {
+      id: "notifications-new",
+      title: "A new message to an agent, from the Inbox",
+      path: "/notifications/new?to=ines/builder-7",
+    },
+    {
       id: "agents-stopped",
       title: "Your agents that aren't running, why, and Restart",
       path: "/agents/stopped",
