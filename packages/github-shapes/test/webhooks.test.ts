@@ -253,6 +253,36 @@ void describe("delivery bodies", () => {
     assert.deepEqual(of("repo.restored", "repo"), []);
   });
 
+  void it("says what a release's publishing or edit was, as GitHub's actions do", () => {
+    const of = (type: string, payload: Record<string, unknown>) =>
+      webhookEvents({
+        type,
+        subject: { kind: "release", id: "1" },
+        payload,
+      }).map((w) => w.action);
+    assert.deepEqual(of("releases.created", { was: { draft: true } }), [
+      "created",
+    ]);
+    assert.deepEqual(of("releases.published", { was: { prerelease: false } }), [
+      "published",
+      "released",
+    ]);
+    assert.deepEqual(of("releases.published", { was: { prerelease: true } }), [
+      "published",
+      "prereleased",
+    ]);
+    assert.deepEqual(of("releases.edited", {}), ["edited"]);
+    assert.deepEqual(of("releases.edited", { unpublished: true }), [
+      "edited",
+      "unpublished",
+    ]);
+    assert.deepEqual(of("releases.edited", { released: true }), [
+      "edited",
+      "released",
+    ]);
+    assert.deepEqual(of("releases.deleted", {}), ["deleted"]);
+  });
+
   void it("says what a repository's edit was: renamed, made private or public, or edited", () => {
     const of = (payload: Record<string, unknown>) =>
       webhookEvents({

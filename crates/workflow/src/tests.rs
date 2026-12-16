@@ -265,6 +265,32 @@ fn permissions_forms_and_defaults() {
 }
 
 #[test]
+fn release_trigger() {
+    assert_eq!(ok("on: release\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n").on.release, Some(None));
+    let w = ok("on:\n  release:\n    types: [published, released]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n");
+    assert_eq!(w.on.release, Some(Some(vec!["published".to_string(), "released".to_string()])));
+    assert!(w.on.ignored.is_empty());
+    let e = errs("on:\n  release:\n    types: [shipped]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains("isn't a release type"), "{e}");
+    assert_eq!(ok("on:\n  release:\n    types:\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n").on.release, Some(None));
+    let e = errs("on:\n  release:\n    types: []\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains("on.release.types: empty"), "{e}");
+    let e = errs("on:\n  release:\n    tags: [v*]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains("unknown key on.release.tags"), "{e}");
+}
+
+#[test]
+fn pull_request_target_trigger() {
+    let w = ok("on:\n  pull_request_target:\n    types: [labeled]\n    branches: [main]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n");
+    let f = w.on.pull_request_target.unwrap();
+    assert_eq!(f.types.unwrap(), vec!["labeled".to_string()]);
+    assert_eq!(f.refs.branches.unwrap(), vec!["main".to_string()]);
+    assert!(w.on.pull_request.is_none() && w.on.ignored.is_empty());
+    let e = errs("on:\n  pull_request_target:\n    tags: [v*]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains("unknown key on.pull_request_target.tags"), "{e}");
+}
+
+#[test]
 fn merge_group_trigger() {
     let w = ok("on:\n  merge_group:\n    types: [checks_requested]\n    branches: [main]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n");
     let m = w.on.merge_group.unwrap();
