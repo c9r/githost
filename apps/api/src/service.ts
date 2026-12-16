@@ -325,6 +325,7 @@ const UNDER_USER = new Set([
   "adopt",
   "stop",
   "budget",
+  "usage",
   "messages",
 ]);
 
@@ -518,6 +519,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await MessagesOps.postMessage(call, login);
     if (what === "budget" && rest.length === 0 && login.includes("/"))
       return await SessionsOps.budgetRoute(call, login);
+    if (what === "usage" && rest.length === 0 && login.includes("/"))
+      return await SessionsOps.usageRoute(call, login);
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>

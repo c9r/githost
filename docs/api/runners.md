@@ -347,6 +347,8 @@ own count, which it can't check, and prices them for the agent's [budget](#budge
 - `cost_usd` is what the harness itself says the session's cost grew by since the turn before. It has
   what token counts don't say: long prompts, fast mode, web searches and compactions. A session has
   spent this or its tokens' list price, whichever has come to more so far. Left out, it's the list price.
+- `"helper": true` on a usage entry says the session's helpers used it, and not its main conversation.
+  A model may have one of each in a turn.
 - Up to 20 turns a call, naming at most 8 models between them (subagents may use another model). A
   plugin that couldn't send keeps what was used for later calls, however long githost was away. A turn githost has seen for that session counts once, by its
   `turn` id, so a retry adds nothing.
@@ -354,6 +356,20 @@ own count, which it can't check, and prices them for the agent's [budget](#budge
 - The sessions list shows each session's `reported_usage` (`turns`, `activity`, `activity_since`,
   `reported_at` and `models`, each with `requests` and the four token counts in the Messages API's
   names, and the one-hour part), or null before its first report.
+
+**By day.** `GET /api/v3/users/<agent>/usage?days=7` gives each day (UTC) of the last 7 the agent used
+anything, newest first: 30 days when none is asked, at most 92. Whoever may read its budget may read it.
+
+```json
+{"days": [{"day": "2026-12-14", "spent_usd": 1.42,
+           "models": [{"model": "claude-opus-5-5", "requests": 40, "input_tokens": 9000,
+                       "output_tokens": 31000, "cache_creation_input_tokens": 60000,
+                       "ephemeral_1h_input_tokens": 0, "cache_read_input_tokens": 900000,
+                       "helpers": {"requests": 12, "…": 0}}]}]}
+```
+
+`helpers` is the part of those counts its helpers used. A turn counts on the
+day it ended, if it's reported within a week of it.
 
 ## Budgets
 

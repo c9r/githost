@@ -376,6 +376,8 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "POST /session/usage":
         return await UsageDomain.postUsage(access, request);
+      case "GET /usage/days":
+        return UsageDomain.getDays(access, url);
       case "GET /budget":
         return BudgetDomain.getBudget(access, url);
       case "PUT /budget/children/:id":

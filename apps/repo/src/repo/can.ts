@@ -1124,6 +1124,7 @@ export type {
   CanFacts as Facts,
 };
 export {
+  actOfMaker,
   allows,
   forgetRoles,
   callerOf,
