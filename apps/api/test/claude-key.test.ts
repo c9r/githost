@@ -14,7 +14,10 @@ function account(s: Sent): Answer | undefined {
   if (s.path === "/claude-key")
     return s.method === "DELETE"
       ? { status: 204, body: null }
-      : { status: 200, body: { key: { addedBy: 101, addedAt: 1000 } } };
+      : {
+          status: 200,
+          body: { key: { addedBy: 101, addedAt: 1000 }, containers: true },
+        };
   if (s.path !== "/runner/container" && s.path !== "/claude/spend")
     return undefined;
   if (s.authorization !== CLAIM)
@@ -50,6 +53,7 @@ describe("a Claude key over REST", () => {
       for (const r of [given, seen]) {
         expect(r.body).toEqual({
           key: { added_by: "mona", added_at: "1970-01-01T00:00:01Z" },
+          containers: true,
         });
       }
       expect((await call(w, "DELETE", path, { auth })).status).toBe(204);

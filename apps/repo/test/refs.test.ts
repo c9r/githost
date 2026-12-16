@@ -467,6 +467,46 @@ describe("refs", () => {
     expect((await open.fetch("https://repo/refs/nope")).status).toBe(404);
   });
 
+  it("says which branches and tags a path starts with, whole segments only", async () => {
+    const open = await fresh("refs-leads", "public");
+    await runInDurableObject(
+      open,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [
+            { name: "refs/heads/docs/folding", old: ZERO_OID, new: A },
+            { name: "refs/heads/docs/fold", old: ZERO_OID, new: B },
+            { name: "refs/tags/docs", old: ZERO_OID, new: C },
+          ],
+          pushBy(7, 11),
+          1,
+          true,
+        );
+      },
+    );
+    const leads = async (path: string): Promise<string[]> =>
+      (
+        await (
+          await open.fetch(
+            "https://repo/refs?leads=" + encodeURIComponent(path),
+          )
+        ).json<RefPage>()
+      ).items.map((r) => r.name);
+    expect(await leads("docs/folding/src/a.ts")).toEqual([
+      "refs/heads/docs/folding",
+      "refs/tags/docs",
+    ]);
+    expect(await leads("refs/heads/docs/fold/a.ts")).toEqual([
+      "refs/heads/docs/fold",
+    ]);
+    expect(await leads("main/a.ts")).toEqual([]);
+    // Longer than any ref may be: no more names than that are looked for.
+    expect(await leads("docs/" + "x/".repeat(4000))).toEqual([
+      "refs/tags/docs",
+    ]);
+  });
+
   it("keeps what a deletion or a force push replaced, never a fast-forward or the queue's refs, and arms one expiry", async () => {
     const stub = await fresh("refs-kept", "public");
     await runInDurableObject(

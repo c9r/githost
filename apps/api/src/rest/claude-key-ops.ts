@@ -3,7 +3,8 @@
 // `/api/v3/orgs/:org/claude-key`. Settings gives, sees and removes it here too.
 //
 // auth's claude aspect decides who may and seals the key (claude-ops.ts). It's never answered: GET says
-// only that there is one, who gave it and when.
+// only that there is one, who gave it and when, and `containers`, whether this githost runs agents in its
+// own containers at all (auth's AGENT_CONTAINERS): with it false, a key is refused (501).
 //
 // Subrequests, past the caller's (CALLER_CALLS): an org's id from the directory (1), auth's route (1),
 // and for GET and PUT the giver's name (1).
@@ -19,14 +20,15 @@ async function keyOut(
   call: RestCall,
   answer: Claude.KeyAnswer,
 ): Promise<Response> {
-  const { key } = answer;
-  if (key === null) return json({ key: null });
+  const { key, containers } = answer;
+  if (key === null) return json({ key: null, containers });
   const named = await namedByIds(reads(call.env.directory), [key.addedBy]);
   return json({
     key: {
       added_by: named.accounts.get(key.addedBy)?.login ?? null,
       added_at: iso(key.addedAt),
     },
+    containers,
   });
 }
 

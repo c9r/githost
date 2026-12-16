@@ -25,12 +25,14 @@ const runnerVal: RunnerQueue.Val = {
   revokedAt: null,
   seenAt: null,
   diskFree: null,
+  budgets: null,
 };
 
 const agent: RunnerQueue.JobAgent = {
   login: "mona-agent",
   name: "mona-agent",
   email: "mona-agent@agents.githost.test",
+  budget: false,
 };
 
 const wakeSpec: RunnerQueue.JobSpec = {
@@ -212,6 +214,7 @@ const RUNNER_QUEUE_FIXTURES = {
         { session: "s-x", agent: "mona-agent", state: "running" },
       ],
       folders: [{ agent: "mona-agent", bytes: 1024 }],
+      budgets: true,
     },
     status: 200,
     answer: { stop: [], unknown: ["s-x"] },

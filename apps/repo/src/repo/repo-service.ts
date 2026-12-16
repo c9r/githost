@@ -38,6 +38,7 @@ import {
   requireCreateRepository,
   type Making,
 } from "./creator.ts";
+import { overLimit } from "./over-limit.ts";
 
 /** A front creating for its caller, on the caller's seal: under the caller's own account. */
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
@@ -226,11 +227,7 @@ async function claimAndReserve(
   }
   if (!reserved.ok) {
     await releaseRepo(w, repoId);
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: reserved.message,
-    });
+    throw overLimit(reserved);
   }
 
   return {

@@ -45,6 +45,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 import * as ForksOps from "./forks-ops.ts";
 import * as ForksSql from "./forks-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 const HEADS = "refs/heads/";
 
@@ -269,12 +270,7 @@ async function hold(context: Repo.Context): Promise<UpstreamReceive> {
     bytes: 0,
     use: "push",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   const now = Date.now();
   const id = crypto.randomUUID();
   const key =
