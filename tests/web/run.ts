@@ -7617,7 +7617,7 @@ try {
       const refused = await push("pushed with a grant that only reads");
       expect(
         refused.includes("403"),
-        `with a grant that only reads: ${refused || "it pushed"}`,
+        `with a grant that only reads: ${refused === "" ? "it pushed" : refused}`,
       );
       await regrant("its grant again", limits);
       await pushes("pushed once it writes again");
