@@ -81,6 +81,8 @@ interface RepoEnv {
   readonly VAPID_SUBJECT: string;
   /** The documented operator setting: push service origins beyond the browser vendors' (comma-separated). */
   readonly PUSH_ORIGINS?: string | undefined;
+  /** Every host the instance answers on, comma-separated (config/worker-config.ts ownHostsOf). */
+  readonly OWN_HOSTS?: string | undefined;
   /**
    * How many readers build fetches (git/readers.ts): `reader-0` … `reader-<N-1>`. "" or "0": none,
    * and every fetch that needs a build goes to the repository's own EngineDomain, as before.

@@ -44,7 +44,8 @@ interface KeyCall {
   /** What it does, as the record of use says it ("deploy"). The record never keeps the path itself. */
   readonly name: string;
   readonly method: KeyMethod;
-  // Plain segments, `*` for exactly one, and `**` last for one or more: /accounts/*/workers/**
+  // Plain segments, `*` for exactly one, and `**` last for zero or more, as in every glob: /accounts/*/workers/**
+  // takes /accounts/1/workers too. A slash at the end is still only a pattern's that writes one.
   readonly path: string;
 }
 
@@ -210,7 +211,8 @@ function takes(pattern: string, segments: readonly string[]): boolean {
   const want = pattern === "/" ? [] : pattern.slice(1).split("/");
   const rest = want.at(-1) === "**";
   const fixed = rest ? want.slice(0, -1) : want;
-  if (rest ? segments.length <= fixed.length : segments.length !== want.length)
+  // `**` is zero or more segments, so /x/** takes /x.
+  if (rest ? segments.length < fixed.length : segments.length !== want.length)
     return false;
   // A slash at the end is taken only by one written there, never by a wildcard.
   if (segments.at(-1) === "" && want.at(-1) !== "") return false;
@@ -245,10 +247,11 @@ function judge(place: KeyPlace, request: KeyRequest): KeyVerdict {
 function covers(held: string, next: string): boolean {
   if (held === next) return true;
   const want = next === "/" ? [] : next.slice(1).split("/");
-  // `*` and `**` stand for any segment, so only a wildcard takes them; `**` is one or more.
+  // `*` and `**` stand for any segment, so only a wildcard takes them. `**` is zero or more, so `held`
+  // has to take `next` without it too: /x/*/** doesn't cover /x/**, which takes /x.
   const open = want.at(-1) === "**";
   if (open && !held.endsWith("/**")) return false;
-  return takes(held, want);
+  return takes(held, want) && (!open || takes(held, want.slice(0, -1)));
 }
 
 /**

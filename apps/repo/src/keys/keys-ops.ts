@@ -343,13 +343,27 @@ function requireElsewhere(context: Keys.Context, place: KeyPlace.Place): void {
         Keys.CLAUDE_HOST +
         " takes your Claude key, which has a page of its own",
     });
-  const own = new URL(context.env.PUBLIC_ORIGIN).hostname;
-  if (place.hosts.some((host) => host === own || host.endsWith("." + own)))
+  // Every host this instance answers on (its own, api., mcp., www., each public Worker's: OWN_HOSTS, from
+  // config), and no other: a sibling under its domain (try.githost.ai beside githost.ai, staging.example.com
+  // beside example.com) is another instance, with accounts of its own, kept like any service's key (#378).
+  const own = ownHosts(context.env);
+  if (place.hosts.some((host) => own.has(host)))
     throw new HttpError({
       status: 422,
       type: "own-address",
       message: "githost doesn't send keys to itself",
     });
+}
+
+/** The hosts this instance answers on: PUBLIC_ORIGIN's, and every one config names in OWN_HOSTS. */
+function ownHosts(env: Keys.Context["env"]): ReadonlySet<string> {
+  return new Set([
+    new URL(env.PUBLIC_ORIGIN).hostname,
+    ...(env.OWN_HOSTS ?? "")
+      .split(",")
+      .map((h) => h.trim().toLowerCase())
+      .filter((h) => h !== ""),
+  ]);
 }
 
 async function seal(
