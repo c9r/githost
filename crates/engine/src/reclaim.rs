@@ -471,6 +471,13 @@ fn finished(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<Option<se
         return Err(e.into());
     }
     if with_ext(base, "json").exists() {
+        // A job recorded before `visible` and `.apart` can't tell a kept root that's visible now
+        // from one it walked as visible: asked to keep roots apart, it's run again (as `older`).
+        let rec: Record = serde_json::from_slice(&std::fs::read(with_ext(base, "json"))?)?;
+        if r.kept.is_some() && rec.visible.is_none() {
+            std::fs::remove_file(with_ext(base, "json"))?;
+            return Ok(None);
+        }
         return collect(cfg, repo, r, base).map(Some);
     }
     Ok(None)
@@ -584,6 +591,9 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
         let elsewhere = |id: &ObjectId, by_shown: bool| {
             packs.iter().enumerate().any(|(j, p)| j != i && (!by_shown || packs[i].hidden || !p.hidden) && p.index.lookup(id).is_some())
         };
+        // Only what `pack` holds is this rewrite's to copy. A visible root reaching an object only an
+        // older hidden pack holds wasn't hidden by this rewrite: the scan's mark on a hidden pack a
+        // visible root reaches into, and the `apart` repair pick, answer for that (githost#28).
         let lost = |set: &HashSet<ObjectId>, by_shown: bool| -> Vec<ObjectId> {
             set.iter().filter(|id| packs[i].index.lookup(id).is_some() && !elsewhere(id, by_shown)).copied().collect()
         };
@@ -1310,6 +1320,16 @@ pub(crate) mod tests {
         // Asked again: nothing more to copy.
         let again = answer(&cfg, repo, &req("o2", &[&a, &kt], 2, "x4"));
         assert_eq!(again["extras"].as_array().map(Vec::len), Some(1), "{again}");
+
+        // A job recorded before `visible` would miss the promotion: it's run again.
+        let at = with_ext(&job(&cfg, repo, &k("o3")), "json");
+        answer(&cfg, repo, &req("o3", &[&a, &kt], 1, "x5"));
+        let mut rec: serde_json::Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+        rec.as_object_mut().unwrap().remove("visible");
+        std::fs::write(&at, rec.to_string()).unwrap();
+        let out = answer(&cfg, repo, &req("o3", &[&a, &kt], 2, "x6"));
+        assert_eq!(out["extras"], serde_json::json!([]), "run again with every root as named: {out}");
+        assert!(std::fs::read_to_string(&at).unwrap().contains("\"visible\":2"));
         std::fs::remove_dir_all(root).ok();
     }
 }
