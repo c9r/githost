@@ -85,24 +85,40 @@ const CASES: readonly {
     body: WITH_KEY,
     expect: "starred",
   },
-  // A declared transfer encoding the runtime didn't undo: the attacker's case. hidden() undoes it, searches.
+  // A declared encoding whose bytes agree with the label: the door forced identity, so the service kept it
+  // compressed. hidden() undoes the one it knows and searches the text underneath.
   { name: "gzip", ce: "gzip", body: gzipSync(TEXT), expect: "scrub" },
   { name: "gzip, odd case", ce: "GZIP", body: gzipSync(TEXT), expect: "scrub" },
   { name: "x-gzip", ce: "x-gzip", body: gzipSync(TEXT), expect: "scrub" },
   { name: "deflate", ce: "deflate", body: deflateSync(TEXT), expect: "scrub" },
-  // A declared encoding whose bytes are plaintext: the runtime undid it and left the header. Searched.
-  {
-    name: "text under a gzip label",
-    ce: "gzip",
-    body: Buffer.from(TEXT),
-    expect: "scrub",
-  },
-  // A declared encoding hidden() can't undo. Refused, never searched blind.
+  // A declared encoding hidden() can't undo, or whose bytes don't match the label, or a chain of them:
+  // refused, never searched while still compressed.
   { name: "zstd", ce: "zstd", body: zstdCompressSync(TEXT), expect: "refuse" },
   {
     name: "brotli",
     ce: "br",
     body: brotliCompressSync(TEXT),
+    expect: "refuse",
+  },
+  // A gzip label over bytes that aren't gzip: on the egress path this can't be decoded text (identity was
+  // asked for), so it's refused rather than searched blind.
+  {
+    name: "a gzip label over plain bytes",
+    ce: "gzip",
+    body: Buffer.from(TEXT),
+    expect: "refuse",
+  },
+  // More than one encoding: we'd undo only the outer and search the rest compressed, so refuse the list.
+  {
+    name: "gzip twice",
+    ce: "gzip, gzip",
+    body: gzipSync(gzipSync(TEXT)),
+    expect: "refuse",
+  },
+  {
+    name: "br then gzip",
+    ce: "br, gzip",
+    body: brotliCompressSync(gzipSync(TEXT)),
     expect: "refuse",
   },
 ];

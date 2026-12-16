@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import * as Hidden from "../src/hidden.ts";
 
 async function hidden(
@@ -60,6 +61,96 @@ void describe("an answer with words taken out", () => {
     const want = Buffer.from(bytes);
     want.fill("*", 150_000, 150_000 + (WORDS[0] ?? "").length);
     assert.ok(got.equals(want));
+  });
+
+  // A body that reaches the scrubber still compressed, split however the service and network chose. A
+  // declared encoding we can undo is undone whatever the first chunk's size; one we can't, or a chain, is
+  // refused. Nothing searched while compressed — that is how the key would get out (keys-lead, 2026-12-15).
+  const KEY = WORDS[0] ?? "";
+  const PLAIN = `{"token":"${KEY}","pad":"${"filler ".repeat(60)}"}`;
+  const streamOf = (chunks: readonly Uint8Array[]): ReadableStream =>
+    new ReadableStream({
+      start(c) {
+        for (const chunk of chunks) c.enqueue(chunk);
+        c.close();
+      },
+    });
+  const gzipLabel = (body: Uint8Array, encoding: string): Response =>
+    new Response(streamOf([body]), {
+      headers: { "content-encoding": encoding },
+    });
+
+  void describe("a body still compressed when it arrives", () => {
+    void it("undoes gzip and hides the key however the first chunk is sized", async () => {
+      const body = new Uint8Array(gzipSync(PLAIN));
+      for (const chunks of [
+        [body], // one chunk
+        [body.subarray(0, 1), body.subarray(1)], // first chunk one byte: the gzip mark isn't whole yet
+        [new Uint8Array(0), body], // first chunk empty
+        [body.subarray(0, 1), new Uint8Array(0), body.subarray(1)], // a byte, then nothing, then the rest
+      ]) {
+        const out = await hidden(
+          new Response(streamOf(chunks), {
+            headers: { "content-encoding": "gzip" },
+          }),
+          WORDS,
+        );
+        const text = await out.text();
+        assert.ok(!text.includes(KEY), "the key got out");
+        assert.ok(
+          text.includes("*".repeat(KEY.length)),
+          "the key wasn't starred",
+        );
+      }
+    });
+
+    void it("hides the key at every split of the gzip bytes", async () => {
+      const body = new Uint8Array(gzipSync(PLAIN));
+      for (let size = 1; size <= body.length; size++) {
+        const chunks: Uint8Array[] = [];
+        for (let i = 0; i < body.length; i += size)
+          chunks.push(body.subarray(i, i + size));
+        const split = await hidden(
+          new Response(streamOf(chunks), {
+            headers: { "content-encoding": "gzip" },
+          }),
+          WORDS,
+        );
+        assert.ok(
+          !(await split.text()).includes(KEY),
+          "leak at split " + String(size),
+        );
+      }
+    });
+
+    void it("refuses a chain of encodings rather than search the inner one compressed", async () => {
+      const twice = new Uint8Array(gzipSync(gzipSync(PLAIN)));
+      const brThenGzip = new Uint8Array(brotliCompressSync(gzipSync(PLAIN)));
+      for (const [body, ce] of [
+        [twice, "gzip, gzip"],
+        [brThenGzip, "br, gzip"],
+      ] as const)
+        assert.equal(
+          await Hidden.hidden(
+            gzipLabel(body, ce),
+            WORDS,
+            () => new TransformStream(),
+          ),
+          undefined,
+          ce,
+        );
+    });
+
+    void it("refuses a gzip label whose bytes aren't gzip", async () => {
+      assert.equal(
+        await Hidden.hidden(
+          gzipLabel(new TextEncoder().encode(PLAIN), "gzip"),
+          WORDS,
+          () => new TransformStream(),
+        ),
+        undefined,
+      );
+    });
   });
 
   void it("holds a chunk's trailing bytes until the next, so a word across the join is caught", async () => {
