@@ -105,6 +105,23 @@ describe("POST /api/v3/repos/:owner/:repo/files", () => {
     expect(w.sent.filter((s) => s.path === "/commits")).toEqual([]);
   });
 
+  it("answers a retry whose first try landed 200, already, with the tip and no message it didn't write", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", R + "/files", {
+      auth: as(w),
+      body: {
+        message: "Add",
+        edits: [{ path: "already.md", content: "x", base: null }],
+      },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      already: true,
+      commit: { sha: "a".repeat(40) },
+    });
+    expect(JSON.stringify(r.body)).not.toContain('"message"');
+  });
+
   it("passes the Repo's 409 on, naming the file", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", R + "/files", {
