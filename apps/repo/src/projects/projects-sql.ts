@@ -4,10 +4,12 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/projects/0001-projects.sql";
+import migration0002 from "../../migrations/projects/0002-item-ids.sql";
 import type * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 1, name: "projects", sql: migration0001 },
+  { aspect: "projects", version: 2, name: "item-ids", sql: migration0002 },
 ];
 
 // ---- the Project ----
@@ -526,9 +528,21 @@ function countOpenItems(sql: SqlStorage): number {
   );
 }
 
-/** A new item, last in order. */
+/** The next item id, given out once (migration 0002). */
+function takeItemId(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ last: number }>(
+      "UPDATE item_ids SET last = last + 1 WHERE one = 1 RETURNING last",
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item_ids has no row");
+  return row.last;
+}
+
+/** A new item, last in order: `itemId` from takeItemId. */
 function insertItem(
   sql: SqlStorage,
+  itemId: number,
   c: Projects.ItemContent,
   creator: Projects.ProjectPerson,
   at: number,
@@ -536,8 +550,9 @@ function insertItem(
   const facts = c.type === "DraftIssue" ? c.draft : c.facts;
   const [row] = sql
     .exec<{ item_id: number }>(
-      "INSERT INTO items (content_type, repo_id, number, facts, title, position, creator, created_at, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM items), ?, ?, ?) RETURNING item_id",
+      "INSERT INTO items (item_id, content_type, repo_id, number, facts, title, position, creator, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM items), ?, ?, ?) RETURNING item_id",
+      itemId,
       c.type,
       c.type === "DraftIssue" ? null : c.facts.repoId,
       c.type === "DraftIssue" ? null : c.facts.number,
@@ -736,6 +751,7 @@ export {
   setArchived,
   setDraft,
   setFacts,
+  takeItemId,
   setIterations,
   setOptions,
   setValue,

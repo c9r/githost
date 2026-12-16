@@ -124,7 +124,8 @@ function commitShape(
   owner: string,
   name: string,
   done: Commits.Committed,
-  message: string,
+  /** The commit's message; undefined for a tip githost didn't make now, whose message isn't read. */
+  message: string | undefined,
 ) {
   const at = deps.origin + "/api/v3/repos/" + owner + "/" + name;
   return {
@@ -132,7 +133,7 @@ function commitShape(
     url: at + "/git/commits/" + done.commit,
     html_url: deps.origin + "/" + owner + "/" + name + "/commit/" + done.commit,
     tree: { sha: done.tree },
-    message,
+    ...(message === undefined ? {} : { message }),
   };
 }
 
@@ -145,7 +146,8 @@ const refusal = (e: unknown): HttpError | undefined =>
  * content_base64 | delete: true, mode?, base?}]}`: one commit by the caller. `expect` is the tip
  * read (null: an empty repository), needed unless every edit gives its base; `from` starts
  * `branch`, which must not exist, at a branch or commit, and takes no expect. 201 `{commit, old,
- * files: {path: blob}}`; 409 naming the files changed since their base. 2 calls.
+ * files: {path: blob}}`; 200 with `already: true` and the tip when every file was already as asked
+ * (nothing written); 409 naming the files changed since their base. 2 calls.
  */
 export async function postFiles(
   deps: Deps,
@@ -192,10 +194,25 @@ export async function postFiles(
     message,
     edits,
   });
+  // Every file already as asked (a retry whose first try landed): the tip as it is, which may be
+  // another's commit with its own message, so none is named; nothing was written, so 200.
+  if (done.already === true)
+    return {
+      status: 200,
+      body: {
+        commit: commitShape(deps, owner, name, done, undefined),
+        old: done.old,
+        files: done.blobs,
+        already: true,
+      },
+    };
   return {
-    commit: commitShape(deps, owner, name, done, message),
-    old: done.old,
-    files: done.blobs,
+    status: 201,
+    body: {
+      commit: commitShape(deps, owner, name, done, message),
+      old: done.old,
+      files: done.blobs,
+    },
   };
 }
 
@@ -273,6 +290,16 @@ export async function putContents(
           });
     throw e;
   }
+  // The file already as asked, its base stale (commitFiles' `already`): GitHub compares no content,
+  // so it's the refusal a different file there would get, and nothing was written.
+  if (done.already === true)
+    throw base === null
+      ? unsupplied("sha")
+      : new HttpError({
+          status: 409,
+          type: "conflict",
+          message: path + " does not match " + base,
+        });
   const blob = done.blobs[path];
   if (blob === undefined)
     throw new Error("the commit wrote no blob for " + path);
