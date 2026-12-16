@@ -524,6 +524,8 @@ function applyEffect(
         actor: { accountId: m.pusher.accountId, ownerId: m.pusher.ownerId },
         role: "write",
         relation: "none",
+        // A comment is nothing a review counts.
+        countsAs: null,
         refs: null,
       },
       {

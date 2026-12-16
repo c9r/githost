@@ -100,8 +100,8 @@ at `/<owner>/<name>.git`.
   404 if the parent is gone (a repository created later under its name is not the parent).
   11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
 
-**Consistency.** Cross-repository views (`/api/events`,
-`/api/repos`, `/api/pulls`) read one Tenant (the org's or user's index), which Cloudflare
+**Consistency.** Cross-repository views (`/api/events`, activity,
+`/api/v3/user/repos`) read one Tenant (the org's or user's index), which Cloudflare
 Queues feed after a write returns (Repo DO outbox → `events` → router → `index`); a repository
 of another org that you hold a role on reaches your own Tenant one step later. Losing a role
 hides that repository from you in the same request. They are eventually consistent: a

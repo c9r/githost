@@ -50,6 +50,8 @@ const PORTED = new Set([
   "DELETE /credentials",
   "GET /tokens/:tokenId/agents",
   "POST /tokens/:tokenId/agents",
+  "GET /tokens/:tokenId/runners",
+  "POST /tokens/:tokenId/runners",
   "POST /tokens/replace",
   "DELETE /tokens/:tokenId",
   "POST /tokens/:tokenId/rotate",
@@ -194,6 +196,7 @@ const turn = (
     {
       model: "claude-opus-5-5",
       cacheCreation: 0,
+      cacheCreation1h: 0,
       ...tokens,
     },
   ],

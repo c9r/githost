@@ -25,7 +25,7 @@ For any commit, or any line through blame, githost says **who pushed it**, **for
   by account id. `on_behalf_of` is that agent's owner (the user or organization it acts for),
   by id; null for a user acting for themselves. `chain` is the agent's creators at the time,
   nearest first, ending at a user (`[]` for a user, a root agent, or a commit recorded before
-  chains were kept); the ref log (`GET /api/repos/:repo/log`) has it on each update too. Nothing in a commit (author, committer,
+  chains were kept); the repository's own log keeps it for each update too. Nothing in a commit (author, committer,
   trailers) can set any of them.
 - `sessions` say why: links to the agent sessions that produced the commit. `origin` (a server
   rebase only) is the commit this one was rewritten from.
@@ -104,7 +104,8 @@ file.
 - The `push` event and webhook (GitHub's `PushEvent`; `pusher` unchanged) gain `provenance:
   {pushed_by, on_behalf_of, session, sessions, sessions_truncated}`: the push's option and its
   new commits' trailer sessions (≤20). The feed (`/api/events`)
-  names who pushed. `GET /api/repos/:repo/log` rows carry `agent_id`, `on_behalf_of` and `session`. The acceptance
+  names who pushed. `GET /api/v3/repos/{owner}/{repo}/activity` gives each ref update and its `actor`, not whom they acted
+  for or their session. The acceptance
   log (`/acceptance/repos/<name>/log`) is unchanged: exactly `agent, ref, old, new`.
 - Each attachment by API emits a `provenance` event (`action: "session_attached"`, the actor,
   `session`, `commits`) in the repository's events, the feed and webhooks (subscribe to

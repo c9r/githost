@@ -1,0 +1,159 @@
+// The keys Domain's routes, within its object `r<repoId>`, and Repo's at `/keys`, which decide who may and
+// pass the call on.
+import { principal, service, type Route } from "@githost/lib/route-table";
+
+const MANAGE = service(["repo"], "keys");
+
+const KEYS_ROUTES: readonly Route[] = [
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/owner",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "At a transfer: Keys.Owner. Every use given before it ends; an older one than was heard is a no-op. 204.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "At the repository's purge: everything here, for good. 204.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Every key here, with the first few who may use each: Keys.Answer. Never a key.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/keys",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "Save a key and where it may go: Keys.SaveBody, 201 Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/:number(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "One key: Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/:number(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Another value, another place, or what it's for: Keys.ChangeBody. 422 key-needed when it would go further without the key.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "Forget the key and everyone's use of it. 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 1,
+    summary:
+      "Let an agent use the key: Keys.GiveBody. 422 agent-cant when the Tenant (1) says it couldn't.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "Take the use away: the next one fails. 204.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/use",
+    // The engine names the agent from how it started the container, never from what the container says.
+    accepts: [service(["engine"], "key")],
+    subrequests: 1,
+    summary:
+      "May this agent's request carry this key now: Keys.UseBody to Keys.UseAnswer. Asks the Tenant (1).",
+  },
+];
+
+/** Repo's own, for people: `can()` (at most 1), then the keys object (1). */
+const REPO_KEYS_ROUTES: readonly Route[] = [
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "The repository's keys (secrets:write): Keys.Answer.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/keys",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Save a key (secrets:write): {name, about?, value, where}. 201 Keys.View; nobody may use it yet.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/:number(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "One key (secrets:write): Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/:number(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Change a key or where it may go (secrets:write, a person signed in): {about?, value?, where?}.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "Remove a key (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Let an agent use a key (secrets:write, a person signed in): {ownerId, until?}.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "Take an agent's use of a key away (secrets:write). 204.",
+  },
+];
+
+export { KEYS_ROUTES, REPO_KEYS_ROUTES };

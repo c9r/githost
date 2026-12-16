@@ -13,6 +13,7 @@ import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
+import { signInRequired } from "../route-guard.ts";
 import { signService } from "../sign.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
@@ -259,12 +260,9 @@ function requireSignedIn(access: Account.ContextAccess): void {
     principal.kind !== "user" ||
     principal.credential.kind !== "signed-in"
   )
-    throw new HttpError({
-      status: 403,
-      type: "sign-in-required",
-      message:
-        "A personal token is made by its person, signed in: go to Settings → Tokens. A token can't make another",
-    });
+    throw signInRequired(
+      "A personal token is made by its person, signed in: go to Settings → Tokens.",
+    );
 }
 
 /**
