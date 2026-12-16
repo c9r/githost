@@ -813,8 +813,8 @@ function mergeBypass(
  * Whether the caller may do `action` here, or an HttpError: not-found, unauthenticated, forbidden, or
  * an agent's grant refused (401 grant-stale, grant-expired). 0 subrequests for a person who owns the
  * repository and for anonymous reads; 1 otherwise. A route that writes calls it before its
- * transaction, and the transaction re-reads the row it writes (re-validate after await,
- * ARCHITECTURE.md).
+ * transaction, and the transaction re-reads the row it writes (re-validate after
+ * await).
  */
 async function can(
   access: Repo.ContextAccess,

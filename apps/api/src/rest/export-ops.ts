@@ -9,7 +9,12 @@
 //   GET    /api/repos/:r/export/:id/tables/:table?after=n    → {columns, rows, next}
 //   GET    /api/repos/:r/export/:id/objects?prefix=i&cursor= → {objects: [{path, size}], cursor}
 //   GET    /api/repos/:r/export/:id/object?path=             → the bytes
+//   GET    /api/repos/:r/export/:id/collaborators?after=n    → {collaborators, unnamed, next}
+//   GET    /api/repos/:r/export/:id/teams?after=n            → {teams, next}
 //   DELETE /api/repos/:r/export/:id                          → 204
+//
+// The last two reads are the owner's Tenant's, not the snapshot's: who has access lives there, so
+// they answer it as it stands now (grantsPage), and a restore gives it back by login and slug.
 //
 // A restore into an empty repository, the same way (restoreRoute):
 //
@@ -25,7 +30,9 @@
 // `:r` is `owner%2Fname`, as backup.ts names it, or `:owner/:repo`. A site administrator goes on
 // S(api, admin) instead (access, below): the operator's whole-instance backup.
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
+import { namedByIds, reads, repoByName } from "@githost/directory/read";
 import * as ExportClient from "@githost/repo/export-client";
+import * as TenantClient from "@githost/repo/tenant";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { isSiteAdmin } from "./org-people-ops.ts";
 import { json } from "./rest-http.ts";
@@ -35,6 +42,9 @@ import {
   WRITE_METER,
   type RestCall,
 } from "./rest-ops.ts";
+
+/** Grants on a page: the most the Tenant gives at once. */
+const GRANTS_PAGE = 100;
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -51,6 +61,17 @@ const notAllowed = (): HttpError =>
  * Repo asks for the repository's admins (members:admin).
  */
 async function access(call: RestCall): Promise<ExportClient.ExportAccess> {
+  return {
+    RepoService: call.env.RepoService,
+    token: await claimFor(call, "export"),
+  };
+}
+
+/** access()'s token: S(api, admin) for a site administrator, else S(api, `purpose`) on the caller's seal. */
+async function claimFor(
+  call: RestCall,
+  purpose: "export" | "reach",
+): Promise<string> {
   const caller = await callerOf(
     call,
     call.request.method === "GET" ? READ_METER : WRITE_METER,
@@ -63,26 +84,81 @@ async function access(call: RestCall): Promise<ExportClient.ExportAccess> {
       message: "Requires authentication",
     });
   const admin = await isSiteAdmin(call, caller, p);
-  return {
-    RepoService: call.env.RepoService,
-    token: await serviceClaim(
-      call.env.SERVICE_KEYS,
-      admin
-        ? {
-            callee: "repo",
-            purpose: "admin",
-            acting: { kind: "for", id: p.id },
-            rid: caller.rid,
-          }
-        : {
-            callee: "repo",
-            purpose: "export",
-            acting: { kind: "on", seal: caller.seal },
-            rid: caller.rid,
-          },
-      caller.now,
-    ),
+  return await serviceClaim(
+    call.env.SERVICE_KEYS,
+    admin
+      ? {
+          callee: "repo",
+          purpose: "admin",
+          acting: { kind: "for", id: p.id },
+          rid: caller.rid,
+        }
+      : {
+          callee: "repo",
+          purpose,
+          acting: { kind: "on", seal: caller.seal },
+          rid: caller.rid,
+        },
+    caller.now,
+  );
+}
+
+/**
+ * A page of who has access, for a restore to give back: the direct grants by login, or the teams' by
+ * slug, with the roles and limits as they're written. A retired account's grant is left out, since
+ * it can't be given back. One the directory has no name for is in `unnamed`, so a backup can say what it
+ * lacks. The repository (1), its owner's Tenant (1), the grantees' names (1).
+ */
+async function grantsPage(
+  call: RestCall,
+  owner: string,
+  name: string,
+  what: "collaborators" | "teams",
+): Promise<Response> {
+  const after = Number(call.url.searchParams.get("after") ?? "0");
+  if (!Number.isSafeInteger(after) || after < 0)
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "after must be a whole number: the last page's next",
+    });
+  const tenant = {
+    TenantDomain: call.env.TenantDomain,
+    token: await claimFor(call, "reach"),
   };
+  const directory = reads(call.env.directory);
+  const repo = await repoByName(directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const ref = { tenantId: repo.ownerId };
+  if (what === "teams") {
+    const page = await TenantClient.repoTeams(tenant, ref, repo.id, {
+      after,
+      limit: GRANTS_PAGE,
+    });
+    return json({
+      teams: page.teams.map((t) => ({ slug: t.slug, role: t.role })),
+      next: page.next,
+    });
+  }
+  const page = await TenantClient.grants(tenant, ref, repo.id, {
+    after,
+    limit: GRANTS_PAGE,
+  });
+  const named = await namedByIds(
+    directory,
+    page.grants.map((g) => g.accountId),
+  );
+  const collaborators: (TenantClient.Reach.GrantPut & {
+    readonly login: string;
+  })[] = [];
+  const unnamed: number[] = [];
+  for (const { accountId, role, refs, paths } of page.grants) {
+    const who = named.accounts.get(accountId) ?? named.agents.get(accountId);
+    if (who === undefined) unnamed.push(accountId);
+    else if (who.retiredAt === undefined)
+      collaborators.push({ login: who.login, role, refs, paths });
+  }
+  return json({ collaborators, unnamed, next: page.next });
 }
 
 /** `rest`: the segments after `export`. */
@@ -123,6 +199,8 @@ async function exportRoute(
       ),
     );
   if (rest.length !== 2) throw notFound();
+  if (what === "collaborators" || what === "teams")
+    return await grantsPage(call, owner, name, what);
   if (what === "objects")
     return json(
       await ExportClient.objects(
