@@ -1788,7 +1788,8 @@ describe("threads: settling, counts and reads", () => {
         },
       }),
     );
-    await settle(name);
+    // An ask: it rings in two seconds.
+    await settle(name, 2_000);
     expect(await unread(name, "stranger")).toBe(1);
   });
 
