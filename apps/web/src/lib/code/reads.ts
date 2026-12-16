@@ -233,8 +233,19 @@ export function codeReads(d: CodeReadDeps) {
         throw e;
       }
     },
-    commit: (r: string, oid: string, q?: { hl?: 1 }) =>
-      json(d, r, "commit", { oid, ...(q?.hl === 1 ? { hl: true } : {}) }),
+    /** A commit. `pull`: the pull request it's read from, whose fork may be where it is. */
+    commit: (
+      r: string,
+      oid: string,
+      q?: { hl?: 1; pull?: number | undefined },
+    ) =>
+      json(
+        d,
+        r,
+        "commit",
+        { oid, ...(q?.hl === 1 ? { hl: true } : {}) },
+        q?.pull,
+      ),
     history: async (
       r: string,
       q: {
