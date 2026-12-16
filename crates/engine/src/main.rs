@@ -66,6 +66,7 @@ mod mirror;
 mod push;
 mod reclaim;
 mod reaches;
+mod cover;
 mod readable;
 mod logzip;
 mod jobs;
@@ -738,7 +739,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
 fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnOnce() -> (u16, serde_json::Value) + Send + 'static> {
     let err = |e: Box<dyn std::error::Error + Send + Sync>| (500, serde_json::json!({"error": e.to_string()}));
     let kind = match action {
-        "scan" | "rewrite" | "repack" | "check" | "reaches" | "mirror" => action.to_owned(),
+        "scan" | "rewrite" | "repack" | "check" | "reaches" | "mirror" | "cover" => action.to_owned(),
         _ => return None,
     };
     let (cfg, repo) = (cfg.clone(), repo.to_owned());
@@ -746,6 +747,7 @@ fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnO
         "scan" => reclaim::scan(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
         "check" => reclaim::check(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
         "reaches" => reaches::reaches(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
+        "cover" => cover::cover(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
         // The mirror's push (push.rs): its own status inside the answer, so the job's status
         // is the call's.
         "mirror" => push::job(&cfg, &repo, &body).map(|v| (v["status"].as_u64().unwrap_or(200) as u16, v)).unwrap_or_else(err),
@@ -757,6 +759,11 @@ fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnO
         },
         _ => repack(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
     })
+}
+
+/// A clone's cover's key (cover.rs): a pack key whose name starts `cover-`.
+pub(crate) fn valid_cover_key(key: &str, repo: &str) -> bool {
+    valid_key(key, repo) && key[repo.len() + 1..].starts_with("cover-")
 }
 
 /// Pack keys look like `<repo>/<name>.pack`, with a URL- and path-safe name.
