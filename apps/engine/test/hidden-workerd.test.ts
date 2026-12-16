@@ -1,12 +1,15 @@
-// hidden.ts in the Workers runtime, on answers that come from the network: which compressed ones it can read,
-// and that an answer's length is sent.
+// hidden.ts in the Workers runtime, on the bodies a service actually sends. Two things are being held apart
+// here, and getting them confused is the hole keys-door's attacker found:
+//
+//   - content-encoding is a way of SENDING, to be undone before the answer is searched. The runtime may or
+//     may not have undone it already, and the header stays either way, so hidden() decides from the bytes:
+//     gzip and zlib/deflate it undoes itself, zstd it refuses, plaintext (a stale header) it searches.
+//   - no content-encoding means the bytes ARE the file. Much of what a key fetches is compressed by nature
+//     and says nothing of it — an npm tarball is gzip, a wheel a zip, an image layer gzip or zstd — and is
+//     checked by a hash of exactly these bytes. hidden() must hand them back untouched, never decode them.
+//
+// DecompressionStream and FixedLengthStream are the runtime's, so this runs in workerd.
 import assert from "node:assert/strict";
-import {
-  createServer,
-  get,
-  type IncomingMessage,
-  type Server,
-} from "node:http";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -20,44 +23,105 @@ import { Miniflare } from "miniflare";
 import { COMPATIBILITY_DATE } from "../../../config/worker-config.ts";
 
 const KEY = "made-up-key-0123456789";
-/** Long enough that each encoding compresses it, and doesn't just carry it. */
-const TEXT = `{"you_sent":"Bearer ${KEY}"}`.repeat(50);
-const HOW: Readonly<Record<string, (b: Buffer) => Buffer>> = {
-  identity: (b) => b,
-  gzip: gzipSync,
-  br: brotliCompressSync,
-  zstd: zstdCompressSync,
-  deflate: deflateSync,
-  "x-gzip": gzipSync,
-  GZIP: gzipSync,
-  "gzip, br": (b) => brotliCompressSync(gzipSync(b)),
-};
+const TEXT = `{"you_sent":"Bearer ${KEY}","padding":"${"x".repeat(400)}"}`;
+const HIDDEN = TEXT.replaceAll(KEY, "*".repeat(KEY.length));
+// A file a key fetches that doesn't carry the key: ordinary package source, compressed by nature. The
+// passthrough cases use it, so "unchanged" means unchanged, not "the key happened not to be inside".
+const FILE = `{"name":"some-package","version":"1.2.3","body":"${"a".repeat(400)}"}`;
+// A zip's local-file header, which a wheel (.whl) begins with: not gzip, zstd or zlib.
+const ZIP = Buffer.concat([
+  Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+  gzipSync(FILE),
+]);
+// A download that does carry the key verbatim, in bytes that aren't text (a leading 0x00 keeps it off every
+// decode and search-as-text path): the key must still be starred, to exactly its own length, so the file's
+// size stays true even as the key leaves it.
+const WITH_KEY = Buffer.concat([
+  Buffer.from([0x00, 0x01, 0x02, 0xff]),
+  Buffer.from(KEY),
+  Buffer.from([0xfe, 0x7f, 0x00]),
+]);
+const WITH_KEY_HIDDEN = Buffer.concat([
+  Buffer.from([0x00, 0x01, 0x02, 0xff]),
+  Buffer.from("*".repeat(KEY.length)),
+  Buffer.from([0xfe, 0x7f, 0x00]),
+]);
 
-let service: Server;
+type Expect = "scrub" | "unchanged" | "starred" | "refuse";
+
+/**
+ * How a service might answer: its content-encoding, the body in that encoding, and what hidden() must do.
+ *   scrub     — the bytes are text (or a transfer encoding hidden() undoes); the key comes out starred.
+ *   unchanged — the bytes are a file that doesn't carry the key; they come back identical, byte for byte.
+ *   starred   — a file that does carry the key verbatim; the key is starred, the length left the same.
+ *   refuse    — a declared transfer encoding whose bytes hidden() can't undo, so it won't guess.
+ */
+const CASES: readonly {
+  name: string;
+  ce: string;
+  body: Buffer;
+  expect: Expect;
+}[] = [
+  // No content-encoding: the bytes are the payload. Text is searched; anything else is passed untouched,
+  // even when its own bytes are gzip or zstd — that's a tarball or an image layer, checked by its hash.
+  { name: "plain text", ce: "", body: Buffer.from(TEXT), expect: "scrub" },
+  {
+    name: "a gzip file (.tgz)",
+    ce: "",
+    body: gzipSync(FILE),
+    expect: "unchanged",
+  },
+  {
+    name: "a zstd file (image layer)",
+    ce: "",
+    body: zstdCompressSync(FILE),
+    expect: "unchanged",
+  },
+  { name: "a zip file (.whl)", ce: "", body: ZIP, expect: "unchanged" },
+  // A file that does carry the key verbatim, still scrubbed, with its length kept.
+  {
+    name: "a binary file carrying the key",
+    ce: "",
+    body: WITH_KEY,
+    expect: "starred",
+  },
+  // A declared transfer encoding the runtime didn't undo: the attacker's case. hidden() undoes it, searches.
+  { name: "gzip", ce: "gzip", body: gzipSync(TEXT), expect: "scrub" },
+  { name: "gzip, odd case", ce: "GZIP", body: gzipSync(TEXT), expect: "scrub" },
+  { name: "x-gzip", ce: "x-gzip", body: gzipSync(TEXT), expect: "scrub" },
+  { name: "deflate", ce: "deflate", body: deflateSync(TEXT), expect: "scrub" },
+  // A declared encoding whose bytes are plaintext: the runtime undid it and left the header. Searched.
+  {
+    name: "text under a gzip label",
+    ce: "gzip",
+    body: Buffer.from(TEXT),
+    expect: "scrub",
+  },
+  // A declared encoding hidden() can't undo. Refused, never searched blind.
+  { name: "zstd", ce: "zstd", body: zstdCompressSync(TEXT), expect: "refuse" },
+  {
+    name: "brotli",
+    ce: "br",
+    body: brotliCompressSync(TEXT),
+    expect: "refuse",
+  },
+];
+
 let mf: Miniflare;
-let origin: URL;
 
 before(async () => {
-  service = createServer((req, res) => {
-    const how = decodeURIComponent((req.url ?? "").slice(1));
-    const body = HOW[how]?.(Buffer.from(TEXT)) ?? Buffer.from("?");
-    res.writeHead(200, {
-      "content-length": body.length,
-      ...(how === "identity" ? {} : { "content-encoding": how }),
-    });
-    res.end(body);
-  });
-  await new Promise<void>((ok) => service.listen(0, "127.0.0.1", ok));
-  const address = service.address();
-  assert.ok(typeof address === "object" && address !== null);
   const built = await build({
     stdin: {
       contents: `import { hidden } from "./hidden.ts";
         export default {
           async fetch(request) {
-            const { pathname } = new URL(request.url);
-            const answer = await fetch("http://127.0.0.1:${String(address.port)}" + pathname);
-            return hidden(answer, [${JSON.stringify(KEY)}], (n) => new FixedLengthStream(n)) ?? new Response("refused", { status: 502 });
+            const raw = new Uint8Array(await request.arrayBuffer());
+            const headers = new Headers();
+            const ce = request.headers.get("x-ce");
+            if (ce) headers.set("content-encoding", ce);
+            const source = new Response(raw, { headers });
+            const clean = await hidden(source, ["${KEY}"], (n) => new FixedLengthStream(n));
+            return clean ?? new Response("refused", { status: 502 });
           },
         };`,
       resolveDir: fileURLToPath(new URL("../src", import.meta.url)),
@@ -88,33 +152,40 @@ before(async () => {
     cf: false,
     enableDevRegistry: false,
   });
-  origin = await mf.ready;
+  await mf.ready;
 });
 
 after(async () => {
   await mf.dispose();
-  service.close();
 });
 
-void describe("an answer from the network, in the Workers runtime", () => {
-  for (const how of Object.keys(HOW))
-    void it("never has the key when it's " + how, async () => {
-      const answer = await mf.dispatchFetch(
-        "http://hidden/" + encodeURIComponent(how),
-      );
-      const text = await answer.text();
-      if (["identity", "gzip", "br"].includes(how)) {
-        assert.equal(text, TEXT.replaceAll(KEY, "*".repeat(KEY.length)));
-        assert.equal(answer.headers.get("content-encoding"), null);
-      } else assert.equal(answer.status, 502);
+void describe("the bodies a service sends, in the Workers runtime", () => {
+  for (const { name, ce, body, expect } of CASES)
+    void it(`${expect}: ${name}`, async () => {
+      const answer = await mf.dispatchFetch("http://hidden/", {
+        method: "POST",
+        body: new Uint8Array(body),
+        headers: ce === "" ? {} : { "x-ce": ce },
+      });
+      if (expect === "refuse") {
+        assert.equal(answer.status, 502, name);
+        await answer.text();
+        return;
+      }
+      assert.equal(answer.status, 200, name);
+      const got = Buffer.from(await answer.arrayBuffer());
+      if (expect === "scrub") {
+        assert.ok(!got.includes(KEY), "the key survived: " + name);
+        assert.equal(got.toString(), HIDDEN, name);
+        assert.equal(answer.headers.get("content-encoding"), null, name);
+      } else if (expect === "starred") {
+        // The key is gone, every other byte kept, and the length unchanged (stars are as long as the key).
+        assert.ok(!got.includes(KEY), "the key survived: " + name);
+        assert.equal(got.length, body.length, name);
+        assert.deepEqual(got, WITH_KEY_HIDDEN, name);
+      } else {
+        // Byte-identical: nothing decoded, nothing starred (the key isn't in these bytes).
+        assert.deepEqual(got, body, "the file was altered: " + name);
+      }
     });
-
-  void it("is sent with its length", async () => {
-    // With node:http: fetch asks for a compressed answer, which has another length.
-    const answer = await new Promise<IncomingMessage>((ok, no) => {
-      get(new URL("/identity", origin), ok).on("error", no);
-    });
-    answer.resume();
-    assert.equal(answer.headers["content-length"], String(TEXT.length));
-  });
 });

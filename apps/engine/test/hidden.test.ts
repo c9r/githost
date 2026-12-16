@@ -4,8 +4,15 @@ import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
 import * as Hidden from "../src/hidden.ts";
 
-function hidden(response: Response, texts: readonly string[]): Response {
-  const answer = Hidden.hidden(response, texts, () => new TransformStream());
+async function hidden(
+  response: Response,
+  texts: readonly string[],
+): Promise<Response> {
+  const answer = await Hidden.hidden(
+    response,
+    texts,
+    () => new TransformStream(),
+  );
   assert.ok(answer !== undefined);
   return answer;
 }
@@ -34,7 +41,7 @@ void describe("an answer with words taken out", () => {
       text,
     );
     for (let size = 1; size <= text.length; size++) {
-      const answer = hidden(
+      const answer = await hidden(
         new Response(inChunks(new TextEncoder().encode(text), size)),
         WORDS,
       );
@@ -46,24 +53,29 @@ void describe("an answer with words taken out", () => {
     const bytes = randomBytes(300_000);
     bytes.write(WORDS[0] ?? "", 150_000);
     const got = Buffer.from(
-      await hidden(new Response(inChunks(bytes, 4096)), WORDS).arrayBuffer(),
+      await (
+        await hidden(new Response(inChunks(bytes, 4096)), WORDS)
+      ).arrayBuffer(),
     );
     const want = Buffer.from(bytes);
     want.fill("*", 150_000, 150_000 + (WORDS[0] ?? "").length);
     assert.ok(got.equals(want));
   });
 
-  void it("passes on what can't be a word at once", async () => {
-    const { readable, writable } = new TransformStream<
-      Uint8Array,
-      Uint8Array
-    >();
-    const reader = hidden(new Response(readable), WORDS).body?.getReader();
-    const writer = writable.getWriter();
-    void writer.write(new TextEncoder().encode("data: hello ma"));
-    const first: unknown = (await reader?.read())?.value;
-    assert.ok(first instanceof Uint8Array);
-    assert.equal(new TextDecoder().decode(first), "data: hello ");
-    void writer.close();
+  void it("holds a chunk's trailing bytes until the next, so a word across the join is caught", async () => {
+    // Split "made-up-key-012" | "3456789": neither chunk has the word, the two together do.
+    const answer = await hidden(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode("x made-up-key-012"));
+            c.enqueue(new TextEncoder().encode("3456789 y"));
+            c.close();
+          },
+        }),
+      ),
+      WORDS,
+    );
+    assert.equal(await answer.text(), "x ********************** y");
   });
 });

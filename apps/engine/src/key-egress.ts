@@ -204,7 +204,7 @@ async function keyEgress(
     },
     egress.send,
   );
-  const clean = Hidden.hidden(
+  const clean = await Hidden.hidden(
     answer,
     [...values.values()].flatMap(KeySwap.formsOf),
     egress.sized,

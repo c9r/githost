@@ -95,23 +95,85 @@ function starring(words: Words): TransformStream {
 }
 
 /**
+ * What's done to a body before it's searched: taken as it is, decompressed first, or refused because it
+ * can't be read. Decided from the bytes themselves, never from the content-encoding header, because the
+ * runtime leaves that header in place whether or not it decoded the body, and a body can reach here still
+ * compressed (an answer the runtime didn't decode). Searching bytes that are still compressed would miss
+ * the key and then drop the header, handing it back whole (keys-door's attacker, 2026-12-15).
+ */
+type HiddenRead =
+  | { readonly how: "as-is" }
+  | { readonly how: "decompress"; readonly format: "gzip" | "deflate" }
+  | { readonly how: "refuse" };
+
+/** The first bytes of a compressed stream, by its kind. */
+const GZIP = [0x1f, 0x8b] as const;
+const ZSTD = [0x28, 0xb5, 0x2f, 0xfd] as const;
+
+const starts = (head: Uint8Array, magic: readonly number[]): boolean =>
+  magic.every((b, i) => head[i] === b);
+
+/** A zlib stream's two-byte header: a deflate window, and a checksum that divides by 31. */
+function isZlib(head: Uint8Array): boolean {
+  const [first, second] = head;
+  return (
+    first !== undefined &&
+    second !== undefined &&
+    (first & 0x0f) === 8 &&
+    (first & 0x80) === 0 &&
+    ((first << 8) | second) % 31 === 0
+  );
+}
+
+/**
+ * How to read a body with these first bytes and this content-encoding. Whether to decode turns on whether
+ * the service said it encoded the answer for sending (`content-encoding`), never on the bytes alone:
+ *
+ * - **No content-encoding:** the bytes are the file itself. Much of what a key fetches is compressed by
+ *   nature and says nothing of it — an npm tarball is gzip, a wheel a zip, an image layer gzip or zstd —
+ *   and is checked by a hash of exactly these bytes. So they're searched as they are and passed on
+ *   untouched. A key hidden inside such a file isn't caught; nor could it be in base64 or reversed. What
+ *   keeps a key safe is the services it may go to, not this.
+ * - **A content-encoding is named:** it's a way of sending, to be undone. The name is never believed on
+ *   its own, because the runtime leaves it in place whether or not it decoded the body. gzip (its bytes
+ *   begin 1f 8b) and a declared zlib/deflate stream are undone here; zstd bytes we can't undo are refused.
+ *   Past that the bytes no longer tell us: brotli has no mark, so brotli-compressed bytes and the plaintext
+ *   the runtime would leave under a stale header look alike. So the label decides the rest. gzip always
+ *   carries its mark, so a gzip label with no mark is text the runtime decoded, and is searched. A label
+ *   naming anything we can't undo and can't rule out — brotli, zstd, compress, something unknown — is
+ *   refused rather than searched blind: on the egress path the runtime leaves such a header only when it
+ *   didn't decode (the caller asked for that encoding), so the bytes really are compressed.
+ */
+const SEARCHABLE = new Set(["gzip", "x-gzip"]);
+
+function readOf(head: Uint8Array, encoding: string): HiddenRead {
+  const e = encoding.trim().toLowerCase();
+  if (e === "" || e === "identity") return { how: "as-is" };
+  // gzip's mark isn't printable text, so its bytes are enough. A zlib stream begins 0x78, which is also
+  // "x", and its checksum matches one text in 31, so it's undone only where the header names deflate too.
+  if (starts(head, GZIP)) return { how: "decompress", format: "gzip" };
+  if (starts(head, ZSTD)) return { how: "refuse" };
+  if (e.includes("deflate") && isZlib(head))
+    return { how: "decompress", format: "deflate" };
+  return SEARCHABLE.has(e) ? { how: "as-is" } : { how: "refuse" };
+}
+
+/**
  * A stream that passes exactly so many bytes (workerd's FixedLengthStream): without one, the runtime sends
  * a streamed answer with no length, whatever its headers say.
  */
 type HiddenSized = (bytes: number) => TransformStream;
 
-/** Encodings the runtime undoes as an answer's body is read (test/hidden-workerd.test.ts). */
-const DECODED: readonly string[] = ["gzip", "br"];
-
 /**
- * `response` with stars for each of `texts`, in its headers and its body. Undefined when the service
- * compressed it, though it was asked not to, in a way that can't be read here.
+ * `response` with stars for each of `texts`, in its headers and its body. The body is read as text, decoded
+ * first if it's still compressed; undefined (so the caller refuses) when it can't be read as text. Only the
+ * actual bytes decide, never the content-encoding header. One read of the body at most.
  */
-function hidden(
+async function hidden(
   response: Response,
   texts: readonly string[],
   sized: HiddenSized,
-): Response | undefined {
+): Promise<Response | undefined> {
   const words = wordsOf(texts);
   if (words === undefined) return response;
   const headers = new Headers();
@@ -123,22 +185,64 @@ function hidden(
         value,
       ),
     );
-  const encoding = headers.get("content-encoding") ?? "identity";
-  if (encoding !== "identity" && response.body !== null) {
-    if (!DECODED.includes(encoding)) return undefined;
-    // Read decoded, so neither is true of what's sent on.
+  if (response.body === null)
+    return new Response(null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  const [head, body] = await peek(response.body);
+  const read = readOf(head, headers.get("content-encoding") ?? "");
+  if (read.how === "refuse") {
+    await body.cancel();
+    return undefined;
+  }
+  // What we send on is text (decoded here, or already text), so no content-encoding is true of it, and
+  // its compressed length isn't either. The length header is kept only when nothing was encoded, for the
+  // programs that read it (a resumed download, a range).
+  let text = body;
+  if (read.how === "decompress")
+    text = body.pipeThrough(new DecompressionStream(read.format));
+  if (read.how === "decompress" || headers.has("content-encoding")) {
     headers.delete("content-encoding");
     headers.delete("content-length");
   }
-  const { body } = response;
-  const stars = body?.pipeThrough(starring(words)) ?? null;
+  const stars = text.pipeThrough(starring(words));
   const length = headers.get("content-length");
   return new Response(
-    stars === null || length === null
-      ? stars
-      : stars.pipeThrough(sized(Number(length))),
+    length === null ? stars : stars.pipeThrough(sized(Number(length))),
     { status: response.status, statusText: response.statusText, headers },
   );
+}
+
+/** `body`'s first chunk's bytes, and `body` whole again from one held reader. */
+async function peek(
+  body: ReadableStream<Uint8Array>,
+): Promise<[Uint8Array, ReadableStream<Uint8Array>]> {
+  const reader = body.getReader();
+  const first = await reader.read();
+  const head = first.value ?? new Uint8Array(0);
+  let sentHead = first.done;
+  return [
+    head,
+    new ReadableStream({
+      async pull(controller) {
+        if (!sentHead) {
+          sentHead = true;
+          controller.enqueue(head);
+          return;
+        }
+        try {
+          const next = await reader.read();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    }),
+  ];
 }
 
 export type { HiddenSized as Sized };
