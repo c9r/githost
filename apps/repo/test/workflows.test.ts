@@ -36,6 +36,7 @@ import {
 } from "../src/pushhooks/pushhooks-check.ts";
 import * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
 import * as PushHooksEvents from "../src/pushhooks/pushhooks-events.ts";
+import * as PushHooks from "../src/pushhooks/pushhooks.ts";
 import { routePushHooks } from "../src/pushhooks/pushhooks-http.ts";
 import * as PushHooksLanding from "../src/pushhooks/pushhooks-landing.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
@@ -1334,6 +1335,57 @@ describe("a push", () => {
         expect.stringContaining("couldn't see all of this push") as unknown,
       ],
     ]);
+  });
+});
+
+describe("one push of many issue files", () => {
+  it("lets a hook notify at most 50 times over the whole push, not 50 an issue", async () => {
+    const onOpened: Register = (on) => {
+      on("issues.opened", function tell($: Dollar, e: LabeledEvent) {
+        $.notify("ada", "opened #" + String(e.issue.number));
+      });
+    };
+    const got = await inWorld(onOpened, async (w) => {
+      const now = Date.now();
+      // The issues first, before any hook hears: then one push raises an opened event for each.
+      const numbers = Array.from(
+        { length: 150 },
+        (_, i) =>
+          IssuesOps.openIssue(
+            w.access,
+            acting(WRITER),
+            { create: { title: `Issue ${String(i)}` }, mentions: [] },
+            now,
+          ).number,
+      );
+      await land(w, onOpened);
+      for (const n of numbers)
+        happen(
+          w,
+          "issues.opened",
+          { kind: "issue", id: String(n) },
+          { file: `issues/${String(n)}.md`, commit: HEAD, push: HEAD },
+        );
+      await react(w);
+      return {
+        told: w.access.context.sql
+          .exec(
+            "SELECT 1 FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%opened #%'",
+          )
+          .toArray().length,
+        // More than a page of them: read whole.
+        runs: w.access.context.sql
+          .exec<{ message: string | null }>(
+            "SELECT message FROM push_hook_runs WHERE hook = 'tell'",
+          )
+          .toArray(),
+      };
+    });
+    expect(got.runs).toHaveLength(150);
+    expect(got.told).toBe(PushHooks.EFFECTS_PER_CAUSE);
+    expect(
+      got.runs.filter((r) => r.message?.startsWith("did nothing") === true),
+    ).toHaveLength(150 - PushHooks.EFFECTS_PER_CAUSE);
   });
 });
 
