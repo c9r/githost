@@ -3161,7 +3161,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       mine,
-      /old-laptop[\s\S]{0,1500}?Revoked <time[\s\S]{0,200}?Never used/,
+      /old-laptop[\s\S]{0,1500}?Revoked<\/dt>[\s\S]{0,500}?Last used<\/dt><dd[^>]*>Never/,
     );
     const oldLaptop = mine.slice(mine.indexOf("old-laptop<"));
     assert.doesNotMatch(
@@ -3170,7 +3170,7 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(mine, /No expiration/);
     // Every token ends on a date; in its last two weeks the row warns, and says how to replace it.
-    assert.match(mine, /Expires <time[^>]*>in\u00a06\u00a0days<\/time>/);
+    assert.match(mine, /Expires<\/dt>[\s\S]{0,300}?<time[^>]*>in\u00a06\u00a0days<\/time>/);
     assert.match(mine, /generate its replacement first/);
     assert.match(
       await (await get("/settings/tokens?for=ada/builder-1")).text(),
@@ -3327,8 +3327,8 @@ void describe("server rendering", () => {
     );
     // The list says which organization's agents it manages. Revoking it counts the agents it made
     // that still work, leaves them by default, and says what else to look at if it leaked.
-    assert.match(mine, /Agents: write for acceptance/);
-    assert.match(mine, /Never expires/);
+    assert.match(mine, /Can write<\/dt><dd[^>]*>[^<]*Agents of acceptance/);
+    assert.match(mine, /Expires<\/dt><dd[^>]*>Never/);
     const asks = await (
       await get("/settings/tokens?confirm=revoke&id=t3")
     ).text();
