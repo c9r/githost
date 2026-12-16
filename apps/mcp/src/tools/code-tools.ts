@@ -243,11 +243,44 @@ async function readText(
   return { oid: got.oid, text };
 }
 
+/** Where line `n` (1-based) starts in `text`: its length past the last line. */
+function lineStart(text: string, n: number): number {
+  let at = 0;
+  for (let line = 1; line < n; line++) {
+    const nl = text.indexOf("\n", at);
+    if (nl === -1) return text.length;
+    at = nl + 1;
+  }
+  return at;
+}
+
+/** How many newlines `text` holds from `from` to `to`. */
+function newlines(text: string, from: number, to: number): number {
+  let n = 0;
+  for (
+    let i = text.indexOf("\n", from);
+    i !== -1 && i < to;
+    i = text.indexOf("\n", i + 1)
+  )
+    n++;
+  return n;
+}
+
+/** `text`'s lines, each after its number and a tab (`cat -n`'s form), from line `first`. */
+function numbered(text: string, first: number): string {
+  const ends = text.endsWith("\n");
+  const lines = (ends ? text.slice(0, -1) : text).split("\n");
+  return (
+    lines.map((l, i) => String(first + i) + "\t" + l).join("\n") +
+    (ends ? "\n" : "")
+  );
+}
+
 const readFile: Tool = {
   name: "read_file",
   title: "Read a file",
   description:
-    "A file's text at a ref (UTF-8; binary files report their size only). Files over 1 MB have no content. A long file comes a part at a time: `next_offset` is where the next part starts. For a directory, use list_tree.",
+    "A file's text at a ref (UTF-8; binary files report their size only). Files over 1 MB have no content. `start_line` and `end_line` (1-based, inclusive) read only those lines; `numbered` puts each line's number and a tab before it, for citing lines (copy `old` text for commit_files from an unnumbered read). Every answer says its `start_line`, `end_line` and the file's `lines`. A long file or range comes a part at a time: `next_offset` is where the next part starts. For a directory, use list_tree.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -258,6 +291,21 @@ const readFile: Tool = {
         minimum: 0,
         description:
           "The character to start from: the previous part's `next_offset`.",
+      },
+      start_line: {
+        type: "integer",
+        minimum: 1,
+        description: "The first line to read (1-based). Default: 1.",
+      },
+      end_line: {
+        type: "integer",
+        minimum: 1,
+        description: "The last line to read, included. Default: the last.",
+      },
+      numbered: {
+        type: "boolean",
+        description:
+          "Each line after its number and a tab, as `cat -n` shows it. Default: false.",
       },
     },
     ["repo", "path"],
@@ -273,6 +321,13 @@ const readFile: Tool = {
     if (path === "") return badArguments("path is required");
     const offset = int(a, "offset", 0, Number.MAX_SAFE_INTEGER);
     if (typeof offset === "string") return badArguments(offset);
+    const startLine = int(a, "start_line", 1, Number.MAX_SAFE_INTEGER);
+    if (typeof startLine === "string") return badArguments(startLine);
+    const endLine = int(a, "end_line", 1, Number.MAX_SAFE_INTEGER);
+    if (typeof endLine === "string") return badArguments(endLine);
+    if (startLine !== undefined && endLine !== undefined && endLine < startLine)
+      return badArguments("end_line comes before start_line");
+    const withNumbers = a["numbered"] === true;
     const ref = str(a, "ref");
     const got: CodeStreamed | CodeFailed | Refused = await ctx.call(
       "repo",
@@ -311,21 +366,51 @@ const readFile: Tool = {
         content: null,
         page,
       });
-    const from = offset ?? 0;
-    // A part whose JSON (escaping counted) fits the result, from `offset`.
-    const text = fitPart(whole, from, MAX_TEXT - 2000);
-    const end = from + text.length;
-    const truncated = end < whole.length;
+    // The lines asked for, as characters: [winStart, winEnd).
+    const lines =
+      whole === ""
+        ? 0
+        : newlines(whole, 0, whole.length) + (whole.endsWith("\n") ? 0 : 1);
+    if (startLine !== undefined && startLine > Math.max(lines, 1))
+      return badArguments(
+        "start_line " +
+          String(startLine) +
+          " is past the file's " +
+          String(lines) +
+          " lines",
+      );
+    const winStart = lineStart(whole, startLine ?? 1);
+    const winEnd =
+      endLine === undefined ? whole.length : lineStart(whole, endLine + 1);
+    const from = Math.max(offset ?? winStart, winStart);
+    // A part whose JSON (escaping counted) fits the result, from `offset`; numbers take room too.
+    const room = MAX_TEXT - 2000;
+    const raw = fitPart(
+      whole.slice(0, winEnd),
+      from,
+      withNumbers ? room / 2 : room,
+    );
+    const end = from + raw.length;
+    const truncated = end < winEnd;
+    const first = newlines(whole, 0, from) + 1;
+    const last =
+      raw === ""
+        ? first
+        : first + newlines(raw, 0, raw.length - (raw.endsWith("\n") ? 1 : 0));
+    const ranged = startLine !== undefined || endLine !== undefined;
     return toolResult(false, {
       path,
       sha: got.oid,
       size: size ?? bytes.byteLength,
       binary: false,
-      content: text,
+      content: withNumbers ? numbered(raw, first) : raw,
+      start_line: first,
+      end_line: last,
+      lines,
       ...(from > 0 ? { offset: from } : {}),
       truncated,
       ...(truncated ? { next_offset: end } : {}),
-      page,
+      page: ranged ? page + "#L" + String(first) + "-L" + String(last) : page,
     });
   },
 };
@@ -678,6 +763,7 @@ export {
   listTree,
   log,
   pullFiles,
+  readCode,
   readFile,
   readText,
   search,
