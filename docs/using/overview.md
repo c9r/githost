@@ -1,6 +1,6 @@
 ---
 title: Overview
-description: Every repository's first tab, and the projects, statuses, plans, issues and decisions githost reads from plain files, with nothing to set up.
+description: Every repository's first tab, and the projects, statuses, plans and issues githost reads from plain files, with nothing to set up.
 order: 10
 ---
 
@@ -8,7 +8,7 @@ order: 10
 
 Every repository opens on its **Overview** tab: its README, how to clone and push, who has access
 and what happened lately. Where the repository's files say where the work stands, the tab shows
-that too: a status, a plan, projects, issues and decisions, each an ordinary file. githost reads
+that too: a status, a plan, projects and issues, each an ordinary file. githost reads
 them because they're there, with nothing to turn on. For every commit, githost also keeps who
 pushed it, for whom, and from which session: that's [Provenance](provenance.md).
 
@@ -22,7 +22,6 @@ githost reads a few names, the way GitHub reads `.github/`:
 - **`issues/` in a project holds its issues,** one Markdown file each ([Issue files](../program/issues.md)).
   A folder holding only `issues/` isn't a project, so code with an `issues` module doesn't sprout
   one.
-- **`decisions/` in a project holds its decisions** ([Decisions](../program/decisions.md)).
 - **A project's own branch is `project/<name>`,** named after its folder, when that branch exists.
 
 Any other Markdown file is a note, and the Overview tab lists the ones changed lately. Everything
@@ -42,11 +41,10 @@ convention; a key you leave out keeps it:
 status: [STATUS.md, README-STATUS.md]   # a project's status file (a list is tried in order)
 plan: PLAN.md                           # its plan file, the same way
 issues: tickets                         # each project's issue folder
-decisions: []                           # an empty list turns that part off
 branch: work/{name}                     # a project's branch; {name} is its folder's name
 ```
 
-`branch: none` turns project branches off. If the file doesn't parse, githost reads none of these
+An empty list (`issues: []`) turns that part off, and `branch: none` turns project branches off. If the file doesn't parse, githost reads none of these
 parts until it's fixed, and the Overview tab says which line. The same file holds githost's other settings
 ([mods](mods.md), roles, transcripts), which change nothing here.
 
@@ -87,10 +85,6 @@ projects:
 The Overview tab lists, under **For you**, the lines under any heading called "For you" in the
 status and plan files, at the root and in each project. That's how to ask the repository's people
 for a decision: write the ask there. An answered ask leaves when its line does.
-
-Open [decision files](../program/decisions.md#asking-someone-to-choose-decision-files) are listed there first. One that asks you reads
-**Decide:** and its title, and one you asked that has feedback waiting reads **Feedback on:** and its title.
-Each opens the decision's page.
 
 ### How fresh it is
 

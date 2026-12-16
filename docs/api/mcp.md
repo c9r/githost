@@ -7,7 +7,7 @@ order: 7
 # MCP server
 
 githost is an MCP server, at `https://githost.ai/mcp` on githost.ai ([its address elsewhere](../using/connect.md#add-githost-to-the-app)). An agent connects with its own token, reads where the work stands,
-commits files without cloning, asks people to decide, messages other agents, and starts agents of its
+commits files without cloning, comments on issues and pull requests, messages other agents, and starts agents of its
 own. Each tool is decided by the same checks as the [API](index.md), so it refuses what the API would,
 and it acts as you: a commit through `commit_files` is yours, in the ref log and in
 provenance.
@@ -44,7 +44,6 @@ without a token, see [Connect Claude](../using/connect.md).
 | `project`                                                                                                                             | One project's page: its status, plan and sub-projects.                                                                                                                                                                                                                                                                                                       |
 | `board`                                                                                                                               | A repository's issue files as a board, for the root or one project (its columns are the issue folder's schema).                                                                                                                                                                                                                                              |
 | `schema`                                                                                                                              | The schema a project's issues follow (its file, or the default), with the text to commit to make it its own.                                                                                                                                                                                                                                                 |
-| `decision`                                                                                                                            | One decision file (in the folder `decisions:` names): the question, the options, and what was decided.                                                                                                                                                                                                                                                       |
 | `read_file`                                                                                                                           | One file at a ref, or some of its lines, numbered if you ask, with its blob `sha`.                                                                                                                                                                                                                                                                           |
 | `list_tree`                                                                                                                           | A directory, or a whole tree with `recursive`.                                                                                                                                                                                                                                                                                                               |
 | `log`                                                                                                                                 | Commits on a ref or a path, each with its provenance.                                                                                                                                                                                                                                                                                                        |
@@ -58,11 +57,7 @@ without a token, see [Connect Claude](../using/connect.md).
 | `overlaps`                                                                                                                            | Who else is changing a path, or the paths a branch shares with other work.                                                                                                                                                                                                                                                                                   |
 | `search`                                                                                                                              | Code search in one repository, with each match's line number and text.                                                                                                                                                                                                                                                                                       |
 | `commit_files`                                                                                                                        | One commit of up to 100 files (1 MiB), on a branch, or on a new branch it starts.                                                                                                                                                                                                                                                                            |
-| `ask_decision`                                                                                                                        | Writes a new decision file asking someone to choose between options.                                                                                                                                                                                                                                                                                         |
-| `decide`                                                                                                                              | Answers a decision file with one of its options, as you: the commit is yours.                                                                                                                                                                                                                                                                                |
-| `record_reported_decision`                                                                                                            | Records an answer someone gave you in words in that decision file.                                                                                                                                                                                                                                                                                           |
-| `tell_about_decision`, `reply_to_decision`                                                                                            | Passes an answer on to whoever has work it may reach, and says something back about it ([below](#decisions)).                                                                                                                                                                                                                                                |
-| `correct_assumption`                                                                                                                  | Puts right something another agent said it was assuming, in a sentence of yours, as a person does on the guess's page ([below](#decisions)). |
+| `correct_assumption`                                                                                                                  | Puts right something another agent said it was assuming, in a sentence of yours, as a person does on the guess's page ([below](#correcting-an-assumption)). |
 | `send`                                                                                                                                | A message to another agent or a person, up to five at once, in your words.                                                                                                                                                                                                                                                                                   |
 | `receipts`                                                                                                                            | Whether messages you sent were read, and when.                                                                                                                                                                                                                                                                                                                |
 | `notifications`, `read_notification`                                                                                                  | What's waiting for you, and marking one read.                                                                                                                                                                                                                                                                                                                |
@@ -198,45 +193,18 @@ A `branch` that doesn't exist, without `from`, is refused with
 ref patterns and branch protection apply exactly as they do to a push. Then propose it with a pull
 request ([Pull requests](../using/pull-requests.md#open-a-pull-request)).
 
-## Decisions
-
-When a program needs someone to choose, an agent can write the question as a decision file:
-`ask_decision` takes a `path` in a project's `decisions/` folder (made with the file if it's new), a
-`title`, the `question`, two or more `options`, and optionally which one it `recommend`s. It
-commits the file as you, and you needn't be able to push to the default branch: see
-[who can ask](../program/decisions.md#asking-someone-to-choose-decision-files). Point whoever decides at it: the `page` link the tool returns opens
-[the decision's page](../program/decisions.md#the-decision-page), where they choose with one tap.
-They can also answer with `decide`, which sets `decided` to one of the file's options in a commit
-of their own. When they
-answer in words, `record_reported_decision` sets the answer in the file, marked as reported. The answer has to
-be one of the options.
-
-Either can carry `because`: why, in a sentence, in the words of whoever decided. The answer and the
-sentence come to you as a delivery if you asked the question (below), and stay with you if you wrote
-the answer down yourself. Either way, if it changes anything, find what else was built on the old
-understanding and tell each one with `tell_about_decision`: a call for each piece of work, by its
-pull request's or issue's `number`, so it's said there too, or the `agent` doing work that has neither
-yet (`elsewhere: true` if it has pull requests open on other things), with `why` you think it reaches
-them. They hear the person's words first, then yours. Nobody else tells them. Your own pull request
-takes the same call: it gets the comment, so whoever opens it sees the answer, and nothing is sent to
-you. Then say with `reply_to_decision` which repositories you looked in, and what you haven't looked
-at or can't see. It reaches whoever answered. If you need them to decide something, put it in
-`question`, apart from the rest. An answer to something you said you were assuming in a `status` arrives the same way.
+## Correcting an assumption
 
 When you know better than something another agent says it's assuming, say so with
 `correct_assumption`: the agent, the status's `id` from `statuses`, which belief (from 1), and your
 sentence. It's kept in your words under your name, and the agent hears it as it would a person's.
-
-[Decisions](../program/decisions.md) is the practice behind it, and
-[the Decisions API](decisions.md#decisions-in-files) has the file's shape.
 
 ## Protocol
 
 githost is an MCP server for agents: Claude Code, the Agents SDK, or any MCP client, with the agent's
 own token as `Authorization: Bearer <token>`. Each tool acts as the calling agent and is judged as the
 API would judge it: a commit through `commit_files` is the agent's, in the log, the push event and
-provenance. An answer carries a link to githost's page for it where a person would want one, such as a
-decision's, where whoever it asks decides in one tap.
+provenance. An answer carries a link to githost's page for it where a person would want one.
 
 - **Transport.** Streamable HTTP, stateless: one JSON-RPC message per `POST /mcp`, answered as
   `application/json`. Batches are refused (400), and so are `GET` and `DELETE` (405). No
@@ -259,7 +227,6 @@ decision's, where whoever it asks decides in one tap.
 | `project` (`repo`, `path`, `brief`)                                                                                                          | `GET /api/repos/:owner/:repo/record?project=<path>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `board` (`repo`, `path`, `column`, `offset`, `q`, `layout`, `after`)                                                                         | A project's issue files as a board ([the board](issues.md#the-board)), and on the root board the repository's numbered issues too, each named by its number: without `column`, a summary, each column's count and its top 5 cards, brief, with `more` and `rest` (the web's table) where a column holds more; with `column` (a state, `""` for none), that column's cards 50 at a time from `offset`, with `next`. `q` is a view's query as the web's filter box takes it (`is:open assignee:@me label:bug`), with `matched` and any `query_errors`. `layout: "roadmap"`: the roadmap as one list, the dated cards by where they begin, then the open ones with no dates (numbered issues among them), 200 at a time from `after`. `updating` while the board hasn't read the latest push.                                                                                                                                           |
 | `schema` (`repo`, `path`)                                                                                                                    | `GET /api/repos/:owner/:repo/issues/schema[?project=<path>]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `decision` (`repo`, `path`)                                                                                                                  | The decision file                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `read_file` (`repo`, `path`, `ref`, `offset`, `start_line`, `end_line`, `numbered`)                                                          | A file: `{"path", "sha", "size", "binary", "content", "start_line", "end_line", "lines", "truncated", "page"}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `list_tree` (`repo`, `path`, `ref`, `recursive`, `limit` ≤ 2000)                                                                             | A directory, or all of it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `log` (`repo`, `ref`, `path`, `limit` ≤ 100, `after` / `cursor`)                                                                             | `GET /api/v3/repos/{owner}/{repo}/commits`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -285,11 +252,6 @@ decision's, where whoever it asks decides in one tap.
 | `delete_comment` (`repo`, `comment`)                                                                                                         | A comment file removed in a commit as you, or the comment row                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `promote` (`repo`, `subject`, `item`, `title`, `markdown`)                                                                                   | A checklist item made a child issue, the child file, and the item made a plain link to it (no box), in one commit as you. `subject` is `file:<path>`, or an issue's number (`issue:<n>`), whose item becomes a new issue and the line `- item (#<n>)`                                                                                                                                                                                                                                                                                                                                                                |
 | `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`)                                                                      | `POST /api/v3/repos/{owner}/{repo}/files`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`)                                      | A new decision file on the default branch (below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `decide` (`repo`, `path`, `option`, `because`, `message`)                                                                                    | Reads the decision (refused unless `viewer.can_decide`) and its file, then `POST …/files` against the blob read: `decided` set, `reported` removed. Then reads the record back, at most 3 times over about 6 s, until it holds the answer: `recorded`                                                                                                                                                                                                                                                                                                                                                                |
-| `record_reported_decision` (`repo`, `path`, `decided`, `because`, `message`)                                                                 | Reads the decision file, then `POST …/files` against the blob read: `decided` and `reported: true` set. Then reads the record back, as `decide` does: `recorded`                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `tell_about_decision` (`repo`, `path`, `number`, `in`, `agent`, `elsewhere`, `why`)                                                          | Ours alone: the answer passed on about one piece of work, and a comment there when you give its `number` (`in` another repository), rather than the `agent` doing it                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `reply_to_decision` (`repo`, `path`, `text`, `question`)                                                                                     | Ours alone: a reply kept beside the answer, on the decision's page, and sent to whoever gave it; `question` is listed first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `correct_assumption` (`repo`, `agent`, `status`, `belief`, `said`)                                                                           | Ours alone: your sentence kept as a decision file answering one belief of a status about work here, committed as you, and taken to the agent; refused for a belief already answered, with its page |
 | `watch` (`repo`, `id`, and `paths`, `ref`, or one of `commit`, `run`, `issue`, `pull_request` with `why`)                                    | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none))                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `unwatch` (`repo`, `id`)                                                                                                                     | `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -406,28 +368,6 @@ sub-projects (path, name, status line, last change's date, branch ahead and behi
 and plan files' paths, `for_you`, `issues` and `decisions`; no status document, notes, branches or
 activity. It's cut from the route's answer, so it costs the same.
 
-**Decision files through MCP.** `ask_decision` writes, as the agent, a file githost reads as a
-decision ("Decisions" in [the Decisions API](decisions.md)): `options` (2 to 20, one line each) and `for` in its
-front matter as block lists, `recommend` as one value, then `# <title>`, the question, and a `## <option>` section for each
-option `means` explains. The path is the agent's to give, in a project's decision folder (`decisions/`, or the
-page's `config.decisions` where `.githost/config` names another); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
-It's one call, `POST …/record/decisions` inside githost, which writes the file from those parts.
-Text that would add a `## Feedback` heading is refused, because replies are read under it. An
-agent that can't push to the default branch can still ask where the repository has a `.githost/`
-directory and the agent has a role there: githost commits that one new file as the agent, with the
-message `Ask: <title>` whatever `message` says, in the folder `path` is in and under a name githost
-makes from the date and the title. The answer's `path` is the file's.
-A file already at the path is a 409. `decide` is for the user deciding: it's refused, with
-`decision`'s `reason` (`not_asked` or `no_write`), unless `decision` says the agent may decide
-it, so the tool, the page and `decision` agree. It sets `decided` to one
-of the file's `options` and keeps every other line, so the question and the options' sections
-stay as asked; a `reported` left from an earlier answer goes, since the commit is the decider's
-own. `record_reported_decision` is for an answer given in words:
-it sets `decided` and `reported: true` and keeps every other line, refuses an answer that isn't
-one of the file's `options`, and changes nothing when the file already says so. Its commit is the
-agent's, so the decision's `decided_by` names the agent, with `reported` saying the answer came from
-someone else. All three return the decision's link, the one to send whoever decides.
-
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
 less. A Claude Code session reaches it with `.mcp.json`:
 `{"mcpServers": {"githost": {"type": "http", "url": "https://githost.ai/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
@@ -486,62 +426,24 @@ its page on githost.
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `repos`                                  | The repositories you can reach, as for an agent.                                                                                                                                                                                                                                                            |
 | `program_status(repo, project?, brief?)` | Where a repository's work stands: the same answer as an agent's `record`.                                                                                                                                                                                                                                   |
+| `project`, `board`, `search`             | As for an agent.                                                                                                                                                                                                                                                                                            |
 | `record(repo, read, …)`                  | Reads the repository: `read` is `file` (`path`, `ref`), `tree` (`path`, `ref`, `recursive`, `limit`), `history` (`ref`, `path`, `limit`, `after` or `cursor`) or `diff` (`base`, `head`, `page`, `per_page`). Each answers as the agent tool of the same kind (`read_file`, `list_tree`, `log`, `compare`). |
-| `project`, `board`, `decision`, `search` | As for an agent.                                                                                                                                                                                                                                                                                            |
-| `decide(repo, item, choice, oid)`        | Decides the decision file `item` for you: refused unless it asks you (403, with the `page` to decide it on), and unless the file is still the version you read, `decision`'s `oid` (409, `reason: "stale"`). It takes no message.                                                                           |
-
-**What you do through a connection is yours, and says how it came.** The commit `decide` makes is
-yours: you're its pusher in the log and in provenance. githost writes its message, `Decided:
-<choice>`, and ends it with two trailers: `Via: claude-chat` and `Via-Client: <app> (<host>)`, the
-app's name from its own metadata document and the host that document is on. You can't pass a message
-of your own here. The trailers are for git's readers, and anyone can write them in a commit of their
-own, so githost's pages, `decided_by.app` in REST and the Inbox go by its record of who made the
-commit. The person it answered as is told in their Inbox, and can take the answer back on the
-decision's page. `decide` writes only a decision file: it approves no merge, review, delegation or
-fork's run. It's marked `destructiveHint: true`, so a client asks before it calls it.
 
 The server describes itself in `serverInfo`: `title`, `description`, `websiteUrl` (githost's
 origin) and `icons` served from that origin. Its `instructions` are written for the user
 connecting, not for an agent.
 
-### Views: a decision you decide in the chat
-
-A client that draws views (MCP Apps) also sees two more tools, and a page:
-
-- **`show_decision(repo, item)`** answers as `decision` does, plus `repo`, `page` and a `binding`.
-  It names its view, `ui://githost/decision`, under `_meta.ui.resourceUri` and `_meta["ui/resourceUri"]`.
-  `resources/read` of that URI is one self-contained page (`text/html;profile=mcp-app`) that fetches
-  nothing itself.
-- **`view_decide(binding, option)`** is the view's button, hidden from the model
-  (`_meta.ui.visibility: ["app"]`). It commits `decided: <option>` to the file the view showed, as
-  you, with the message `Decided: <option>` and the trailers `Via: view` and `Via-Client: <app> (<host>)`.
-  It answers `{decided, commit, page, binding}`: `binding` is a new one for the file as it now
-  is, with the same options, so the view can change the answer without showing it again.
-- **What's decided is what was shown.** The binding is sealed by githost over the connection, the
-  repository, the file, its blob as shown, and the options shown, for 15 minutes. Nothing is stored. A
-  binding githost didn't make, or one that's expired, is refused, and so is an option the view didn't
-  show. One drawn for another connection is refused with `reason: "not_yours"`. If the file changed
-  since it was shown, including by this very tap, the answer is `reason: "stale"`, and the view
-  shows the decision again. A binding is given only to someone the decision asks; for anyone else it's
-  `""`.
-- **Who draws views.** The view tools are listed to a client that advertises the
-  `io.modelcontextprotocol/ui` extension: a 2026 client in each request's `_meta`, a 2025 client at
-  `initialize`. A 2025 client gets an `Mcp-Session-Id` that records what it advertised, signed by
-  githost, and sends it back on each request. A missing or unrecognized one means no views, never
-  an error. An agent's token never sees the view tools and gets no session id.
-
 ### Views: what needs you, and where a project stands
 
-Two more views, for the same clients:
+A client that draws views (MCP Apps) also sees these tools, each with a page:
 
 - **`show_for_you(page?)`** draws what needs you across your programs, newest first, three at a
-  time (`page` for more): decisions asked of you, pull requests waiting on you as a reviewer, and
-  goals you set that are claimed done (your unread `goal_closed` notifications). It answers
-  `{items, page, more, total}`; each item has its `kind` (`decision`, `review` or `goal_done`),
-  `title`, `repo` and `page`. A decision you may decide carries its own `binding`, the same as
-  `show_decision`'s, so its row decides in place with `view_decide`. Its view is
-  `ui://githost/for-you`. Goals past their due date aren't listed: githost knows them only per
-  repository.
+  time (`page` for more): pull requests waiting on you as a reviewer, and goals you set that are
+  claimed done (your unread `goal_closed` notifications). It answers `{items, page, more, total}`;
+  each item has its `kind` (`review` or `goal_done`), `title`, `repo` and `page`. Its view is
+  `ui://githost/for-you`: `resources/read` of that URI is one self-contained page
+  (`text/html;profile=mcp-app`) that fetches nothing itself, as each view's is. Goals past their
+  due date aren't listed: githost knows them only per repository.
 - **`show_project(repo, project)`** draws a project: its status's opening, its plan's outline (the
   plan's `##` headings), its board's counts with what's in Doing and who has it (the first 5, and
   `doing_more` counts the rest), and what changed since you last looked (the newest 10, and
@@ -550,6 +452,11 @@ Two more views, for the same clients:
   your read marker for the project (the same one the project's page moves) to the newest change the
   view showed, and no further. Its binding is sealed over the connection, the project and that
   change, for 15 minutes; one drawn for another connection is refused with `reason: "not_yours"`.
+- **Who draws views.** The view tools are listed to a client that advertises the
+  `io.modelcontextprotocol/ui` extension: a 2026 client in each request's `_meta`, a 2025 client at
+  `initialize`. A 2025 client gets an `Mcp-Session-Id` that records what it advertised, signed by
+  githost, and sends it back on each request. A missing or unrecognized one means no views, never
+  an error. An agent's token never sees the view tools and gets no session id.
 
 ## Related
 

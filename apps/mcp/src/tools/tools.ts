@@ -3,7 +3,6 @@
 // the agents' tools, then a supervisor's. A person's connector: its own tools, and the view tools
 // when its client draws views. Only tools whose clients exist are registered; the rest are added
 // group by group as repo's and auth's routes land (design/mcp.md, "Order"), in the gateway's order.
-import { DECISION_VIEW } from "../ui/ui.ts";
 import {
   ackDelivery,
   notifications,
@@ -59,22 +58,7 @@ import {
 import { commitFiles } from "./commit-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
-import {
-  askDecision,
-  chatDecide,
-  decide,
-  decision,
-  recordReportedDecision,
-  tellAboutDecision,
-  replyToDecision,
-} from "./decision-tools.ts";
-import {
-  showDecision,
-  showForYou,
-  showProject,
-  viewDecide,
-  viewMarkSeen,
-} from "./view-tools.ts";
+import { showForYou, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 import { correctAssumption } from "./assumption-tool.ts";
 
@@ -103,12 +87,6 @@ const AGENT_TOOLS: readonly Tool[] = [
   schema,
   promote,
   overlaps,
-  decision,
-  askDecision,
-  decide,
-  recordReportedDecision,
-  tellAboutDecision,
-  replyToDecision,
   correctAssumption,
   pullRequest,
   pullFiles,
@@ -156,23 +134,15 @@ const CONNECTOR_TOOLS: readonly Tool[] = [
   recordReads,
   project,
   board,
-  decision,
   search,
-  chatDecide,
 ];
 
 /** The views' tools: listed only to a person's connection whose client draws views. */
-const VIEW_TOOLS: readonly Tool[] = [
-  showDecision,
-  viewDecide,
-  showForYou,
-  showProject,
-  viewMarkSeen,
-];
+const VIEW_TOOLS: readonly Tool[] = [showForYou, showProject, viewMarkSeen];
 
 /**
- * Every registered tool, once each: what the table's own test walks. `record` and `decide` are each
- * two tools of one name, an agent's and a connection's: no caller is listed both.
+ * Every registered tool, once each: what the table's own test walks. `record` is two tools of one
+ * name, an agent's and a connection's: no caller is listed both.
  */
 const ALL_TOOLS: readonly Tool[] = [
   ...new Set([
@@ -202,13 +172,15 @@ interface ToolDescription {
 function describe(t: Tool): ToolDescription {
   // A view's tool names its page under both keys (hosts read one or the other); an app-only one
   // is hidden from the model.
-  const page = t.resource ?? DECISION_VIEW;
+  const page = t.resource;
   const meta =
-    t.view === "show"
-      ? { ui: { resourceUri: page }, "ui/resourceUri": page }
-      : t.view === "app"
-        ? { ui: { resourceUri: page, visibility: ["app"] } }
-        : undefined;
+    page === undefined
+      ? undefined
+      : t.view === "show"
+        ? { ui: { resourceUri: page }, "ui/resourceUri": page }
+        : t.view === "app"
+          ? { ui: { resourceUri: page, visibility: ["app"] } }
+          : undefined;
   return {
     name: t.name,
     title: t.title,

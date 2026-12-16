@@ -141,8 +141,8 @@ const KIND: Record<string, string | undefined> = {
   OrganizationInvitation: "Invitation",
 };
 const numberOf = Inbox.numberOf;
-/** What the subject is: a record file with no number is a decision, not an issue. */
-const kindOf = (t: (typeof threads)[number]) => (Inbox.decisionPathOf(t.subject) !== null ? "Decision" : KIND[t.subject.type]);
+/** What the subject is: a record file with no number is a file, not an issue. */
+const kindOf = (t: (typeof threads)[number]) => (Inbox.filePathOf(t.subject) !== null ? "File" : KIND[t.subject.type]);
 const link = Inbox.pageOf;
 const REASON: Record<string, string> = {
   author: "author",
@@ -326,7 +326,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                 {list.map((t) => (
                   <li class:list={["thread", { unread: t.unread }]}>
                     <span class="nt-kind" title={kindOf(t)}>
-                      <Icon name={Inbox.decisionPathOf(t.subject) !== null ? "law" : (ICON[t.subject.type] ?? "bell")} />
+                      <Icon name={Inbox.filePathOf(t.subject) !== null ? "file" : (ICON[t.subject.type] ?? "bell")} />
                     </span>
                     <div class="nt-body">
                       <a class="title" href={link(t)}>
