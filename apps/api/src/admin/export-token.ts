@@ -11,6 +11,7 @@
 // refuses it where it opens the caller (exportTokenReader) on any route not a backup's. With
 // no repositories it reaches none anyway; this stops what any credential may do for its person
 // (messages, notifications, stars), which for a site administrator kept on a cron box matters.
+import { recordTokenExport } from "@githost/auth/credential-client";
 import { checkSiteAdmin } from "@githost/auth/service-client";
 import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -61,8 +62,10 @@ async function exportTokenReader(
   principal: Principal,
   req: { readonly rid: string; readonly now: number },
   request: Request,
-): Promise<{ readonly id: number; readonly login: string } | undefined> {
-  if (principal.token?.scopes[INSTANCE_EXPORT] === undefined) return undefined;
+): Promise<BackupHolder | undefined> {
+  const { token } = principal;
+  if (token === null || token.scopes[INSTANCE_EXPORT] === undefined)
+    return undefined;
   const admin = exportTokenHolder(principal);
   if (
     admin === undefined ||
@@ -90,7 +93,51 @@ async function exportTokenReader(
       );
     throw error;
   }
-  return { id: admin, login: principal.login };
+  return { id: admin, login: principal.login, token: token.id };
 }
 
-export { INSTANCE_EXPORT, exportTokenHolder, exportTokenReader };
+/** Who a backup token reads as: its administrator, and the token, by id. */
+interface BackupHolder {
+  readonly id: number;
+  readonly login: string;
+  readonly token: string;
+}
+
+/**
+ * Record an export a backup token started, in its administrator's audit log through that token
+ * (auth's POST /tokens/:tokenId/exported, on S(api, instance-export) acting for them): the
+ * repository by id, or null for the accounts. 1 subrequest, on the two routes that start one.
+ */
+async function recordBackupExport(
+  env: Bindings,
+  backup: { readonly adminId: number; readonly token: string },
+  repository: number | null,
+  req: { readonly rid: string; readonly now: number },
+): Promise<void> {
+  await recordTokenExport(
+    {
+      AccountDomain: env.AccountDomain,
+      token: await serviceClaim(
+        env.SERVICE_KEYS,
+        {
+          callee: "auth",
+          purpose: "instance-export",
+          acting: { kind: "for", id: backup.adminId },
+          rid: req.rid,
+        },
+        req.now,
+      ),
+    },
+    { accountId: backup.adminId },
+    backup.token,
+    repository,
+  );
+}
+
+export type { BackupHolder };
+export {
+  INSTANCE_EXPORT,
+  exportTokenHolder,
+  exportTokenReader,
+  recordBackupExport,
+};

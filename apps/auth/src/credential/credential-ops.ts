@@ -20,6 +20,7 @@ import {
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -986,6 +987,51 @@ function requireInstanceExportMaker(
 }
 
 /**
+ * An export a live backup token of this account's started (`repository`, or null for the accounts),
+ * written to its audit log as the account's own act through that token: who sees an export there can
+ * tell which token did it and revoke that one. 404 for any other token.
+ */
+function recordExport(
+  context: Account.Context,
+  tokenId: string,
+  repository: number | null,
+  now: number,
+): void {
+  const entity = refreshEntity(context);
+  const token = CredentialSql.select(context.sql, {
+    accountId: entity.accountId,
+    tokenId,
+  });
+  if (
+    token === undefined ||
+    token.kind !== "p" ||
+    !Credential.isLive(token, now) ||
+    !isInstanceExport(token.permissions)
+  )
+    throw noSuchToken();
+  AuditActs.act(
+    context,
+    {
+      actor: {
+        by: { kind: "user", id: entity.accountId, owner: null, chain: [] },
+        through: { kind: "token", id: tokenId, session: null },
+        login: entity.login,
+      },
+      admin: true,
+      now,
+    },
+    () =>
+      AuditSql.entry(context.sql, {
+        what: "export",
+        who: null,
+        on: { kind: "account", id: entity.accountId },
+        before: null,
+        after: { token: tokenId, repository },
+      }),
+  );
+}
+
+/**
  * A personal token, its expiry resolved, no later than `by.end`. Only a person's manages an
  * organization's agents: an agent's is refused (422). One naming `instance_export` is held to
  * requireInstanceExportMaker.
@@ -1540,6 +1586,7 @@ function standsByHash(
 }
 
 export {
+  recordExport,
   standsByHash,
   endCredentials,
   fullIsMadeInASession,

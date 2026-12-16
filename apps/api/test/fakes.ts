@@ -1164,6 +1164,9 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
+  // A backup token's export, recorded (credential-domain.ts postTokenExported).
+  if (s.method === "POST" && /^\/tokens\/[^/]+\/exported$/.test(s.path))
+    return { status: 204, body: undefined };
   const token: Credential.TokenCreated = {
     token: "ghp_agentnew",
     view: { ...TOKEN_VIEW, expiresAt: 2_000_000_000_000 },

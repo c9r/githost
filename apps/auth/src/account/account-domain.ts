@@ -279,6 +279,12 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
         return await AgentsDomain.postMemberLeft(access, request);
+      case "POST /tokens/:tokenId/exported":
+        return CredentialDomain.postTokenExported(
+          access,
+          params["tokenId"] ?? "",
+          await AccountOps.readJson(request),
+        );
       case "POST /tokens/:tokenId/rotate":
         return await CredentialDomain.postTokenRotate(
           access,
