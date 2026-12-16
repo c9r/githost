@@ -86,12 +86,17 @@ function eventsOf(on: FakeWorkflow["on"]): readonly string[] | undefined {
 }
 
 /**
- * Whether a pull's or release's action is one of the `types` its `on:` names, as filter.rs judges:
+ * Whether a pull's (pull_request's or pull_request_target's) or release's action is one of the `types` its `on:` names, as filter.rs judges:
  * a pull's opened, synchronize and reopened when it names none, and every release type (a release
  * without an action starts nothing). Anything else fires.
  */
 function typeFires(on: FakeWorkflow["on"], e: Plan.Event): boolean {
-  if (e.event !== "pull_request" && e.event !== "release") return true;
+  if (
+    e.event !== "pull_request" &&
+    e.event !== "pull_request_target" &&
+    e.event !== "release"
+  )
+    return true;
   const f =
     typeof on === "object" && !Array.isArray(on)
       ? (on as { readonly [event: string]: unknown })[e.event]

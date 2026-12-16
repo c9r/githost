@@ -159,13 +159,13 @@ const agentTaken = key.taken !== null && key.taken.agent !== null && !users.some
   ? { name: key.taken.agent.login ?? "an agent that’s gone", by: tookBy(key.taken), at: key.taken.at, transferred: key.taken.transferred }
   : undefined;
 const wfConfirm = q.get("confirm") === "workflows" && key.workflows === null && posted === undefined ? "give" : q.get("confirm") === "take-workflows" && key.workflows !== null ? "take" : undefined;
-/** Exactly as broad as Repo's rule (keys-store): runs it trusts with secrets, any branch, not a fork's pull request. */
+/** Exactly as broad as Repo's rule (keys-store): runs it trusts with secrets, any branch, not a fork's pull request but for pull_request_target's. */
 // Who can push here, for the confirmation: exact, or left out (design-head, keys-lead).
 const pushers = wfConfirm === "give" ? await keyPushers(services, found) : null;
 const counted = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`;
 const pushersText = (p: { people: number; agents: number }) =>
   p.agents === 0 ? counted(p.people, "person", "people") : `${counted(p.people, "person", "people")} and ${counted(p.agents, "agent", "agents")}`;
-const wfReach = `Any workflow in ${repo} can use it, on any branch pushed here, but not a fork’s pull request.`;
+const wfReach = `Any workflow in ${repo} can use it, on any branch pushed here, but not a fork’s pull request’s, except the default branch’s pull_request_target workflows, which run for anyone’s pull request.`;
 const may = open === "give" ? await keyAgents(services, found) : { logins: [], more: false };
 const has = new Set(users.map((u) => u.login));
 const choices = may.logins.filter((l) => !has.has(l));
@@ -261,7 +261,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
             </div>
             {wfConfirm === "give" && (
               <Confirm id="wf" title={`Let workflows in ${repo} use ${key.name}?`} action={here} value="workflows" confirm="Let them use it" cancel={`${here}#who`} neutral>
-                Anyone who can push to {repo} can write a workflow that uses it{pushers === null ? "." : <>: <a href={repoSettingsPath(repo, "access")}>{pushersText(pushers)}</a> today.</>}{" "}{where.calls === null ? "Any request there is allowed, so a workflow may be able to get the key itself. A fork’s pull request can’t use it." : "Its jobs use it without ever holding it, and a fork’s pull request can’t use it."}
+                Anyone who can push to {repo} can write a workflow that uses it{pushers === null ? "." : <>: <a href={repoSettingsPath(repo, "access")}>{pushersText(pushers)}</a> today.</>}{" "}{where.calls === null ? "Any request there is allowed, so a workflow may be able to get the key itself. A fork’s pull request can’t use it, except through the default branch’s pull_request_target workflows." : "Its jobs use it without ever holding it, and a fork’s pull request can’t use it, except through the default branch’s pull_request_target workflows."}
                 <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
               </Confirm>
             )}
