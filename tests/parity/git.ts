@@ -703,7 +703,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/push-deadline.ts:15",
     check:
       "The push's engine call is held to progress: 10 min with no body chunk taken and no answer ends it with git's report-status \"stalled\", before any ref moves.",
-    system: "apps/repo/src/git/git-service.ts:489",
+    system: "apps/repo/src/git/git-service.ts:497",
     anchor: "const answer = await watched(",
     status: "same",
     how: '[G-git-59] Same since receive-stall-1 (c4dea32f9): the engine call is watched for 10 minutes without a body chunk taken or an answer (ENGINE_STALL_MS), its body then cancelled, and the commit refuses every ref "stalled" in report-status before any ref moves (git-receive.ts). Since push-r2, a pack over 256 KiB is written to R2 under the same watch, and each engine call (up to 3) is watched in turn.',
@@ -776,7 +776,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5299",
     check:
       "Fan-out per push: tags get no events past 3 in one push, other refs past 5,000, and only the first 20 refs start workflows; the pusher is told.",
-    system: "apps/repo/src/git/git-receive.ts:1025",
+    system: "apps/repo/src/git/git-receive.ts:1030",
     anchor: "const fanout = pushFanout(",
     status: "same",
     how: "[G-git-65] Same since push-fanout-2 (e9bae55b7): a push of more than 3 tags records no events for its tags, refs past the first 20 (the default branch apart) get events marked workflowsSkipped that start no run, and the pusher is told; main's 5,000-ref event cap is met by the 5,000-update cap (MAX_REF_UPDATES).",
@@ -2485,7 +2485,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:750",
     check: "At most 20 refs of one push start runs.",
-    system: "apps/repo/src/git/git-receive.ts:1311",
+    system: "apps/repo/src/git/git-receive.ts:1316",
     anchor: "let left = MAX_PUSH_WORKFLOWS;",
     status: "same",
     how: "[G-ci-39] Same since push-fanout-2 (e9bae55b7): past a push's first 20 refs (the default branch apart) refs.pushed carries workflowsSkipped and ci-dispatch-ops dispatchFor starts no run for it.",
