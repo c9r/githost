@@ -73,6 +73,7 @@ mod flight;
 mod readable;
 mod logzip;
 mod jobs;
+mod evict;
 #[cfg(test)]
 mod maintenance_bench;
 #[cfg(test)]
@@ -1466,9 +1467,11 @@ pub(crate) struct Using {
 }
 
 impl Using {
-    fn new(cfg: &Cfg, repo: &str) -> Using {
+    pub(crate) fn new(cfg: &Cfg, repo: &str) -> Using {
         let dir = cfg.data.join(repo);
         let mut m = in_use().lock().unwrap_or_else(|e| e.into_inner());
+        // Under the lock eviction takes: a directory it moved aside isn't touched back into being.
+        evict::touch(&dir);
         let u = m.entry(dir.clone()).or_default();
         let seq = u.next;
         u.next += 1;
@@ -1767,6 +1770,9 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     // The keys a few at a time (FILLS), each under its own fill lock: one after another, a cold
     // engine's fill of githost/program was its packs' downloads end to end.
     let missing: Vec<&String> = keys.iter().filter(|k| !cached(cfg, repo, k) && !reclaim::tombstone(cfg, repo, k).exists()).collect();
+    if !missing.is_empty() {
+        evict::make_room(cfg, repo);
+    }
     for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k)) {
         let one = one?;
         filled.waited += one.waited;

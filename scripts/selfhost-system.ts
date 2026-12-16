@@ -977,7 +977,8 @@ for (const w of WORKERS) {
   declaredByRole.set(w.role, declared);
   const vars: Record<string, string> = {};
   for (const name of Object.keys(r.vars)) {
-    if (name === "MCP_ORIGIN") continue; // the config derives it from the instance's host
+    // The config derives these from the instance's hosts (config/worker-config.ts).
+    if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
     if (kept !== undefined) vars[name] = kept;
@@ -1002,7 +1003,7 @@ for (const w of WORKERS) {
       `${workerName(w.role)}: ${p}${live !== undefined ? " (not live, so --keep-live can't keep it: deploy from the secrets folder)" : ""}`,
     );
   for (const [name, declared] of Object.entries(r.vars)) {
-    if (name === "MCP_ORIGIN") continue;
+    if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const value = vars[name] ?? declared;
     if (/\/\/(localhost|127\.|\[::1\])/.test(value))
       problems.push(`${workerName(w.role)}: ${name} is ${value}`);
