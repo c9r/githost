@@ -2504,7 +2504,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1369",
+      system: "apps/auth/src/session/session-ops.ts:1377",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2756,7 +2756,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2156",
+      system: "apps/auth/src/session/session-ops.ts:2164",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
