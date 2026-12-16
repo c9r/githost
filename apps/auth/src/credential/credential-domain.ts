@@ -139,7 +139,7 @@ async function deleteCredentials(
 }
 
 /**
- * GET /tokens: the live tokens, to the account itself, its person owner or an administrator, on a
+ * GET /tokens: the live tokens and those lately ended (`revokedAt`, `expiresAt`), to the account itself, its person owner or an administrator, on a
  * full credential: a narrow one doesn't see the account's other tokens.
  */
 async function getTokens(access: Account.ContextAccess): Promise<Response> {
@@ -178,22 +178,34 @@ async function postTokens(
       AccountOps.requireSignedIn(access);
     await AccountOps.requireSelfOwnerOrAdmin(access);
   }
-  // Who made it: auth issues a new agent's first token for its creator; else the caller.
-  const madeBy =
-    issued === undefined
-      ? (AccountOps.principalOf(access)?.id ?? null)
-      : issued.acting.kind === "for"
-        ? issued.acting.id
-        : null;
   const now = Date.now();
+  if (issued !== undefined) {
+    // A new agent's first token, for its creator.
+    const { madeWith, ...first } = CredentialOps.parseIssueBody(
+      await AccountOps.readJson(request),
+      now,
+    );
+    const madeBy = issued.acting.kind === "for" ? issued.acting.id : null;
+    return AccountOps.json(
+      await CredentialOps.createToken(access.context, first, now, {
+        madeBy,
+        madeWith,
+      }),
+      201,
+    );
+  }
   const body = CredentialOps.parseTokenBody(
     await AccountOps.readJson(request),
     now,
   );
-  if (body.full && issued === undefined)
-    throw CredentialOps.fullIsMadeInASession();
+  if (body.full) throw CredentialOps.fullIsMadeInASession();
   return AccountOps.json(
-    await CredentialOps.createToken(access.context, body, now, madeBy),
+    await CredentialOps.createToken(
+      access.context,
+      body,
+      now,
+      CredentialOps.makerOf(access),
+    ),
     201,
   );
 }
@@ -398,7 +410,7 @@ async function postTokenRotate(
     access.context,
     tokenId,
     Date.now(),
-    AccountOps.principalOf(access)?.id ?? null,
+    CredentialOps.makerOf(access),
     AccountOps.isSelf(access) || (await AccountOps.isSiteAdmin(access)),
   );
   // The new token is shown either way: a 503 here would lose it, and the old one is already over.

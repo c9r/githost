@@ -1127,7 +1127,7 @@ async function replaceTokens(
     await recordTokenAgent(access, principal.id, tokenId, agent.accountId);
   const { created, bumped } = await CredentialOps.replaceTokens(
     context,
-    principal.id,
+    CredentialOps.makerOf(access),
     now,
     check,
   );
@@ -1295,7 +1295,7 @@ async function makeOwned(
   );
   // For its creator, who the token is recorded as made by (it ends if they leave its org).
   const token = firstToken
-    ? await CredentialClient.createToken(
+    ? await CredentialClient.issueToken(
         {
           AccountDomain: context.env.AccountDomain,
           token: await signService({
@@ -1307,7 +1307,10 @@ async function makeOwned(
           }),
         },
         agentRef,
-        FIRST_TOKEN,
+        {
+          ...FIRST_TOKEN,
+          madeWith: CredentialOps.makerOf(access).madeWith,
+        },
       )
     : null;
   // Its creator records the child a revoke reaches it through: here when the creator is the owner,
