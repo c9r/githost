@@ -595,7 +595,8 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5239",
     check: "Packs rewritten during the push give stale info.",
     system: "apps/repo/src/git/git-receive.ts:405",
-    anchor: "if (!more.ok) return applyReceive(access, req, more.message);",
+    anchor:
+      "if (!more.ok) return applyReceive(access, req, overLimitWords(more));",
     status: "same",
     how: "[G-git-50] Arrived at 990544ba7 (E3).",
     owner: "plat-d1",
@@ -693,7 +694,8 @@ const GIT: readonly Row[] = [
     check:
       "A stored pack bigger than the storage left is refused whole after the engine answers.",
     system: "apps/repo/src/git/git-receive.ts:405",
-    anchor: "if (!more.ok) return applyReceive(access, req, more.message);",
+    anchor:
+      "if (!more.ok) return applyReceive(access, req, overLimitWords(more));",
     status: "same",
     how: '[G-git-58] Same since receive-overrun-1 (c57f4247a): a stored pack bigger than its start\'s reservation reserves the rest at the Tenant before anything applies; refused, every ref gets "storage limit" and nothing moves.',
     owner: "plat-d1",
