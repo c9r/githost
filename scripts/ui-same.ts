@@ -9,18 +9,21 @@
 // tests/ui/shoot.ts). Nothing is committed: the base's shots live in .ui-same/ and go when it
 // passes (--keep keeps them).
 //
-// How: the base's tree is checked out in place (detached), served and seeded at the gate's
-// SEED_NOW, and shot with *this* tree's harness (copied to .ui-same/harness first, so a base from
-// before --every-page existed works); then this tree is checked out again and checked against
-// those shots. Committed changes only: it refuses to start with uncommitted changes to tracked
+// How: the base's tree is checked out in place (detached), served and seeded, and shot with *this*
+// tree's harness (copied to .ui-same/harness first); then this tree is checked out again, served on
+// the state the base left, and checked against those shots. One seeding, so commit ids and recorded
+// times are the same on both sides, and both are read at the seed's end. A change to what's stored
+// therefore has to carry the base's state forward, and the base has to be one whose serve:system
+// keeps its keys with its state (config/keys.ts keysIn). Committed changes only: it refuses to start with uncommitted changes to tracked
 // files, and always returns to the branch it started on.
 //
 // Exit 0: every page view the same (each failure prints its diff, actual and base PNGs). Long:
 // ~2 × 100 pages × 4 views; run it under a time bound (program's projects/web/tools/bounded.sh).
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { freePort, serveDemo, stopDemo } from "./demo-served.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -64,25 +67,45 @@ mkdirSync(harness, { recursive: true });
 // packages (playwright-core, pngjs, pixelmatch) resolve from the checkout's node_modules.
 for (const f of [
   "tests/ui",
-  "tests/api/fake-runner.ts",
   "tests/port.ts",
+  "scripts/demo-served.ts",
   "scripts/ui-pages.ts",
-  "scripts/seed-ci.ts",
 ])
   cpSync(join(root, f), join(harness, f), { recursive: true });
 
 const onlyIds = opt("--only");
 const only = onlyIds !== undefined ? ["--only", onlyIds] : [];
-const run = (
+const state = join(work, "state"),
+  seeded = join(work, "seed");
+for (const d of [state, seeded]) {
+  rmSync(d, { recursive: true, force: true });
+  mkdirSync(d, { recursive: true });
+}
+const port = await freePort();
+/** Serve the checked-out tree on the one state (seeded the first time), and run `runner` over it. */
+const run = async (runner: string, extra: string[]): Promise<number | null> => {
+  const demo = serveDemo({ root, work: seeded, port, state });
+  try {
+    await demo.seeded;
+    return shoot(runner, demo.base, demo.seedFile, extra);
+  } finally {
+    await stopDemo(demo.child);
+  }
+};
+const shoot = (
   runner: string,
+  at: string,
+  seedFile: string,
   extra: string[],
-  env: Record<string, string> = {},
-) =>
+): number | null =>
   spawnSync(
     process.execPath,
     [
       runner,
-      "--serve",
+      "--base",
+      at,
+      "--seed",
+      seedFile,
       "--every-page",
       "--baselines",
       shots,
@@ -97,7 +120,7 @@ const run = (
         ...process.env,
         UI_ROOT: root,
         UI_DIFF_DIR: join(work, "diff"),
-        ...env,
+        UI_NOW: statSync(seedFile).mtime.toISOString(),
       },
     },
   ).status; // null when a signal stopped it
@@ -122,7 +145,7 @@ try {
   say(`shooting the base, ${baseSha}, into ${shots}`);
   rmSync(shots, { recursive: true, force: true });
   git("checkout", "-q", "--detach", baseSha);
-  const shot = run(join(harness, "tests/ui/run.ts"), [
+  const shot = await run(join(harness, "tests/ui/run.ts"), [
     "--update",
     "--no-selftest",
   ]);
@@ -130,7 +153,7 @@ try {
   if (shot !== 0) throw new Error(`shooting ${baseSha} failed (exit ${shot})`);
   say(`checking ${headSha} (${back}) against it`);
   rmSync(join(work, "diff"), { recursive: true, force: true });
-  status = run(join(root, "tests/ui/run.ts"), ["--no-selftest"]);
+  status = await run(join(root, "tests/ui/run.ts"), ["--no-selftest"]);
   say(
     status === null
       ? "interrupted: no verdict"
@@ -144,6 +167,7 @@ try {
   goBack();
   if (status === 0 && !args.includes("--keep"))
     rmSync(shots, { recursive: true, force: true });
-  rmSync(harness, { recursive: true, force: true });
+  for (const d of [harness, state, seeded])
+    rmSync(d, { recursive: true, force: true });
 }
 process.exit(status ?? 1);

@@ -1082,6 +1082,10 @@ mod tests {
     /// An origin with two commits at `base/origin.git`, and a clone of it in `home/work` with work
     /// origin hasn't got: a commit, a staged file and an untracked one.
     fn clone_with_work(base: &Path, home: &Path) -> PathBuf {
+        clone_with_work_at(base, home, &[])
+    }
+
+    fn clone_with_work_at(base: &Path, home: &Path, how: &[&str]) -> PathBuf {
         let seed = base.join("seed");
         fs::create_dir_all(&seed).unwrap();
         git(&seed, &["init", "-q"]);
@@ -1093,7 +1097,10 @@ mod tests {
         git(base, &["clone", "-q", "--bare", "seed", "origin.git"]);
         fs::create_dir_all(home).unwrap();
         let url = format!("file://{}/origin.git", base.display());
-        git(home, &["clone", "-q", &url, "work"]);
+        let mut args = vec!["clone", "-q"];
+        args.extend(how);
+        args.extend([url.as_str(), "work"]);
+        git(home, &args);
         let work = home.join("work");
         fs::write(work.join("mine"), "unpushed").unwrap();
         git(&work, &["add", "mine"]);
@@ -1145,6 +1152,50 @@ mod tests {
     }
 
     #[test]
+    fn a_shallow_clone_comes_back_as_deep_with_what_origin_lacks_on_top() {
+        let base = dir("lean-shallow");
+        let store = Fake::default();
+        let work = clone_with_work_at(
+            &base,
+            &base.join("home"),
+            &["--depth", "1", "--no-single-branch"],
+        );
+        assert!(work.join(".git/shallow").is_file());
+        lean(&base.join("home"), &base, &store).save().unwrap();
+        let raw = decompress(store.objects.lock().unwrap().get(MANIFEST).unwrap()).unwrap();
+        let m: Manifest = serde_json::from_slice(&raw).unwrap();
+        assert!(!m.entries.keys().any(|k| k.contains(".git/objects")));
+        assert!(m.entries.contains_key("work/.git/shallow"));
+
+        let home = base.join("home2");
+        let mut back = lean(&home, &base, &store);
+        back.restore().unwrap();
+        let g = home.join("work/.git");
+        crate::clones::wake(&g, &[]).unwrap();
+        let work = home.join("work");
+        assert_eq!(git(&work, &["log", "--format=%s"]), "mine\ntwo\n");
+        assert_eq!(
+            git(&work, &["rev-parse", "--is-shallow-repository"]),
+            "true\n"
+        );
+        // Fetched only as deep as it was: origin's first commit never came.
+        let first = git(&base.join("origin.git"), &["rev-parse", "main~1"]);
+        let had = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(["cat-file", "-e", first.trim()])
+            .status()
+            .unwrap();
+        assert!(!had.success());
+        assert_eq!(
+            git(&work, &["status", "--porcelain"]),
+            "A  staged\n?? loose\n"
+        );
+        git(&work, &["fsck", "--no-progress"]);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn a_clone_origin_lost_history_of_stays_waiting_and_its_saved_work_is_kept() {
         let base = dir("lean-lost");
         let store = Fake::default();
@@ -1161,7 +1212,7 @@ mod tests {
         back.restore().unwrap();
         let g = home.join("work/.git");
         let e = crate::clones::wake(&g, &[]).unwrap_err();
-        assert!(e.contains("no longer has 1 commit"), "{e}");
+        assert!(e.contains("fetching the 1 commit(s)"), "{e}");
         let note = crate::clones::still_waiting(&g, &e);
         assert!(note.contains(&home.join("work").display().to_string()) && note.contains(&e));
         assert!(note.contains(&g.join(crate::clones::UNPUSHED).display().to_string()));

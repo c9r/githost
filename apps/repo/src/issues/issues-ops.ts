@@ -296,14 +296,19 @@ function setLabels(
   IssuesSql.update(sql, { number: row.number, updatedAt: now });
 }
 
-/** Set an issue's assignees, with a version and a timeline event per change. */
+/**
+ * Set an issue's assignees, with a version and a timeline event per change. `handedFrom`: a retired
+ * agent's work, handed back (agent-work's handBack), which each event names.
+ */
 function setAssignees(
   access: Repo.ContextAccess,
   acting: Issues.Acting | null,
   row: IssuesSql.IssueRow,
   want: readonly Repo.AccountId[],
   now: number,
+  handedFrom: Issues.HandedFrom | null = null,
 ): void {
+  const from = handedFrom === null ? {} : { handedFrom };
   const { sql } = access.context;
   const unique = [...new Set(want)];
   if (unique.length > Issues.MAX_ASSIGNEES)
@@ -328,21 +333,18 @@ function setAssignees(
       access,
       acting,
       row,
-      { event: "unassigned", assignee: a },
+      { event: "unassigned", assignee: a, ...from },
       row.isPull !== 0 ? "pulls.unassigned" : "issues.unassigned",
       now,
     );
   }
   for (const a of add) {
-    IssuesSql.insertAssignee(sql, row.number, a, {
-      accountId: acting?.actor.accountId ?? null,
-      standing: standingOf(acting),
-    });
+    IssuesSql.insertAssignee(sql, row.number, a, actIdOf(sql, acting));
     happened(
       access,
       acting,
       row,
-      { event: "assigned", assignee: a },
+      { event: "assigned", assignee: a, ...from },
       row.isPull !== 0 ? "pulls.assigned" : "issues.assigned",
       now,
     );
@@ -790,8 +792,10 @@ function promoteItem(
 }
 
 /**
- * Reopening a pull request, by any route (PATCH /issues/:n or /pulls/:n): never a merged one, and
- * not past MAX_TRACKING open pulls on its head branch (a push moves each, all in that push).
+ * Reopening a pull request, by any route (PATCH /issues/:n or /pulls/:n): never a merged one, nor
+ * one whose commits a removal let go of (packs/removal-ops.ts: it keeps none of them, so open it
+ * would show what isn't there), and not past MAX_TRACKING open pulls on its head branch (a push
+ * moves each, all in that push).
  */
 function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   const { sql } = access.context;
@@ -799,6 +803,10 @@ function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   if (pull === undefined) return;
   if (pull.mergedAt !== null)
     invalid("a merged pull request cannot be reopened");
+  if (PullsSql.isLetGo(sql, row.number))
+    invalid(
+      "this pull request's commits were removed for good: it cannot be reopened",
+    );
   // A proposal heads no branch, so no push moves it with others.
   if (pull.topic !== null) return;
   const heads = PullsSql.selectOpenPullsWithHead(
@@ -2213,6 +2221,7 @@ export type {
   StateChange,
 };
 export {
+  setAssignees,
   placeOnBoard,
   checkOpen,
   mayReachNow,

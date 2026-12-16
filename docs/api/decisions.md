@@ -55,7 +55,9 @@ Who asked and who left feedback come from commit authors, as `decided_by` does, 
 pushes everyone's commits as one identity still names the right users and agents. `asked_by` is the author
 of the commit that added the file: the engine finds it in the push that brought the file in, and
 in history (the same walks, within the same caps) when the index is rebuilt; null when neither
-reaches it. **Feedback** is text added under a `## Feedback` heading by someone other than the
+reaches it. An answer to something an agent was assuming has no asker: whoever wrote the file
+answered, and `assumed_by` names the agent that hears it as an asker would, so `asked_by` is null.
+**Feedback** is text added under a `## Feedback` heading by someone other than the
 asker, with the decision left open: `feedback` is the author of the newest commit whose Feedback
 section grew, until the asker next changes the file (revising the question or the options) or
 it's decided. "Someone other than the asker" compares the logins the authors' emails claim, and
@@ -74,7 +76,8 @@ type Decision = {
   decided: string | null; reported: boolean; updated: string;
   decided_by: DecidedBy | null;   // null while open, or when the walks didn't reach the commit
   known: boolean;
-  asked_by: Asker | null;   // the author of the commit that added the file
+  assumed_by: string | null; // an answer to something an agent was assuming: that agent (`assumed_by:`)
+  asked_by: Asker | null;   // the author of the commit that added the file; null for an answer to an assumption
   feedback: Asker | null;   // feedback waiting on the asker, while open
 };
 type Asker = { login: string | null; name: string; at: string; pushed_by: string | null };

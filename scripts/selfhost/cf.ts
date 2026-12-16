@@ -77,7 +77,7 @@ export function deployArgs(d: Deploy): { args: string[]; opts: RunOptions } {
 
 /** The workspace's `cf` (a dependency of the Workers' packages). */
 export function cfBin(): string {
-  const req = createRequire(join(root, "apps/gateway/package.json"));
+  const req = createRequire(join(root, "apps/api/package.json"));
   const pkgPath = req.resolve("cf/package.json");
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
     bin: string | Record<string, string>;
@@ -244,10 +244,11 @@ export async function dryCf({
   };
 }
 
-/** The secrets an instance file declares for a Worker: the gateway's, and none for the web UI. */
+/** The secrets an instance file declares for a Worker, by its name. */
 function instanceSecrets(instanceFile: string, worker: string): string[] {
   const i = JSON.parse(readFileSync(instanceFile, "utf8")) as Instance;
-  return i.gateway === worker ? [...i.resources.secrets] : [];
+  const w = Object.values(i.workers ?? {}).find((x) => x.name === worker);
+  return [...(w?.resources.secrets ?? [])];
 }
 
 /**

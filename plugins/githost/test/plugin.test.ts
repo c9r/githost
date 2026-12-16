@@ -45,6 +45,7 @@ import {
   STRETCH_MS,
   ASK_EVERY_MS,
   asks,
+  parseSince,
   renderAsk,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
@@ -1657,6 +1658,10 @@ void describe("the budget", () => {
     assert.equal(await run(0.03), 13);
     assert.ok(g.spent <= 0.4, `spent $${String(g.spent)}`);
     assert.equal(await ask(false), SPENT);
+    // Raised while it waits with a few cents left, which githost never counted as spent: the next
+    // request hears it before it's refused, and goes.
+    g.budget = 1;
+    assert.equal(await ask(false), undefined);
   });
 
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {
@@ -2142,11 +2147,61 @@ void describe("asking again about the status", () => {
     assert.match(quiet.said[0] ?? "", /haven't said what you're on/);
   });
 
+  void test("a review and a comment name the pull request they're on, never their own ids; a push to a ref that isn't a branch or tag isn't work", () => {
+    const since = parseSince({
+      agent: true,
+      status: SAID,
+      since: [
+        {
+          at: new Date(T0 + 180_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "pulls.review_submitted",
+          number: 3,
+        },
+        {
+          at: new Date(T0 + 120_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "issues.comment_created",
+          number: 3,
+          pull: true,
+        },
+        {
+          at: new Date(T0 + 60_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "issues.comment_created",
+          number: 9,
+        },
+        {
+          at: new Date(T0 + 30_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "refs.pushed",
+          ref: "refs/land/lock",
+          head: "c0df33c",
+        },
+      ],
+      more: false,
+    });
+    assert.notEqual(since, undefined);
+    const lines = renderAsk(since ?? { status: null, since: [], more: false })
+      .split("\n")
+      .filter((l) => l.startsWith("- "));
+    assert.deepEqual(lines, [
+      "- reviewed pull request mona/kiosk#3",
+      "- commented on pull request mona/kiosk#3",
+      "- commented on issue mona/kiosk#9",
+    ]);
+  });
+
   void test("says how many more there were", () => {
     const many = Array.from({ length: 12 }, () => OPENED);
     const text = renderAsk({
       status: null,
-      since: many.map((d) => ({ ...d, ref: undefined, head: undefined })),
+      since: many.map((d) => ({
+        ...d,
+        ref: undefined,
+        head: undefined,
+        pull: false,
+      })),
       more: true,
     });
     assert.match(text, /- and more$/m);

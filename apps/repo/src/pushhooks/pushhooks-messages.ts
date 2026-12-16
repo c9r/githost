@@ -80,6 +80,8 @@ function hook(v: unknown, at: string): RegisteredHook {
     paths: nullableStrings(v.paths, at + ".paths"),
     content: bool(v.content, at + ".content"),
     partial: bool(v.partial, at + ".partial"),
+    // Absent from one registered before push hooks could hear other work.
+    work: v.work === true,
     catches: bool(v.catches, at + ".catches"),
     from: v.from === "anyone" ? "anyone" : null,
     // Lost here, a hook landed by a push starts no agent: its run says its matcher names none.

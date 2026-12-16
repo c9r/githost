@@ -85,6 +85,10 @@ const RULES: readonly Rule[] = [
       "scripts/bin-cache.ts",
       "scripts/env.ts",
       "scripts/workers.ts",
+      "scripts/system.ts",
+      "scripts/serve-system.ts",
+      "scripts/prebuild.ts",
+      "config/",
       "scripts/gh-local.ts",
       "scripts/vapid-keys.ts",
       "scripts/gate.ts",
@@ -171,7 +175,6 @@ const RULES: readonly Rule[] = [
     paths: [
       "tests/selfhost/",
       "scripts/selfhost-system.ts",
-      "scripts/selfhost.ts",
       "scripts/selfhost/",
     ],
     suites: ["selfhost"],

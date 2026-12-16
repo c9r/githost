@@ -513,7 +513,7 @@ type ActedRow = {
 
 /**
  * The account's activity at or after `since`, before `before` (at, tenant, seq; null: the newest),
- * newest first, at most `limit`: one index.
+ * newest first, at most `limit`, without the kinds in `except`: one index.
  */
 function selectActed(
   sql: SqlStorage,
@@ -522,6 +522,7 @@ function selectActed(
   before: readonly [number, number, number] | null,
   kind: string | null,
   limit: number,
+  except: readonly string[] = [],
 ): ActedRow[] {
   return sql
     .exec<ActedRow>(
@@ -529,13 +530,42 @@ function selectActed(
         "subject_kind AS subjectKind, subject_id AS subjectId, title FROM actor_feed " +
         "WHERE account_id = ?" +
         (kind === null ? "" : " AND kind = ?") +
+        (except.length === 0
+          ? ""
+          : " AND kind NOT IN (SELECT value FROM json_each(?))") +
         " AND at >= ?" +
         (before === null ? "" : " AND (at, tenant_id, seq) < (?, ?, ?)") +
         " ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
       accountId,
       ...(kind === null ? [] : [kind]),
+      ...(except.length === 0 ? [] : [JSON.stringify(except)]),
       since,
       ...(before ?? []),
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * The pushes of `accountIds` (the caller bounds them), wherever they pushed, from `since` and older
+ * than `before` by (at, tenant_id, seq), newest first: the timeline's (timeline-ops.ts).
+ */
+function selectPushesOf(
+  sql: SqlStorage,
+  accountIds: readonly number[],
+  since: number,
+  before: readonly [number, number, number],
+  limit: number,
+): (ActedRow & { readonly accountId: number })[] {
+  return sql
+    .exec<ActedRow & { readonly accountId: number }>(
+      "SELECT account_id AS accountId, tenant_id AS tenantId, seq, at, repo_id AS repoId, kind, payload, " +
+        "subject_kind AS subjectKind, subject_id AS subjectId, title FROM actor_feed " +
+        "WHERE account_id IN (SELECT value FROM json_each(?)) AND kind = 'refs.pushed' AND at >= ? " +
+        "AND (at, tenant_id, seq) < (?, ?, ?) ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
+      JSON.stringify(accountIds),
+      since,
+      ...before,
       limit,
     )
     .toArray();
@@ -666,6 +696,8 @@ export {
   putActed,
   selectActed,
   selectActedIn,
+  selectWorkedIn,
+  selectPushesOf,
   pruneActed,
   anyActed,
   putGrant,

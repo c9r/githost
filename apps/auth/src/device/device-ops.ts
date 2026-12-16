@@ -6,7 +6,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import { query, reads, write } from "@githost/directory/d1";
 import type * as Account from "../account/account.ts";
-import * as AccountOps from "../account/account-ops.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import { seal } from "../signin/seal.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
@@ -133,7 +133,7 @@ async function approve(
       context,
       made.view.tokenId,
       now,
-      AccountOps.selfActor(context.entity),
+      AuditActs.selfActor(context.entity),
     );
     throw noSuchCode();
   }

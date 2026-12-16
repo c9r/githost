@@ -23,6 +23,8 @@
 //      everything to <host>/mcp)
 //   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
+//   6. check that every Worker serves this commit, then wait (10 minutes at most) until web and the
+//      organizations' Tenants answer on it too (scripts/selfhost/serving.ts)
 //
 // --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
 // publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
@@ -85,7 +87,13 @@ import {
   type BuiltConfig,
   type Shape,
 } from "./selfhost/drops.ts";
-import { readServing, servingProblems } from "./selfhost/serving.ts";
+import {
+  ORG_TENANTS_SQL,
+  orgTenantsOf,
+  readServing,
+  servingProblems,
+  waitForObjects,
+} from "./selfhost/serving.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -836,20 +844,7 @@ for (const w of WORKERS) {
 if (problems.length > 0)
   fail(`this deploy would be missing:\n  ${problems.join("\n  ")}`);
 const instance: Instance = {
-  gateway: `${prefix}-gateway`,
-  web: workerName("web"),
   host,
-  vars: {},
-  withWeb: true,
-  resources: {
-    d1: [],
-    r2: [],
-    queues: { producers: [], consumers: [] },
-    containers: [],
-    services: [],
-    ratelimits: [],
-    secrets: [],
-  },
   workers,
 };
 const instanceDir = join(
@@ -1040,8 +1035,42 @@ if (confirmedNow.confirmed.length > 0) {
   );
 }
 // That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
-// Durable Objects still on the earlier code answer beside the new. Only versions that read each
-// other's seals and wire keep that window from failing requests.
+// Durable Objects still on the earlier code answer beside the new. A busy object is the last to go,
+// so the deploy asks the busiest ones, the organizations' Tenants, which code they run, through web
+// (serving.ts waitForObjects), and waits until they run this commit. Only versions that read each
+// other's seals and wire keep the rest of that window from failing requests.
+step("Busy objects on this version");
+const directoryDb = prod.repo.d1.find((d) => d.binding === "directory");
+if (directoryDb === undefined) fail("repo declares no directory database");
+const orgTenants = orgTenantsOf(
+  await mustJson<unknown>([
+    "d1",
+    "query",
+    d1Ids[rn(directoryDb.name)]!,
+    "--sql",
+    ORG_TENANTS_SQL,
+  ]),
+);
+if (orgTenants.length === 0) say("  no organization yet: nothing to wait for");
+else {
+  say(
+    `  waiting until web and ${orgTenants.length} organization Tenant${orgTenants.length === 1 ? "" : "s"} run ${commit} (at most 10 minutes)`,
+  );
+  const behindNow = await waitForObjects({
+    host,
+    tag: commit,
+    tenants: orgTenants,
+    say,
+  });
+  if (behindNow.length > 0)
+    fail(
+      [
+        `every Worker serves ${commit}, but after 10 minutes these objects still answer on earlier code:`,
+        ...behindNow.map((p) => `  ${p}`),
+        "Requests to them can fail on routes only this commit has. Check the repo Worker's logs; running the same command again deploys and waits again.",
+      ].join("\n"),
+    );
+}
 say(
   "  (for some minutes, the earlier code may still answer some requests beside it)",
 );
