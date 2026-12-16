@@ -496,4 +496,14 @@ describe("POST /objects/ref", () => {
     });
     expect(said).toEqual(["422 branch must point to a commit", "blob"]);
   });
+
+  it("says which refusal it is, as git is told", async () => {
+    await withCollab(async (base) => {
+      const w = world(base);
+      await expect(point(w, "refs/archive/x", MAIN)).rejects.toMatchObject({
+        status: 403,
+        code: "ref_reserved",
+      });
+    });
+  });
 });
