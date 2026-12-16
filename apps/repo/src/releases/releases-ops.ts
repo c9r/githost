@@ -223,9 +223,9 @@ function releaseEvent(
   releaseId: number,
   now: number,
   /** The release; undefined to read it as it stands. */
-  row?: ReleasesSql.Row | undefined,
+  row?: ReleasesSql.Row,
   /** What an edit did beside editing: unpublished it, or made a published prerelease a release. */
-  turned?: "unpublished" | "released" | undefined,
+  turned?: "unpublished" | "released",
 ): void {
   const r =
     row ?? ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("release");
