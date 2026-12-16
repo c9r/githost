@@ -229,7 +229,8 @@ const PURGE_GRACE_MS = 15 * 60_000;
  * deletes only what the ledger answers no one holds: a pack a fork still borrows stays, an orphan
  * the ledger deletes with its last borrow. Kept keys stay listed, so its listing pages on by cursor
  * (`purge-cursor`) and ends at the last page. 3 subrequests a step, and the step that finds its
- * code search segments gone (`search-purged`) one more.
+ * code search segments gone (`search-purged`) one more, as does the step that finds its flights' parts
+ * gone (`flights-purged`).
  */
 async function purgeStep(
   context: Repo.Context,
@@ -251,6 +252,20 @@ async function purgeStep(
       return 0;
     }
     PacksSql.setCount(context.sql, "search-purged", 1);
+  }
+  // Its flights' parts (clone-via-r2.md), a page a step (2 subrequests): a clone being followed
+  // when the purge began is long over by now (PURGE_GRACE_MS), and no fork reads another's flight.
+  // R2's lifecycle rule on flights/ would take them within a day; the purge doesn't wait for it.
+  if (PacksSql.selectCount(context.sql, "flights-purged") === 0) {
+    const parts = await context.ports.engine.listPacks(repo, null, "flights");
+    if (parts.objects.length > 0) {
+      await context.ports.engine.deletePacks(
+        repo,
+        parts.objects.map((o) => o.key),
+      );
+      return 0;
+    }
+    PacksSql.setCount(context.sql, "flights-purged", 1);
   }
   const networkId = ForksSql.selectNetwork(context.sql);
   if (networkId !== undefined && PacksSql.selectOwnPurged(context.sql))

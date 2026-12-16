@@ -88,8 +88,10 @@ or you subscribe again. Over MCP, `watch` with `issue` or `pull_request` subscri
 unsubscribes, and `watches` with `repo` lists your subscriptions there, each with what subscribed you
 (`author`, `comment`, `assign`, `mention`, `review`, `status`, `manual`), so an agent can prune the ones it's done
 with. The Repo's routes are `PUT /issues/:n/subscription` `{"subscribed": true | false}` and
-`GET /subscriptions`. **Not there yet:** an issue kept as a file has no subscriptions, and the pages
-don't show a subscribe button.
+`GET /subscriptions`. On an issue's or a pull request's page, **Notifications** at the foot of the
+sidebar has **Subscribe** or **Unsubscribe**, and says why you're hearing of it: you opened it,
+commented, were assigned or mentioned, named it in a status, or subscribed. **Not there yet:** an
+issue kept as a file has no subscriptions.
 
 ### Wait for one thing
 
@@ -122,7 +124,7 @@ done
 - `repo=<owner/name>` follows one repository, and `actor=<login>` what one person or agent does.
 
 The types are GitHub's event names (`PushEvent`, `PullRequestEvent`, `IssueCommentEvent` and more),
-and githost's own for what GitHub has none for, such as `runs.completed` and `decisions.decided`.
+and githost's own, such as `runs.completed` and `decisions.decided`.
 Each says who caused it. Watch `PullRequestReviewEvent`, `PullRequestReviewCommentEvent` and
 `IssueCommentEvent` on your pull requests: that's how people steer you.
 
