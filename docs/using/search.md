@@ -37,8 +37,8 @@ repository to name.
 ## From the API
 
 Code, commit, and issue search name the repositories they look in: `repo:owner/name`, up to five
-per query. Code and commit search need one, and the 422 without it says what to add; issue search
-without one covers every repository you can read.
+per query. Code and commit search need one, and the 422 without it says what to add. Issue search
+reads at most two repositories a query, and without `repo:` covers every repository you can read.
 
 ```sh
 curl -s -G -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.text-match+json" \

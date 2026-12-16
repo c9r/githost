@@ -31,6 +31,12 @@ import { issueQuery, repoQuery } from "./search-query.ts";
 
 /** repo: qualifiers one search takes, at most (main's MAX_REPO_QUALIFIERS). */
 export const MAX_REPO_QUALIFIERS = 5;
+/**
+ * Repositories one issue search reads, at most: each costs its access and its reviews, and api's
+ * busiest route (GraphQL's) sets every request's ceiling. Code and commit search take
+ * MAX_REPO_QUALIFIERS.
+ */
+export const MAX_ISSUE_REPOS = 2;
 /** As GitHub: only the first 1,000 results of a search are available. */
 export const MAX_RESULTS = 1000;
 /** Results a page lists by default, and at most. */
@@ -43,7 +49,7 @@ export const MAX_PER_PAGE = 100;
 export const BOUNDS = {
   searchCode: MAX_REPO_QUALIFIERS,
   searchCommits: MAX_REPO_QUALIFIERS,
-  searchIssues: 1 + 2 * MAX_REPO_QUALIFIERS + 2,
+  searchIssues: 1 + 2 * MAX_ISSUE_REPOS + 2,
   searchRepositories: 2,
   searchIndex: 1,
 } as const;
@@ -608,6 +614,12 @@ export async function searchIssues(
   const repoIds = [
     ...new Set((found?.repos ?? []).map((r) => r?.id ?? cannot())),
   ];
+  if (repoIds.length > MAX_ISSUE_REPOS)
+    return invalid(
+      "Validation Failed: an issue search reads at most " +
+        String(MAX_ISSUE_REPOS) +
+        " repositories",
+    );
   // Each Repo decides whether the caller reads it: its refusal is the search's.
   await Promise.all(
     repoIds.map(async (repoId) => {

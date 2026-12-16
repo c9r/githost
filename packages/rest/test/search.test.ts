@@ -470,7 +470,7 @@ void describe("search issues and repositories", () => {
     );
   });
 
-  void it("searches up to five repositories, each read once to the page's end and merged newest first", async () => {
+  void it("searches up to two repositories, each read once to the page's end and merged newest first", async () => {
     const { deps, counts } = world(mona);
     const asked = READS_ASKED.length;
     const before = total(counts);
@@ -497,6 +497,14 @@ void describe("search issues and repositories", () => {
     await assert.rejects(
       searchIssues(deps, meta("header repo:mona/kiosk repo:hubber/secret")),
       refused(422, CANNOT),
+    );
+    // Three repositories are one too many for an issue search, whatever their names.
+    await assert.rejects(
+      searchIssues(
+        deps,
+        meta("header repo:hubber/web repo:mona/kiosk repo:hubber/secret"),
+      ),
+      refused(422, "at most 2 repositories"),
     );
     const six = [1, 2, 3, 4, 5, 6].map((n) => "repo:mona/r" + String(n));
     await assert.rejects(
