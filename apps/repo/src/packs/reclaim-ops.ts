@@ -810,7 +810,8 @@ function swapRewrite(
       },
       now,
     );
-  // A scan soon, to clear the hidden output's mark.
+  // A scan soon, to clear the hidden output's mark. Until it does, planClone streams no whole clone
+  // (a marked hidden pack), so a clone is served by the cover, or the engine when none is ready.
   if (kept !== null) noteMarked(sql, now);
   PacksSql.insertGarbage(sql, pick, "rewritten", now);
   PacksSql.addForget(sql, pick);
