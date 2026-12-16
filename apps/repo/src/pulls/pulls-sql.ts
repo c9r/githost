@@ -769,6 +769,39 @@ function selectOpenPullsForHeads(
   });
 }
 
+/** A pull that merged as one of the commits asked about (pulls_merged_oid). */
+interface MergedAs {
+  readonly number: number;
+  readonly mergedOid: Repo.Oid;
+  readonly headOid: Repo.Oid;
+  readonly headRepoId: number | null;
+  readonly authorId: Repo.AccountId;
+  readonly authorOwnerId: Repo.AccountId | null;
+}
+
+/** The pulls that merged as one of `oids`, with their own heads and who opened them. */
+function selectMergedAs(
+  sql: SqlStorage,
+  oids: readonly Repo.Oid[],
+): MergedAs[] {
+  return sql
+    .exec<{
+      number: number;
+      mergedOid: string;
+      headOid: string;
+      headRepoId: number | null;
+      authorId: number;
+      authorOwnerId: number | null;
+    }>(
+      "SELECT p.number, p.merged_oid AS mergedOid, p.head_oid AS headOid, p.head_repo_id AS headRepoId, " +
+        "i.author_id AS authorId, i.author_owner_id AS authorOwnerId " +
+        "FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.merged_oid IN (SELECT value FROM json_each(?)) ORDER BY p.number",
+      JSON.stringify(oids),
+    )
+    .toArray();
+}
+
 /** The pulls that had `oid` as a head or merged as it: the commit page's pulls. */
 function selectCommitPulls(
   sql: SqlStorage,
@@ -1929,6 +1962,62 @@ function selectPendingComments(
     }));
 }
 
+/**
+ * `author`'s draft comments, by the comment's id or the pending review's, oldest first: as the
+ * comments they'll be once submitted, for their author to read by id. Nobody else's is found.
+ */
+function selectDrafts(
+  sql: SqlStorage,
+  repoId: number,
+  author: Pick<Issues.Acting, "actor" | "relation">,
+  by: { readonly commentId: number } | { readonly reviewId: number },
+): Pulls.ReviewCommentVal[] {
+  const one = "commentId" in by;
+  return sql
+    .exec<
+      PendingCommentRow & {
+        readonly number: number;
+        readonly createdAt: number;
+        readonly updatedAt: number;
+      }
+    >(
+      "SELECT c.comment_id AS commentId, c.review_id AS reviewId, c.body AS body, c.path AS path, c.line AS line, " +
+        "c.side AS side, c.start_line AS startLine, c.start_side AS startSide, c.commit_oid AS commitOid, " +
+        "c.in_reply_to AS inReplyTo, c.diff_hunk AS diffHunk, c.created_at AS createdAt, " +
+        "c.updated_at AS updatedAt, r.number AS number " +
+        "FROM pending_comments c JOIN pending_reviews r ON r.review_id = c.review_id WHERE " +
+        (one ? "c.comment_id = ?" : "c.review_id = ?") +
+        " AND r.author_id = ? ORDER BY c.comment_id",
+      one ? by.commentId : by.reviewId,
+      author.actor.accountId,
+    )
+    .toArray()
+    .map((r) => ({
+      repoId,
+      commentId: r.commentId,
+      pull: r.number,
+      reviewId: r.reviewId,
+      author: author.actor,
+      authorRelation: author.relation,
+      body: r.body,
+      path: r.path,
+      line: r.line,
+      side: side(r.side),
+      startLine: r.startLine,
+      startSide: sideOrNull(r.startSide),
+      commitOid: r.commitOid,
+      originalCommitOid: r.commitOid,
+      originalLine: r.line,
+      originalStartLine: r.startLine,
+      diffHunk: r.diffHunk,
+      inReplyTo: r.inReplyTo,
+      reactions: IssuesSql.noReactions(),
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      version: String(r.updatedAt),
+    }));
+}
+
 /** The pending comments' ids, in order: kept when submitted. */
 function selectPendingCommentIds(sql: SqlStorage, reviewId: number): number[] {
   return sql
@@ -2122,6 +2211,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  MergedAs,
   PullRow,
   ReviewRow,
   ReviewCommentRow,
@@ -2133,6 +2223,19 @@ export type {
   ReviewCommentInsert,
   Reviewers,
 };
+/** Whether a pull request's head or merge is `oid`: what its page shows (pulls_head_oid, pulls_merged_oid). */
+function selectShows(sql: SqlStorage, oid: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM pulls WHERE head_oid = ? UNION ALL SELECT 1 FROM pulls WHERE merged_oid = ? LIMIT 1",
+        oid,
+        oid,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** A pull merged by one of `oids`: its number, merger and body (pulls_merged_oid). */
 type MergedByRow = {
   readonly number: number;
@@ -2185,8 +2288,10 @@ function selectOpenAtHead(
 }
 
 export {
+  selectShows,
   countReviewComments,
   ROOTS,
+  selectDrafts,
   selectOpenAtHead,
   selectMergedBy,
   selectLatestVerdicts,
@@ -2209,6 +2314,7 @@ export {
   selectGoneHeadedIn,
   selectOpenPullsForHeads,
   selectCommitPulls,
+  selectMergedAs,
   insertRevision,
   selectLastPushAt,
   selectReviewers,

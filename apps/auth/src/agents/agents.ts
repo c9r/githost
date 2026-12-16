@@ -7,6 +7,7 @@ import {
   MAX_GRANT_PATHS,
   MAX_GRANT_REFS,
   MAX_GRANT_REPOS,
+  GRANT_PERMISSIONS,
   TOKEN_PERMISSIONS,
 } from "@githost/lib/claims";
 import type * as Budget from "../budget/budget.ts";
@@ -189,14 +190,14 @@ type TreeCascade =
     };
 
 /**
- * Why an agent is stopped: an organization's agent does at most what each of its chain may there, so
- * when the person its chain starts from leaves, it can do nothing, until an owner adopts it or they
- * rejoin. Asked of the organization's Tenant each time, never kept.
+ * Why an agent is stopped. Someone stopped it: it may read and save its work until it's started
+ * again (src/stop/). Or its creator left: an organization's agent does at most what each of its
+ * chain may there, so when the person its chain starts from leaves, it can do nothing, until an owner
+ * adopts it or they rejoin. That one is asked of the organization's Tenant each time, never kept.
  */
-interface TreeStopped {
-  readonly reason: "creator_left";
-  readonly orgId: number;
-}
+type TreeStopped =
+  | { readonly reason: "stopped"; readonly at: number; readonly by: string }
+  | { readonly reason: "creator_left"; readonly orgId: number };
 
 /** Most narrowings one tree answer lists; `narrowedMore` says there are more. */
 const MAX_NARROWED_SHOWN = 50;
@@ -319,7 +320,8 @@ const MAX_GRANT_ENTRY = 256;
 /** A path entry, in UTF-8 bytes, at most (lib's MAX_PATH; main's paths.ts). */
 const MAX_PATH = 400;
 
-const PERMISSIONS: ReadonlySet<string> = new Set(TOKEN_PERMISSIONS);
+const TOKEN_NAMES: ReadonlySet<string> = new Set(TOKEN_PERMISSIONS);
+const GRANT_NAMES: ReadonlySet<string> = new Set(GRANT_PERMISSIONS);
 
 /** Why `text` can't ride in a seal (a control character, half a surrogate pair), or null. */
 function unsealable(text: string): string | null {
@@ -392,10 +394,11 @@ function pathWhy(e: string): string | null {
   return null;
 }
 
-/** Permission names (TOKEN_PERMISSIONS) to read or write, or the refusal's words. */
+/** Permission names (a token's unless `names` says others) to read or write, or the refusal's words. */
 function readScopes(
   value: unknown,
   field: string,
+  names: ReadonlySet<string> = TOKEN_NAMES,
 ): Record<string, "read" | "write"> | string {
   const bad = field + ": permission names to read or write";
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -403,15 +406,14 @@ function readScopes(
   const levels: Record<string, "read" | "write"> = {};
   const entries: [string, unknown][] = Object.entries(value);
   for (const [name, level] of entries) {
-    if (!PERMISSIONS.has(name) || (level !== "read" && level !== "write"))
-      return bad;
+    if (!names.has(name) || (level !== "read" && level !== "write")) return bad;
     levels[name] = level;
   }
   return levels;
 }
 
 /**
- * A grant in its shape and within a token's caps (lib's MAX_GRANT_*, TOKEN_PERMISSIONS' names), or
+ * A grant in its shape and within a token's caps (lib's MAX_GRANT_*, GRANT_PERMISSIONS' names), or
  * the field that isn't; expiry in the future is the caller's to check.
  */
 function readGrant(value: unknown): AgentsGrant | string {
@@ -422,8 +424,10 @@ function readGrant(value: unknown): AgentsGrant | string {
   const refs: unknown = Reflect.get(value, "refs");
   const paths: unknown = Reflect.get(value, "paths");
   const expiresAt: unknown = Reflect.get(value, "expiresAt");
-  const levels = readScopes(scopes, "grant.scopes");
+  const levels = readScopes(scopes, "grant.scopes", GRANT_NAMES);
   if (typeof levels === "string") return levels;
+  if (levels["agents"] === "read")
+    return 'grant.scopes: agents is "write" (it makes agents and starts them), or left out';
   let repositories: readonly number[] | "all";
   const ids: readonly unknown[] = Array.isArray(repos) ? repos : [];
   const numbers = ids.filter(

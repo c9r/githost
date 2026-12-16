@@ -3,7 +3,7 @@
   "description": "The same agent's seal from before the revocation, at version 0, against the Tenant's 1",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJjcmVkZW50aWFsIjp7ImlkIjoidG9rLTMiLCJraW5kIjoidG9rZW4ifSwiZ3JhbnRWZXJzaW9uIjowLCJpZCI6MTMsImtpbmQiOiJhZ2VudCIsImxvZ2luIjoiYW5hL3J1bm5lci1ib3QiLCJvd25lciI6NSwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOm51bGx9LCJ2IjoyfQ.SRhXSnh1zr_e-4DEMdIrqZJEKgjGzVui3LudPySnugtA28WxgNSfw3VWulv25-opHNWwXH28lpNSl2cTgxCMAA"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJjcmVkZW50aWFsIjp7ImV4cGlyZXNBdCI6bnVsbCwiaWQiOiJ0b2stMyIsImtpbmQiOiJ0b2tlbiJ9LCJncmFudFZlcnNpb24iOjAsImlkIjoxMywia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvcnVubmVyLWJvdCIsIm93bmVyIjo1LCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.lLRO4AxaRqBzwQ5nuAS26gJpdd2DCOvzmk2EIArnYY9U1xYvs7Mntj5IqMhawvvYmfQ9m1ghjwvbyDbtLksqBA"
   },
   "grantCurrent": 1,
   "expect": {

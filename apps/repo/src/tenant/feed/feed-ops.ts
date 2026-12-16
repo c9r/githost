@@ -3,7 +3,9 @@
 // repositories, reviews or events for the merge, with the reader's role signature. Each is a bounded read: a page scans at most MAX_SCAN rows of the
 // feed's own index, and each row's repository is ranked for the reader by the one rule, so an event
 // shows only where its repository does.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
+import { ZERO_OID } from "../../refs/refs.ts";
 import * as DirectoryOps from "../directory/directory-ops.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import type * as Directory from "../directory/directory.ts";
@@ -37,7 +39,35 @@ function seqOf(cursor: string): number {
     : contract("cursor is not one this feed gave");
 }
 
-function itemOf(r: FeedSql.EventRow): Feed.Item {
+/**
+ * A push event without the ids its repository took back, for a reader who can't write there (`null`
+ * in their place): of one at or before the ref's last deletion or forced update, what it moved from,
+ * and unless it's that update itself, what it moved to. The feed can't ask whether a branch reaches
+ * them still, so it says less than the ref log might. It goes by the reader's role, where the ref log
+ * goes by can(): a writer's read-only token reads the ids here. At most two seeks.
+ */
+function withoutTakenBack(
+  sql: SqlStorage,
+  r: FeedSql.EventRow,
+  payload: Feed.Item["payload"],
+): Feed.Item["payload"] {
+  const ref = payload["ref"];
+  if (r.kind !== "refs.pushed" || typeof ref !== "string") return payload;
+  if (r.rank >= ReachSql.rankOf("write")) return payload;
+  const last = FeedSql.selectReplaced(sql, r.repoId, ref);
+  const all = ref.startsWith(FeedSql.ALL_TAGS)
+    ? FeedSql.selectReplaced(sql, r.repoId, FeedSql.ALL_TAGS)
+    : 0;
+  if (r.seq > last && r.seq > all) return payload;
+  const hide = (oid: unknown): unknown => (oid === ZERO_OID ? oid : null);
+  return {
+    ...payload,
+    old: hide(payload["old"]),
+    new: r.seq < last || r.seq <= all ? hide(payload["new"]) : payload["new"],
+  };
+}
+
+function itemOf(sql: SqlStorage, r: FeedSql.EventRow): Feed.Item {
   const payload: unknown = JSON.parse(r.payload);
   return {
     seq: r.seq,
@@ -47,7 +77,7 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
     kind: r.kind,
     payload:
       typeof payload === "object" && payload !== null && !Array.isArray(payload)
-        ? Object.fromEntries(Object.entries(payload))
+        ? withoutTakenBack(sql, r, Object.fromEntries(Object.entries(payload)))
         : {},
     subject:
       r.subjectKind !== null && r.subjectId !== null
@@ -62,12 +92,13 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
  * theirs too, by their token's and grant's permissions, unless any visitor reads it.
  */
 function shown(
+  sql: SqlStorage,
   r: FeedSql.EventRow,
   granted: readonly number[] | null,
   lacks: ReadonlySet<EventPermissions.ReadPermission>,
 ): Feed.Item | null {
   if (!DirectoryOps.readerSees(r, granted)) return null;
-  const item = itemOf(r);
+  const item = itemOf(sql, r);
   if (lacks.size === 0 || r.open === 1) return item;
   return EventPermissions.needed(item.kind, item.payload).some((p) =>
     lacks.has(p),
@@ -129,7 +160,7 @@ function events(
     for (const r of rows) {
       scanned++;
       before = r.seq;
-      const item = shown(r, granted, lacks);
+      const item = shown(context.sql, r, granted, lacks);
       if (item !== null) out.push(item);
       if (out.length === q.limit) break;
     }
@@ -183,7 +214,7 @@ function tail(
     for (const r of rows) {
       scanned++;
       head = r.seq;
-      const item = shown(r, granted, lacks);
+      const item = shown(context.sql, r, granted, lacks);
       if (item !== null) out.push(item);
       if (out.length === q.limit)
         return { events: out, cursor: String(head), head };

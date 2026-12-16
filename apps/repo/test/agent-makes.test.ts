@@ -154,7 +154,15 @@ function addAgent(
       ownerId,
       name: "",
     },
-    { type: "account/grant", seq: 2, at: 0, accountId: id, version, grant },
+    {
+      type: "account/grant",
+      seq: 2,
+      at: 0,
+      accountId: id,
+      version,
+      grant,
+      stopped: null,
+    },
   ];
   return fromAuth(ownerId, "/replication/deliver", "replication", {
     stream: { kind: "account", id },
@@ -184,7 +192,7 @@ async function make(
     }),
     env,
   );
-  const answer = Object(await res.json());
+  const answer = Object(await res.json()) as object;
   return {
     status: res.status,
     type: Reflect.get(answer, "type"),
@@ -198,7 +206,7 @@ async function roleOn(repoId: number, who: Principal): Promise<unknown> {
     "https://repo/",
     { headers: { Authorization: "Bearer " + (await sealOf(who)) } },
   );
-  const body = Object(await res.json());
+  const body = Object(await res.json()) as object;
   return res.status === 200 ? Reflect.get(body, "permission") : res.status;
 }
 
@@ -351,6 +359,7 @@ describe("an agent that makes a repository", () => {
             accountId: NARROW,
             version: 1 + i,
             grant,
+            stopped: null,
           },
         ],
       });

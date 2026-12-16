@@ -47,7 +47,14 @@ async function readChain(
     | undefined;
 }> {
   const { paths, own } = candidates(access, project);
-  const files = await RecordWrites.readFiles(access, answer, paths);
+  const files = await RecordWrites.readFiles(
+    access,
+    {
+      subject: answer.subject,
+      branch: access.context.entity.defaultBranch,
+    },
+    paths,
+  );
   const nearest = files.find((f) => f.oid !== null);
   const ownFile = files[0] ?? { oid: null, text: null };
   return {
@@ -102,6 +109,7 @@ async function changeViews(
   change: ViewsFile.ViewOp,
 ): Promise<Record_.ViewsWritten> {
   const { context } = access;
+  const writer = RecordWrites.writerOf(context, answer, "record");
   await RecordWrites.callerOf(context, answer);
   const { own, ownFile, nearest } = await readChain(access, answer, project);
   const fromOwn = ownFile.oid !== null;
@@ -144,7 +152,7 @@ async function changeViews(
       w.kind === "conflict" ? "conflict" : "validation",
       w.refused,
     );
-  const committed = await RecordWrites.commit(access, answer, w.message, [
+  const committed = await RecordWrites.commit(access, writer, w.message, [
     {
       path: own,
       content: new TextEncoder().encode(w.text),

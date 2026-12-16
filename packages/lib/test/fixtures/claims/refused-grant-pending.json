@@ -3,7 +3,7 @@
   "description": "An undelivered narrowing: auth's seal at version 2, the home Tenant still at 1 with the wider grant",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJjcmVkZW50aWFsIjp7ImlkIjoidG9rLTMiLCJraW5kIjoidG9rZW4ifSwiZ3JhbnRWZXJzaW9uIjoyLCJpZCI6MTMsImtpbmQiOiJhZ2VudCIsImxvZ2luIjoiYW5hL3J1bm5lci1ib3QiLCJvd25lciI6NSwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOm51bGx9LCJ2IjoyfQ.Knm1nWjuHmT8K3NXLgaMXryhyGoP9vHvAHYZUO3T3GEvLiRQWiNey0dw4I30Wzfsj_WZa_ZIvbiNn0wFH1v0DQ"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJjcmVkZW50aWFsIjp7ImV4cGlyZXNBdCI6bnVsbCwiaWQiOiJ0b2stMyIsImtpbmQiOiJ0b2tlbiJ9LCJncmFudFZlcnNpb24iOjIsImlkIjoxMywia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvcnVubmVyLWJvdCIsIm93bmVyIjo1LCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.ct42VYek0baH4ajYHRTrTIBelaTRWPI5O3PznWK0nKz2UWkLvRPGkec3cD_Of3Ak_qi8pK41ukQTToxfoNP3Ag"
   },
   "grantCurrent": 1,
   "expect": {

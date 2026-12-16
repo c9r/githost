@@ -32,6 +32,7 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions } from "@githost/engine/contract";
+import { JOB_USER } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -47,6 +48,7 @@ import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import { authorOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -63,6 +65,10 @@ const TRY_JUDGED = 5;
 const TRY_CALLS = 2 * TRY_JUDGED;
 /** commitFiles' most subrequests: the Tenant's reserve, the caller's login, and its tries. */
 const COMMIT_CALLS = 2 + TRY_CALLS;
+/** A `few` request's tries: two, or one once push hooks judge it. */
+const FEW_TRY_CALLS = TRY_JUDGED + TRY_PLAIN;
+/** Its most subrequests, for a caller that knows its login: the Tenant's reserve and its tries. */
+const FEW_CALLS = 1 + FEW_TRY_CALLS;
 /** The engine's `dirs` answers at most this many directories (crates/engine mirror.rs MAX_DIRS). */
 const MAX_DIRS = 64;
 const OID = /^[0-9a-f]{40}$/;
@@ -152,13 +158,17 @@ function checkRequest(req: Commits.Request): string {
 /**
  * The commit's parent at `tip`, or a refusal: a new branch starts at `from` (a branch or a commit),
  * only while it doesn't exist; without `from`, a missing branch is only the first commit of an
- * empty repository. Without every edit's base, the tip must be the one the caller read.
+ * empty repository. Without every edit's base, the tip must be the one the caller read. `limited`:
+ * the caller may only change some folders, so a commit id in `from` must have been a tip here. Any other
+ * commit could hold changes outside them that no one could make (a refs/for proposal's), and the new
+ * branch would carry them.
  */
 function parentAt(
   sql: SqlStorage,
   req: Commits.Request,
   ref: string,
   tip: Repo.Oid | null,
+  limited: boolean,
 ): Repo.Oid | null {
   if (req.from !== undefined) {
     if (tip !== null)
@@ -167,7 +177,18 @@ function parentAt(
         "validation",
         req.branch + " exists: commit to it, or name a new branch",
       );
-    if (OID.test(req.from)) return req.from;
+    if (OID.test(req.from)) {
+      const from = RefsSql.wasTip(sql, req.from);
+      if (limited && !from.ok)
+        fail(
+          403,
+          "forbidden",
+          "from: " +
+            from.why +
+            " Your writes are limited to some paths, so start at a branch, or a commit that was one's tip",
+        );
+      return req.from;
+    }
     const at = RefsSql.select(sql, "refs/heads/" + req.from)?.oid;
     if (at === undefined)
       fail(422, "validation", "from: no branch " + req.from);
@@ -251,14 +272,15 @@ async function commitFiles(
     );
     if (!paths.ok) fail(403, "forbidden", paths.reason);
   }
+  // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
+  const actor = authorOf(answer);
   const id = answer.subject.accountId;
-  if (id === null)
-    fail(403, "forbidden", "a commit needs an account to make it");
-  const actor: Repo.Actor = { accountId: id, ownerId: answer.subject.ownerId };
   const login =
-    answer.subject.login ??
-    (await context.ports.directory.logins([id])).get(id) ??
-    fail(403, "forbidden", "a commit needs an account with a login");
+    id === null
+      ? JOB_USER.login
+      : (answer.subject.login ??
+        (await context.ports.directory.logins([id])).get(id) ??
+        fail(403, "forbidden", "a commit needs an account with a login"));
 
   const repo = context.entity;
   const bytes = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);
@@ -273,9 +295,16 @@ async function commitFiles(
   let receive: PacksSql.Receive | undefined;
   try {
     // Another try only while one that's judged would still fit: hooks can be added between tries.
-    for (let calls = 0; calls + TRY_JUDGED <= TRY_CALLS;) {
+    const most = req.few === true ? FEW_TRY_CALLS : TRY_CALLS;
+    for (let calls = 0; calls + TRY_JUDGED <= most;) {
       const tip = tipNow();
-      const parent = parentAt(sql, req, ref, tip);
+      const parent = parentAt(
+        sql,
+        req,
+        ref,
+        tip,
+        onto === null && answer.paths.limited,
+      );
       const dirs: Record<string, Row[]> = {};
       if (parent !== null) {
         // Contents are capped at MAX_BYTES, but the trees rewritten are not: up to 64 directories
@@ -312,7 +341,12 @@ async function commitFiles(
           );
       }
       const now = Date.now();
-      const who = identityOf(login, id, context.env.PUBLIC_ORIGIN, now);
+      const who = identityOf(
+        login,
+        id ?? JOB_USER.id,
+        context.env.PUBLIC_ORIGIN,
+        now,
+      );
       const built = committer.files(
         {
           parent,
@@ -414,13 +448,20 @@ async function commitFiles(
         }
         const write: Refs.Write = {
           by: actor,
-          kind: actor.ownerId === null ? "user" : "agent",
+          kind: id !== null && actor.ownerId === null ? "user" : "agent",
           reason: "push",
           session: null,
           chain: answer.subject.chain,
           countsAs: answer.countsAs,
+          refs: answer.refs,
+          choosesDefault: RefsOps.mayChoose(answer),
           login,
+          // Its edits are inside the caller's paths, and its parent is or was a tip.
+          accepted: true,
+          app: answer.subject.app,
           ...(req.hook === undefined ? {} : { hook: req.hook }),
+          ...(req.as === undefined ? {} : { as: req.as }),
+          ...(req.role === undefined ? {} : { role: req.role }),
         };
         const [result] = RefsOps.apply(
           access,
@@ -478,7 +519,12 @@ async function commitFiles(
         JobsOps.noteInsert(sql, at);
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
         if (judged !== null)
-          PushHooksWrite.commitWrite(access, judged.verdict, true, at);
+          PushHooksWrite.commitWrite(
+            access,
+            judged.verdict,
+            { write, ref, old: tip ?? ZERO_OID, new: out.commit },
+            at,
+          );
         // As a push records it (git-receive): the one recorder, which feeds the payer's Tenant (the
         // push feed) and notify, not only the repository's own log. RefsOps.apply set pushed_at.
         RecordEvent.event(
@@ -493,6 +539,7 @@ async function commitFiles(
               new: out.commit,
               forced: false,
               reason: "push",
+              ...(req.as === undefined ? {} : { as: req.as }),
             },
           },
           at,
@@ -588,4 +635,4 @@ function release(
 }
 
 export type { Onto };
-export { COMMIT_CALLS, MAX_DIR_ROWS, commitFiles, dirsOn };
+export { COMMIT_CALLS, FEW_CALLS, MAX_DIR_ROWS, commitFiles, dirsOn };

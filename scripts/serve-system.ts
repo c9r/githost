@@ -9,9 +9,10 @@
 // containing "ready" once web answers.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
-// (default: a fresh temporary directory per run, removed when serve stops),
-// PUBLIC_ORIGIN (default: http://127.0.0.1:$PORT; the origin its URLs name),
+// (default: a fresh temporary directory per run, removed when serve stops), PUBLIC_ORIGIN (the origin
+// the browser uses, when it isn't http://127.0.0.1:$PORT: docs/selfhost/signin.md, "Locally"),
 // GITHOST_PREBUILT=<dir> (build nothing: start from what `node scripts/prebuild.ts <dir>` made),
+// GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents on loopback by a public name),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
 //
@@ -54,7 +55,8 @@ import {
   systemRoles,
 } from "./system.ts";
 import { missingFrom } from "./prebuild.ts";
-import { ghLocalWorker, startWorkers } from "./workers.ts";
+import { vapidKeysIn } from "./vapid-keys.ts";
+import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
 const token = process.env.ACCEPTANCE_TOKEN ?? "";
@@ -281,15 +283,16 @@ for (const name of [
   if (v !== undefined) billing[name] = v;
 }
 vars.auth = { ...vars.auth, ...signIn, ...billing };
-// Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else the one among
-// this run's keys. repo signs with the pair; api and web hand browsers its public half.
-const vapidKeys = env("GITHOST_VAPID_KEYS");
-if (vapidKeys !== undefined) {
-  const { publicKey } = JSON.parse(vapidKeys) as { publicKey: string };
-  vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
-  vars.api = { ...vars.api, VAPID_PUBLIC_KEY: publicKey };
-  vars.web = { ...vars.web, VAPID_PUBLIC_KEY: publicKey };
-}
+// Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else one kept in the
+// state directory, so a device subscribed before a restart stays subscribed. repo signs with the
+// pair; api and web hand browsers its public half, so push reads as on.
+const vapidKeys =
+  env("GITHOST_VAPID_KEYS") ?? (await vapidKeysIn(join(state, "vapid.json")));
+const vapidPublicKey = (JSON.parse(vapidKeys) as { publicKey: string })
+  .publicKey;
+vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
+vars.api = { ...vars.api, VAPID_PUBLIC_KEY: vapidPublicKey };
+vars.web = { ...vars.web, VAPID_PUBLIC_KEY: vapidPublicKey };
 const projects = systemProjects({
   acceptanceToken: token,
   keys,
@@ -309,7 +312,9 @@ const projects = systemProjects({
           ],
         },
       }
-    : p,
+    : p.dir.endsWith("/apps/auth")
+      ? { ...p, outbound: testReceivers() }
+      : p,
 );
 try {
   miniflare = await startWorkers({

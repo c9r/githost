@@ -496,7 +496,7 @@ radius off the levels (`--summary` for counts; `--strict` fails on any).
 **Diffs and syntax.** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg` (three distinguishable
 backgrounds in both themes; dark diffs lighter than before). `--syntax-comment|keyword|string|constant|
 function|type|tag|deleted` for the engine's token classes (`t-c t-k t-s t-n t-a t-f t-t t-g t-i t-d
-t-h`, `GET /api/repos/:repo/highlight`), each ≥ 4.5:1 on every surface and both diff backgrounds;
+t-h`), each ≥ 4.5:1 on every surface and both diff backgrounds;
 comments too, and not italic (no italic cut ships).
 
 **Space, size, depth, layers.** `--space-1` … `--space-8` = 4, 8, 12, 16, 24, 32, 40, 48 px;
@@ -694,7 +694,7 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 | The author needs to rebase onto main and push                          | Has conflicts with main in x                                          |
 | builder-7 fixes and pushes                                             | (dropped: the failing check says it)                                  |
 | It's a draft: it can't be merged until it's marked ready               | This is a draft pull request                                          |
-| This run waits for approval                                            | This run is from a fork and hasn't started                            |
+| This run waits for approval                                            | This run needs approval and hasn't started                            |
 | Waiting for a runner                                                   | No runner has picked this up yet                                      |
 | action required (run state)                                            | not yet approved                                                      |
 | You're all caught up                                                   | No unread notifications                                               |
@@ -829,7 +829,7 @@ on every response, redirects included. The `Budget` it uses enforces the gateway
 (16): past it, the page fails.
 
 - **Signed out, the shell costs 1**: a public repository's page charges the anonymous page-view
-  limit (`POST /api/page-view`), so the page's own calls fit the same ceiling. tests/web
+  limit, so the page's own calls fit the same ceiling. tests/web
   browses a public repository signed out and checks each page costs no more than signed in.
 - **A stranger's page from the edge cache costs 2**: the page-view charge and the cache's match
   (no `Cookie` header at all, no `Authorization`; `x-githost-cache: hit`). A stranger's miss is the page

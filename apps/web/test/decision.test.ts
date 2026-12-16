@@ -43,6 +43,7 @@ const file: Record_.File = {
 };
 const facts = (
   pushedBy: { accountId: number; ownerId: number | null } | null,
+  app: string | null = null,
 ): Record_.DecisionFacts => ({
   oid: "f".repeat(40),
   decided: {
@@ -50,12 +51,13 @@ const facts = (
     at: 2_000,
     author: { accountId: AUTHOR, name: "Ines" },
     pushedBy,
+    app,
   },
   known: true,
   feedback: null,
 });
 
-test("decided_by names the deciding commit's pusher where repo recorded one, else none", () => {
+void test("decided_by names the deciding commit's pusher where repo recorded one, else none", () => {
   const pushed = decisionOf(
     file,
     facts({ accountId: AGENT, ownerId: AUTHOR }),
@@ -66,12 +68,25 @@ test("decided_by names the deciding commit's pusher where repo recorded one, els
     kind: "agent",
     at: null,
   });
-  assert.equal(pushed.decided_by?.author.login, "ines");
+  assert.equal(pushed.decided_by.author.login, "ines");
   const before = decisionOf(file, facts(null), who);
   assert.equal(before.decided_by?.pusher, null);
 });
 
-test("decisionPeople names the pusher with the authors, for the page's one people batch", () => {
+void test("decided_by says which connected app the answer came through, else null", () => {
+  const through = facts(
+    { accountId: AUTHOR, ownerId: null },
+    "Claude (claude.ai)",
+  );
+  assert.equal(
+    decisionOf(file, through, who).decided_by?.app,
+    "Claude (claude.ai)",
+  );
+  const page = facts({ accountId: AUTHOR, ownerId: null });
+  assert.equal(decisionOf(file, page, who).decided_by?.app, null);
+});
+
+void test("decisionPeople names the pusher with the authors, for the page's one people batch", () => {
   const decision = facts({ accountId: AGENT, ownerId: AUTHOR });
   assert.deepEqual(
     decisionPeople({

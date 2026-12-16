@@ -92,7 +92,11 @@ const crumbs = [
   { label: "Issues", href: repoIssuesPath(name) },
   { label: projectName, href: recordPath(name, project) },
 ];
-// A comment's Edit and Delete: whoever may write the issue file may change its comments.
+// A comment's Edit and Delete: whoever may write the file, and its author where githost commits for
+// them. Closing: triage, or the issue's author. Hints only: the repo decides whose each is.
+const me = Astro.locals.me?.name;
+const mine = (who: ConversationWho | null | undefined): boolean => me !== undefined && viewer.comment && who?.login != null && same(who.login, me);
+const mayClose = viewer.triage || mine(opening?.author);
 const here = issueFilePath(name, path);
 // Convert to issue, for a writer: each unticked checklist line in the text gets a form that makes it
 // a child issue (lib/checklist.ts pairs the lines as written with the rendered boxes).
@@ -213,9 +217,9 @@ const historyHref = commitsPath(name, { ref: branch, path });
             )}
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} owners={owners} /> : x.k === "comment" ? ((c) => (
               <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
-                actions={viewer.write && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
-                editing={viewer.write && editKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}` } : undefined}
-                deleting={viewer.write && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
+                actions={(viewer.write || mine(c.author)) && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
+                editing={(viewer.write || mine(c.author)) && editKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}` } : undefined}
+                deleting={(viewer.write || mine(c.author)) && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
                 {c === closing && doneWhen && <p class="closing-foot small muted"><Icon name="info" /> githost ran no check named in “Done when”.</p>}
                 {c.truncated && <p class="small"><a href={blobPath(name, branch, c.id)}>Read the whole comment</a></p>}
               </Comment></li>
@@ -232,12 +236,12 @@ const historyHref = commitsPath(name, { ref: branch, path });
             {baseOf(path) !== undefined && <input type="hidden" name="base" value={baseOf(path)} />}
             <Reach repo={name} here={{ kind: "file", repo: name, path }} />
             <div class="btn-row">
-              {viewer.write && (subject.state === "closed"
+              {mayClose && (subject.state === "closed"
                 ? <Button type="submit" name="action" value="reopen">Reopen with comment</Button>
                 : <Button type="submit" name="action" value="close">Close with comment</Button>)}
               <Button type="submit" variant="primary" data-reach-button="">Comment</Button>
             </div>
-            <p class="small muted">Saved as a commit by you, beside the issue.</p>
+            <p class="small muted">Saved as a file beside the issue.</p>
           </form>
         )}
       </div>
