@@ -3,18 +3,21 @@
 // RepoService, never through here. Every route takes S(api, imports) on the caller's seal, and
 // write (can()).
 //
-// - start: write, then the upload created and its row and expiry written in one transaction.
-//   ≤ 2 subrequests: can()'s reach and R2's create.
-// - url, part: write and an open import; a part's presigned PUT (local crypto), or where RepoService
-//   puts it. ≤ 1 (can()'s reach).
-// - finish: write, the upload completed, the bytes reserved at the Tenant, and the receive opened
-//   and granted as a push's start does. ≤ 3: can()'s reach, R2's complete, the reservation.
+// - start: write and a declared size, reserved at the payer's Tenant; then the upload created and
+//   its row and expiry written in one transaction. ≤ 3 subrequests: can()'s reach, the
+//   reservation, R2's create.
+// - url, part: write and an open import; a part's presigned PUT, its exact length signed (local
+//   crypto), or where RepoService puts it and how long it is. ≤ 1 (can()'s reach).
+// - finish: write, the upload completed, and the receive opened and granted as a push's start
+//   does, on the import's own reservation the first time and a new one after. ≤ 3: can()'s reach,
+//   R2's complete, a reservation.
 // - commit: the updates (as asked, or the bundle's own refs at their current values) each
 //   authorized as a push's are, then the receive's commit (git-receive.ts applyReceive): one
 //   transaction, refs applied all or nothing. ≤ 1 (can()'s reach).
 //
 // Interleaving: start, finish and commit await can() and R2; the import's row is read again after
 // each await that matters (finish takes it after completing, so an expiry meanwhile is seen).
+import type { R2MultipartUpload } from "@cloudflare/workers-types";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { directR2, presignPart } from "@githost/lib/presign";
@@ -51,6 +54,7 @@ import * as ImportsSql from "./imports-sql.ts";
 import {
   API_IMPORTS,
   IMPORT_UPLOAD_MS,
+  MAX_IMPORT_BYTES,
   importKey,
   importObject,
   importWindowMs,
@@ -58,6 +62,8 @@ import {
   TOO_MANY_IMPORT_UPDATES,
   PART,
   PART_URL_SECONDS,
+  partLength,
+  partsOf,
   type Asked,
   type ImportCommit,
   type ImportFinish,
@@ -85,12 +91,25 @@ async function writer(access: Repo.ContextAccess): Promise<void> {
   await can(access, "contents:write");
 }
 
-async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
+/** The settle that releases an import's reservation: once, by the import's id. */
+const releaseHold = (context: Repo.Context, id: string, hold: string): void => {
+  PacksActor.enqueueSettleOf(context.sql, "import:" + id, hold, 0);
+};
+
+async function start(
+  access: Repo.ContextAccess,
+  size: number,
+): Promise<ImportStarted> {
   await writer(access);
   const { context } = access;
-  // Each open import holds R2 bytes nothing reserves until it completes: a repository holds a few.
-  // Counted before the upload starts and again in the transaction that records it, since starts
-  // interleave at the await between.
+  if (!Number.isSafeInteger(size) || size < 1 || size > MAX_IMPORT_BYTES)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `size: the upload's bytes, 1..${String(MAX_IMPORT_BYTES)}`,
+    });
+  // A repository holds a few open imports. Counted before the upload starts and again in the
+  // transaction that records it, since starts interleave at the awaits between.
   const full = (): boolean =>
     ImportsSql.countOpen(context.sql) >= MAX_OPEN_IMPORTS;
   const tooMany = (): HttpError =>
@@ -100,11 +119,28 @@ async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
       message: `a repository has at most ${String(MAX_OPEN_IMPORTS)} imports open`,
     });
   if (full()) throw tooMany();
+  // The declared size counts against the payer's storage from now until the import goes: what
+  // its parts may put in R2 is exactly that, so an abandoned upload is counted until it's removed.
+  const repo = context.entity;
+  const held = await context.ports.tenant.reserve(repo.tenantId, {
+    repoId: repo.repoId,
+    bytes: size,
+    use: "push",
+  });
+  if (!held.ok) throw overLimit(held);
   const id = crypto.randomUUID();
   const objectKey = importKey(
     importObject(storageKey(context.entity.repoId), id),
   );
-  const upload = await context.env.packs.createMultipartUpload(objectKey);
+  let upload: R2MultipartUpload;
+  try {
+    upload = await context.env.packs.createMultipartUpload(objectKey);
+  } catch (error) {
+    context.storage.transactionSync(() =>
+      releaseHold(context, id, held.reservationId),
+    );
+    throw error;
+  }
   const until = Date.now() + IMPORT_UPLOAD_MS;
   const recorded = context.storage.transactionSync(() => {
     if (full()) return false;
@@ -113,6 +149,8 @@ async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
       uploadId: upload.uploadId,
       objectKey,
       until,
+      declared: size,
+      hold: held.reservationId,
     });
     QueueSql.enqueue<ImportsActor.Message>(
       context.sql,
@@ -122,12 +160,17 @@ async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
     return true;
   });
   if (!recorded) {
+    context.storage.transactionSync(() =>
+      releaseHold(context, id, held.reservationId),
+    );
     await upload.abort().catch(() => {});
     throw tooMany();
   }
   return {
     id,
+    size,
     partSize: PART,
+    parts: partsOf(size),
     direct: directR2(context.env) !== undefined,
   };
 }
@@ -141,12 +184,30 @@ async function openImport(
   return ImportsSql.select(access.context.sql, id) ?? unknown();
 }
 
+/** Part `n`'s exact length in the import: its declared size makes the parts. */
+function lengthOf(row: ImportsSql.ImportRow, n: number): number {
+  if (row.declared === null)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "this import was started without its size: start it again",
+    });
+  if (n > partsOf(row.declared))
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message: `this import has ${String(partsOf(row.declared))} parts`,
+    });
+  return partLength(row.declared, n);
+}
+
 async function partUrl(
   access: Repo.ContextAccess,
   id: string,
   part: number,
 ): Promise<PartUrl> {
   const row = await openImport(access, id);
+  const bytes = lengthOf(row, part);
   const r2 = directR2(access.context.env);
   if (r2 === undefined)
     throw new HttpError({
@@ -158,11 +219,13 @@ async function partUrl(
   return {
     partNumber: part,
     method: "PUT",
+    bytes,
     url: await presignPart(
       r2,
       row.objectKey,
       row.uploadId,
       part,
+      bytes,
       at,
       PART_URL_SECONDS,
     ),
@@ -173,9 +236,14 @@ async function partUrl(
 async function partTarget(
   access: Repo.ContextAccess,
   id: string,
+  part: number,
 ): Promise<PartTarget> {
   const row = await openImport(access, id);
-  return { key: row.objectKey, uploadId: row.uploadId };
+  return {
+    key: row.objectKey,
+    uploadId: row.uploadId,
+    bytes: lengthOf(row, part),
+  };
 }
 
 async function finish(
@@ -217,12 +285,19 @@ async function finish(
     }
     ImportsSql.completed(context.sql, id, size);
   }
+  // The first complete's receive takes the import's own reservation, made for its size at the
+  // start. One after it (its receive refused, failed or gone) reserves again: that receive's end
+  // released the first.
   const repo = context.entity;
-  const held = await context.ports.tenant.reserve(repo.tenantId, {
-    repoId: repo.repoId,
-    bytes: size,
-    use: "push",
-  });
+  const hold = ImportsSql.select(context.sql, id)?.hold ?? null;
+  const held =
+    hold !== null
+      ? { ok: true as const, reservationId: hold }
+      : await context.ports.tenant.reserve(repo.tenantId, {
+          repoId: repo.repoId,
+          bytes: size,
+          use: "push",
+        });
   if (!held.ok) throw overLimit(held);
   const now = Date.now();
   const receive = crypto.randomUUID();
@@ -240,6 +315,7 @@ async function finish(
     if (stale !== undefined)
       PacksActor.expireReceive(context, stale, "import completed again", now);
     ImportsSql.setReceive(context.sql, id, receive);
+    ImportsSql.takeHold(context.sql, id);
     PacksSql.insertReceive(context.sql, {
       id: receive,
       packKey: key,
@@ -437,7 +513,11 @@ async function commit(
  * completed but never applied, deleted.
  */
 async function expire(context: Repo.Context, id: string): Promise<void> {
-  const row = ImportsSql.take(context.sql, id);
+  const row = context.storage.transactionSync(() => {
+    const taken = ImportsSql.take(context.sql, id);
+    if (taken?.hold != null) releaseHold(context, id, taken.hold);
+    return taken;
+  });
   if (row === undefined) return;
   try {
     if (row.size !== null) await context.env.packs.delete(row.objectKey);

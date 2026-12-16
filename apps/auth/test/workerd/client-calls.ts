@@ -677,6 +677,7 @@ const CALLS = {
   "POST /budget/ask": (f: AnyFixture, sent: Sent[]) =>
     BudgetClient.ask(account(f, sent), refOf(f)),
   "POST /budget/below/ask": (
+    f: Fixture<Budget.BelowBody, Budget.BelowAnswer>,
     sent: Sent[],
   ) => BudgetClient.askBelow(account(f, sent), refOf(f), f.body),
   "POST /budget/below/spend": (
