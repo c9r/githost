@@ -35,6 +35,7 @@ import * as Push from "@githost/rest/push";
 import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as AgentsRest from "@githost/rest/agents";
+import * as DeletedRest from "@githost/rest/deleted";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as GitObjects from "@githost/rest/git-objects";
@@ -339,6 +340,31 @@ const USER_AGENTS_CALLS: readonly (readonly [
     undefined,
   ],
 ];
+
+/** Deleted repositories (deleted-repos-ops.ts). */
+const DELETED_CALLS: typeof USER_AGENTS_CALLS = [
+  [
+    "GET",
+    "/api/v3/user/deleted-repos",
+    "/api/v3/user/deleted-repos",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/orgs/:org/deleted-repos",
+    "/api/v3/orgs/acceptance/deleted-repos",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/deleted-repos/:id/restore",
+    "/api/v3/deleted-repos/7/restore",
+    undefined,
+  ],
+  ["DELETE", "/api/v3/deleted-repos/:id", "/api/v3/deleted-repos/7", undefined],
+];
+
+const deletedRoute = (path: string): boolean => path.includes("deleted-repos");
 
 /** A route of the caller's own agents, but creating one (principals-ops.ts). */
 const userAgentsRoute = (key: string): boolean =>
@@ -2806,6 +2832,7 @@ const CASES: readonly Case[] = [
     ...ACCOUNT_CALLS,
     ...USER_INBOX_CALLS,
     ...USER_AGENTS_CALLS,
+    ...DELETED_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -3126,6 +3153,23 @@ describe("each route's subrequest bound", () => {
     });
   });
 
+  it("deleted repositories: the caller's 3 and rest's deleted BOUNDS", () => {
+    const B = DeletedRest.BOUNDS;
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => deletedRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/deleted-repos": 3 + B.viewerDeletedRepos,
+      "GET /api/v3/orgs/:org/deleted-repos": 3 + B.deletedRepos,
+      "POST /api/v3/deleted-repos/:id/restore": 3 + B.restoreDeletedRepo,
+      "DELETE /api/v3/deleted-repos/:id": 3 + B.purgeDeletedRepo,
+    });
+  });
+
   it("the caller's own agents: the caller's 3 and rest's agents BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -3186,6 +3230,7 @@ describe("each route's subrequest bound", () => {
             r.path !== "/api/repos/:repo/teams/:slug" &&
             !userInboxRoute(r.path) &&
             !userAgentsRoute(r.method + " " + r.path) &&
+            !deletedRoute(r.path) &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),

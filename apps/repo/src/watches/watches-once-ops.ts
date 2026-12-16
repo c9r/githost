@@ -20,6 +20,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type { Action } from "../repo/actions.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Watches from "./watches.ts";
 import * as WatchesOps from "./watches-ops.ts";
@@ -246,11 +247,21 @@ function putOnce(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   watchId: string,
-  ask: { readonly thing: Watches.Thing; readonly why: string },
+  asked: { readonly thing: Watches.Thing; readonly why: string },
   now: number,
 ): Watches.OnceAnswer {
   WatchesOps.checkId(watchId);
   const { context } = access;
+  // A commit that only adds an issue or a comment starts no builds: it waits on the code's under it.
+  const named = partsOf(asked.thing);
+  const ask =
+    named.kind === "commit"
+      ? {
+          ...asked,
+          thing:
+            `commit/${ProvenanceSql.codeOf(context.sql, named.id)}` as const,
+        }
+      : asked;
   const ref = { accountId: acting.actor.accountId, watchId };
   return context.storage.transactionSync(() => {
     requireThing(access, ask.thing);

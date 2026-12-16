@@ -29,6 +29,7 @@ import migration0022 from "../../migrations/ci/0022-job-rates.sql";
 import migration0023 from "../../migrations/ci/0023-default-events.sql";
 import migration0024 from "../../migrations/ci/0024-jobs-apart.sql";
 import type * as Merge from "../merge/merge.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Plans from "./ci-plans.ts";
@@ -329,7 +330,26 @@ function suiteFor(
     .one().suiteId;
 }
 
-/** Keep `(head, name)`'s newest check run and its rank. */
+/** Keep `(oid, context)`'s newest status and its rank. */
+function keepStatusLatest(
+  sql: SqlStorage,
+  oid: string,
+  context: string,
+  statusId: number,
+  rank: Rank,
+): void {
+  sql.exec(
+    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank " +
+      "WHERE excluded.status_id >= ci_status_latest.status_id",
+    ProvenanceSql.codeOf(sql, oid),
+    context,
+    statusId,
+    rank,
+  );
+}
+
+/** Keep `(head, name)`'s newest check run and its rank, filed at the code commit `head` stands for. */
 function keepCheckLatest(
   sql: SqlStorage,
   head: string,
@@ -341,7 +361,7 @@ function keepCheckLatest(
     "INSERT INTO ci_check_latest (head_oid, name, check_id, rank) VALUES (?, ?, ?, ?) " +
       "ON CONFLICT (head_oid, name) DO UPDATE SET check_id = excluded.check_id, rank = excluded.rank " +
       "WHERE excluded.check_id >= ci_check_latest.check_id",
-    head,
+    ProvenanceSql.codeOf(sql, head),
     name,
     checkId,
     rank,
@@ -455,7 +475,7 @@ function renameJob(
   if (to.name === job.name) return;
   sql.exec(
     "DELETE FROM ci_check_latest WHERE head_oid = ? AND name = ? AND check_id = ?",
-    job.headOid,
+    ProvenanceSql.codeOf(sql, job.headOid),
     job.name,
     job.checkId,
   );
@@ -563,7 +583,7 @@ function updateCheck(
   sql.exec(
     "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
     checkRank(u.status, u.conclusion),
-    before.headOid,
+    ProvenanceSql.codeOf(sql, before.headOid),
     before.name,
     before.checkId,
   );
@@ -589,7 +609,7 @@ function selectChecksAt(
         " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
         CHECK_RUN_JOIN +
         " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
-      head,
+      ProvenanceSql.codeOf(sql, head),
       after,
       limit,
       skip,
@@ -611,7 +631,7 @@ function countChecksAt(sql: SqlStorage, head: Repo.Oid): number {
   return sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_check_latest WHERE head_oid = ? LIMIT ?)",
-      head,
+      ProvenanceSql.codeOf(sql, head),
       MAX_COUNTED_CHECKS,
     )
     .one().n;
@@ -639,7 +659,7 @@ function selectChecksByState(
         CHECK_RUN_JOIN +
         " WHERE l.head_oid = ?1 AND (l.rank > ?2 OR (l.rank = ?2 AND l.name > ?3)) " +
         "ORDER BY l.rank, l.name LIMIT ?4",
-      head,
+      ProvenanceSql.codeOf(sql, head),
       rank,
       name,
       limit,
@@ -665,7 +685,7 @@ function commitStates(
             "SELECT rank, COUNT(*) AS n FROM ci_check_latest WHERE head_oid = ?1 GROUP BY rank " +
             "UNION ALL SELECT rank, COUNT(*) AS n FROM ci_status_latest WHERE oid = ?1 GROUP BY rank" +
             ") GROUP BY rank",
-          oid,
+          ProvenanceSql.codeOf(sql, oid),
         )
         .toArray()
         .map((r) => [r.rank, r.n] as const),
@@ -749,14 +769,7 @@ function insertStatus(
       now,
     )
     .one();
-  sql.exec(
-    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank",
-    s.oid,
-    s.context,
-    row.statusId,
-    statusRank(s.state),
-  );
+  keepStatusLatest(sql, s.oid, s.context, row.statusId, statusRank(s.state));
   return fromStatusRow(repoId, row);
 }
 
@@ -774,7 +787,7 @@ function selectStatusesAt(
         STATUS_COLUMNS +
         " FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id" +
         " WHERE l.oid = ? AND l.context > ? ORDER BY l.context LIMIT ?",
-      oid,
+      ProvenanceSql.codeOf(sql, oid),
       after,
       limit,
     )
@@ -813,12 +826,13 @@ function selectStatusHistory(
     .exec<StatusRow>(
       "SELECT " +
         STATUS_COLUMNS +
-        " FROM ci_statuses s WHERE s.oid = ?1 AND (?2 = 0 OR s.status_id < ?2)" +
+        " FROM ci_statuses s WHERE s.oid IN (?1, ?5) AND (?2 = 0 OR s.status_id < ?2)" +
         " ORDER BY s.status_id DESC LIMIT ?3 OFFSET ?4",
       oid,
       before,
       limit,
       skip,
+      ProvenanceSql.codeOf(sql, oid),
     )
     .toArray()
     .map((r) => fromStatusRow(repoId, r));
@@ -834,13 +848,14 @@ function combinedStatus(
   repoId: number,
   oid: Repo.Oid,
 ): Ci.CombinedStatus {
+  const code = ProvenanceSql.codeOf(sql, oid);
   const rows = sql
     .exec<StatusRow>(
       "SELECT " +
         STATUS_COLUMNS +
         " FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id" +
         " WHERE l.oid = ? ORDER BY l.rank, l.context LIMIT ?",
-      oid,
+      code,
       MAX_COMBINED,
     )
     .toArray();
@@ -848,7 +863,7 @@ function combinedStatus(
   const { worst, total } = sql
     .exec<{ worst: number | null; total: number }>(
       "SELECT MIN(rank) AS worst, count(*) AS total FROM ci_status_latest WHERE oid = ?",
-      oid,
+      code,
     )
     .one();
   const state: Ci.StatusState =
@@ -887,12 +902,13 @@ function selectRollup(
   cursor: RollupCursor | null,
   limit: number,
 ): Ci.Rollup {
+  const code = ProvenanceSql.codeOf(sql, oid);
   const checkCounts = sql
     .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null; n: number }>(
       "SELECT c.status AS status, c.conclusion AS conclusion, COUNT(*) AS n FROM ci_check_latest l " +
         "JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ? " +
         "GROUP BY c.status, c.conclusion ORDER BY c.status, c.conclusion",
-      oid,
+      code,
     )
     .toArray()
     .map((r): Ci.CheckCount => ({
@@ -905,7 +921,7 @@ function selectRollup(
       "SELECT s.state AS state, COUNT(*) AS n FROM ci_status_latest l " +
         "JOIN ci_statuses s ON s.status_id = l.status_id WHERE l.oid = ? " +
         "GROUP BY s.state ORDER BY s.state",
-      oid,
+      code,
     )
     .toArray()
     .map((r): Ci.StatusCount => ({ state: r.state, count: r.n }));
@@ -959,17 +975,22 @@ function selectRollup(
  */
 function runnerState(
   sql: SqlStorage,
+  /** The commit `at` stands for: where its checks are filed. */
   head: Repo.Oid,
+  /** The commit asked about: its own jobs count, whatever was posted under their name since. */
+  at: Repo.Oid,
   context: string,
 ): Merge.CheckState["state"] {
   const job = sql
     .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null }>(
       "SELECT c.status, c.conclusion FROM ci_checks c JOIN ci_runs r " +
         "ON r.run_id = c.run_id AND r.attempt = c.attempt " +
-        "WHERE c.head_oid = ?1 AND c.name = ?2 AND c.kind = 'job' " +
+        "WHERE (c.head_oid IN (?1, ?3) OR c.check_id = (SELECT check_id FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2)) " +
+        "AND c.name = ?2 AND c.kind = 'job' " +
         "ORDER BY c.check_id DESC LIMIT 1",
       head,
       context,
+      at,
     )
     .toArray()[0];
   if (job !== undefined)
@@ -1007,7 +1028,7 @@ function failingReports(
         "WHERE l.head_oid = ?1 AND l.name = ?2 AND l.rank = 0 " +
         "UNION ALL SELECT NULL AS checkId, NULL AS runId, s.target_url AS url FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id " +
         "WHERE l.oid = ?1 AND l.context = ?2 AND l.rank = 0",
-      head,
+      ProvenanceSql.codeOf(sql, head),
       context,
     )
     .toArray();
@@ -1038,6 +1059,7 @@ function checkStates(
   required: readonly string[],
   runner: readonly string[],
 ): Merge.CheckState[] {
+  const code = ProvenanceSql.codeOf(sql, head);
   const out: Merge.CheckState[] = [];
   const seen = new Set<string>();
   const byRunner = new Set(runner);
@@ -1045,14 +1067,14 @@ function checkStates(
     if (seen.has(context)) continue;
     seen.add(context);
     if (byRunner.has(context)) {
-      out.push({ context, state: runnerState(sql, head, context) });
+      out.push({ context, state: runnerState(sql, code, head, context) });
       continue;
     }
     const ranks = sql
       .exec<{ rank: number }>(
         "SELECT rank FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2 " +
           "UNION ALL SELECT rank FROM ci_status_latest WHERE oid = ?1 AND context = ?2",
-        head,
+        code,
         context,
       )
       .toArray()
@@ -1070,7 +1092,7 @@ function checkStates(
         "UNION SELECT context FROM ci_status_latest s WHERE oid = ?1 AND rank = 0 " +
         "AND NOT EXISTS (SELECT 1 FROM ci_check_latest c WHERE c.head_oid = ?1 AND c.name = s.context AND c.rank > 0) " +
         "ORDER BY context LIMIT ?2",
-      head,
+      code,
       MAX_FAILING + required.length,
     )
     .toArray();
@@ -1203,6 +1225,7 @@ function selectCommitAnnotations(
   oid: Repo.Oid,
   path: string | undefined,
 ): Ci.CommitAnnotations {
+  const code = ProvenanceSql.codeOf(sql, oid);
   const rows = sql
     .exec<CommitAnnotationRow>(
       "SELECT " +
@@ -1213,7 +1236,7 @@ function selectCommitAnnotations(
         "WHERE l.head_oid = ?" +
         (path === undefined ? "" : " AND a.path = ?") +
         " ORDER BY l.name, a.annotation_id LIMIT ?",
-      ...(path === undefined ? [oid] : [oid, path]),
+      ...(path === undefined ? [code] : [code, path]),
       MAX_FOR_SHA,
     )
     .toArray();
@@ -1221,7 +1244,7 @@ function selectCommitAnnotations(
     .exec<{ total: number; dropped: number }>(
       "SELECT COALESCE(SUM(c.annotations), 0) AS total, COALESCE(SUM(c.annotations_dropped), 0) AS dropped " +
         "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ?",
-      oid,
+      code,
     )
     .one();
   const items = rows
@@ -1358,8 +1381,9 @@ function selectCommitSuites(
   return sql
     .exec<SuiteRow>(
       SUITE_SELECT +
-        "WHERE s.head_oid = ? GROUP BY s.suite_id ORDER BY s.suite_id LIMIT ?",
+        "WHERE s.head_oid IN (?, ?) GROUP BY s.suite_id ORDER BY s.suite_id LIMIT ?",
       oid,
+      ProvenanceSql.codeOf(sql, oid),
       MAX_COMMIT_SUITES,
     )
     .toArray()
@@ -1392,7 +1416,9 @@ function selectSuiteChecks(
         CHECK_RUN_JOIN +
         " WHERE c.suite_id = ? AND c.check_id > ?" +
         (latest
-          ? " AND EXISTS (SELECT 1 FROM ci_check_latest l WHERE l.head_oid = c.head_oid AND l.name = c.name AND l.check_id = c.check_id)"
+          ? " AND EXISTS (SELECT 1 FROM ci_check_latest l WHERE l.head_oid = " +
+            ProvenanceSql.codeSql("c.head_oid") +
+            " AND l.name = c.name AND l.check_id = c.check_id)"
           : "") +
         " ORDER BY c.check_id LIMIT ? OFFSET ?",
       suiteId,
@@ -1415,7 +1441,46 @@ function countSuiteChecks(sql: SqlStorage, suiteId: number): number {
     .one().n;
 }
 
+/**
+ * What counts at each commit, built again from the check runs and statuses a restore brought: an
+ * export leaves ci_check_latest and ci_status_latest out as derived. Into empty tables.
+ */
+function rebuildLatest(sql: SqlStorage): void {
+  // MAX's row gives the other columns, which SQLite promises for a lone MAX.
+  for (const c of sql
+    .exec<{
+      head: string;
+      name: string;
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT head_oid AS head, name, MAX(check_id) AS checkId, status, conclusion FROM ci_checks GROUP BY head_oid, name",
+    )
+    // Read whole first: a cursor isn't written under.
+    .toArray())
+    keepCheckLatest(
+      sql,
+      c.head,
+      c.name,
+      c.checkId,
+      checkRank(c.status, c.conclusion),
+    );
+  for (const s of sql
+    .exec<{
+      oid: string;
+      context: string;
+      statusId: number;
+      state: Ci.StatusState;
+    }>(
+      "SELECT oid, context, MAX(status_id) AS statusId, state FROM ci_statuses GROUP BY oid, context",
+    )
+    .toArray())
+    keepStatusLatest(sql, s.oid, s.context, s.statusId, statusRank(s.state));
+}
+
 export {
+  rebuildLatest,
   countSuiteChecks,
   failingLink,
   failingReports,

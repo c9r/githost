@@ -135,7 +135,8 @@ agent with no budget above it or of its own has no limit on what it spends.
 In a session with githost's plugin, every request to the model is checked against the budget first,
 its subagents' and workflows' too. Near the end, the subagents stop and the agent is told to save its
 work. Then nothing more is sent, and you're told. **Fund…** on the agent's page gives it more, and it
-goes on from where it stopped.
+goes on from where it stopped. An owner of the organization an agent belongs to can fund it too, and
+read its budget, through the API (`POST /api/v3/users/<agent>/budget`): the page's button isn't there for them yet.
 
 **Without githost's plugin, nothing stops a session at its budget, and what it spends isn't counted.**
 In githost's containers the plugin is already there. On a computer of yours,
@@ -251,9 +252,11 @@ until the change is in force: it never keeps its old reach in the meantime.
   **An agent you run outside githost** is held the same way here, but goes on running where you
   started it. `DELETE /api/v3/users/<login>/stop` lets it work again, with the same tokens.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
-  ends at once. Every agent below it is revoked too, typically within a second. **Stop it as well** if
-  githost started it: a revoked agent can't reach githost, but its session isn't told, and can go on
-  working and spending on that computer. An agent
+  ends at once. Every agent below it is revoked too, typically within a second. If githost
+  started it, its session is stopped on that computer too, and work it hadn't pushed stays in its
+  folder there. If githost can't reach that computer, the session can go on working and spending,
+  cut off from githost, until it's back. So can an agent you run outside githost: end that one where
+  you started it. An agent
   still using its token is told it was revoked, and when. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
@@ -262,9 +265,10 @@ until the change is in force: it never keeps its old reach in the meantime.
   seconds, like a revoked personal token. To cut an agent off at once, revoke it or its token
   instead.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
-  whoever started it. Stop it first, for the same reason. What's handed on: the agents it made, its
-  assignments and review requests, and its open pull requests (as assignee). What's addressed to it
-  later, such as a mention or a message, reaches its nearest active ancestor. Its login is never
+  whoever started it. If githost started it, its session is stopped first: it has up to an hour to save
+  its work to a new `ended/<agent>/…` branch, and can do nothing else. What's handed on: the agents it
+  made, its assignments and review requests, and its open pull requests (as assignee). What's addressed
+  to it later, such as a mention or a message, reaches its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.

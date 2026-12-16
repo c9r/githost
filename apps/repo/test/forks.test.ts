@@ -89,6 +89,7 @@ const tenant: Tenant.Port = {
     }),
   teamIds: async () => [],
   expandTeams: async () => ({ members: [], next: null }),
+  owns: async () => false,
 };
 
 async function seal(who: Principal): Promise<string> {

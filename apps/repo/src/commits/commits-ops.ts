@@ -56,6 +56,7 @@ import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A try's calls: the engine's dirs and putPack, and with push hooks that could match, judging's 3. */
 const TRY_PLAIN = 2;
@@ -302,7 +303,7 @@ async function commitFiles(
     bytes,
     use: "push",
   });
-  if (!held.ok) fail(403, "over-limit", held.message);
+  if (!held.ok) throw overLimit(held);
   committer ??= new Committer();
 
   let receive: PacksSql.Receive | undefined;
@@ -459,6 +460,10 @@ async function commitFiles(
             },
           };
         }
+        const under =
+          req.noCode === true && tip !== null
+            ? (ProvenanceSql.standsFor(sql, tip) ?? { oid: tip, since: 0 })
+            : undefined;
         const write: Refs.Write = {
           // githost commits an issue's file for someone who can't push here, as what they are here.
           act: {
@@ -473,6 +478,9 @@ async function commitFiles(
           refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
           ...(req.as === undefined ? {} : { as: req.as }),
+          ...(under === undefined
+            ? {}
+            : { standsFor: { oid: under.oid, since: under.since + 1 } }),
         };
         const [result] = RefsOps.apply(
           access,

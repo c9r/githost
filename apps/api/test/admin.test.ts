@@ -1320,9 +1320,10 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
     const got = await call(w, "GET", "/api/v3/admin/accounts/mona/plan", {
       auth,
     });
-    expect(got.body).toEqual({
+    expect(got.body).toMatchObject({
       account: "mona",
-      plan: "team",
+      plan: { name: "team", label: "Team" },
+      storage: { used_bytes: 1024 },
       assignment: {
         plan: "team",
         source: "stripe",

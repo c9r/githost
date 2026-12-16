@@ -377,6 +377,7 @@ const COLLAB_FIXTURES = {
         strict: false,
         checked: false,
         head: HEAD,
+        code: null,
         tip: null,
         bypassed: [],
         blockers: [],

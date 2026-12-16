@@ -38,6 +38,7 @@ import { messageOf, readOnly, retryDelay } from "./ci-retry.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as CiSql from "./ci-sql.ts";
+import { overLimitWords } from "../repo/over-limit.ts";
 
 /**
  * Dispatches planned per step. Each is a Tenant admission, for a fork's pull whether its author
@@ -505,17 +506,17 @@ async function planOne(
     iss: undefined,
   };
   const admitted = await ports.tenant.admitCi(tenantId, { repoId });
-  if (!admitted.ok) {
-    CiDispatchSql.markEnded(sql, d, "refused", admitted.message);
-    return;
-  }
-  const author = forkAuthorOf(sql, repoId, d);
+  const author = admitted.ok ? forkAuthorOf(sql, d) : null;
   const forkWaits = author !== null && !(await writesHere(access, author));
   const found = await ports.engine.code<Dispatch.Workflows>(
     await codeGrant(context, null),
     "workflows",
     { commit: d.body.sha, ...sinceOf(d.body) },
   );
+  // Refused, it's never silent: each run it would have started shows, failed, saying why. Their
+  // workflows are read and planned as for one admitted, and again on the next try when they can't be.
+  if (!found.ok && !admitted.ok)
+    throw new Error("the commit's workflows couldn't be read");
   if (!found.ok) {
     CiDispatchSql.markEnded(
       sql,
@@ -590,6 +591,26 @@ async function planOne(
     if (CiDispatchSql.select(sql, d)?.state !== "pending") return;
     if (groupIsGone(sql, d)) {
       CiDispatchSql.markEnded(sql, d, "cancelled", GROUP_GONE);
+      return;
+    }
+    if (!admitted.ok) {
+      const why = overLimitWords(admitted);
+      for (const r of runs) {
+        const run = insertQueued(
+          context,
+          d,
+          { path: r.path, name: CiJobsOps.clip(r.name) },
+          at,
+        );
+        if (run !== undefined)
+          CiJobsOps.failRun(
+            access,
+            run.runId,
+            { title: "Not started: CI minutes used up", why },
+            at,
+          );
+      }
+      CiDispatchSql.markEnded(sql, d, "refused", why);
       return;
     }
     const made = runs.filter((r) =>

@@ -88,10 +88,19 @@ function tenantPort(env: Env): Tenant.Port {
           ref,
           r,
         );
-        return { ok: true, reservationId: held.reservationId };
+        return {
+          ok: true,
+          reservationId: held.reservationId,
+          notice: held.notice,
+        };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: error.message };
+          return {
+            ok: false,
+            reason: "over-limit",
+            message: error.message,
+            limit: error.planLimit,
+          };
         throw error;
       }
     },
@@ -106,7 +115,12 @@ function tenantPort(env: Env): Tenant.Port {
         return { ok: true };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: error.message };
+          return {
+            ok: false,
+            reason: "over-limit",
+            message: error.message,
+            limit: error.planLimit,
+          };
         throw error;
       }
     },
@@ -166,6 +180,15 @@ function tenantPort(env: Env): Tenant.Port {
         ref,
         { slugs, actorId, after },
       );
+    },
+    async owns(orgId, accountId) {
+      const ref = { tenantId: orgId };
+      const which = await TenantClient.membersWhich(
+        await tenantAccess(env, ref, "members"),
+        ref,
+        { ids: [accountId] },
+      );
+      return which.owners.includes(accountId);
     },
   };
 }

@@ -10,7 +10,8 @@
 // gateway's code/routes.ts gave them under /api/repos/:repo/, so a page doesn't change.
 //
 // Bounds, in subrequests: every read 1, but blame 3 (code, directory 2), branches 5 (code, the
-// directory's repository and the pulls, directory 2) and tags 2 (code, releases).
+// directory's repository and the pulls, directory 2), tags 2 (code, releases), and a search one a
+// repository it names, at most 5.
 
 import type {
   CodeActions,
@@ -26,9 +27,11 @@ import type {
   SurfaceAccess,
 } from "@githost/repo/packs";
 import { HttpError } from "@githost/lib/http-error";
+import type { Viewer } from "@githost/rest/deps";
+import * as Search from "@githost/rest/search";
 import { ApiError } from "../api-error.ts";
 import type { CodeSearch, SearchCommit, SearchPage } from "../api.ts";
-import { blobPath, commitPath, repoPath } from "../format.ts";
+import { repoPath } from "../format.ts";
 import type { Person } from "../directory/people.ts";
 import type { TreeCommits } from "../api.ts";
 import {
@@ -87,6 +90,8 @@ export interface CodeReadDeps {
   joins: CodeJoins;
   /** The request carried a session: what it reads may be private, so no shared cache keeps it. */
   session: boolean;
+  /** Who is asking; undefined for a stranger. */
+  viewer: Viewer | undefined;
 }
 
 /** `owner/name` as the pages name a repository; a bare name is the acceptance org's. */
@@ -590,108 +595,59 @@ export function codeReads(d: CodeReadDeps) {
       );
     },
     /**
-     * A page of code search in `r` (its default branch's index), as GitHub's /search/code with text
-     * matches (lib/api.ts CodeSearch). A query the engine can't read is a 422 ApiError. `origin`
-     * makes the items' API urls absolute, as the API's are.
+     * A page of code search in `r` and the repositories the query names with repo: (at most 5 in
+     * all), each read as the viewer: @githost/rest's GET /search/code, one call a repository. What
+     * it refuses is its HttpError: a query that can't be read, or a repository the viewer can't.
      */
-    searchCode: async (
+    searchCode: (
       r: string,
-      q: { q: string; page: number; per_page: number },
+      q: SearchPaging,
       origin: string,
     ): Promise<CodeSearch> =>
-      codeSearchOf(r, await json(d, r, "search", q), origin),
-    /**
-     * A page of commit search in `r` (its default branch's history, as its commit index holds it),
-     * as GitHub's /search/commits. A query it can't read is a 422 ApiError.
-     */
-    searchCommits: async (
+      Search.searchCode(
+        searchDeps(d, origin),
+        { ...asked(r, q), textMatch: true },
+        d.client,
+      ),
+    /** A page of commit search, as searchCode's: GET /search/commits over the same repositories. */
+    searchCommits: (
       r: string,
-      q: { q: string; page: number; per_page: number },
+      q: SearchPaging,
       origin: string,
     ): Promise<SearchPage<SearchCommit>> =>
-      commitSearchOf(r, await json(d, r, "searchCommits", q), origin),
+      Search.searchCommits(
+        searchDeps(d, origin),
+        { ...asked(r, q), sort: null, order: null },
+        d.client,
+      ),
   };
 }
 
-/** The searchCommits action's answer as GitHub's /search/commits body (rest's search.ts). */
-function commitSearchOf(
-  r: string,
-  a: CodeActions["searchCommits"]["answer"],
-  origin: string,
-): SearchPage<SearchCommit> {
-  const { owner, name } = repoName(r);
-  const full = `${owner}/${name}`;
-  const date = (at: number): string =>
-    new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
-  return {
-    total_count: a.total_count,
-    incomplete_results: a.incomplete_results,
-    items: a.items.map((it) => ({
-      sha: it.oid,
-      html_url: new URL(commitPath(r, it.oid), origin).href,
-      commit: {
-        message: it.message,
-        author: {
-          name: it.author.name,
-          email: it.author.email,
-          date: date(it.author.at),
-        },
-        committer: {
-          name: it.committer.name,
-          email: it.committer.email,
-          date: date(it.committer.at),
-        },
-      },
-      parents: it.parents.map((sha) => ({ sha })),
-      repository: { name, full_name: full, owner: { login: owner } },
-      score: it.score,
-    })),
-  };
+export interface SearchPaging {
+  q: string;
+  page: number;
+  per_page: number;
 }
 
-/** The search action's answer as GitHub's /search/code body (the gateway's search/api.ts). */
-function codeSearchOf(
-  r: string,
-  a: CodeActions["search"]["answer"],
-  origin: string,
-): CodeSearch {
+/** A repository page's search as the API's query: its own repository first, then those `q` names. */
+export const inRepo = (r: string, q: string): string => {
   const { owner, name } = repoName(r);
-  const full = `${owner}/${name}`;
-  const html = new URL(repoPath(r), origin).href;
-  const api = `${origin}/api/v3/repos/${full}`;
-  const ref = a.indexed ?? "";
-  return {
-    total_count: a.total_count,
-    incomplete_results: a.incomplete_results,
-    // Ours: the repository has code its index doesn't cover yet.
-    ...(a.indexed === null && a.behind ? { unindexed: [full] } : {}),
-    items: a.items.map((it) => {
-      const contents = `${api}/contents/${it.path.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`;
-      return {
-        name: it.path.split("/").at(-1) ?? it.path,
-        path: it.path,
-        sha: it.sha,
-        url: contents,
-        html_url: new URL(blobPath(r, ref, it.path), origin).href,
-        score: it.score,
-        language: it.language,
-        repository: {
-          name,
-          full_name: full,
-          html_url: html,
-          owner: { login: owner },
-        },
-        text_matches: it.matches.map((m) => ({
-          fragment: m.text,
-          line: m.line,
-          matches: m.ranges.map(([s, e]) => ({
-            text: m.text.slice(s, e),
-            indices: [s, e],
-          })),
-        })),
-      };
-    }),
-  };
-}
+  return `repo:${owner}/${name} ${q}`;
+};
+
+const asked = (r: string, q: SearchPaging) => ({
+  q: inRepo(r, q.q),
+  page: String(q.page),
+  perPage: String(q.per_page),
+});
+
+const searchDeps = (
+  d: CodeReadDeps,
+  origin: string,
+): Search.CodeSearchDeps => ({
+  origin,
+  code: () => Promise.resolve(d.access),
+  viewer: d.viewer,
+});
 
 export type CodeReads = ReturnType<typeof codeReads>;

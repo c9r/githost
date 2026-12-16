@@ -52,7 +52,7 @@ Each of these is a kind of Durable Object, with one object per thing it owns and
 The rest lives in shared storage:
 
 - **R2** holds what's large: packs and their indexes, search indexes, CI logs, artifacts, release files and agents' transcripts.
-- **D1** holds two indexes across all owners. `directory` turns names into ids, and `facts` is what search reads. A third, `signin`, is auth's own.
+- **D1** holds two indexes across all owners. `directory` turns names into ids, and `facts` is what search reads. Making or renaming an account or a repository claims its name in `directory`, whose unique index gives it to one of those asking at once, so no object stands in the way of every create. A third, `signin`, is auth's own.
 - **KV** holds copies that can always be made again, such as rendered Markdown, file views and avatars.
 
 Inside an object, each area of the product is a folder that owns its own tables: `apps/repo/src/issues`, `apps/repo/src/packs`, and so on. A change that touches several areas is one transaction. Work that must happen later goes on the object's own queue in that same transaction, so it can't be lost. The object's alarm then runs the queue, one message at a time.

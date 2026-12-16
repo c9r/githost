@@ -270,6 +270,10 @@ const vapidKeys =
 const vapidPublicKey = (JSON.parse(vapidKeys) as { publicKey: string })
   .publicKey;
 vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
+// A stand-in push service's origin (tests/push/service.ts), beside the browser vendors'.
+const pushOrigins = env("GITHOST_PUSH_ORIGINS");
+if (pushOrigins !== undefined)
+  vars.repo = { ...vars.repo, PUSH_ORIGINS: pushOrigins };
 vars.api = { ...vars.api, VAPID_PUBLIC_KEY: vapidPublicKey };
 vars.web = { ...vars.web, VAPID_PUBLIC_KEY: vapidPublicKey };
 const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(

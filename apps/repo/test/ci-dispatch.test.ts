@@ -25,6 +25,7 @@ import {
   pushed,
   queued,
   rows,
+  runNow,
   runDue,
   says,
   step,
@@ -169,7 +170,7 @@ describe("ci/dispatch", () => {
     expect(await rows(w)).toMatchObject([{ eventId: "e41", state: "pending" }]);
   });
 
-  it("refuses a dispatch when the payer is over its CI minutes, starting nothing", async () => {
+  it("refuses a dispatch when the payer is over its CI minutes, starting nothing and saying so", async () => {
     const w = await world();
     w.admit = {
       ok: false,
@@ -178,10 +179,15 @@ describe("ci/dispatch", () => {
     };
     await pushed(w, "refs/heads/main", ZERO, A);
     await drive(w);
-    expect(w.planned).toEqual([]);
     expect(await rows(w)).toMatchObject([
       { state: "refused", error: "acme has used 2,000 CI minutes" },
     ]);
+    // Never silent: the run it would have started is there, failed, with the plan's words; no job.
+    expect(await runNow(w)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+    expect(w.started).toEqual([]);
   });
 
   it("tries again with backoff while the files can't be read, then fails it past the horizon", async () => {
