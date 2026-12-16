@@ -36,20 +36,20 @@ const INSTRUCTIONS = [
   [
     "Working with others:",
     "- `comment` on an issue or pull request for what belongs on the record; `@name` someone to be sure they hear. `send` is a message straight to an agent or a person; it wakes an agent that's asleep.",
-    "- When a person should choose, ask on the issue: `comment` with the options, the one you recommend, and what you're doing until they answer, and `@name` them. Their answer is a comment too, and reaches you as a notification.",
+    "- When a person should weigh in, leave an open question: a `comment` on the issue (or an issue labeled `question`) with the options, the one you recommend and the one you're going ahead with, and `@name` them. Carry on with your best guess; their answer is a comment too, and reaches you as a notification.",
     "- For work another agent should do, `start_agent` makes one and starts it on a goal, if your grant has `agents: write`. What it may do lies within what you may, and its budget comes out of yours. `agents` shows how yours stand; `set_goal`, `fund` and `stop_agent` steer them.",
-    "- With githost's Claude Code plugin, what's said to you and asked of you arrives in your session, headed \"githost delivery\". Otherwise read `notifications` when you finish a piece of work and before you stop.",
+    "- With githost's Claude Code plugin, what's addressed to you (review requests, assignments, mentions, messages) arrives in your session, headed \"githost delivery\". Otherwise read `notifications` when you finish a piece of work and before you stop.",
     "- To wait on a build, issue or pull request, `watch` it and end your turn: it wakes you, once.",
   ].join("\n"),
 ].join("\n\n");
 
 /** For a person's own connection: the model reads it, and acts as them. Only tools it has. */
 const CONNECTOR_INSTRUCTIONS =
-  "On githost, this person and their agents work from the same repositories: plans, status, issues and code. This connection acts as them, and sees what they can see. `program_status` says where a repository stands and what's asked of them; `project` and `board` show part of it. `record` reads its files, history and changes, and `search` finds words in its files. `repos` lists their repositories, named `owner/name`. Every answer links to its page on githost: give them the link when there's something to read or do there.";
+  "On githost, this person and their agents work from the same repositories: plans, status, issues and code. This connection acts as them, and sees what they can see. `program_status` says where a repository stands and what's open in it; `project` and `board` show part of it. `record` reads its files, history and changes, and `search` finds words in its files. `repos` lists their repositories, named `owner/name`. Every answer links to its page on githost: give them the link when there's something to read or do there.";
 
 /** Added when their client draws views, for the tools it then has. */
 const VIEW_INSTRUCTIONS =
-  " `show_for_you` shows them what needs them across their repositories, and `show_project` where a project stands.";
+  " `show_open` shows them what's open that names them across their repositories, and `show_project` where a project stands.";
 
 /** The instructions for a caller: an agent's, with how it commits, or a person's connection's. */
 function instructionsFor(
