@@ -746,9 +746,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session/usage",
     whileStopped: true,
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 8,
     summary:
-      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once. A report that records turns marks the owner's list to hear it (session/listed, from the agent's queue afterwards).",
+      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once. A report that records turns marks the owner's list to hear it (session/listed, from the agent's queue afterwards). An agent with no budget of its own has the nearest budget above it take what it spent: each agent of its chain in turn (POST /budget/below, at most 7).",
   },
   {
     aspect: "usage",

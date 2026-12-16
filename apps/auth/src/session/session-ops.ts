@@ -365,16 +365,19 @@ function newSessionId(): string {
 
 /**
  * The agent as its runner's job names it: its login, its git identity (`<id>+<login>@noreply`), and
- * whether it has a budget, which the runner must be able to keep.
+ * whether it may be held to a budget, which the runner must be able to keep: its own, or, for one
+ * another agent made, one above it that it spends from. Which agent above has
+ * one isn't known here without asking each, so any agent's agent counts as held.
  */
 function jobAgentOf(
   context: Account.Context,
   agent: Account.Val,
 ): Session.JobAgent {
+  const chain = AgentsSql.selectTree(context.sql, agent.accountId)?.chain ?? [];
   return {
     login: agent.login,
     ...gitIdentity(agent.login, agent.accountId, context.env.PUBLIC_ORIGIN),
-    budget: typeof budget === "number",
+    budget: typeof budget === "number" || chain.some((id) => isAgentId(id)),
   };
 }
 

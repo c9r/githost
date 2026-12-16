@@ -674,6 +674,13 @@ const CALLS = {
       sessions: params.get("sessions"),
     });
   },
+  "POST /budget/below": (
+    f: Fixture<Budget.BelowBody, Budget.BelowAnswer>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+  },
   "GET /plan/usage": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
