@@ -762,6 +762,33 @@ function askExpireKept(
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
+/** ref_log's last seq: 0 when nothing was ever logged. */
+function selectLogSeq(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ seq: number | null }>("SELECT max(seq) AS seq FROM ref_log")
+      .one().seq ?? 0
+  );
+}
+
+/**
+ * Whether a ref has moved away from a commit since ref_log's `seq`: a deletion or a forced update
+ * (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
+ * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
+ */
+function movedAwaySince(sql: SqlStorage, seq: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) LIMIT 1",
+        seq,
+        QUEUE_REFS + "%",
+        ZERO_OID,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** The branches and tags at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
 function selectRefsAt(
   sql: SqlStorage,
@@ -916,6 +943,8 @@ const ROOTS: readonly string[] = [...REF_ROOTS, ...KEPT_ROOTS];
 
 export {
   iterateBranches,
+  selectLogSeq,
+  movedAwaySince,
   ROOTS,
   REF_ROOTS,
   KEPT_ROOTS,
