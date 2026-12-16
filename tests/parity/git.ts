@@ -1247,7 +1247,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1664",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1737",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -2568,7 +2568,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "Runner door: dispatch token covers only its repository and its dispatchId (221)",
-    system: "packages/lib/src/claims.ts:1690",
+    system: "packages/lib/src/claims.ts:1776",
     anchor: 'type: "report-other",',
     status: "same",
     how: "[G-ci-46] Narrower: a job's own report claims, for its repository and that one job. No credential speaks for a dispatch.",
@@ -5696,7 +5696,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1564",
+    system: "apps/api/src/service.ts:1557",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

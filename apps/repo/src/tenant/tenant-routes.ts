@@ -53,6 +53,17 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Delete (a step of Account's deletion saga): deleteAll, which also ends the alarm. Idempotent.",
   },
+  {
+    aspect: "tenant",
+    method: "GET",
+    path: "/version",
+    // Anyone the binding reaches: no seal to mint or open, and it tells only a commit prefix, which
+    // web's /healthz/version tells the world anyway.
+    accepts: [anonymous],
+    subrequests: 0,
+    summary:
+      "Which upload of the repo Worker this object runs: {tag, id} from its version metadata, null where there is none. Answered constructed or not, before anything is read; code older than this route answers 404, which the deploy reads as not yet.",
+  },
   // ingest
   {
     aspect: "ingest",
@@ -768,6 +779,25 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
     summary: "Record the (sig, epoch) a source answered, after a miss.",
+  },
+  // timeline
+  {
+    aspect: "timeline",
+    method: "POST",
+    path: "/timeline/messages",
+    accepts: [service(["repo"], "timeline")],
+    subrequests: 0,
+    summary:
+      "The Inbox's outbox: messages its owner's agents sent or received, whole, at most 20, each kept once for its agent (by message, agent and direction). One for an account that isn't an agent homed here is left out.",
+  },
+  {
+    aspect: "timeline",
+    method: "GET",
+    path: "/timeline",
+    accepts: [principal, service(FRONTS, "timeline")],
+    subrequests: 1,
+    summary:
+      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
   },
   // status
   {
