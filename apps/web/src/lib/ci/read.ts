@@ -265,7 +265,14 @@ export async function runPage(
   runId: number,
   attempt: number | undefined,
   cursor: string | undefined,
-): Promise<{ run: CiRun; jobs: CiJob[]; next: string | null; total: number }> {
+): Promise<{
+  run: CiRun;
+  jobs: CiJob[];
+  next: string | null;
+  total: number;
+  /** Why the run waits for approval, in repo's words (its one stand-in job says), else null. */
+  heldFor: string | null;
+}> {
   const run = await onRepo(s, "repo ci run", (a) =>
     CiClient.getRun(a, repoId, runId),
   );
@@ -289,6 +296,10 @@ export async function runPage(
     jobs: jobs.items.map(jobOf),
     next: jobs.next,
     total: jobs.total,
+    heldFor:
+      run.conclusion === "action_required"
+        ? (jobs.items[0]?.output.summary ?? null)
+        : null,
   };
 }
 
