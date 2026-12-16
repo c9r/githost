@@ -13,6 +13,41 @@ interface ProjectPorts {
   readonly standing: (ownerId: number) => Promise<Projects.ProjectStanding>;
   /** An issue or pull request, as the caller may read it (its Repo's GET /issues/:n). */
   readonly issue: (repoId: number, number: number) => Promise<Issues.Val>;
+  /**
+   * The same read, recording in its Repo that it's item `itemId` here, in the same call (POST
+   * /project-items/:n): from then on its Repo tells this Project when it changes (PUT /items/facts).
+   */
+  readonly join: (
+    repoId: number,
+    number: number,
+    m: { readonly projectId: number; readonly itemId: number },
+  ) => Promise<Issues.Val>;
+  /** A repository told the Project is its folder `path`'s board (PUT /project-items/folders/:id). */
+  readonly folder: (
+    repoId: number,
+    projectId: number,
+    path: string,
+  ) => Promise<void>;
+  /** The folder's repository judging a write to this folder-Project's items (the path rule). */
+  readonly folderWrites: (repoId: number, projectId: number) => Promise<void>;
+  /** A repository told the Project is no longer a folder's board there. */
+  readonly unfolder: (repoId: number, projectId: number) => Promise<void>;
+  /** Its Repo told the item's Status (PUT /project-items/:n/:projectId). */
+  readonly status: (
+    repoId: number,
+    number: number,
+    m: {
+      readonly projectId: number;
+      readonly itemId: number;
+      readonly status: Projects.ItemStatus;
+    },
+  ) => Promise<void>;
+  /** Its Repo forgets that it's an item here (DELETE /project-items/:n/:projectId). */
+  readonly leave: (
+    repoId: number,
+    number: number,
+    projectId: number,
+  ) => Promise<void>;
   /** Accounts by id, as the directory names them; one not there is left out. */
   readonly people: (
     ids: readonly number[],
@@ -119,6 +154,19 @@ const framed = (ctx: ProjectContext): Projects.Framed => ({
 const callerOf = (ctx: ProjectContext): Projects.ProjectPerson =>
   ctx.caller ?? forbidden("Sign in to change a Project");
 
+/**
+ * The path rule on a folder's Project: a write to its items is a write to the folder, judged by the
+ * folder's repository on the person's paths (1). Nothing asked for a Project that's no folder's.
+ */
+async function mayWriteItems(
+  ctx: ProjectContext,
+  project: Projects.ProjectVal,
+): Promise<void> {
+  const folder = folderOf(project.folder);
+  if (folder !== undefined)
+    await ctx.ports.folderWrites(folder.repoId, project.id);
+}
+
 // ---- the Project ----
 
 /** GitHub's default Status options, as a new Project has them (each Project's own ids: statusOptions). */
@@ -179,6 +227,19 @@ function create(
       },
       now,
     );
+  // GitHub's first view: "View 1", a table.
+  ProjectsSql.insertView(
+    sql,
+    {
+      ...viewDefaults(ProjectsSql.selectFields(sql), "table"),
+      name: "View 1",
+      filter: null,
+      sortBy: [],
+      groupBy: [],
+      creator: c.creator,
+    },
+    now,
+  );
   return made;
 }
 
@@ -234,8 +295,11 @@ async function patch(
   return next;
 }
 
-/** deleteProjectV2 (an admin): the index forgets it first, then the caller empties the object. */
-/** deleteProjectV2: an admin's. The answer is the Project as it was, counted (GitHub's payload). */
+/**
+ * deleteProjectV2: an admin's. A folder's Project lets go of its folder first, judged by the folder's
+ * repository on the person's paths as any unlinking is; then the index forgets it, and the caller
+ * empties the object. The answer is the Project as it was, counted (GitHub's payload).
+ */
 async function remove(ctx: ProjectContext): Promise<Projects.ProjectView> {
   const { project, role } = await allowed(ctx, "admin");
   const was: Projects.ProjectView = {
@@ -245,6 +309,14 @@ async function remove(ctx: ProjectContext): Promise<Projects.ProjectView> {
     fields: ProjectsSql.countFields(ctx.sql),
     fieldVals: ProjectsSql.selectFields(ctx.sql),
   };
+  const folder = folderOf(project.folder);
+  if (folder !== undefined)
+    // A repository that's gone has no folder left to guard.
+    await ctx.ports
+      .unfolder(folder.repoId, project.id)
+      .catch((error: unknown) => {
+        if (!(error instanceof HttpError && error.status === 404)) throw error;
+      });
   await ctx.ports.indexRelease(project.id);
   return was;
 }
@@ -575,27 +647,35 @@ function roomForItem(sql: SqlStorage): void {
 }
 
 /**
- * addProjectV2ItemById: an issue or pull request the caller reads, its facts read once from its Repo.
- * Already an item here, it's that item, as GitHub answers.
+ * addProjectV2ItemById: an issue or pull request the caller reads, its facts read once from its Repo,
+ * which records the membership in the same call. Already an item here, it's that item, as GitHub
+ * answers. Its Repo refuses an issue file (422) until the cutover.
  */
 async function addItem(
   ctx: ProjectContext,
   add: Projects.ItemAdd,
 ): Promise<WithItem> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
   const creator = callerOf(ctx);
-  const issue = await ctx.ports.issue(add.repoId, add.number);
-  // Until the cutover turns issue files into issues, a file is no item (product-head's wording).
-  if (issue.file !== undefined)
-    invalid(
-      "issue files can't be Project items; it becomes an issue at the cutover",
-    );
-  const had = ProjectsSql.itemOfContent(ctx.sql, add.repoId, issue.number);
-  if (had !== undefined) return withItem(ctx, had);
+  const had = ProjectsSql.itemOfContent(ctx.sql, add.repoId, add.number);
+  if (had !== undefined) {
+    await ctx.ports.issue(add.repoId, add.number);
+    return withItem(ctx, had);
+  }
   roomForItem(ctx.sql);
+  // Its id first, so its Repo records which item it is.
+  const itemId = ProjectsSql.takeItemId(ctx.sql);
+  const issue = await ctx.ports.join(add.repoId, add.number, {
+    projectId: project.id,
+    itemId,
+  });
   const facts = await factsOf(ctx, add, issue);
-  const itemId = ProjectsSql.insertItem(
+  // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
+  const raced = ProjectsSql.itemOfContent(ctx.sql, add.repoId, add.number);
+  if (raced !== undefined) return withItem(ctx, raced);
+  ProjectsSql.insertItem(
     ctx.sql,
+    itemId,
     { type: issue.isPull ? "PullRequest" : "Issue", facts },
     creator,
     ctx.now,
@@ -603,6 +683,65 @@ async function addItem(
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
   return withItem(ctx, itemId);
+}
+
+/**
+ * The item's issue or pull request changed (its Repo's project-items/facts, PUT /items/facts): its
+ * copy is told again, and GitHub's two default workflows run on it ("When your project initializes,
+ * two workflows are enabled by default"): closed, or a pull request merged, sets Status to Done, when
+ * the Status field has a Done option. Only on the change from open, so a Status someone set on a
+ * closed item stays. 404 when the Project, or its item for the issue, is gone: its Repo forgets it.
+ * Answers the item's id and Status, which its Repo keeps. The directory's logins: 1 subrequest.
+ */
+async function contentChanged(
+  ctx: ProjectContext,
+  told: Projects.FactsTold,
+): Promise<Projects.FactsAnswer> {
+  projectOf(ctx);
+  const find = (): Projects.ItemVal | undefined => {
+    const id = ProjectsSql.itemOfContent(
+      ctx.sql,
+      told.repoId,
+      told.issue.number,
+    );
+    return id === undefined ? undefined : ProjectsSql.selectItem(ctx.sql, id);
+  };
+  const before = find() ?? notFound();
+  if (before.content.type === "DraftIssue") return notFound();
+  const facts = await factsOf(
+    ctx,
+    {
+      repoId: told.repoId,
+      owner: before.content.facts.owner,
+      repo: told.repo,
+      number: told.issue.number,
+    },
+    told.issue,
+  );
+  // As it is after the read: deleted meanwhile, it's gone.
+  const now = find() ?? notFound();
+  if (now.content.type === "DraftIssue") return notFound();
+  ProjectsSql.setFacts(ctx.sql, now.itemId, facts, ctx.now);
+  if (now.content.facts.state === "open" && facts.state === "closed")
+    toStatus(ctx, now.itemId, "Done");
+  return { itemId: now.itemId, status: statusOf(ctx, now.itemId) };
+}
+
+/** A workflow's Status: the option named `name`, when the Project's Status field has one. */
+function toStatus(ctx: ProjectContext, itemId: number, name: string): void {
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  if (statusId === undefined) return;
+  const option = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
+    (o) => o.name === name,
+  );
+  if (option === undefined) return;
+  ProjectsSql.setValue(
+    ctx.sql,
+    itemId,
+    statusId,
+    { kind: "option", text: option.id },
+    ctx.now,
+  );
 }
 
 function checkBody(body: string): string {
@@ -615,11 +754,13 @@ async function addDraft(
   ctx: ProjectContext,
   d: Projects.DraftAdd,
 ): Promise<WithItem> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
+  await mayWriteItems(ctx, project);
   const creator = callerOf(ctx);
   roomForItem(ctx.sql);
   const itemId = ProjectsSql.insertItem(
     ctx.sql,
+    ProjectsSql.takeItemId(ctx.sql),
     {
       type: "DraftIssue",
       draft: {
@@ -789,7 +930,8 @@ async function patchItem(
   itemId: number,
   p: Projects.ItemPatch,
 ): Promise<Projects.ChangedItem> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
+  await mayWriteItems(ctx, project);
   const had = itemExpected(ctx, itemId, p.expect);
   const before = beforeOf(
     ctx,
@@ -844,7 +986,51 @@ async function patchItem(
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   if (p.archived !== null && p.archived !== (had.archivedAt !== null))
     await recount(ctx);
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  if (
+    statusId !== undefined &&
+    sets.some((x) => x.fieldId === statusId) &&
+    had.content.type !== "DraftIssue"
+  )
+    await tellStatus(ctx, had.content.facts, itemId);
   return { ...withItem(ctx, itemId), before };
+}
+
+/** The item's Status option now, by its id and name; null for none. */
+function statusOf(ctx: ProjectContext, itemId: number): Projects.ItemStatus {
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  if (statusId === undefined) return null;
+  const v = ProjectsSql.selectItem(ctx.sql, itemId)?.values.find(
+    (x) => x.fieldId === statusId,
+  );
+  if (v?.kind !== "option") return null;
+  const o = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
+    (x) => x.id === v.optionId,
+  );
+  return o === undefined ? null : { optionId: o.id, name: o.name };
+}
+
+/**
+ * An issue's Repo told its item's new Status, for the issue's `projectItems` (1). If that call
+ * fails, the write stands, and the Repo learns it at the issue's next change (contentChanged).
+ */
+async function tellStatus(
+  ctx: ProjectContext,
+  facts: Projects.ContentFacts,
+  itemId: number,
+): Promise<void> {
+  await ctx.ports
+    .status(facts.repoId, facts.number, {
+      projectId: projectOf(ctx).id,
+      itemId,
+      status: statusOf(ctx, itemId),
+    })
+    .catch((error: unknown) => {
+      console.error(
+        "project-items status failed; the Repo learns it at its next change:",
+        error instanceof Error ? error.message : String(error),
+      );
+    });
 }
 
 /** updateProjectV2ItemPosition: after an item, or first for null. */
@@ -853,7 +1039,8 @@ async function moveItem(
   itemId: number,
   move: Projects.ItemMove,
 ): Promise<Projects.ChangedItem> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
+  await mayWriteItems(ctx, project);
   const had = itemExpected(ctx, itemId, move.expect);
   const before = beforeOf(ctx, had, []);
   moveTo(ctx, itemId, move.after);
@@ -862,11 +1049,324 @@ async function moveItem(
   return { ...withItem(ctx, itemId), before };
 }
 
+/**
+ * deleteProjectV2Item. An issue's or pull request's Repo forgets the membership first: it refuses
+ * (403) a person whose paths don't cover a folder-Project's folder (the path rule), and that stops
+ * the delete. Another failure doesn't: the item goes all the same, and the Repo forgets it at the
+ * issue's next change, when this Project answers 404 (contentChanged).
+ */
 async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
+  const content =
+    ProjectsSql.selectItem(ctx.sql, itemId)?.content ?? notFound();
+  // The folder's repository judges the leave itself; a draft, or an issue elsewhere, is judged here.
+  if (
+    content.type === "DraftIssue" ||
+    content.facts.repoId !== folderOf(project.folder)?.repoId
+  )
+    await mayWriteItems(ctx, project);
+  if (content.type !== "DraftIssue")
+    await ctx.ports
+      .leave(content.facts.repoId, content.facts.number, project.id)
+      .catch((error: unknown) => {
+        if (error instanceof HttpError && error.status === 403) throw error;
+        console.error(
+          "project-items leave failed; the Repo forgets it at its next change:",
+          error instanceof Error ? error.message : String(error),
+        );
+      });
   if (!ProjectsSql.deleteItem(ctx.sql, itemId)) notFound();
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
+}
+
+/** A folder link, `<repoId>:<path>`, read back. */
+function folderOf(
+  link: string | null,
+): { readonly repoId: number; readonly path: string } | undefined {
+  const m = link === null ? null : /^(\d+):(.+)$/.exec(link);
+  return m === null || m[1] === undefined || m[2] === undefined
+    ? undefined
+    : { repoId: Number(m[1]), path: m[2] };
+}
+
+/**
+ * The Project becomes the board of a folder (`PUT /folder`), or of none (`DELETE /folder`): its
+ * admin's, and the folder's repository judges the person (contents:write, within their paths) on
+ * the new folder and on the old one: lifting a folder's narrowing is a write to that folder too.
+ * The Tenant (1), the new folder's Repo (1), the old one's (1), the directory (1).
+ */
+async function setFolder(
+  ctx: ProjectContext,
+  to: { readonly repoId: number; readonly path: string } | null,
+): Promise<Projects.ProjectVal> {
+  const { project } = await allowed(ctx, "admin");
+  const was = folderOf(project.folder);
+  if (was !== undefined && was.repoId !== to?.repoId) {
+    // Another repository: the old folder's lets go first, judging the person on the old folder, so
+    // a refusal there leaves the link as it was; a refusal at the new one puts the old one back.
+    await ctx.ports.unfolder(was.repoId, project.id);
+    if (to !== null)
+      await ctx.ports
+        .folder(to.repoId, project.id, to.path)
+        .catch(async (error: unknown) => {
+          await ctx.ports.folder(was.repoId, project.id, was.path);
+          throw error;
+        });
+  } else if (to !== null)
+    // The same repository judges the new folder and the one it replaces together.
+    await ctx.ports.folder(to.repoId, project.id, to.path);
+  const next: Projects.ProjectVal = {
+    ...project,
+    folder: to === null ? null : String(to.repoId) + ":" + to.path,
+    updatedAt: ctx.now,
+  };
+  ProjectsSql.updateProject(ctx.sql, next, ctx.now);
+  await ctx.ports.indexSet(next);
+  return next;
+}
+
+// ---- views ----
+
+/** Fields GitHub won't group by (docs.github.com/rest/projects/views). */
+const UNGROUPABLE = new Set<Projects.FieldType>([
+  "TITLE",
+  "REVIEWERS",
+  "LINKED_PULL_REQUESTS",
+  "SUB_ISSUES_PROGRESS",
+]);
+
+/** What a new view of `layout` shows: GitHub's Title, Assignees and Status, and a board's Status columns. */
+function viewDefaults(
+  fields: readonly Projects.FieldVal[],
+  layout: Projects.ViewLayout,
+): Pick<
+  Projects.ViewVal,
+  | "layout"
+  | "visibleFields"
+  | "verticalGroupBy"
+  | "sliceBy"
+  | "fieldSums"
+  | "roadmap"
+  | "columns"
+> {
+  const named = (name: string) => fields.find((f) => f.name === name)?.fieldId;
+  const status = named("Status");
+  return {
+    layout,
+    visibleFields:
+      layout === "roadmap"
+        ? []
+        : [named("Title"), named("Assignees"), status].filter(
+            (id) => id !== undefined,
+          ),
+    verticalGroupBy: layout === "board" && status !== undefined ? [status] : [],
+    sliceBy: null,
+    fieldSums: Projects.SUMS_DEFAULT,
+    roadmap: Projects.ROADMAP_DEFAULT,
+    columns: Projects.COLUMNS_DEFAULT,
+  };
+}
+
+function checkViewName(name: string): string {
+  const n = name.trim();
+  if (n === "") invalid("name can't be blank");
+  if (n.length > Projects.MAX_VIEW_NAME)
+    invalid(`name is longer than ${String(Projects.MAX_VIEW_NAME)} characters`);
+  return n;
+}
+
+function checkFilter(filter: string | null): string | null {
+  if (filter === null) return null;
+  const f = filter.trim();
+  if (f.length > Projects.MAX_FILTER)
+    invalid(`filter is longer than ${String(Projects.MAX_FILTER)} characters`);
+  return f === "" ? null : f;
+}
+
+/** The view's settings checked against the Project's fields: 422 naming what's wrong. */
+function checkView(
+  fields: readonly Projects.FieldVal[],
+  v: Projects.ViewVal,
+): Projects.ViewVal {
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  const field = (id: number, what: string): Projects.FieldVal =>
+    byId.get(id) ?? invalid(`${what}: ${String(id)} isn't a field here`);
+  for (const id of v.visibleFields) field(id, "visible_fields");
+  if (new Set(v.visibleFields).size !== v.visibleFields.length)
+    invalid("visible_fields names a field twice");
+  for (const s of v.sortBy) field(s.fieldId, "sort_by");
+  for (const [what, ids] of [
+    ["group_by", v.groupBy],
+    ["vertical_group_by", v.verticalGroupBy],
+  ] as const) {
+    if (ids.length > 1) invalid(`${what} takes at most one field`);
+    for (const id of ids) {
+      const f = field(id, what);
+      if (UNGROUPABLE.has(f.dataType))
+        invalid(`${what}: ${f.name} can't be grouped by`);
+    }
+  }
+  for (const id of v.verticalGroupBy) {
+    const f = field(id, "vertical_group_by");
+    if (f.dataType !== "SINGLE_SELECT" && f.dataType !== "ITERATION")
+      invalid(
+        `vertical_group_by: a board's columns are a single select's or an iteration's, not ${f.name}`,
+      );
+  }
+  const dated = (id: number | null, what: string): void => {
+    if (id === null) return;
+    const f = field(id, what);
+    if (f.dataType !== "DATE" && f.dataType !== "ITERATION")
+      invalid(`${what}: ${f.name} is no date or iteration field`);
+  };
+  dated(v.roadmap.startField, "roadmap.start_field");
+  dated(v.roadmap.targetField, "roadmap.target_field");
+  if (v.sliceBy !== null) {
+    const f = field(v.sliceBy, "slice_by");
+    if (UNGROUPABLE.has(f.dataType))
+      invalid(`slice_by: ${f.name} can't slice a view`);
+  }
+  for (const id of v.fieldSums.fields) {
+    const f = field(id, "field_sums");
+    if (f.dataType !== "NUMBER")
+      invalid(`field_sums: ${f.name} is no number field`);
+  }
+  const limits = Object.entries(v.columns.limits);
+  if (
+    limits.length > MAX_COLUMN_SETTINGS ||
+    v.columns.hidden.length > MAX_COLUMN_SETTINGS
+  )
+    invalid(
+      `columns: at most ${String(MAX_COLUMN_SETTINGS)} limits and hidden columns`,
+    );
+  for (const [, n] of limits)
+    if (!Number.isSafeInteger(n) || n < 1 || n > MAX_COLUMN_LIMIT)
+      invalid(`columns.limits: a limit is 1 to ${String(MAX_COLUMN_LIMIT)}`);
+  if (v.roadmap.markers.length > MAX_MARKERS)
+    invalid(`roadmap.markers: at most ${String(MAX_MARKERS)}`);
+  const markerKeys = v.roadmap.markers.map((m) =>
+    m.kind === "milestone" ? m.kind : m.kind + ":" + String(m.fieldId),
+  );
+  if (new Set(markerKeys).size !== markerKeys.length)
+    invalid("roadmap.markers names a marker twice");
+  for (const m of v.roadmap.markers)
+    if (m.kind !== "milestone") {
+      const f = field(m.fieldId, "roadmap.markers");
+      if (f.dataType !== (m.kind === "date" ? "DATE" : "ITERATION"))
+        invalid(`roadmap.markers: ${f.name} is no ${m.kind} field`);
+    }
+  return v;
+}
+
+/** The most markers a roadmap draws. */
+const MAX_MARKERS = 10;
+/** The most column limits, and hidden columns, a view keeps (a single select's options and "none"). */
+const MAX_COLUMN_SETTINGS = 51;
+const MAX_COLUMN_LIMIT = 1000;
+
+async function views(ctx: ProjectContext): Promise<Projects.FramedViews> {
+  await allowed(ctx, "read");
+  return { ...framed(ctx), views: ProjectsSql.selectViews(ctx.sql) };
+}
+
+async function viewOne(
+  ctx: ProjectContext,
+  number: number,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "read");
+  return {
+    ...framed(ctx),
+    view: ProjectsSql.selectView(ctx.sql, number) ?? notFound(),
+  };
+}
+
+/** createProjectV2View; REST's POST …/views: a writer's. */
+async function createView(
+  ctx: ProjectContext,
+  c: Projects.ViewCreate,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "write");
+  if (ProjectsSql.countViews(ctx.sql) >= Projects.MAX_VIEWS)
+    invalid(`a Project has at most ${String(Projects.MAX_VIEWS)} views`);
+  if (c.layout === "roadmap" && c.visibleFields !== null)
+    invalid("visible_fields is not applicable to roadmap layout views");
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const defaults = viewDefaults(fields, c.layout);
+  const caller = ctx.caller ?? notFound();
+  const v = checkView(fields, {
+    viewId: 0,
+    number: 0,
+    position: 0,
+    createdAt: ctx.now,
+    updatedAt: ctx.now,
+    ...defaults,
+    name: checkViewName(c.name),
+    filter: checkFilter(c.filter),
+    visibleFields: c.visibleFields ?? defaults.visibleFields,
+    sortBy: c.sortBy,
+    groupBy: c.groupBy,
+    verticalGroupBy:
+      c.verticalGroupBy.length > 0
+        ? c.verticalGroupBy
+        : defaults.verticalGroupBy,
+    creator: caller,
+  });
+  const view = ProjectsSql.insertView(ctx.sql, v, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), view };
+}
+
+/** updateProjectV2View, and githost's web's settings: a writer's. */
+async function patchView(
+  ctx: ProjectContext,
+  number: number,
+  p: Projects.ViewPatch,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "write");
+  const had = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  const layout = p.layout ?? had.layout;
+  if (layout === "roadmap" && p.visibleFields !== null)
+    invalid("visible_fields is not applicable to roadmap layout views");
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  // A view made a board gets Status columns unless it has columns already, as GitHub's does.
+  const columns =
+    p.verticalGroupBy ??
+    (layout === "board" && had.verticalGroupBy.length === 0
+      ? viewDefaults(fields, "board").verticalGroupBy
+      : had.verticalGroupBy);
+  const v = checkView(fields, {
+    ...had,
+    name: p.name === null ? had.name : checkViewName(p.name),
+    layout,
+    filter: p.filter === null ? had.filter : checkFilter(p.filter),
+    visibleFields: p.visibleFields ?? had.visibleFields,
+    sortBy: p.sortBy ?? had.sortBy,
+    groupBy: p.groupBy ?? had.groupBy,
+    verticalGroupBy: columns,
+    sliceBy: p.sliceBy === null ? had.sliceBy : p.sliceBy.field,
+    fieldSums: p.fieldSums ?? had.fieldSums,
+    roadmap: p.roadmap ?? had.roadmap,
+    columns: p.columns ?? had.columns,
+    updatedAt: ctx.now,
+  });
+  ProjectsSql.updateView(ctx.sql, v, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), view: v };
+}
+
+/** deleteProjectV2View: a writer's; the view as it was. A Project keeps at least one. */
+async function deleteView(
+  ctx: ProjectContext,
+  number: number,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "write");
+  const had = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  if (ProjectsSql.countViews(ctx.sql) <= 1)
+    invalid("a Project keeps at least one view");
+  ProjectsSql.deleteView(ctx.sql, number);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), view: had };
 }
 
 export type {
@@ -877,10 +1377,16 @@ export type {
   WithItem,
 };
 export {
+  createView,
+  deleteView,
+  patchView,
+  viewOne,
+  views,
   ItemConflict,
   STATUS_OPTIONS,
   addDraft,
   addItem,
+  contentChanged,
   create,
   createField,
   deleteField,
@@ -895,6 +1401,7 @@ export {
   patchField,
   patchItem,
   remove,
+  setFolder,
   roleOf,
   view,
 };

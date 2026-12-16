@@ -809,18 +809,15 @@ async function routeIssues(
         items: IssuesOps.withholdItems(access, withheld, page.items),
       });
     }
-    case "GET /issues/comments": {
-      await allows(access, "issues:read");
+    case "GET /issues/comments":
       return json(
-        IssuesSql.selectRepoComments(
-          sql,
-          repoId,
-          Parse.queryAfter(url),
-          Parse.queryLimit(url, DEFAULT_LIMIT),
-          skipParam(url),
-        ),
+        await RecordNumbers.repoComments(access, {
+          after: Parse.queryAfter(url),
+          since: Parse.queryInt(url, "since") ?? 0,
+          limit: Parse.queryLimit(url, DEFAULT_LIMIT),
+          skip: skipParam(url),
+        }),
       );
-    }
     case "GET /issues/:number(\\d+)/events": {
       const { withheld } = await can(
         access,

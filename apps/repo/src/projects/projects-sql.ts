@@ -4,10 +4,14 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/projects/0001-projects.sql";
-import type * as Projects from "./projects.ts";
+import migration0002 from "../../migrations/projects/0002-item-ids.sql";
+import migration0003 from "../../migrations/projects/0003-views.sql";
+import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 1, name: "projects", sql: migration0001 },
+  { aspect: "projects", version: 2, name: "item-ids", sql: migration0002 },
+  { aspect: "projects", version: 3, name: "views", sql: migration0003 },
 ];
 
 // ---- the Project ----
@@ -526,9 +530,21 @@ function countOpenItems(sql: SqlStorage): number {
   );
 }
 
-/** A new item, last in order. */
+/** The next item id, given out once (migration 0002). */
+function takeItemId(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ last: number }>(
+      "UPDATE item_ids SET last = last + 1 WHERE one = 1 RETURNING last",
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item_ids has no row");
+  return row.last;
+}
+
+/** A new item, last in order: `itemId` from takeItemId. */
 function insertItem(
   sql: SqlStorage,
+  itemId: number,
   c: Projects.ItemContent,
   creator: Projects.ProjectPerson,
   at: number,
@@ -536,8 +552,9 @@ function insertItem(
   const facts = c.type === "DraftIssue" ? c.draft : c.facts;
   const [row] = sql
     .exec<{ item_id: number }>(
-      "INSERT INTO items (content_type, repo_id, number, facts, title, position, creator, created_at, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM items), ?, ?, ?) RETURNING item_id",
+      "INSERT INTO items (item_id, content_type, repo_id, number, facts, title, position, creator, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM items), ?, ?, ?) RETURNING item_id",
+      itemId,
       c.type,
       c.type === "DraftIssue" ? null : c.facts.repoId,
       c.type === "DraftIssue" ? null : c.facts.number,
@@ -713,7 +730,201 @@ function setValue(
   );
 }
 
+// ---- views ----
+
+type ViewRow = {
+  view_id: number;
+  number: number;
+  name: string;
+  layout: Projects.ViewLayout;
+  filter: string | null;
+  visible_fields: string;
+  sort_by: string;
+  group_by: string;
+  vertical_group_by: string;
+  slice_by: number | null;
+  field_sums: string | null;
+  roadmap: string | null;
+  columns: string | null;
+  position: number;
+  creator: string;
+  created_at: number;
+  updated_at: number;
+};
+
+/**
+ * A view as stored (its JSON written only by this module from checked values), less any field
+ * deleted since: `fieldIds` are the Project's fields now.
+ */
+function viewOf(r: ViewRow, fieldIds: ReadonlySet<number>): Projects.ViewVal {
+  const ids = (json: string): number[] =>
+    (JSON.parse(json) as number[]).filter((id) => fieldIds.has(id));
+  const roadmap =
+    r.roadmap === null
+      ? Projects.ROADMAP_DEFAULT
+      : (JSON.parse(r.roadmap) as Projects.RoadmapSettings);
+  const kept = (id: number | null): number | null =>
+    id !== null && fieldIds.has(id) ? id : null;
+  return {
+    viewId: r.view_id,
+    number: r.number,
+    name: r.name,
+    layout: r.layout,
+    filter: r.filter,
+    visibleFields: ids(r.visible_fields),
+    sortBy: (JSON.parse(r.sort_by) as Projects.ViewSort[]).filter((s) =>
+      fieldIds.has(s.fieldId),
+    ),
+    groupBy: ids(r.group_by),
+    verticalGroupBy: ids(r.vertical_group_by),
+    sliceBy: kept(r.slice_by),
+    fieldSums: ((sums: Projects.FieldSums) => ({
+      ...sums,
+      fields: sums.fields.filter((id) => fieldIds.has(id)),
+    }))(
+      r.field_sums === null
+        ? Projects.SUMS_DEFAULT
+        : (JSON.parse(r.field_sums) as Projects.FieldSums),
+    ),
+    roadmap: {
+      ...roadmap,
+      startField: kept(roadmap.startField),
+      targetField: kept(roadmap.targetField),
+      markers: roadmap.markers.filter(
+        (m) => m.kind === "milestone" || fieldIds.has(m.fieldId),
+      ),
+    },
+    columns:
+      r.columns === null
+        ? Projects.COLUMNS_DEFAULT
+        : (JSON.parse(r.columns) as Projects.ColumnSettings),
+    position: r.position,
+    creator: person(r.creator),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+const fieldIdsOf = (sql: SqlStorage): Set<number> =>
+  new Set(
+    sql
+      .exec<{ field_id: number }>("SELECT field_id FROM fields")
+      .toArray()
+      .map((r) => r.field_id),
+  );
+
+/** Every view, in order (≤ MAX_VIEWS). */
+function selectViews(sql: SqlStorage): Projects.ViewVal[] {
+  const ids = fieldIdsOf(sql);
+  return sql
+    .exec<ViewRow>("SELECT * FROM views ORDER BY position, view_id")
+    .toArray()
+    .map((r) => viewOf(r, ids));
+}
+
+function selectView(
+  sql: SqlStorage,
+  number: number,
+): Projects.ViewVal | undefined {
+  const [row] = sql
+    .exec<ViewRow>("SELECT * FROM views WHERE number = ?", number)
+    .toArray();
+  return row === undefined ? undefined : viewOf(row, fieldIdsOf(sql));
+}
+
+function countViews(sql: SqlStorage): number {
+  return (
+    sql.exec<{ n: number }>("SELECT count(*) AS n FROM views").toArray()[0]
+      ?.n ?? 0
+  );
+}
+
+/** A new view, last, numbered after every view the Project has had. */
+function insertView(
+  sql: SqlStorage,
+  v: Omit<
+    Projects.ViewVal,
+    "viewId" | "number" | "position" | "createdAt" | "updatedAt"
+  >,
+  at: number,
+): Projects.ViewVal {
+  const next = sql
+    .exec<{ number: number; position: number }>(
+      "SELECT coalesce(max(number), 0) + 1 AS number, coalesce(max(position), 0) + 1 AS position FROM views",
+    )
+    .one();
+  // A number is never reused: the highest a deleted view held is kept in sqlite_sequence's view_id,
+  // so the number follows the larger of the two.
+  const seq =
+    sql
+      .exec<{ seq: number }>(
+        "SELECT seq FROM sqlite_sequence WHERE name = 'views'",
+      )
+      .toArray()[0]?.seq ?? 0;
+  const number = Math.max(next.number, seq + 1);
+  sql.exec(
+    "INSERT INTO views (view_id, number, name, layout, filter, visible_fields, sort_by, group_by, vertical_group_by, slice_by, field_sums, roadmap, columns, position, creator, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    number,
+    number,
+    v.name,
+    v.layout,
+    v.filter,
+    JSON.stringify(v.visibleFields),
+    JSON.stringify(v.sortBy),
+    JSON.stringify(v.groupBy),
+    JSON.stringify(v.verticalGroupBy),
+    v.sliceBy,
+    JSON.stringify(v.fieldSums),
+    JSON.stringify(v.roadmap),
+    JSON.stringify(v.columns),
+    next.position,
+    JSON.stringify(v.creator),
+    at,
+    at,
+  );
+  const made = selectView(sql, number);
+  if (made === undefined) throw new Error("view row missing after insert");
+  return made;
+}
+
+function updateView(sql: SqlStorage, v: Projects.ViewVal, at: number): void {
+  sql.exec(
+    "UPDATE views SET name = ?, layout = ?, filter = ?, visible_fields = ?, sort_by = ?, group_by = ?, vertical_group_by = ?, slice_by = ?, field_sums = ?, roadmap = ?, columns = ?, updated_at = ? WHERE number = ?",
+    v.name,
+    v.layout,
+    v.filter,
+    JSON.stringify(v.visibleFields),
+    JSON.stringify(v.sortBy),
+    JSON.stringify(v.groupBy),
+    JSON.stringify(v.verticalGroupBy),
+    v.sliceBy,
+    JSON.stringify(v.fieldSums),
+    JSON.stringify(v.roadmap),
+    JSON.stringify(v.columns),
+    at,
+    v.number,
+  );
+}
+
+function deleteView(sql: SqlStorage, number: number): boolean {
+  return (
+    sql
+      .exec<{ number: number }>(
+        "DELETE FROM views WHERE number = ? RETURNING number",
+        number,
+      )
+      .toArray().length > 0
+  );
+}
+
 export {
+  countViews,
+  deleteView,
+  insertView,
+  selectView,
+  selectViews,
+  updateView,
   countFields,
   countItems,
   countOpenItems,
@@ -736,6 +947,7 @@ export {
   setArchived,
   setDraft,
   setFacts,
+  takeItemId,
   setIterations,
   setOptions,
   setValue,

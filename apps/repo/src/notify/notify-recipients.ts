@@ -126,7 +126,13 @@ function heardByParticipants(type: Events.Type): boolean {
 
 /** Subscribed by taking part: heard as a commenter, as before subscriptions. */
 const TOOK_PART: ReadonlySet<Issues.SubscribedBy> =
-  new Set<Issues.SubscribedBy>(["author", "comment", "assign", "mention"]);
+  new Set<Issues.SubscribedBy>([
+    "author",
+    "comment",
+    "assign",
+    "mention",
+    "review",
+  ]);
 
 function recipientsOf(input: RecipientsInput): Notify.Recipients {
   const authorReason = AUTHOR_REASON[input.type];

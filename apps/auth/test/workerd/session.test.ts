@@ -23,6 +23,7 @@ import {
   env,
   runDurableObjectAlarm,
   runInDurableObject,
+  SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
@@ -729,6 +730,65 @@ describe("an agent with nothing left of its budget", () => {
 });
 
 describe("starting", () => {
+  it("takes a goal in words, alone or with an issue, and passes them to the runner", async () => {
+    await world();
+    const words = "Make the login page load in under a second.";
+    const answer = await start({ goal: { text: words } });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    expect(answer.body).toMatchObject({ goal: { text: words } });
+    const [job] = await jobs();
+    expect(job).toMatchObject({
+      spec: { kind: "start", goal: { text: words } },
+    });
+    // Words alone name no repository, so the runner clones none of its own accord.
+    expect(field(job, "spec", "repos")).toBeUndefined();
+    // Set again: an issue with words.
+    const set = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/goal",
+      {
+        goal: { repo: "mona/site", number: 8, text: "Only the mobile half." },
+        message: null,
+      },
+    );
+    expect(set).toMatchObject({
+      status: 200,
+      body: {
+        goal: { repo: "mona/site", number: 8, text: "Only the mobile half." },
+      },
+    });
+    // Keys: what an agent's list says it's on.
+    expect(Session.goalKey({ text: "  Make it\n fast " })).toBe(
+      '"Make it fast"',
+    );
+    expect(
+      Session.goalKey({
+        repo: "mona/site",
+        number: 8,
+        text: "Only the mobile half.",
+      }),
+    ).toBe("mona/site#8");
+    // Words that are empty, or past the most, aren't a goal.
+    for (const goal of [
+      { text: "  " },
+      { text: "x".repeat(Session.MAX_GOAL_TEXT + 1) },
+    ]) {
+      const refused = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/goal",
+        {
+          goal,
+          message: null,
+        },
+      );
+      expect(refused.status).toBe(422);
+    }
+  });
+
   it("starts on the owner's pick, records it starting, and queues the start on that runner", async () => {
     await world();
     const answer = await start();
@@ -2678,6 +2738,31 @@ describe("a session's moments, for its supervisors", () => {
     expect(await moments()).toEqual([{ moment: "resumed", ...plain }]);
   });
 
+  it("are each queued for delivery to the home as they're kept, not left for the next thing", async () => {
+    await world();
+    const id = await started();
+    const queued = (): Promise<number> =>
+      inAccount(AGENT, (c) => {
+        const n = c.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE type = 'stream/deliver'",
+          )
+          .one().n;
+        // Delivered, as the queue would: the mark cleared, nothing left queued.
+        c.sql.exec("DELETE FROM actor_queue WHERE type = 'stream/deliver'");
+        c.sql.exec("UPDATE StreamCursor SET dueAt = NULL");
+        return n;
+      });
+    await queued();
+    await move(moveOf(id, 1, "running"));
+    expect(await queued()).toBe(1);
+    // A plain sleep is no moment: nothing to deliver.
+    await move(moveOf(id, 2, "asleep"));
+    expect(await queued()).toBe(0);
+    await move(moveOf(id, 3, "ended", { why: "stopped" }));
+    expect(await queued()).toBe(1);
+  });
+
   it("say who stopped it, at the end the stop asked for, and nobody at any other", async () => {
     await world();
     const id = await started();
@@ -2929,6 +3014,258 @@ describe("the wake check", () => {
       spendAll(c);
     });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
+  });
+});
+
+describe("an agent's browser session (docs/api/runners.md)", () => {
+  /** A running session, its token's seal (credential `session`) and the session's id. */
+  async function running(): Promise<{ id: string; sessionSeal: string }> {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const minted = await call(
+      AGENT,
+      await runnerSeal("r1", "person"),
+      "GET",
+      "/session/token?session=" + id,
+      null,
+    );
+    const verified = await call(
+      AGENT,
+      text(minted.body, "token"),
+      "POST",
+      "/verify",
+      { aud: ["auth"], rid: "t", meter: null },
+    );
+    return { id, sessionSeal: text(verified.body, "seal") };
+  }
+  const codeFor = (bearer: string, body: unknown) =>
+    call(AGENT, bearer, "POST", "/browser/code", body);
+  const signIn = async (code: string) =>
+    call(
+      AGENT,
+      await serviceSeal("auth", "sign-in", { for: AGENT }),
+      "POST",
+      "/browser/sessions",
+      { code },
+    );
+  const pageVerify = (token: string, page = true) =>
+    call(AGENT, token, "POST", "/verify", {
+      aud: ["auth", "repo"],
+      rid: "t",
+      meter: null,
+      ...(page ? { page: true } : {}),
+    });
+
+  it("signs a browser in once from its session's token, for pages only, as the agent with the session's limits", async () => {
+    const { id, sessionSeal } = await running();
+    const asked = await codeFor(sessionSeal, { session: id, next: "/mona" });
+    expect(asked.status).toBe(201);
+    const code = text(asked.body, "code");
+    expect(code).toMatch(/^ghb_/);
+    expect(num(asked.body, "expiresAt")).toBeLessThanOrEqual(
+      Date.now() + 60_000,
+    );
+    // Only its hash is kept.
+    await inAccount(AGENT, (c) => {
+      expect(
+        JSON.stringify(c.sql.exec("SELECT * FROM BrowserCode").toArray()),
+      ).not.toContain(code);
+    });
+
+    const opened = await signIn(code);
+    expect(opened.status).toBe(201);
+    expect(opened.body).toMatchObject({ next: "/mona" });
+    const token = text(opened.body, "token");
+    expect(token).toMatch(/^ghw_/);
+    // Used once.
+    expect((await signIn(code)).status).toBe(401);
+
+    // A page's verify: the agent, credential `browser`, the session named.
+    const verified = await pageVerify(token);
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({ kind: "w", viewer: null });
+    const principal = await principalIn(text(verified.body, "seal"));
+    expect(principal).toMatchObject({
+      kind: "agent",
+      id: AGENT,
+      credential: { kind: "browser" },
+      session: id,
+      token: null,
+    });
+    // Pages only: a verify that isn't a page's (git, the API, MCP, a download) refuses it.
+    expect((await pageVerify(token, false)).status).toBe(401);
+    expect(
+      (
+        await call(
+          AGENT,
+          await serviceSeal("auth", "verify", { anonymous: true }),
+          "POST",
+          "/verify/front",
+          {
+            aud: ["auth"],
+            rid: "t",
+            meter: null,
+            page: true,
+            credential: token,
+            via: "api",
+          },
+        )
+      ).status,
+    ).toBe(401);
+
+    // The session's limits: nothing that outlasts the session, so no token made through it.
+    const made = await call(
+      AGENT,
+      text(verified.body, "seal"),
+      "POST",
+      "/tokens",
+      {
+        name: "from a page",
+        full: false,
+        permissions: {},
+        repositories: "all",
+        refs: null,
+        paths: null,
+        agentsOrg: null,
+        expires: { kind: "default" },
+      },
+    );
+    expect(made.status).toBe(403);
+    // Nor another code: only the session's own token asks for one.
+    expect(
+      (await codeFor(text(verified.body, "seal"), { session: id })).status,
+    ).toBe(403);
+  });
+
+  it("is refused once its session stops, and a code made before is refused too", async () => {
+    const { id, sessionSeal } = await running();
+    const first = text(
+      (await codeFor(sessionSeal, { session: id })).body,
+      "code",
+    );
+    const second = text(
+      (await codeFor(sessionSeal, { session: id })).body,
+      "code",
+    );
+    const token = text((await signIn(first)).body, "token");
+    expect((await pageVerify(token)).status).toBe(200);
+    await move(moveOf(id, 2, "stopping"));
+    // Stopping: a session token still pushes the work home, a browser sees no more pages.
+    expect((await pageVerify(token)).status).toBe(401);
+    expect((await signIn(second)).status).toBe(401);
+    expect((await codeFor(sessionSeal, { session: id })).status).toBe(409);
+  });
+
+  it("refuses a code that's expired, another session's, or for anyone but the agent on that session's token", async () => {
+    const { id, sessionSeal } = await running();
+    // Another session's id, or a person's seal.
+    expect((await codeFor(sessionSeal, { session: "s-other" })).status).toBe(
+      403,
+    );
+    expect((await codeFor(await seal("person"), { session: id })).status).toBe(
+      403,
+    );
+    // `next` stays on this site.
+    for (const next of [
+      "//evil.example/",
+      "https://evil.example/",
+      "/\\evil",
+      "x",
+    ])
+      expect(
+        (await codeFor(sessionSeal, { session: id, next })).status,
+        next,
+      ).toBe(422);
+    const code = text(
+      (await codeFor(sessionSeal, { session: id })).body,
+      "code",
+    );
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE BrowserCode SET expiresAt = ?", Date.now() - 1);
+    });
+    expect((await signIn(code)).status).toBe(401);
+    // Not a code at all, or a browser session presented as one.
+    expect((await signIn("ghb_nope")).status).toBe(401);
+  });
+
+  it("signs in through the public page: a form that posts itself, the cookie set, on to next", async () => {
+    const { id, sessionSeal } = await running();
+    const code = text(
+      (await codeFor(sessionSeal, { session: id, next: "/mona/kiosk" })).body,
+      "code",
+    );
+    const origin = "http://127.0.0.1:8787";
+    const page = await SELF.fetch(
+      origin + "/signin/session?code=" + encodeURIComponent(code),
+      { redirect: "manual" },
+    );
+    expect(page.status).toBe(200);
+    expect(page.headers.get("Cache-Control")).toBe("no-store");
+    expect(page.headers.get("Referrer-Policy")).toBe("no-referrer");
+    const csp = page.headers.get("Content-Security-Policy") ?? "";
+    expect(csp).toMatch(
+      /default-src 'none'; script-src 'nonce-[^']+'; form-action 'self'/,
+    );
+    const html = await page.text();
+    expect(html).toContain('action="/signin/session"');
+    expect(html).toContain('value="' + code + '"');
+    expect(html).toContain("<button");
+    // The page changed nothing: the code is still there to use.
+    const post = (from: string) =>
+      SELF.fetch(origin + "/signin/session", {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          Origin: from,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ code }).toString(),
+      });
+    const elsewhere = await post("https://evil.example");
+    expect(elsewhere.status).toBe(303);
+    expect(elsewhere.headers.get("Location")).toBe("/signin?error=cross_site");
+    expect(elsewhere.headers.getSetCookie()).toEqual([]);
+    const done = await post(origin);
+    expect(done.status).toBe(303);
+    expect(done.headers.get("Location")).toBe("/mona/kiosk");
+    expect(done.headers.get("Referrer-Policy")).toBe("no-referrer");
+    const [cookie = ""] = done.headers.getSetCookie();
+    expect(cookie).toMatch(
+      /^githost_session=ghw_[^;]+; HttpOnly; SameSite=Lax; Path=\/; Max-Age=\d+/,
+    );
+    const maxAge = Number(/Max-Age=(\d+)/.exec(cookie)?.[1] ?? "0");
+    expect(maxAge).toBeGreaterThan(11 * 3600);
+    expect(maxAge).toBeLessThanOrEqual(12 * 3600);
+    const token = /^githost_session=([^;]+)/.exec(cookie)?.[1] ?? "";
+    expect((await pageVerify(token)).status).toBe(200);
+    // Used: again, it says so and sets nothing.
+    const again = await post(origin);
+    expect(again.headers.get("Location")).toBe("/signin?error=agent_code");
+    expect(again.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("ends with a sign-out, and after 12 hours", async () => {
+    const { id, sessionSeal } = await running();
+    const sign = async (): Promise<string> =>
+      text(
+        (
+          await signIn(
+            text((await codeFor(sessionSeal, { session: id })).body, "code"),
+          )
+        ).body,
+        "token",
+      );
+    const out = await sign();
+    expect(
+      (await call(AGENT, out, "DELETE", "/sessions/current", null)).status,
+    ).toBe(204);
+    expect((await pageVerify(out)).status).toBe(401);
+    const old = await sign();
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE BrowserSession SET expiresAt = ?", Date.now() - 1);
+    });
+    expect((await pageVerify(old)).status).toBe(401);
   });
 });
 

@@ -25,6 +25,7 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 | `GET`, `POST …/projectsV2/{number}/items` | A page of its items (`fields`, `per_page`, `after`); add an issue or pull request. |
 | `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}` | An item; set its field values; remove it. |
 | `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft. |
+| `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views` | Add a table, board or roadmap view. |
 
 Where githost differs:
 
@@ -33,6 +34,12 @@ Where githost differs:
 - **`q` on items** isn't served yet: filtering comes with views. Pages go forward with `after`; `before`
   isn't served.
 - **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
+- **A view** answers with githost's own settings beside GitHub's shape: `slice_by`, `field_sums`,
+  `roadmap` (its start and target fields, zoom and markers) and `columns` (a board's column limits and
+  hidden columns). GitHub keeps these too, but its API shows none. githost's web sets them.
+- **Every project starts with "View 1"**, a table of Title, Assignees and Status, as on GitHub. A new
+  board's columns are Status unless the request names a single select or iteration field. A project
+  keeps at least one view.
 
 ## GraphQL
 
@@ -43,13 +50,17 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
 - `user(login)`, `organization(login)` and `viewer` each have `projectV2(number)` and `projectsV2`.
   So does `repository` (its linked projects). `node(id)` takes a project's id or one of its parts'.
   `resource(url)` takes an issue's or a pull request's URL.
-- `ProjectV2` has `fields`, `field(name)` and `items`. An item has its `content` (`Issue`,
-  `PullRequest` or `DraftIssue`), `fieldValues` and `fieldValueByName`.
+- `ProjectV2` has `fields`, `field(name)`, `items`, `views` and `view(number)`. A view has its
+  `layout`, `filter`, `fields` (the visible ones), `groupByFields`, `verticalGroupByFields`,
+  `sortByFields` and `configuration`.
+- An item has its `content` (`Issue`, `PullRequest` or `DraftIssue`), `fieldValues` and
+  `fieldValueByName`.
 - The mutations are `createProjectV2`, `updateProjectV2` and `deleteProjectV2`; `createProjectV2Field`,
   `updateProjectV2Field` and `deleteProjectV2Field`; `addProjectV2ItemById`, `addProjectV2DraftIssue`
   and `updateProjectV2DraftIssue`; `updateProjectV2ItemFieldValue`, `clearProjectV2ItemFieldValue` and
   `updateProjectV2ItemPosition`; `archiveProjectV2Item`, `unarchiveProjectV2Item` and
-  `deleteProjectV2Item`; and `linkProjectV2ToRepository` and `unlinkProjectV2FromRepository`.
+  `deleteProjectV2Item`; `createProjectV2View`, `updateProjectV2View` and `deleteProjectV2View`;
+  and `linkProjectV2ToRepository` and `unlinkProjectV2FromRepository`.
 
 What a request costs doesn't grow with the projects, items or fields it reads:
 
@@ -59,14 +70,25 @@ What a request costs doesn't grow with the projects, items or fields it reads:
   fields too.
 - A page of items is one more call. Each item's issue or pull request is answered from the facts the
   item keeps: title, body, state, people, labels, milestone, repository.
-- A field that needs more of a project (its fields, a page of its items) isn't served on every project
-  of a list. Ask for one project at a time, as gh does.
+- A project's views are one call, every view with the project's fields. `views` and `view(number)`
+  share it.
+- A field that needs more of a project (its fields, its views, a page of its items) isn't served on
+  every project of a list. Ask for one project at a time, as gh does.
 
 Where githost differs:
 
 - `items(query:)` isn't served yet: filtering comes with views.
 - Multi-select fields, team links and a draft's assignees aren't served yet.
 - `projectsV2` lists by number, newest first, whatever `orderBy` asks.
+- An issue's or pull request's `projectItems` (what `gh issue view` and `gh pr view` show) comes from
+  its repository, which keeps the projects it's in and each item's Status. So it answers each item's
+  `id`, its `project` (as a list shows one) and `fieldValueByName(name: "Status")`. The rest of an item
+  there, such as its other values or `content`, is its project's, so ask the project for it. A
+  private project shows there to its owner, and to the repository owner's people when the repository
+  owner owns it. Where githost differs: on GitHub, a member of a third organization also sees that
+  organization's private project there. Here it shows only to the organization itself, because
+  asking every owner would grow with the number of projects. A renamed Status option shows its new
+  name at the item's next change.
 
 ## Who may
 
@@ -78,5 +100,43 @@ Where githost differs:
 - A fine-grained token can't change a project over REST yet, as for every account- or
   organization-level write.
 
-Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone and type, as
-they were when it was added, so a project is read in one call however many repositories it draws from.
+## A folder's project
+
+githost's own, beside GitHub's shape: a project can be the board of a folder in a repository (`gh issue
+create --project hooks` files into it once the cutover moves folder boards onto projects). Its admin
+links it, and so must be able to write that folder of that repository. GitHub has no such field, so the
+link is set by githost's web and its import, not over GitHub's API. Nothing is kept on the issue.
+
+**The path rule.** A credential limited to some paths (an agent's grant, a fine-grained token's
+paths) writes an issue only where its paths cover the folder of every folder's project the issue is
+an item of. That covers opening, editing, commenting and closing. It adds an item to a folder's
+project, or removes one, only within that folder, so a move between folders is judged at both ends.
+An issue in no folder's project is judged as GitHub judges it.
+
+The rule reaches the rest of a folder's project too:
+
+- Its items' own writes (a field's value, Status, a position, a draft) are judged on its folder. A
+  person with no role in the folder's repository isn't narrowed by that repository's paths there.
+- Relinking it to another folder, unlinking it, or deleting the project lifts the old folder's rule.
+  Each is judged on the folder it leaves, as well as on the one it takes.
+- "Closes #n" in a commit on the default branch closes such an issue only when the paths of the
+  person who moved the branch cover its folders. Those are their grant's paths now, and the paths of
+  the token they pushed with. When they don't cover the folders, or can't be known (a merge made
+  elsewhere, or a branch moved by queued work), the issue stays open. Its timeline then says which
+  commit named it and why it wasn't closed (`held_open` on the `referenced` event, githost's own).
+
+## Items follow their issues
+
+Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone, type and
+sub-issue summary, so a project is read in one call however many repositories it draws from.
+
+- When an issue or pull request changes, its repository tells each project it's an item of, through
+  the repository's own queue. A project's copy is normally current within a second of the change.
+  While a project can't be reached, the repository retries for about two minutes.
+- What changes elsewhere, and not on the issue, reaches an item at the issue's next change: a label's
+  color, a milestone's title, a person's login.
+- GitHub's two default workflows run on those changes ("When your project initializes, two workflows
+  are enabled by default"): an issue closed, or a pull request merged, sets the item's Status to Done,
+  when the Status field has a Done option. It only runs when the item moves from open, so a Status
+  someone set on a closed item stays. A new item has no Status, as on GitHub. The other workflows,
+  and turning these off, aren't served yet.

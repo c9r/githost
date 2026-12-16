@@ -54,6 +54,8 @@ import { ownsCommitsPath, routeCommits } from "../commits/commits-http.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { routeIssues } from "../issues/issues-http.ts";
+import { routeProjectItems } from "../project-items/project-items-http.ts";
+import * as ProjectItemsSql from "../project-items/project-items-sql.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { routePulls } from "../pulls/pulls-http.ts";
 import { ownsMergePath, routeMerge } from "../merge/merge-http.ts";
@@ -79,7 +81,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { codeVersionOf } from "@githost/lib/code-version";
-import { HttpError } from "@githost/lib/http-error";
+import { errorText, HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import {
   applyAspectMigrations,
@@ -122,6 +124,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RefsSql.migrations,
   ...ProtectionSql.migrations,
   ...IssuesSql.migrations,
+  ...ProjectItemsSql.migrations,
   ...PullsSql.migrations,
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
@@ -164,6 +167,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   subscriptions: routeIssues,
   labels: routeIssues,
   milestones: routeIssues,
+  "project-items": routeProjectItems,
   // The merge aspect's routes live under /pulls/:n (merge-routes.ts); the rest are pulls'.
   pulls: (access, routing) =>
     ownsMergePath(routing.url.pathname)
@@ -263,7 +267,7 @@ class RepoDomain extends DurableObject<Env> {
         response = await this.route(routing);
       } catch (error) {
         if (!(error instanceof HttpError) || error.status === 500)
-          console.error(error);
+          console.error(`${routing.path}: ${errorText(error)}`, error);
         response = toHttpErrorResponse(error);
       } finally {
         if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());

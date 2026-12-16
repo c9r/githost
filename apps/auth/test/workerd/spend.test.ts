@@ -1850,9 +1850,31 @@ describe("setting a budget to a number", () => {
     await world();
     await funded(5e6);
     await spendMicros(ACCOUNTS.agent, 4.9e6);
-    // $0.10 left: githost hasn't counted it spent, but a step costs more, so its plugin has stopped.
+    // Asleep with $0.10 left: a raise isn't worth waking it for (sh-sysdog's ld-kill2 spent $0.29
+    // reading one). It reads its budget when it next wakes.
+    await inAgent(ACCOUNTS.agent, (context) => {
+      SessionSql.writeCompact(context.sql, ACCOUNTS.agent, {
+        state: "asleep",
+        since: 1,
+        session: "s1",
+      });
+    });
+    expect((await set(ACCOUNTS.agent, "person", 6e6, 5e6)).body).toMatchObject({
+      set: true,
+      resumed: false,
+    });
+    expect(await titles(ACCOUNTS.agent)).toEqual([]);
+    // Running with $0.10 left: githost hasn't counted it spent, but its plugin may have stopped it on
+    // its own count, with its use not yet reported, and only this tells it to go on.
+    await inAgent(ACCOUNTS.agent, (context) => {
+      SessionSql.writeCompact(context.sql, ACCOUNTS.agent, {
+        state: "running",
+        since: 2,
+        session: "s1",
+      });
+    });
     expect((await stateOf(ACCOUNTS.agent)).exhaustedAt).toBeNull();
-    expect((await set(ACCOUNTS.agent, "person", 8e6, 5e6)).body).toMatchObject({
+    expect((await set(ACCOUNTS.agent, "person", 8e6, 6e6)).body).toMatchObject({
       set: true,
       resumed: false,
     });
@@ -1886,6 +1908,12 @@ describe("setting a budget to a number", () => {
     await funded(5e6);
     await spendMicros(ACCOUNTS.agent, 1e6);
     await inAgent(ACCOUNTS.agent, (context) => {
+      // Its session is up: a raise or a lowering is news to it.
+      SessionSql.writeCompact(context.sql, ACCOUNTS.agent, {
+        state: "running",
+        since: 1,
+        session: "s1",
+      });
     });
     // Someone else changed it first: nothing moves, and the answer is the number as it stands.
     expect((await set(ACCOUNTS.agent, "person", 3e6, 4e6)).body).toMatchObject({
@@ -2301,5 +2329,80 @@ describe("a funding named by its Idempotency-Key", () => {
     expect(await budgetOf(childId)).toBe(childBudget);
     expect((await stateOf(ACCOUNTS.agent)).allotted).toBe(1_000_000);
     expect((await give(2_000_000)).status).toBe(422);
+  });
+});
+
+describe("a call to Claude in githost's container", () => {
+  const ask = async (id: number): Promise<unknown> =>
+    (
+      await call(
+        id,
+        await serviceSeal("auth", "budget", { for: ACCOUNTS.person }),
+        "POST",
+        "/budget/ask",
+        null,
+      )
+    ).body;
+
+  it("goes while anything is left, however little, and stops once it's spent", async () => {
+    await world();
+    expect(await ask(ACCOUNTS.agent)).toEqual({
+      kind: "go",
+      budgetId: ACCOUNTS.agent,
+    });
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.storage.transactionSync(() =>
+        BudgetOps.spend(context, 4_000, [], "s1", Date.now()),
+      );
+    });
+    expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "spent" });
+  });
+
+  it("asks the one budget an agent with none of its own spends from, with one call", async () => {
+    const MID = 1_099_511_700_003;
+    await world();
+    await funded(1e6);
+    await child(MID, ACCOUNTS.agent);
+    expect(await ask(MID)).toEqual({ kind: "go", budgetId: ACCOUNTS.agent });
+    const auth = await callerOf(
+      await serviceSeal("auth", "budget", { for: ACCOUNTS.person }),
+    );
+    const calls = await counted(MID, auth, (access) =>
+      BudgetSpendOps.ask(access),
+    );
+    expect(calls).toEqual(["a" + String(ACCOUNTS.agent)]);
+    await spendMicros(ACCOUNTS.agent, 1e6);
+    expect(await ask(MID)).toEqual({ kind: "spent" });
+  });
+
+  it("is refused once the agent is stopped, whatever is left, and goes again once it's started", async () => {
+    await world();
+    await funded(1e6);
+    const stop = async (method: "PUT" | "DELETE"): Promise<void> => {
+      const { status } = await call(
+        ACCOUNTS.agent,
+        await seal("person"),
+        method,
+        "/stop",
+        null,
+      );
+      expect(status).toBeLessThan(300);
+    };
+    await stop("PUT");
+    expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "ended", by: "stop" });
+    await stop("DELETE");
+    expect(await ask(ACCOUNTS.agent)).toMatchObject({ kind: "go" });
+  });
+
+  it("is asked for auth's own word alone", async () => {
+    await world();
+    const { status } = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "POST",
+      "/budget/ask",
+      null,
+    );
+    expect(status).toBe(403);
   });
 });

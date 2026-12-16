@@ -465,15 +465,21 @@ export async function listRepoComments(
   owner: string,
   name: string,
   q: PageQuery,
+  /** GitHub's `since`: only comments changed at or after it (ISO 8601). */
+  sinceAsked: string | null = null,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
+  const since = sinceAsked === null ? undefined : Date.parse(sinceAsked);
+  if (since !== undefined && Number.isNaN(since))
+    throw invalid("since must be an ISO 8601 time");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const page = await IssuesClient.listRepoComments(collab(deps), repo.id, {
     cursor,
     limit,
     skip,
+    since,
   });
   const s = await shaping(deps, repo, page.items.flatMap(commentIds));
   return {
@@ -971,6 +977,10 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { reason: d.code, detail: d.detail }
       : {}),
     ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    // Ours: a commit closes it by its words, and the path rule held it open (issues-closing.ts).
+    ...(d.event === "referenced" && d.heldOpen !== undefined
+      ? { held_open: d.heldOpen }
+      : {}),
     // Ours: a merge past its base's rule, what it skipped and the required checks that hadn't passed.
     ...(d.event === "merged" && d.bypass !== undefined
       ? { bypass: d.bypass }
