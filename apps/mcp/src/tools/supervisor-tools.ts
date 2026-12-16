@@ -689,7 +689,7 @@ const stopAgent: Tool = {
   name: "stop_agent",
   title: "Stop an agent",
   description:
-    "Stop a report: from its next request it can only read, and save its work to an ended branch, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again.",
+    "Stop a report: from its next request it can only read, and save its work to an ended branch in a repository it can write to, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again.",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "Stop an agent", ...DESTRUCTIVE },
   purpose: "session",
