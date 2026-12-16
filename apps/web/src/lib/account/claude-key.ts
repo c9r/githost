@@ -17,9 +17,13 @@ export interface ClaudeKey {
   /** Off (AGENT_CONTAINERS isn't on here), nothing about a key is shown or asked for. */
   readonly containers: boolean;
   readonly key: {
+    /** An Anthropic API key, or a subscription's token (`claude setup-token`), which only an administrator gives. */
+    readonly kind: "key" | "token";
     readonly addedBy: string | null;
     readonly addedAt: number;
   } | null;
+  /** Whether the viewer may paste a subscription's token: this githost's administrator. */
+  readonly tokens: boolean;
 }
 
 const access = async (s: Services, on: string | null) => ({
@@ -36,14 +40,17 @@ export async function readClaudeKey(
     s.budget.spend("auth claude key");
     return ClaudeClient.getKey(await access(s, on), { accountId });
   });
-  if (answer.key === null) return { containers: answer.containers, key: null };
+  if (answer.key === null)
+    return { containers: answer.containers, key: null, tokens: answer.tokens };
   s.budget.spend("directory giver's name");
   const named = await namedByIds(reads((await s.env()).directory), [
     answer.key.addedBy,
   ]);
   return {
     containers: answer.containers,
+    tokens: answer.tokens,
     key: {
+      kind: answer.key.kind,
       addedBy: named.accounts.get(answer.key.addedBy)?.login ?? null,
       addedAt: answer.key.addedAt,
     },
@@ -92,7 +99,7 @@ export function claudeRefusal(
   switch (e.type) {
     case "subscription-token":
       return {
-        why: "That’s the sign-in for a Claude subscription, not an API key. Anthropic’s terms don’t let githost keep one, so it wasn’t saved. An API key works, and is billed apart from your subscription.",
+        why: "That’s a Claude subscription’s sign-in, and githost can’t keep one: Anthropic asks that you sign in to Claude only through its own flow, so githost never holds the token. Paste an Anthropic API key from Claude Console instead.",
         away: false,
       };
     case "key-refused":

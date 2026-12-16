@@ -2,8 +2,8 @@
 //! and of every decision file (docs/API.md "Decisions"), for the record's decisions.
 //!
 //! A decision is any `*.md` under `<project>/<decisions>/` (`decisions:` in `.githost/config`). Its
-//! keys are `options`, `recommend`, `for`, `decided` and `reported`; who decided is never a key: it
-//! is the commit that set `decided` (`decided_by`, found by `setters`), whose pusher githost's own
+//! keys are `options`, `recommend`, `for`, `decided`, `because` and `reported`; who decided is never a key: it
+//! is the commit that set `decided` and `because` as they stand (`decided_by`, found by `setters`), whose pusher githost's own
 //! provenance knows. Decision files also carry their blob id and body, for their page.
 //!
 //! An issue is any `*.md` under `<project>/<issues>/`, where `issues:` in `.githost/config` names
@@ -50,12 +50,18 @@ const VALUE_CHARS: usize = 500;
 /// A decision's options kept, and its body kept (bytes, after the front matter).
 const OPTIONS: usize = 20;
 const BODY_BYTES: usize = 16 * 1024;
-/// Commits a pass walks to find who set `decided`: in the push's range, then in history (all
+/// Commits a pass walks to find who gave a decision's answer: in the push's range, then in history (all
 /// pending files at once), each within its own tree and entry budgets.
 const SETTER_RANGE: usize = 500;
 const SETTER_HISTORY: usize = 2000;
 const SETTER_TREES: usize = 20_000;
 const SETTER_ENTRIES: usize = 400_000;
+/// `found`'s walk: every commit to this many, for at most SEEK_FILES files the passes' walks missed.
+const DEEP_HISTORY: usize = 100_000;
+const DEEP_TREES: usize = 200_000;
+const DEEP_ENTRIES: usize = 4_000_000;
+/// Files `found` seeks at once.
+pub(super) const SEEK_FILES: usize = 50;
 /// A subject's history: the front-matter keys whose changes it records, and the entries one pass
 /// reports for one subject at most (the gateway keeps the last 50 across passes).
 const HISTORY_KEYS: [&str; 4] = ["state", "assignees", "labels", "rank"];
@@ -297,7 +303,7 @@ impl Rec<'_> {
             // From every tip read, past the last pass's: a branch's file was changed on the branch.
             let tips: Vec<ObjectId> = [head].into_iter().chain(sources.values().map(|(_, t)| *t)).collect();
             let hidden: Vec<ObjectId> = [old].into_iter().chain(prev_sources.values().copied()).collect();
-            self.setters(&tips, &hidden, &mut out, &Seek { added, grew, changed, ids })?;
+            self.setters(&tips, &hidden, &mut out, &Seek { added, grew, changed, ids, deep: false })?;
             let history = self.history(head, old, sources, prev_sources, &out)?;
             // Last, with what's left of the budget: the index's own reads come first.
             let notes = self.notes(head, old, places, projects)?;
@@ -373,6 +379,24 @@ impl Rec<'_> {
         let tips: Vec<ObjectId> = [head].into_iter().chain(sources.values().map(|(_, t)| *t)).collect();
         self.setters(&tips, &[], &mut out, &Seek { added, changed, ids, ..Seek::default() })?;
         Ok(json!({"mode": "page", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "next": next, "truncated": truncated}))
+    }
+
+    /// Who added each of `seek`'s files and the commit that made the version it has (its blob,
+    /// when given), from all of history from `head` and with budgets of its own: files a pass's
+    /// bounded walk missed (a rebuild of a long history), sought a few at a time so the record
+    /// fills them in over its passes. `{path: {added_by, changed_by}}`, each null when not found.
+    pub(super) fn found(&mut self, head: ObjectId, seek: &[(String, Option<ObjectId>)]) -> Res<Value> {
+        let mut out: Vec<Value> = seek.iter().take(SEEK_FILES).map(|(p, _)| json!({"path": p, "kind": "issue"})).collect();
+        let added: HashSet<String> = seek.iter().take(SEEK_FILES).map(|(p, _)| p.clone()).collect();
+        let ids: HashMap<String, ObjectId> = seek.iter().take(SEEK_FILES).filter_map(|(p, id)| Some((p.clone(), (*id)?))).collect();
+        let changed: HashSet<String> = ids.keys().cloned().collect();
+        self.setters(&[head], &[], &mut out, &Seek { added, changed, ids, deep: true, ..Seek::default() })?;
+        let mut m = Map::new();
+        for f in out {
+            let Some(p) = f["path"].as_str() else { continue };
+            m.insert(p.to_string(), json!({"added_by": f.get("added_by").cloned().unwrap_or(Value::Null), "changed_by": f.get("changed_by").cloned().unwrap_or(Value::Null)}));
+        }
+        Ok(Value::Object(m))
     }
 
     /// The issue files that differ between the last pass and this one, folder by folder, each
@@ -654,9 +678,10 @@ impl Rec<'_> {
     /// Finds, for the files in `out` (decisions; issues and comments for `asked_by`, there
     /// `added_by`, and `changed_by`), the commits that matter to the record, each as
     /// `{sha, subject, at, author}`, newest first:
-    /// - `decided_by`, on every decision with `decided`: the commit whose file says `decided:
-    ///   <value>` while none of its parents' does (a merge that only carries the value in is not
-    ///   it); null with `known: false` when the walks didn't find it.
+    /// - `decided_by`, on every decision with `decided`: the commit whose file gives this answer
+    ///   with this reason (`decided:` and `because:`) while none of its parents' does (a merge that
+    ///   only carries it in is not it); null with `known: false` when the walks didn't find it.
+    ///   The two are one: words someone else edited later aren't shown as the decider's.
     /// - `asked_by`, on the paths in `added`: the commit where the file exists and in none of its
     ///   parents; null when not found.
     /// - `feedback_by`, on the paths in `grew`: the commit whose "## Feedback" section is longer
@@ -685,7 +710,7 @@ impl Rec<'_> {
                 continue;
             }
             let path = f["path"].as_str().unwrap_or_default().to_string();
-            let decided = if comment { None } else { decided_value(&f["front"]) };
+            let decided = if comment { None } else { answer_value(&f["front"]) };
             if decided.is_none() && !comment {
                 f["decided_by"] = Value::Null;
                 f["known"] = json!(true);
@@ -697,12 +722,17 @@ impl Rec<'_> {
         }
         let mut found: HashMap<(String, &str), Value> = HashMap::new();
         let range = (!hidden.is_empty()).then_some((hidden, SETTER_RANGE));
-        let passes = range.into_iter().chain([(&[][..], SETTER_HISTORY)]);
+        let history = if seek.deep { DEEP_HISTORY } else { SETTER_HISTORY };
+        let passes = range.into_iter().chain([(&[][..], history)]);
         for (hidden, limit) in passes {
             if want.is_empty() {
                 break;
             }
-            self.limits(SETTER_TREES, SETTER_ENTRIES);
+            if seek.deep {
+                self.limits(DEEP_TREES, DEEP_ENTRIES);
+            } else {
+                self.limits(SETTER_TREES, SETTER_ENTRIES);
+            }
             let walk = self.g.rev_walk(tips.iter().copied()).with_hidden(hidden.iter().copied()).all()?;
             for info in walk.take(limit) {
                 let info = info?;
@@ -954,9 +984,9 @@ impl Rec<'_> {
         Ok(self.entry_path(tree, path)?.map(|(_, id)| id))
     }
 
-    /// A decision blob's `decided` value.
+    /// A decision blob's answer with its reason (`answer_value`).
     fn decided_in(&self, id: ObjectId) -> Res<Option<String>> {
-        Ok(decided_value(&Value::Object(self.front(id)?.1)))
+        Ok(answer_value(&Value::Object(self.front(id)?.1)))
     }
 
     /// A file's first heading and front matter.
@@ -1004,6 +1034,8 @@ struct Seek {
     changed: HashSet<String>,
     /// The version of each file read, which `changed_by` must have made.
     ids: HashMap<String, ObjectId>,
+    /// All of history, with budgets of its own (`found`): files whose commits a pass's walk missed.
+    deep: bool,
 }
 
 /// The text under a decision's "## Feedback" heading (to the next heading of that level or above),
@@ -1025,10 +1057,20 @@ fn feedback(body: &str) -> String {
     out.trim().to_string()
 }
 
-/// A decision's answer: `decided` as a string (a list's first item), if any and not empty.
-fn decided_value(front: &Value) -> Option<String> {
-    let v = &front["decided"];
-    v.as_str().or_else(|| v.get(0).and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+/// A key's value as one string (a list's first item), if any and not empty.
+fn one_value<'a>(front: &'a Value, key: &str) -> Option<&'a str> {
+    let v = &front[key];
+    v.as_str().or_else(|| v.get(0).and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A decision's answer as it was given: `decided`, and `because` after it when there's a reason.
+/// Front-matter values are one line, so the newline between them is in neither. None while open.
+fn answer_value(front: &Value) -> Option<String> {
+    let decided = one_value(front, "decided")?;
+    Some(match one_value(front, "because") {
+        Some(because) => format!("{decided}\n{because}"),
+        None => decided.to_string(),
+    })
 }
 
 /// `title`, else the first heading, else the file name without `.md`.

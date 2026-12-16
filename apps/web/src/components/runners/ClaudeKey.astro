@@ -45,7 +45,9 @@ const anthropic = "https://console.anthropic.com/settings/keys";
             ? <p class="ck-plain">With a Claude API key, {whose === "your" ? "your" : whose} agents run on githost, and no computer has to stay on. Anthropic bills {whose === "your" ? "you" : "it"} for what they use.</p>
             : <p class="ck-plain">The new key takes the old one’s place at agents’ next request to Claude.</p>}
           <KeyPaste id="claude-key" label="Claude API key" why={refused?.away === true ? undefined : refused?.why} focus={refused !== undefined && !refused.away}>
-            <Fragment slot="hint"><a href={anthropic} target="_blank" rel="noopener noreferrer">Make one at Anthropic</a>, with a spending limit of its own if you like. It goes to api.anthropic.com and nowhere else, and agents use it without ever having it.</Fragment>
+            <Fragment slot="hint">{claude.tokens
+              ? <>Paste an Anthropic API key from <a href={anthropic} target="_blank" rel="noopener noreferrer">Claude Console</a>, billed to your Anthropic account, or, as this githost’s administrator, a token from <code>claude setup-token</code>, which runs on your Claude subscription. Agents use it without ever having it.</>
+              : <>Paste an Anthropic API key from <a href={anthropic} target="_blank" rel="noopener noreferrer">Claude Console</a>. Usage is billed to {whose === "your" ? "your" : `${whose}`} Anthropic account. githost can’t keep a Claude subscription’s sign-in: Anthropic asks that you sign in to Claude only through its own flow, so githost never holds the token.</>}</Fragment>
           </KeyPaste>
           {refused?.away === true && <p class="ck-away" role="status">{refused.why}</p>}
         </div>
@@ -56,7 +58,7 @@ const anthropic = "https://console.anthropic.com/settings/keys";
       </form>
     ) : (
       <div class="set-sheet"><div class="set-body stack">
-        <h3 class="ck-name">Claude API key</h3>
+        <h3 class="ck-name">{claude.key!.kind === "token" ? "Claude subscription token" : "Claude API key"}</h3>
         <p class="ck-plain">Only to talk to Claude. {who} added it on <time datetime={new Date(claude.key!.addedAt).toISOString()}>{longDate(claude.key!.addedAt)}</time>.</p>
         {removing ? (
           <Confirm id="claude-remove" title="Remove the Claude key?" action={`${here}#claude`} value="claude-remove" confirm="Remove it" cancel={`${here}#claude`}>

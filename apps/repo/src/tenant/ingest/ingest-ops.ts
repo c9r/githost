@@ -14,6 +14,7 @@ import { ZERO_OID } from "../../refs/refs.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
 import * as MadeOps from "../reach/made-ops.ts";
 import { grantOf, stopOf } from "../reach/reach-grant.ts";
+import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
@@ -463,6 +464,15 @@ function parseDeliver(body: unknown): ParsedBatch {
 
 // ---- applying ----
 
+/** No permission on no repository. */
+function allowsNothing(grant: Reach.AgentGrant): boolean {
+  return (
+    Object.keys(grant.scopes).length === 0 &&
+    grant.repos !== "all" &&
+    grant.repos.length === 0
+  );
+}
+
 /** Apply one event that belongs to `stream`; false when this Tenant can't (it's then refused). */
 function applyEvent(
   context: Tenant.Context,
@@ -544,6 +554,15 @@ function applyEvent(
       ReachOps.revoked(context, e.accountId);
       return true;
     case "account/retired":
+      // For good: the lists of agents at work leave it out, and so do the organization's members and
+      // teams.
+      DirectorySql.retireAccount(sql, e.accountId, e.at);
+      if (
+        AuditActs.following(context, e.at, "agent-retired", () =>
+          ReachSql.removeMember(sql, e.accountId),
+        ) !== undefined
+      )
+        ReachAskersOps.changed(context);
       // It stays retired: no key reaches it again, so it holds nobody above it to the rule on replacing
       // tokens. A revoked agent can be restored, and keeps its rows.
       ReachSql.deleteAgentKeys(sql, e.accountId);
@@ -566,6 +585,14 @@ function applyEvent(
       return e.chain !== "unreadable";
     case "account/grant":
       ReachOps.putGrant(context, e.accountId, e, Date.now());
+      // auth tells a revoked agent's home a grant that allows nothing (agents-ops.ts homeGrant), and
+      // its own again on a restore. One its owner left with nothing can't work either.
+      if (e.grant !== "unreadable")
+        DirectorySql.setRevoked(
+          sql,
+          e.accountId,
+          e.grant !== null && allowsNothing(e.grant) ? e.at : null,
+        );
       // An unreadable one is logged as refused.
       return e.grant !== "unreadable";
     case "repo/created":

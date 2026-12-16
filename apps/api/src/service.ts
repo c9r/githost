@@ -55,12 +55,14 @@ import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
+import * as StatusesOps from "./rest/statuses-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
   RateRefused,
   rateOf,
   refusedResponse,
+  requestLine,
   settleRate,
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
@@ -328,6 +330,7 @@ function segmentsOf(path: string): string[] | undefined {
 /** What an account's path may name past its login (`/users/<login>/<what>/…`). */
 const UNDER_USER = new Set([
   "sessions",
+  "statuses",
   "tokens",
   "retire",
   "repository_invitations",
@@ -568,6 +571,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const { login, what, rest } = under;
     if (what === "sessions" && login.includes("/") && rest.length <= 3)
       return await SessionsOps.sessionsRoute(call, login, rest);
+    if (what === "statuses" && rest.length === 0)
+      return await get(() => StatusesOps.getStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] === "agents")
+      return await get(() => StatusesOps.getAgentsStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] === "latest")
+      return await get(() => StatusesOps.getLatestStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] !== undefined)
+      return routing.request.method === "DELETE"
+        ? await StatusesOps.deleteStatus(call, login, rest[0])
+        : notAllowed();
     if (what === "stop" && login.includes("/") && rest.length === 0)
       return await SessionsOps.stopRoute(call, login);
     if (what === "tokens" && rest.length <= 1)
@@ -644,6 +657,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "usage"
   )
     return await SessionsOps.ownUsage(call, c);
+  if (s.length === 2 && a === "user" && b === "statuses")
+    return await post(() => StatusesOps.postStatus(call));
   if (s.length === 2 && a === "user" && b === "repos") {
     if (routing.request.method === "POST")
       return await ReposOps.postUserRepo(call);
@@ -1069,6 +1084,24 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     // Who else is changing these files (main's api/v3-overlaps.ts; rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "overlaps")
       return await get(() => WatchesOps.overlaps(call, b, c));
+    // What agents said about the issues here (rest/statuses-ops.ts). An agent's login is one segment
+    // (%2F) or two.
+    if (tail[0] === "agent-statuses") {
+      if (tail.length === 1)
+        return await get(() => StatusesOps.getRepoStatuses(call, b, c));
+      const id = tail.at(-1);
+      if ((tail.length !== 3 && tail.length !== 4) || id === undefined)
+        return notFound();
+      return routing.request.method === "DELETE"
+        ? await StatusesOps.deleteRepoStatus(
+            call,
+            b,
+            c,
+            tail.slice(1, -1).join("/"),
+            id,
+          )
+        : notAllowed();
+    }
     // The caller's watches in the repository (main's api/v3-watches.ts; rest/watches-ops.ts).
     if (tail[0] === "watches" && tail.length <= 2)
       return await WatchesOps.watches(call, b, c, tail[1]);
@@ -2333,6 +2366,8 @@ async function handleApiRequest(
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
   stampCredential(read, out.headers);
+  // Charged as `read`, the request the routes saw.
+  console.log(JSON.stringify(requestLine(read, out.status)));
   return out;
 }
 

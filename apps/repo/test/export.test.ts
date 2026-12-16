@@ -17,6 +17,7 @@ import * as RestoreOps from "../src/export/restore-ops.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
+import * as Said from "../src/said/said.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -527,6 +528,14 @@ describe("restore", () => {
         srcKey + "/1-x.pack",
         srcKey + "/0-old.pack",
       );
+      // Two more homes that aren't here: both become the ghost, and both said a first status.
+      for (const home of [OWNER_ID, 900_001, 900_002])
+        s.exec(
+          "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, assuming) VALUES (?, 1, ?, 1, ?, 7, '[]')",
+          home,
+          home,
+          "From " + String(home),
+        );
       s.exec(
         "UPDATE repo SET description = 'restored', default_branch = 'trunk'",
       );
@@ -650,6 +659,9 @@ describe("restore", () => {
       refs: s.exec("SELECT name, oid FROM refs").toArray(),
       watches: s.exec("SELECT account_id FROM watches").toArray(),
       packs: s.exec("SELECT key, merged FROM packs").toArray(),
+      said: s
+        .exec("SELECT home_id, status_id, text FROM said ORDER BY seq")
+        .toArray(),
       repo: s
         .exec("SELECT repo_id, name, description, default_branch FROM repo")
         .toArray(),
@@ -679,6 +691,12 @@ describe("restore", () => {
       refs: [{ name: "refs/heads/main", oid: A }],
       // acme is acme here too: the login resolved to its id.
       watches: [{ account_id: OWNER_ID }],
+      // Each kept, under a number no home gives: the next status 1 said here is a new one.
+      said: [OWNER_ID, 900_001, 900_002].map((home, n) => ({
+        home_id: home === OWNER_ID ? OWNER_ID : 0,
+        status_id: Said.RESTORED + n + 1,
+        text: "From " + String(home),
+      })),
       packs: [{ key: dstKey + "/1-x.pack", merged: dstKey + "/0-old.pack" }],
       repo: [
         {

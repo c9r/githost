@@ -719,7 +719,8 @@ and the run shows it is waiting for a runner; past that the run fails saying no 
   Branch protection requires check names or status contexts.
 - **Re-run** makes a new attempt. Re-running failed jobs runs them and the jobs that need them;
   the rest keep their results and logs. **Re-run this job**, on a job's page, does the same for
-  that one job. **Cancel** tells the runner at once, and again in reply to its
+  that one job. As on GitHub, a run can be re-run for 30 days after it was made, and not while its
+  workflow is disabled. **Cancel** tells the runner at once, and again in reply to its
   next report.
 - **Concurrency groups** ([above](#concurrency)) are kept by the repository: the runner evaluates
   a group and asks for a place when it registers a run (or before it starts a job), then asks

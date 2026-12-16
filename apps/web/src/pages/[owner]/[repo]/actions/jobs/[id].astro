@@ -103,9 +103,11 @@ const steps = settledSteps(job);
 const raw = `${Astro.url.pathname.replace(/\/$/, "")}/logs`;
 const summaryRaw = `${Astro.url.pathname.replace(/\/$/, "")}/summary`;
 const note = flash(Astro.url);
-// A finished run's latest attempt, not held for approval and with no re-run already waiting.
+// A finished run's latest attempt, not held for approval, with no re-run already waiting, and one
+// that can still be re-run (its workflow on, the run within 30 days).
 const canRerun = Astro.locals.me !== null && viewerCan(found.detail, "actions:write") && run.status === "completed"
-  && job.run_attempt === run.run_attempt && run.conclusion !== "action_required" && run.rerun_waiting?.state !== "pending";
+  && job.run_attempt === run.run_attempt && run.conclusion !== "action_required" && run.rerun_waiting?.state !== "pending"
+  && run.rerun_closed === null;
 ---
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">

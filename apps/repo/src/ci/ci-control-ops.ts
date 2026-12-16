@@ -26,6 +26,7 @@ import * as CiDefaultOps from "./ci-default-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiRerun from "./ci-rerun.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
@@ -56,7 +57,8 @@ function fail(status: number, type: string, message: string): never {
 
 /**
  * POST /ci/runs/:id/rerun, /rerun-failed-jobs, /ci/jobs/:id/rerun: one transaction, no subrequest.
- * 409 while the run is still going or a re-run of it waits; 422 when there's nothing to run again.
+ * 409 while the run is still going or a re-run of it waits; 422 when there's nothing to run again
+ * or its workflow is off; 403 past 30 days (CiRerun.rerunClosed).
  */
 function rerun(
   access: Repo.ContextAccess,
@@ -89,9 +91,8 @@ function rerun(
     const waiting = CiDispatchSql.rerunWaiting(sql, runId)?.state;
     if (waiting === "pending" || waiting === "sent")
       fail(409, "conflict", "a re-run of this run is already waiting to start");
-    const workflow = CiRunsSql.selectWorkflow(sql, repoId, run.workflowId);
-    if (workflow?.state !== "active")
-      fail(422, "validation", "the workflow is disabled: enable it to re-run");
+    const closed = CiRerun.rerunClosed(run, now);
+    if (closed !== null) fail(closed.status, closed.type, closed.message);
     const first =
       CiDispatchSql.firstDispatchOf(sql, runId) ??
       fail(

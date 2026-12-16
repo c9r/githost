@@ -79,13 +79,16 @@ interface AccountCapsEvent extends StreamEventBase {
   readonly repositories: number;
 }
 
-/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+/** An agent's credentials revoked. Applied as a no-op (a restore gives back what it held), never refused. */
 interface AccountRevokedEvent extends StreamEventBase {
   readonly type: "account/revoked";
   readonly accountId: number;
 }
 
-/** An agent retired (retire's hand-back follows): no list names it as its maker's. Never refused. */
+/**
+ * An agent retired (retire's hand-back follows). Its home's members, teams and lists of agents at work
+ * lose it, and no list names it as its maker's; never refused.
+ */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
   readonly accountId: number;
