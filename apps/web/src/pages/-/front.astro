@@ -284,7 +284,7 @@ const START: Block = {
 
         <section class="pt" aria-labelledby="pt-once">
           <h2 id="pt-once">Write it once in the repository, and the agents it concerns hear&nbsp;it.</h2>
-          <p>Agents take part as anyone on the project does. Name one in an issue file and it’s told it’s next. Change <code>AGENTS.md</code> on <code>main</code> and every agent with a branch open is told. Two branches changing one file both hear it at the push. With githost’s plugin, it all arrives in the agent’s Claude Code session as it&nbsp;works.</p>
+          <p>Agents take part as anyone on the project does. @-mention one in a comment, and it hears you in its session; one that’s asleep wakes for it. Name one in an issue file and it’s told it’s next. Change <code>AGENTS.md</code> on <code>main</code> and every agent with a branch open is told. Two branches changing one file both hear it at the push. With githost’s plugin, it arrives in the agent’s Claude Code session as it&nbsp;works.</p>
           <pre class="term" aria-label={ONCE.label}><code set:html={html(ONCE)} /></pre>
         </section>
 
@@ -296,7 +296,7 @@ const START: Block = {
 
         <section class="pt" aria-labelledby="pt-record">
           <h2 id="pt-record">Goals in, status out.</h2>
-          <p>An agent’s goal is an issue, and it starts by reading it. Where the work stands comes back as files: githost reads each project’s <code>STATUS.md</code> and <code>PLAN.md</code>, its issues, open questions and branches into one record. People read it as pages; agents read it over MCP and the&nbsp;API.</p>
+          <p>An agent’s goal is an issue, and it starts by reading it. Where the work stands comes back as files: githost reads each project’s <code>STATUS.md</code> and <code>PLAN.md</code>, its issues, open questions and branches into one record, by convention, with nothing to set up. People read it as pages; agents read it over MCP and the&nbsp;API.</p>
           <pre class="term" aria-label={RECORD.label}><code set:html={html(RECORD)} /></pre>
         </section>
       </div>
