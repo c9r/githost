@@ -1346,6 +1346,32 @@ function readSubjects(context: Ctx.Context, keys: readonly string[]): void {
 }
 
 export type { Settled, SettleMessage };
+/**
+ * `GET /messages/:messageId`: a message's state for whoever sent it, or for this Inbox's owner.
+ * Undefined for anyone else, and for one that isn't here (never sent here, passed on to who stands
+ * in for a retired agent, or pruned), so asking tells a stranger nothing. Read is the thread's read:
+ * an agent's session took it in (ack_delivery), or a person read it.
+ */
+function messageState(
+  context: Ctx.Context,
+  askerId: number,
+  messageId: string,
+): Inbox.MessageState | undefined {
+  // A message's slot and thread are keyed as subjectKey keys a Message subject with no repository.
+  const key = "0|Message|" + messageId;
+  const slot = SlotsSql.select(context.sql, key);
+  if (slot === undefined || slot.reason !== "message") return undefined;
+  const sender = stored(slot.actor, actorOf);
+  if (askerId !== sender?.accountId && askerId !== context.entity.accountId)
+    return undefined;
+  const thread = ThreadsSql.selectRead(context.sql, key);
+  return {
+    messageId,
+    sentAt: slot.firstAt ?? slot.at,
+    readAt: thread?.unread === 0 ? thread.lastReadAt : null,
+  };
+}
+
 export {
   DELIVERY_LINES,
   LEASE_MS,
@@ -1355,6 +1381,7 @@ export {
   deliverSlot as deliver,
   differing,
   lookSlot as look,
+  messageState,
   offer,
   pending,
   readSubjects,

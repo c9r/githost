@@ -10,6 +10,7 @@ import migration0001 from "../../migrations/session/0001-initial.sql";
 import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
 import migration0004 from "../../migrations/session/0004-mod-start.sql";
+import migration0005 from "../../migrations/session/0005-listed-goal.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -19,6 +20,7 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 2, name: "renewed-by", sql: migration0002 },
   { aspect: "session", version: 3, name: "wake-refused", sql: migration0003 },
   { aspect: "session", version: 4, name: "mod-start", sql: migration0004 },
+  { aspect: "session", version: 5, name: "listed-goal", sql: migration0005 },
 ];
 
 const COLUMNS =
@@ -655,7 +657,7 @@ function clearListed(
 const LISTED_COLUMNS =
   "state, since, session, usageRequests, usageInput, usageOutput, usageCacheCreation, " +
   "usageCacheRead, activity, activitySince, budget, budgetSpent, budgetAllotted, budgetUnpriced, " +
-  "budgetExhaustedAt";
+  "budgetExhaustedAt, goal";
 
 type ListedRow = Session.CompactRow & {
   readonly usageRequests: number | null;
@@ -670,6 +672,7 @@ type ListedRow = Session.CompactRow & {
   readonly budgetAllotted: number | null;
   readonly budgetUnpriced: string | null;
   readonly budgetExhaustedAt: number | null;
+  readonly goal: string | null;
 };
 
 const isActivity = (value: unknown): value is Session.Activity =>
@@ -719,7 +722,7 @@ function upsertListed(
       .exec(
         "INSERT INTO SessionListed (accountId, agentId, generation, " +
           LISTED_COLUMNS +
-          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT (accountId, agentId) DO UPDATE SET " +
           "generation = excluded.generation, state = excluded.state, since = excluded.since, " +
           "session = excluded.session, usageRequests = excluded.usageRequests, " +
@@ -729,7 +732,7 @@ function upsertListed(
           "activitySince = excluded.activitySince, budget = excluded.budget, " +
           "budgetSpent = excluded.budgetSpent, budgetAllotted = excluded.budgetAllotted, " +
           "budgetUnpriced = excluded.budgetUnpriced, " +
-          "budgetExhaustedAt = excluded.budgetExhaustedAt " +
+          "budgetExhaustedAt = excluded.budgetExhaustedAt, goal = excluded.goal " +
           "WHERE excluded.generation > SessionListed.generation " +
           "RETURNING agentId",
         accountId,
@@ -750,6 +753,7 @@ function upsertListed(
         budget?.allotted ?? null,
         budget === null ? null : JSON.stringify(budget.unpriced),
         budget?.exhaustedAt ?? null,
+        body.goal,
       )
       .toArray().length > 0
   );
@@ -776,6 +780,7 @@ function selectListed(
         session: Session.compactOfRow(row),
         usage: usageOfRow(row),
         budget: budgetOfRow(row),
+        goal: row.goal,
       };
 }
 
