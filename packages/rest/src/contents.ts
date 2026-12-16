@@ -290,6 +290,16 @@ export async function putContents(
           });
     throw e;
   }
+  // The file already as asked, its base stale (commitFiles' `already`): GitHub compares no content,
+  // so it's the refusal a different file there would get, and nothing was written.
+  if (done.already === true)
+    throw base === null
+      ? unsupplied("sha")
+      : new HttpError({
+          status: 409,
+          type: "conflict",
+          message: path + " does not match " + base,
+        });
   const blob = done.blobs[path];
   if (blob === undefined)
     throw new Error("the commit wrote no blob for " + path);

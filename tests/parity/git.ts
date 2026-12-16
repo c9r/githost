@@ -4815,7 +4815,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:390",
     check:
       "DELETE contents: sha is required (422); the branch must have a tip (404); a missing file gives 404.",
-    system: "packages/rest/src/contents.ts:329",
+    system: "packages/rest/src/contents.ts:339",
     anchor: 'if (base === undefined || base === null) throw unsupplied("sha");',
     status: "same",
     how: "POST /api/v3/repos/:o/:r/files and PUT and DELETE contents/*path are served by api (apps/api/src/rest/contents-ops.ts, @githost/rest/contents) and committed by the Repo object's POST /commits on the caller's seal. DELETE: sha is required (422). A branch with no tip is the Repo's 404; a file that isn't there is the Repo's 409 gone (none of the files there), answered 404; another file than sha is 409.",

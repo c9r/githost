@@ -166,6 +166,24 @@ describe("PUT /api/v3/repos/:owner/:repo/contents/*path", () => {
     });
   });
 
+  it("refuses as GitHub a file already as asked: 422 without sha, 409 for a stale one", async () => {
+    for (const [sha, status] of [
+      [undefined, 422],
+      [SHA, 409],
+    ] as const) {
+      const w = fakeWorld();
+      const r = await call(w, "PUT", R + "/contents/already.md", {
+        auth: as(w),
+        body: {
+          message: "Add",
+          content: "YQo=",
+          ...(sha === undefined ? {} : { sha }),
+        },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(status);
+    }
+  });
+
   it("answers as GitHub: 422 without message, content or (for a file there) sha; 409 for another sha", async () => {
     const w = fakeWorld();
     for (const body of [
