@@ -141,10 +141,13 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.listEnding(access, ref);
   },
-  "DELETE /tokens/ending/:id": (f: AnyFixture, sent: Sent[]) => {
+  "PUT /tokens/ending": (
+    f: Fixture<Credential.CarryBody, unknown>,
+    sent: Sent[],
+  ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return CredentialClient.forgetEnding(access, ref, Number(arg(f, 0)));
+    return CredentialClient.carryListed(access, ref, f.body);
   },
   "PUT /tokens/end": (
     f: Fixture<Credential.EndBody, unknown>,

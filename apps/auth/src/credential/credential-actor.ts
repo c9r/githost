@@ -27,7 +27,13 @@ interface CredentialEndingNoticeMessage {
   readonly warning: Credential.EndingWarning;
 }
 
+/** A person's press to carry agents on: the next of them (ending-ops.ts carryStep). */
+interface CredentialCarryMessage {
+  readonly type: "credential/carry";
+}
+
 type CredentialMessage =
+  | CredentialCarryMessage
   | CredentialRetentionMessage
   | CredentialEndingMessage
   | CredentialEndingNoticeMessage;
@@ -37,6 +43,11 @@ const credentialPolicies: Queue.Policies<CredentialMessage> = {
     kind: "may-be-dropped",
     why: "Scheduled for when ended tokens fall due. It clears its mark first, so a dropped message's work is redone by the next revocation or expiring token, which sets the mark again.",
     cost: 0,
+  },
+  "credential/carry": {
+    kind: "must-not-be-lost",
+    why: "Queued with the press that marked the agents (EndingAgent's until), which nothing else carries on. The receiver never throws, and queues its own successor while any is marked.",
+    cost: EndingOps.CARRY_COST,
   },
   "credential/ending": {
     kind: "must-not-be-lost",
@@ -59,6 +70,9 @@ async function receiveCredentialMessage(
   switch (message.type) {
     case "credential/retention":
       CredentialOps.retain(context, message.generation, now);
+      return;
+    case "credential/carry":
+      await EndingOps.carryStep(context);
       return;
     case "credential/ending":
       await EndingOps.wake(context, message.generation, now);

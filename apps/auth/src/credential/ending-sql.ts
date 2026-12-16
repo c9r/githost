@@ -99,7 +99,7 @@ function upsertEnding(sql: SqlStorage, body: Credential.EndingBody): boolean {
       .exec(
         "INSERT INTO EndingAgent (agentId, login, endsAt, warning, madeAt, usedAt, told) VALUES (?, ?, ?, ?, ?, ?, 0) " +
           "ON CONFLICT (agentId) DO UPDATE SET login = excluded.login, endsAt = excluded.endsAt, " +
-          "warning = excluded.warning, usedAt = excluded.usedAt, told = 0 " +
+          "warning = excluded.warning, usedAt = excluded.usedAt, told = 0, refused = NULL " +
           "WHERE endsAt <> excluded.endsAt OR warning <> excluded.warning RETURNING agentId",
         body.agentId,
         body.login,
@@ -123,20 +123,57 @@ type EndingAgentRow = {
   readonly endsAt: number;
   readonly madeAt: number;
   readonly usedAt: number | null;
+  readonly until: number | null;
+  readonly refused: string | null;
 };
 
 /** The agents whose tokens end or have ended, soonest first, the never used first in each group. */
 function selectEnding(
   sql: SqlStorage,
   limit: number,
-): readonly Credential.EndingAgent[] {
+): readonly Credential.EndingListed[] {
   return sql
     .exec<EndingAgentRow>(
-      "SELECT agentId, login, endsAt, madeAt, usedAt FROM EndingAgent " +
+      "SELECT agentId, login, endsAt, madeAt, usedAt, until, refused FROM EndingAgent " +
         "ORDER BY endsAt, usedAt IS NOT NULL, login LIMIT ?",
       limit,
     )
     .toArray();
+}
+
+/** Mark an agent of the list to be carried on until `until`; false when it isn't there. */
+function markCarried(sql: SqlStorage, agentId: number, until: number): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE EndingAgent SET until = ?, refused = NULL WHERE agentId = ? RETURNING agentId",
+        until,
+        agentId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The next agents to carry on. */
+function selectCarried(
+  sql: SqlStorage,
+  limit: number,
+): readonly { readonly agentId: number; readonly until: number }[] {
+  return sql
+    .exec<{ agentId: number; until: number }>(
+      "SELECT agentId, until FROM EndingAgent WHERE until IS NOT NULL ORDER BY agentId LIMIT ?",
+      limit,
+    )
+    .toArray();
+}
+
+/** Its Account said it can't be carried on, and why. */
+function markRefused(sql: SqlStorage, agentId: number, why: string): void {
+  sql.exec(
+    "UPDATE EndingAgent SET until = NULL, refused = ? WHERE agentId = ?",
+    why,
+    agentId,
+  );
 }
 
 /** The agents of one warning that no notice has counted: how many, and one's login. */
@@ -174,9 +211,12 @@ function pruneEnding(sql: SqlStorage, before: number): void {
 export {
   countUntold,
   deleteEnding,
+  markCarried,
+  markRefused,
   markTold,
   moveLastEnd,
   pruneEnding,
+  selectCarried,
   selectEnding,
   selectLastEnd,
   selectLastUsed,

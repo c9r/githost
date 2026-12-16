@@ -8,6 +8,7 @@ import {
 } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
+import type { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as EndingOps from "../../src/credential/ending-ops.ts";
 import * as EndingSql from "../../src/credential/ending-sql.ts";
@@ -627,7 +628,7 @@ describe("the warning before agents' tokens run out", () => {
     id: number,
     use: (context: Account.Context) => T | Promise<T>,
   ): Promise<T> =>
-    await runInDurableObject(stubOfId(id), async (instance) => {
+    await runInDurableObject(stubOfId(id), async (instance: AccountDomain) => {
       const context = instance.initContext();
       if (context === undefined) throw new Error("no account");
       return await use(context);
@@ -729,6 +730,50 @@ describe("carrying an agent on", () => {
     const done = await carry(id, await signedIn("person"), until);
     expect(done).toMatchObject({ status: 200, body: { expiresAt: until } });
     expect(await live(id, token)).toBe(true);
+  });
+
+  it("takes one press for the whole list, and keeps one that can't go on, with why", async () => {
+    const at = Date.now() + 2 * DAY;
+    const { seal } = await makeToken("person", { expires: { kind: "at", at } });
+    const ids: number[] = [];
+    for (const name of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "gone"])
+      ids.push((await makeAgent(seal, name)).id);
+    for (const agentId of ids)
+      await call(
+        ACCOUNTS.person,
+        await serviceSeal("auth", "tree", { for: ACCOUNTS.person }),
+        "POST",
+        "/tokens/ending",
+        {
+          agentId,
+          login: "org/a" + String(agentId),
+          endsAt: at,
+          madeAt: 0,
+          usedAt: null,
+          warning: "week",
+        },
+      );
+    const gone = ids.at(-1) ?? 0;
+    const session = await signedIn("person");
+    expect((await call(gone, session, "POST", "/revoke")).status).toBe(200);
+    const press = (by: string) =>
+      call(ACCOUNTS.person, by, "PUT", "/tokens/ending", {
+        agents: ids,
+        expiresAt: at + 90 * DAY,
+      });
+    const { token } = await fullToken();
+    expect((await press(await sealFor(ACCOUNTS.person, token))).status).toBe(
+      403,
+    );
+    expect((await press(session)).status).toBe(202);
+    for (let i = 0; i < 4; i++)
+      await runDurableObjectAlarm(stubOfId(ACCOUNTS.person));
+    const left = await call(ACCOUNTS.person, session, "GET", "/tokens/ending");
+    expect(left.body).toMatchObject({
+      agents: [{ agentId: gone, until: null }],
+      more: false,
+    });
+    expect(text(left.body, "agents", "0", "refused")).toContain("revoked");
   });
 
   it("is refused to every token, a session one opened, the agent and a stranger", async () => {

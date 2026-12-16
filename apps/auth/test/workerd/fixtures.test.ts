@@ -50,7 +50,7 @@ const PORTED = new Set([
   "DELETE /credentials",
   "PUT /tokens/end",
   "GET /tokens/ending",
-  "DELETE /tokens/ending/:id",
+  "PUT /tokens/ending",
   "POST /tokens/ending",
   "GET /tokens/:tokenId/agents",
   "POST /tokens/:tokenId/agents",

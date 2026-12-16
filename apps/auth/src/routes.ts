@@ -896,10 +896,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "credential",
     method: "PUT",
     path: "/tokens/end",
-    accepts: [principal],
-    subrequests: 2,
+    accepts: [principal, service(["auth"], "tree")],
+    subrequests: 1,
     summary:
-      "At an agent: the tokens it has that end last, run out or not, go on until {expiresAt}, within a year. Its person owner or an owner of its organization (its Tenant says, 1), in a session they signed in to: 403 for any token, and for a session a token opened. 409 when none can: revoked, replaced, or lasting longer already. The person it answers to then forgets it (1).",
+      "At an agent: the tokens it has that end last, run out or not, go on until {expiresAt}, within a year. Its person owner or an owner of its organization (its Tenant says, 1), in a session they signed in to, or auth for one who pressed for it at their own Account (PUT /tokens/ending): 403 for any token, and for a session a token opened. 409 when none can: revoked, replaced, or lasting longer already.",
   },
   {
     aspect: "credential",
@@ -912,12 +912,12 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "credential",
-    method: "DELETE",
-    path: "/tokens/ending/:id",
-    accepts: [service(["auth"], "tree")],
+    method: "PUT",
+    path: "/tokens/ending",
+    accepts: [principal],
     subrequests: 0,
     summary:
-      "auth, for this account: an agent it was warned about was carried on. 204, known or not.",
+      "{agents, expiresAt}: this person carries on agents of that list (at most 200) until then, in a session they signed in to: 403 for any token, and for a session a token opened. 202: the queue asks each agent's Account (credential/carry, 8 a step), and one that refuses stays in the list with why.",
   },
   {
     aspect: "credential",

@@ -454,11 +454,26 @@ interface CredentialEndingBody extends CredentialEndingAgent {
   readonly warning: CredentialEndingWarning;
 }
 
+/** An agent in the list: being carried on until `until`, or refused, and what its Account said. */
+interface CredentialEndingListed extends CredentialEndingAgent {
+  readonly until: number | null;
+  readonly refused: string | null;
+}
+
 /** GET /tokens/ending: the agents whose tokens end within a week or have, soonest first. */
 interface CredentialEndingList {
-  readonly agents: readonly CredentialEndingAgent[];
+  readonly agents: readonly CredentialEndingListed[];
   /** More than the list holds. */
   readonly more: boolean;
+}
+
+/** Most agents one PUT /tokens/ending carries on, and the list names. */
+const MAX_ENDING = 200;
+
+/** PUT /tokens/ending: the person carries these agents of their list on until `expiresAt`. */
+interface CredentialCarryBody {
+  readonly agents: readonly number[];
+  readonly expiresAt: number;
 }
 
 /** PUT /tokens/end, at an agent, by its owner signed in: its tokens go on until `expiresAt`. */
@@ -551,10 +566,12 @@ export type {
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
   CredentialTokenAgentBody as TokenAgentBody,
+  CredentialCarryBody as CarryBody,
   CredentialEndBody as EndBody,
   CredentialEndingAgent as EndingAgent,
   CredentialEndingBody as EndingBody,
   CredentialEndingList as EndingList,
+  CredentialEndingListed as EndingListed,
   CredentialEndingWarning as EndingWarning,
   CredentialTokenRunner as TokenRunner,
   CredentialTokenRunners as TokenRunners,
@@ -588,6 +605,7 @@ export {
   isLoginTailed,
   isTokenLive as isLive,
   TOKEN_VERSION as VERSION,
+  MAX_ENDING,
   MAX_TOKEN_MS,
   DEFAULT_TOKEN_MS,
   SESSION_MS,

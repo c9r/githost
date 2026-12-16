@@ -45,8 +45,14 @@ const GATHER_MS = 10 * 60_000;
 /** A person's Account that didn't answer is told again this much later. */
 const RETRY_MS = 30 * 60_000;
 
-/** Most agents GET /tokens/ending names. */
-const LISTED = 200;
+/** Agents a step carries on. */
+const CARRY_PAGE = 8;
+
+/** A carry's subrequests at most: a call to each agent's Account. */
+const CARRY_COST = CARRY_PAGE;
+
+/** After an agent's Account didn't answer, the rest are tried again this much later. */
+const CARRY_RETRY_MS = 30_000;
 
 /** A wake's subrequests at most: telling the person's Account. */
 const WAKE_COST = 1;
@@ -222,53 +228,138 @@ function tell(
 
 /** GET /tokens/ending: the person's agents whose tokens end within a week, or have ended. */
 function list(context: Account.Context): Credential.EndingList {
-  const rows = EndingSql.selectEnding(context.sql, LISTED + 1);
-  return { agents: rows.slice(0, LISTED), more: rows.length > LISTED };
+  const rows = EndingSql.selectEnding(context.sql, Credential.MAX_ENDING + 1);
+  return {
+    agents: rows.slice(0, Credential.MAX_ENDING),
+    more: rows.length > Credential.MAX_ENDING,
+  };
 }
 
-/**
- * PUT /tokens/end: the agent's tokens that end last go on until `expiresAt`, run out or not; one that
- * was revoked or replaced never does. Its person owner, or an owner of its organization (its Tenant
- * says, 1), in a session they signed in to: never a token, nor a session one opened, or a stolen token
- * could keep its own agents going. 409 when no token of it can: it's revoked or retired, or none ends
- * sooner. Then the person it answers to forgets it (1); unheard, their list names it until it ends.
- */
-async function carryOn(
-  access: Account.ContextAccess,
-  { expiresAt }: Credential.EndBody,
-): Promise<Credential.EndBody> {
-  const { context } = access;
-  const principal = AccountOps.principalOf(access);
-  if (
-    principal === undefined ||
-    principal.kind !== "user" ||
-    principal.credential.kind !== "signed-in" ||
-    (!AccountOps.isPersonOwner(access) &&
-      !(await AccountOps.isOrgOwner(access)))
-  )
-    throw new HttpError({
-      status: 403,
-      type: "forbidden",
-      message:
-        "Only an agent's owner carries it on, in a session they signed in to",
-    });
-  const { entity, sql } = context;
-  const now = Date.now();
+/** 422 unless `expiresAt` is a time within a year. */
+function requireWithinAYear(expiresAt: number, now: number): void {
   if (expiresAt <= now || expiresAt > now + Credential.MAX_TOKEN_MS)
     throw new HttpError({
       status: 422,
       type: "invalid",
       message: "expiresAt: a time within a year",
     });
+}
+
+function queueCarry(context: Account.Context, scheduled: number): void {
+  QueueSql.enqueue(
+    context.sql,
+    { type: "credential/carry" },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled },
+  );
+}
+
+/**
+ * PUT /tokens/ending: one press carries on any of the person's list. Each is marked and the queue
+ * does them, CARRY_PAGE at a time. The person, in a session they signed in to (requireSignedIn): a
+ * token, or a session one opened, could otherwise keep its own agents going. An id that isn't in
+ * the list is left out.
+ */
+function carryListed(
+  context: Account.Context,
+  { agents, expiresAt }: Credential.CarryBody,
+  now: number,
+): void {
+  requireWithinAYear(expiresAt, now);
+  const { sql, storage } = context;
+  storage.transactionSync(() => {
+    const waiting = EndingSql.selectCarried(sql, 1).length > 0;
+    const marked = agents.filter((id) =>
+      EndingSql.markCarried(sql, id, expiresAt),
+    );
+    if (marked.length > 0 && !waiting) queueCarry(context, now);
+  });
+}
+
+/**
+ * Carry on the next CARRY_PAGE of the agents pressed for (1 each, and what each asks). One whose
+ * Account refuses keeps its place in the list, with what it said. One that doesn't answer is asked
+ * again later. Never throws.
+ */
+async function carryStep(context: Account.Context): Promise<void> {
+  const { sql, entity } = context;
+  const page = EndingSql.selectCarried(sql, CARRY_PAGE);
+  if (page.length === 0) return;
+  const access = await personAccess(context, entity.accountId);
+  for (const { agentId, until } of page) {
+    try {
+      await CredentialClient.carryOn(
+        access,
+        { accountId: agentId },
+        { expiresAt: until },
+      );
+      EndingSql.deleteEnding(sql, agentId);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status >= 500) {
+        console.error("carry on: an agent didn't answer", agentId, error);
+        queueCarry(context, Date.now() + CARRY_RETRY_MS);
+        return;
+      }
+      EndingSql.markRefused(sql, agentId, error.message);
+    }
+  }
+  if (EndingSql.selectCarried(sql, 1).length > 0)
+    queueCarry(context, Date.now());
+}
+
+/**
+ * Who carries this agent on: a person in a session they signed in to, or the person auth's own claim
+ * acts for, whose Account checked that (carryListed). Null for anyone else.
+ */
+function carrierOf(access: Account.ContextAccess): number | null {
+  const principal = AccountOps.principalOf(access);
+  if (principal !== undefined)
+    return principal.kind === "user" &&
+      principal.credential.kind === "signed-in"
+      ? principal.id
+      : null;
+  const { caller } = access;
+  return caller.kind === "claims" &&
+    caller.opened.claims.kind === "service" &&
+    caller.opened.claims.acting.kind === "for"
+    ? caller.opened.claims.acting.id
+    : null;
+}
+
+/**
+ * PUT /tokens/end: the agent's tokens that end last go on until `expiresAt`, run out or not; one that
+ * was revoked or replaced never does. For its person owner, or an owner of its organization (its
+ * Tenant says, 1). 409 when no token of it can: it's revoked or retired, or none ends sooner.
+ */
+async function carryOn(
+  access: Account.ContextAccess,
+  { expiresAt }: Credential.EndBody,
+): Promise<Credential.EndBody> {
+  const { context } = access;
+  const { entity, sql } = context;
   if (entity.type !== "Bot")
     throw new HttpError({
       status: 422,
       type: "not-an-agent",
       message: "Only an agent is carried on",
     });
+  const carrier = carrierOf(access);
   if (
-    entity.revokedAt !== null ||
-    entity.retiredAt !== null ||
+    carrier === null ||
+    (carrier !== entity.ownerId &&
+      !(await AccountOps.orgStandingOf(access, entity.ownerId, carrier)).owner)
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only its owner, signed in, carries an agent on",
+    });
+  const now = Date.now();
+  requireWithinAYear(expiresAt, now);
+  // Read after the await: it may have been revoked meanwhile.
+  const { revokedAt, retiredAt } = context.entity;
+  if (
+    revokedAt !== null ||
+    retiredAt !== null ||
     EndingSql.moveLastEnd(sql, entity.accountId, expiresAt) === 0
   )
     throw new HttpError({
@@ -278,15 +369,18 @@ async function carryOn(
         "It has no token to carry on until then: they're revoked, or last longer already. Give it a new one",
     });
   schedule(context, now);
-  const personId = personOf(context, entity);
-  await CredentialClient.forgetEnding(
-    await personAccess(context, personId),
-    { accountId: personId },
-    entity.accountId,
-  ).catch((error: unknown) => {
-    console.error("carried on; its person's list still names it", error);
-  });
   return { expiresAt };
 }
 
-export { WAKE_COST, carryOn, list, hear, schedule, tell, wake };
+export {
+  CARRY_COST,
+  WAKE_COST,
+  carryListed,
+  carryOn,
+  carryStep,
+  hear,
+  list,
+  schedule,
+  tell,
+  wake,
+};
