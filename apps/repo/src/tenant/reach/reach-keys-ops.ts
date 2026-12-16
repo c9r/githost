@@ -16,11 +16,12 @@ import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantClient from "../tenant-client.ts";
+import { KEY_REPOS } from "../tenant-routes.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import { isNoGrant, storedGrant } from "./reach-grant.ts";
 import * as ReachSql from "./reach-sql.ts";
-import * as Reach from "./reach.ts";
+import type * as Reach from "./reach.ts";
 
 /** Whether this agent's own grant, as its home keeps it, is live and names the repository. */
 function grantStands(
@@ -117,13 +118,8 @@ async function agentKeyUses(
   ViewsOps.requireAgentReader(access, accountId);
   const reader = TenantAuth.principalOf(access);
   TenantAuth.requireFullCredential(reader);
-  const listed = ReachSql.selectAgentKeys(
-    sql,
-    accountId,
-    after,
-    Reach.KEY_REPOS + 1,
-  );
-  const asked = listed.slice(0, Reach.KEY_REPOS);
+  const listed = ReachSql.selectAgentKeys(sql, accountId, after, KEY_REPOS + 1);
+  const asked = listed.slice(0, KEY_REPOS);
   const token = await mintRepoSeal(env.SERVICE_KEYS, {
     sub: { kind: "service", purpose: "keys", for: reader.id },
     rid: crypto.randomUUID(),

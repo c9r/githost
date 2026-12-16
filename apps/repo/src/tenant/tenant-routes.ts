@@ -19,7 +19,9 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 import { TOLD_AT_ONCE } from "./reach/reach-askers.ts";
-import { KEY_REPOS } from "./reach/reach.ts";
+
+/** `GET /reach/agent-keys/:accountId/uses`: how many repositories one page asks, at most. */
+const KEY_REPOS = 8;
 
 const TENANT_ROUTES: readonly Route[] = [
   // tenant
@@ -701,4 +703,4 @@ const TENANT_ROUTES: readonly Route[] = [
   },
 ];
 
-export { TENANT_ROUTES };
+export { KEY_REPOS, TENANT_ROUTES };

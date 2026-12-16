@@ -159,9 +159,6 @@ interface AgentKeys {
   readonly below: boolean;
 }
 
-/** `GET /reach/agent-keys/:accountId/uses`: how many repositories one page asks, at most. */
-const KEY_REPOS = 8;
-
 /** One repository's keys an agent has. */
 interface AgentKeyRepo {
   readonly repoId: number;
@@ -735,7 +732,6 @@ export type {
   Refusal,
 };
 export {
-  KEY_REPOS,
   countedAs,
   countsAsOf,
   MAX_MENTION_TEAMS,
