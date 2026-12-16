@@ -3754,6 +3754,36 @@ function directoryRows(
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
   }
+  // The accounts export (exportAccounts): accounts and live owned agents ("owner/name") by login
+  // after the first param, up to the second. Before the agents' lookup by id, which it also matches.
+  if (sql.includes("FROM accounts WHERE login_lc > ?1 UNION ALL")) {
+    const [after, n] = params;
+    const agents = DIRECTORY.agents.map((g) => {
+      const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
+      const login = `${owner?.login ?? ""}/${g.name}`;
+      return {
+        id: g.id,
+        login,
+        type: "Bot",
+        created_at: 1,
+        creator_id: null,
+        revoked: 0,
+        retired_at: null,
+        login_v: 0,
+        login_lc: login,
+      };
+    });
+    return [
+      ...DIRECTORY.accounts.map((a) => ({
+        ...accountRow(a),
+        login_lc: a.login,
+      })),
+      ...agents,
+    ]
+      .sort((a, b) => (a.login < b.login ? -1 : 1))
+      .filter((a) => a.login > String(after))
+      .slice(0, Number(n));
+  }
   if (sql.includes("FROM agents g JOIN accounts a ON a.id = g.owner_id")) {
     const ids = jsonParam(params);
     return DIRECTORY.agents.filter((g) => ids.includes(g.id)).map(agentRow);
@@ -3774,17 +3804,6 @@ function directoryRows(
         name: r.name,
         created_at: 1,
       }));
-  }
-  // The accounts export (exportAccounts), by login after the first param, up to the second.
-  if (
-    sql.includes("FROM accounts WHERE login_lc > ? ORDER BY login_lc LIMIT ?")
-  ) {
-    const [after, n] = params;
-    return [...DIRECTORY.accounts]
-      .sort((a, b) => (a.login < b.login ? -1 : 1))
-      .filter((a) => a.login > String(after))
-      .slice(0, Number(n))
-      .map((a) => ({ ...accountRow(a), login_lc: a.login }));
   }
   throw new Error("the fake directory doesn't answer: " + sql);
 }
