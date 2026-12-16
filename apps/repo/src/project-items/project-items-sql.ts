@@ -3,6 +3,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/project-items/0001-project-items.sql";
+import migration0002 from "../../migrations/project-items/0002-status.sql";
 
 const projectItemsMigrations: readonly Migration[] = [
   {
@@ -11,12 +12,29 @@ const projectItemsMigrations: readonly Migration[] = [
     name: "project-items",
     sql: migration0001,
   },
+  { aspect: "project-items", version: 2, name: "status", sql: migration0002 },
 ];
 
 /** One Project an issue is an item of. */
 interface Membership {
   readonly projectId: number;
   readonly itemId: number;
+}
+
+/** An item's Status option, as its Project told it; null for none. */
+type ItemStatus = { readonly optionId: string; readonly name: string } | null;
+
+/** A membership as `projectItems` reads it: with the item's Status. */
+interface Listed extends Membership {
+  readonly status: ItemStatus;
+}
+
+/** A page of an issue's memberships, by Project id. */
+interface ListedPage {
+  readonly rows: readonly Listed[];
+  readonly total: number;
+  /** The Project id to page on from; null at the end. */
+  readonly after: number | null;
 }
 
 /** The issue is item `itemId` of Project `projectId`: recorded, or its item id told again. */
@@ -36,11 +54,20 @@ function join(
   );
 }
 
-/** The item id the Project answered, on a membership still here (none is made). */
-function rejoin(sql: SqlStorage, number: number, m: Membership): void {
+/**
+ * What the Project answered or told: its item for the issue, and the item's Status. Only on a
+ * membership still here (none is made).
+ */
+function rejoin(
+  sql: SqlStorage,
+  number: number,
+  m: Membership & { readonly status: ItemStatus },
+): void {
   sql.exec(
-    "UPDATE project_items SET item_id = ? WHERE number = ? AND project_id = ?",
+    "UPDATE project_items SET item_id = ?, status_option = ?, status_name = ? WHERE number = ? AND project_id = ?",
     m.itemId,
+    m.status?.optionId ?? null,
+    m.status?.name ?? null,
     number,
     m.projectId,
   );
@@ -82,18 +109,48 @@ function take(sql: SqlStorage, number: number, projectId: number): boolean {
   );
 }
 
-/** The Projects the issue is an item of, by Project id. */
-function memberships(sql: SqlStorage, number: number): Membership[] {
-  return sql
-    .exec<{ project_id: number; item_id: number }>(
-      "SELECT project_id, item_id FROM project_items WHERE number = ? ORDER BY project_id",
+/** A page of the Projects the issue is an item of, by Project id: `first` after `after`. */
+function memberships(
+  sql: SqlStorage,
+  number: number,
+  q: { readonly first: number; readonly after: number },
+): ListedPage {
+  const rows = sql
+    .exec<{
+      project_id: number;
+      item_id: number;
+      status_option: string | null;
+      status_name: string | null;
+    }>(
+      "SELECT project_id, item_id, status_option, status_name FROM project_items WHERE number = ? AND project_id > ? ORDER BY project_id LIMIT ?",
       number,
+      q.after,
+      q.first + 1,
     )
-    .toArray()
-    .map((r) => ({ projectId: r.project_id, itemId: r.item_id }));
+    .toArray();
+  const total =
+    sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM project_items WHERE number = ?",
+        number,
+      )
+      .toArray()[0]?.n ?? 0;
+  const page = rows.slice(0, q.first).map((r): Listed => ({
+    projectId: r.project_id,
+    itemId: r.item_id,
+    status:
+      r.status_option === null
+        ? null
+        : { optionId: r.status_option, name: r.status_name ?? "" },
+  }));
+  return {
+    rows: page,
+    total,
+    after: rows.length > q.first ? (page.at(-1)?.projectId ?? null) : null,
+  };
 }
 
-export type { Membership };
+export type { ItemStatus, Listed, ListedPage, Membership };
 export {
   projectItemsMigrations as migrations,
   join,

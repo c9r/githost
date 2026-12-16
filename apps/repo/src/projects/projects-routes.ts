@@ -157,9 +157,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/items/:itemId(\\d+)",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), the directory's counts when archiving (1).",
+      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), the directory's counts when archiving (1), an issue's Repo told its Status when Status changed (1).",
   },
   {
     aspect: "projects",

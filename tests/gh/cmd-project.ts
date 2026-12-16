@@ -310,6 +310,16 @@ export default async function project(t: GhCtx) {
         ["Plan the board, renamed", "Done"],
         `item ${JSON.stringify(got)}`,
       );
+      // gh issue view's Projects: the issue's Repo keeps which Projects it's in and the Status.
+      const viewed = JSON.parse(
+        (await me.gh(["issue", "view", n, "-R", nwo, "--json", "projectItems"]))
+          .stdout,
+      ) as { projectItems: { title: string; status: { name: string } }[] };
+      eq(
+        viewed.projectItems.map((i) => [i.title, i.status.name]),
+        [[title, "Done"]],
+        `gh issue view's projectItems ${JSON.stringify(viewed)}`,
+      );
     },
   );
 

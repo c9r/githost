@@ -39,6 +39,19 @@ function idParam(
     : contract(name + " is not an id");
 }
 
+/** The request's JSON object, or a contract error. */
+async function bodyOf(request: Request): Promise<object> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return contract("Body is not JSON");
+  }
+  if (typeof body !== "object" || body === null)
+    return contract("Body is not an object");
+  return body;
+}
+
 /** POST's body: the Project and the item it is there. */
 async function membershipOf(
   request: Request,
@@ -63,6 +76,30 @@ async function membershipOf(
   )
     return contract("projectId and itemId are ids");
   return { projectId, itemId };
+}
+
+/** PUT's body: the item and its Status. */
+async function statusOf(request: Request): Promise<{
+  readonly itemId: number;
+  readonly status: ProjectItemsSql.ItemStatus;
+}> {
+  const body = await bodyOf(request);
+  const itemId = "itemId" in body ? body.itemId : undefined;
+  const status = "status" in body ? body.status : undefined;
+  if (
+    typeof itemId !== "number" ||
+    !Number.isSafeInteger(itemId) ||
+    itemId <= 0
+  )
+    return contract("itemId is an id");
+  if (status === null) return { itemId, status: null };
+  if (typeof status !== "object")
+    return contract("status is an object or null");
+  const optionId = "optionId" in status ? status.optionId : undefined;
+  const name = "name" in status ? status.name : undefined;
+  if (typeof optionId !== "string" || typeof name !== "string")
+    return contract("status has optionId and name");
+  return { itemId, status: { optionId, name } };
 }
 
 async function routeProjectItems(
@@ -103,6 +140,32 @@ async function routeProjectItems(
           return issue;
         }),
       );
+    }
+    case "GET /project-items/:number(\\d+)": {
+      await can(
+        access,
+        IssuesSql.selectRow(sql, number)?.isPull === 1
+          ? "pulls:read"
+          : "issues:read",
+      );
+      IssuesOps.mustIssue(access, number);
+      const first = Number(url.searchParams.get("first") ?? "100");
+      const after = Number(url.searchParams.get("after") ?? "0");
+      if (!Number.isSafeInteger(first) || first < 1 || first > 100)
+        contract("first must be between 1 and 100");
+      if (!Number.isSafeInteger(after) || after < 0)
+        contract("after must be a Project id");
+      return json(ProjectItemsSql.memberships(sql, number, { first, after }));
+    }
+    case "PUT /project-items/:number(\\d+)/:projectId(\\d+)": {
+      const told = await statusOf(request);
+      storage.transactionSync(() => {
+        ProjectItemsSql.rejoin(sql, number, {
+          projectId: idParam(params, "projectId"),
+          ...told,
+        });
+      });
+      return new Response(null, { status: 204 });
     }
     case "DELETE /project-items/:number(\\d+)/:projectId(\\d+)":
       storage.transactionSync(() => {

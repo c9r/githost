@@ -1,6 +1,7 @@
 // The project-items aspect's typed client (backend-client): one function per route in
 // project-items-routes.ts, each one call to the repository's object `r<repoId>`. Only a Project
-// calls it, with repo's own claim S(repo, project-items) on the person's seal.
+// calls join, status and leave, with repo's own claim S(repo, project-items) on the person's seal;
+// GraphQL's `projectItems` calls list, on the caller's own.
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { fetchDomain, formatAuthorization } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
@@ -36,6 +37,60 @@ async function join(
   return res.json<Issues.Val>();
 }
 
+/** `PUT /project-items/:n/:projectId`: the item's Status now. */
+async function status(
+  access: ProjectItemsAccess,
+  repoId: number,
+  number: number,
+  m: {
+    readonly projectId: number;
+    readonly itemId: number;
+    readonly status: ProjectItemsSql.ItemStatus;
+  },
+): Promise<void> {
+  const res = await fetchDomain(
+    access.RepoDomain.getByName("r" + String(repoId)),
+    "https://repo.local/project-items/" +
+      String(number) +
+      "/" +
+      String(m.projectId),
+    {
+      method: "PUT",
+      headers: {
+        ...formatAuthorization(access.token),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ itemId: m.itemId, status: m.status }),
+    },
+  );
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  await res.text();
+}
+
+/** `GET /project-items/:n`: a page of the Projects it's an item of, as the caller may read it. */
+async function list(
+  access: {
+    readonly RepoDomain: { getByName(name: string): DomainStub };
+    readonly token: string | undefined;
+  },
+  repoId: number,
+  number: number,
+  q: { readonly first: number; readonly after: number },
+): Promise<ProjectItemsSql.ListedPage> {
+  const res = await fetchDomain(
+    access.RepoDomain.getByName("r" + String(repoId)),
+    "https://repo.local/project-items/" +
+      String(number) +
+      "?first=" +
+      String(q.first) +
+      "&after=" +
+      String(q.after),
+    { method: "GET", headers: formatAuthorization(access.token) },
+  );
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  return res.json<ProjectItemsSql.ListedPage>();
+}
+
 /** `DELETE /project-items/:n/:projectId`: the membership ends. */
 async function leave(
   access: ProjectItemsAccess,
@@ -55,5 +110,8 @@ async function leave(
   await res.text();
 }
 
-export type { ProjectItemsAccess as Access };
-export { join, leave };
+type Listed = ProjectItemsSql.Listed;
+type ListedPage = ProjectItemsSql.ListedPage;
+
+export type { ProjectItemsAccess as Access, Listed, ListedPage };
+export { join, leave, list, status };

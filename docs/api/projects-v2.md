@@ -67,6 +67,12 @@ Where githost differs:
 - `items(query:)` isn't served yet: filtering comes with views.
 - Multi-select fields, team links and a draft's assignees aren't served yet.
 - `projectsV2` lists by number, newest first, whatever `orderBy` asks.
+- An issue's or pull request's `projectItems` (what `gh issue view` and `gh pr view` show) comes from
+  its repository, which keeps the projects it's in and each item's Status. So it answers each item's
+  `id`, its `project` (as a list shows one) and `fieldValueByName(name: "Status")`. The rest of an item
+  there, such as its other values or `content`, is its project's, so ask the project for it. A
+  private project shows there to its owner, and to the repository owner's people when the repository
+  owner owns it. A renamed Status option shows its new name at the item's next change.
 
 ## Who may
 

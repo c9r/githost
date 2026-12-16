@@ -21,6 +21,7 @@ import type * as BeaconPort from "./beacon-port.ts";
 import type * as CrossRefsPort from "./cross-refs-port.ts";
 import type * as ProjectFactsPort from "./project-facts-port.ts";
 import { projectName } from "../projects/projects.ts";
+import type * as Projects from "../projects/projects.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
@@ -933,7 +934,7 @@ function projectFactsPort(env: Env): ProjectFactsPort.Port {
         return "gone";
       }
       if (!res.ok) throw await fromHttpErrorResponse(res);
-      return res.json<{ readonly itemId: number }>();
+      return res.json<Projects.FactsAnswer>();
     },
   };
 }

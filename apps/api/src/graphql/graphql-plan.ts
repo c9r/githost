@@ -386,8 +386,13 @@ function planOf(
           );
       }
       const unless = NEEDED_UNLESS.get(key);
+      // An issue's `projectItems` keeps each item's Status: gh's `fieldValueByName(name: "Status")`.
+      const statusKept =
+        key === "ProjectV2Item.fieldValueByName" &&
+        a["name"] === "Status" &&
+        w.have.has("projectMembership");
       const need =
-        counted || (unless !== undefined && w.have.has(unless))
+        counted || statusKept || (unless !== undefined && w.have.has(unless))
           ? undefined
           : NEEDS.get(key);
       const within = need === undefined ? undefined : LEVEL_WITHIN.get(need);
@@ -408,7 +413,11 @@ function planOf(
         (type.name.endsWith("Connection") &&
           (name === "nodes" || name === "edges")) ||
         (type.name.endsWith("Edge") && name === "node");
-      const provides = PROVIDES.get(key);
+      // Its Project, from an issue's `projectItems`, is its directory row (as a list's), not its view.
+      const provides =
+        key === "ProjectV2Item.project" && w.have.has("projectMembership")
+          ? ["projectCounts"]
+          : PROVIDES.get(key);
       const childHave =
         provides !== undefined
           ? new Set(provides)

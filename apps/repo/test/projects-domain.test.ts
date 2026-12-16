@@ -556,8 +556,9 @@ describe("its items follow their issues", () => {
           project_id: number;
           item_id: number;
           pending: number;
+          status_name: string | null;
         }>(
-          "SELECT number, project_id, item_id, pending FROM project_items ORDER BY project_id",
+          "SELECT number, project_id, item_id, pending, status_name FROM project_items ORDER BY project_id",
         )
         .toArray(),
     );
@@ -597,12 +598,14 @@ describe("its items follow their issues", () => {
         project_id: p.id,
         item_id: item.itemId,
         pending: 0,
+        status_name: null,
       },
       {
         number: opened.number,
         project_id: gone.id,
         item_id: other.itemId,
         pending: 0,
+        status_name: null,
       },
     ]);
     await ok(call(projectOf(gone.id), owner, "DELETE", "/"));
@@ -668,6 +671,7 @@ describe("its items follow their issues", () => {
         project_id: p.id,
         item_id: item.itemId,
         pending: 0,
+        status_name: "Done",
       },
     ]);
 
@@ -701,6 +705,30 @@ describe("its items follow their issues", () => {
     expect(
       later.item.values.find((v) => v.fieldId === status?.fieldId),
     ).toEqual({ fieldId: status?.fieldId, kind: "option", optionId: todo?.id });
+
+    // The Status set by hand reached the Repo with the write; its list reads it.
+    const listed = await ok(
+      call<{
+        rows: { projectId: number; itemId: number; status: unknown }[];
+        total: number;
+      }>(
+        repoOf(repo.id),
+        owner,
+        "GET",
+        "/project-items/" + String(opened.number),
+      ),
+    );
+    expect(listed).toEqual({
+      rows: [
+        {
+          projectId: p.id,
+          itemId: item.itemId,
+          status: { optionId: todo?.id, name: "Todo" },
+        },
+      ],
+      total: 1,
+      after: null,
+    });
 
     // Deleting the item ends the membership in the Repo.
     await ok(

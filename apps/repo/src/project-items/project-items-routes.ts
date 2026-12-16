@@ -2,12 +2,41 @@
 // and leaving an issue or pull request it holds as an item (project-items-ops.ts). Only a Project
 // calls them, on repo's own claim: S(repo, project-items), which carries the person's seal (`on`)
 // where the Project acts for one.
-import { service, type Route } from "@githost/lib/route-table";
+import {
+  anonymous,
+  FRONTS,
+  job,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
 
 /** A Project, on repo's own claim, acting on the person's seal. */
 const PROJECT_ITEMS = service(["repo"], "project-items");
 
+/** A reader of the issue, as GET /issues/:n takes one. */
+const READ = [anonymous, principal, job, service(FRONTS, "collab")];
+
 const PROJECT_ITEMS_ROUTES: readonly Route[] = [
+  {
+    aspect: "project-items",
+    method: "GET",
+    path: "/project-items/:number(\\d+)",
+    accepts: READ,
+    // can() 2.
+    subrequests: 2,
+    summary:
+      "A page of the Projects the issue or pull request is an item of (issues:read or pulls:read), by Project id: ?first ≤ 100, ?after a Project id. Each with its item's id and Status as the Project last told it (ProjectItemsSql.ListedPage). Which of them the caller may see is the Projects' to say: GraphQL's `projectItems` asks the directory.",
+  },
+  {
+    aspect: "project-items",
+    method: "PUT",
+    path: "/project-items/:number(\\d+)/:projectId(\\d+)",
+    accepts: [PROJECT_ITEMS],
+    subrequests: 0,
+    summary:
+      "A Project telling its item's Status {itemId, status: {optionId, name} | null}, after a write set or cleared it. 204; nothing is made for a membership not here.",
+  },
   {
     aspect: "project-items",
     method: "POST",

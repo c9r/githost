@@ -22,6 +22,16 @@ interface ProjectPorts {
     number: number,
     m: { readonly projectId: number; readonly itemId: number },
   ) => Promise<Issues.Val>;
+  /** Its Repo told the item's Status (PUT /project-items/:n/:projectId). */
+  readonly status: (
+    repoId: number,
+    number: number,
+    m: {
+      readonly projectId: number;
+      readonly itemId: number;
+      readonly status: Projects.ItemStatus;
+    },
+  ) => Promise<void>;
   /** Its Repo forgets that it's an item here (DELETE /project-items/:n/:projectId). */
   readonly leave: (
     repoId: number,
@@ -634,12 +644,12 @@ async function addItem(
  * two workflows are enabled by default"): closed, or a pull request merged, sets Status to Done, when
  * the Status field has a Done option. Only on the change from open, so a Status someone set on a
  * closed item stays. 404 when the Project, or its item for the issue, is gone: its Repo forgets it.
- * Answers the item's id, which its Repo keeps. The directory's logins: 1 subrequest.
+ * Answers the item's id and Status, which its Repo keeps. The directory's logins: 1 subrequest.
  */
 async function contentChanged(
   ctx: ProjectContext,
   told: Projects.FactsTold,
-): Promise<{ readonly itemId: number }> {
+): Promise<Projects.FactsAnswer> {
   projectOf(ctx);
   const find = (): Projects.ItemVal | undefined => {
     const id = ProjectsSql.itemOfContent(
@@ -667,7 +677,7 @@ async function contentChanged(
   ProjectsSql.setFacts(ctx.sql, now.itemId, facts, ctx.now);
   if (now.content.facts.state === "open" && facts.state === "closed")
     toStatus(ctx, now.itemId, "Done");
-  return { itemId: now.itemId };
+  return { itemId: now.itemId, status: statusOf(ctx, now.itemId) };
 }
 
 /** A workflow's Status: the option named `name`, when the Project's Status field has one. */
@@ -927,7 +937,51 @@ async function patchItem(
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   if (p.archived !== null && p.archived !== (had.archivedAt !== null))
     await recount(ctx);
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  if (
+    statusId !== undefined &&
+    sets.some((x) => x.fieldId === statusId) &&
+    had.content.type !== "DraftIssue"
+  )
+    await tellStatus(ctx, had.content.facts, itemId);
   return { ...withItem(ctx, itemId), before };
+}
+
+/** The item's Status option now, by its id and name; null for none. */
+function statusOf(ctx: ProjectContext, itemId: number): Projects.ItemStatus {
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  if (statusId === undefined) return null;
+  const v = ProjectsSql.selectItem(ctx.sql, itemId)?.values.find(
+    (x) => x.fieldId === statusId,
+  );
+  if (v?.kind !== "option") return null;
+  const o = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
+    (x) => x.id === v.optionId,
+  );
+  return o === undefined ? null : { optionId: o.id, name: o.name };
+}
+
+/**
+ * An issue's Repo told its item's new Status, for the issue's `projectItems` (1). If that call
+ * fails, the write stands, and the Repo learns it at the issue's next change (contentChanged).
+ */
+async function tellStatus(
+  ctx: ProjectContext,
+  facts: Projects.ContentFacts,
+  itemId: number,
+): Promise<void> {
+  await ctx.ports
+    .status(facts.repoId, facts.number, {
+      projectId: projectOf(ctx).id,
+      itemId,
+      status: statusOf(ctx, itemId),
+    })
+    .catch((error: unknown) => {
+      console.error(
+        "project-items status failed; the Repo learns it at its next change:",
+        error instanceof Error ? error.message : String(error),
+      );
+    });
 }
 
 /** updateProjectV2ItemPosition: after an item, or first for null. */
