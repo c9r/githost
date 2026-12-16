@@ -361,3 +361,40 @@ fn the_runners_own_folder_in_the_clone_is_not_work() {
     assert_eq!(k.result, "nothing", "{k:?}");
     let _ = std::fs::remove_dir_all(&wd);
 }
+
+/// A repository the agent may only read (githost.ai: sd-budget's clone of the record): githost
+/// refuses its push, so its work there is skipped, kept on disk, and the note says why in githost's
+/// words, for a person to save it by hand.
+#[test]
+fn a_repository_the_agent_may_only_read_is_skipped_with_githosts_reason() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r-read");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    std::fs::write(repo.join("notes.md"), "work\n").unwrap();
+    fake.state
+        .0
+        .lock()
+        .unwrap()
+        .read_only
+        .insert("alice".into());
+    let http: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let k = ended::keep(
+        &wd,
+        &repo,
+        &ctx(&fake, "t1", "ended/alice/20261213T000000Z"),
+        &http,
+    );
+    assert_eq!(k.result, "skipped", "{k:?}");
+    let note = k.notes.join(" ");
+    assert!(note.contains(&url), "names the repository: {note}");
+    assert!(
+        note.contains("403") && note.contains("Only read access"),
+        "githost's reason: {note}"
+    );
+    let _ = std::fs::remove_dir_all(&wd);
+}

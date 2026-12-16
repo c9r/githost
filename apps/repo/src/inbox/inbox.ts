@@ -694,7 +694,7 @@ interface MessageState {
 /** Who sends a message, as their credential says. */
 type Sender = Pick<
   ClaimsPrincipal,
-  "kind" | "id" | "login" | "owner" | "chain"
+  "kind" | "id" | "login" | "owner" | "chain" | "session"
 >;
 
 /** `POST /forwarded/deliveries`: what was addressed to a retired agent, for who stands in for it. */

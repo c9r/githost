@@ -13,6 +13,12 @@ const NOTICE_PATHS = 20;
 const NOTICE_REFS = 50;
 /** A branch with no push this long is stale, not active work: its rows go. */
 const STALE_MS = 30 * 86_400_000;
+/**
+ * Open work, which an overlap is told of: a ref with an open pull request, or pushed to this
+ * recently (product-head, 2026-12-16; a default to argue with). A branch left behind doesn't keep its
+ * agents hearing of everyone else's work; it shows on the overlaps page until STALE_MS sweeps it.
+ */
+const OPEN_MS = 7 * 86_400_000;
 /** Watched for every agent with open work (the gateway's WATCHED): changed on the default branch. */
 const WATCHED: readonly string[] = [
   "AGENTS.md",
@@ -75,6 +81,7 @@ export {
   NOTICE_PATHS,
   NOTICE_REFS,
   STALE_MS,
+  OPEN_MS,
   WATCHED,
   WATCH_PAGE,
 };

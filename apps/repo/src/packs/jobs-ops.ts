@@ -34,6 +34,7 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
@@ -182,6 +183,7 @@ async function repack(context: Repo.Context): Promise<void> {
       );
       ReclaimOps.afterJob(sql, Date.now());
       SearchOps.afterJob(sql, Date.now());
+      RemovalOps.afterJob(sql, Date.now());
     });
     throw error;
   }
@@ -231,8 +233,10 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     if (job.state === "running") {
       if (now >= job.deadline) {
         refuse(context, job.jobId, "no report by its deadline", now);
+        RemovalOps.swapped(context, job.jobId, now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
+        RemovalOps.afterJob(sql, now);
         MirrorOps.afterJob(sql, now);
         if (job.kind !== "repack") noteRepack(sql, now);
       }
@@ -244,6 +248,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       result = parseResult(JSON.parse(job.result ?? "null"));
     } catch (error) {
       refuse(context, job.jobId, "report: " + messageOf(error), now);
+      RemovalOps.swapped(context, job.jobId, now);
       return;
     }
     if (!result.ok) refuse(context, job.jobId, "engine: " + result.error, now);
@@ -278,11 +283,12 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         noteInsert(sql, now);
     } else swapRepack(context, job, result.value, now);
     // A reclaim step or an index build that found this job running goes now, and a repack that
-    // did (a repack's own swap marks the next, and its refusal waits for an insert). A removed
-    // job's tips that it didn't list wait again, RETRY_MS on: so after afterJob, which would ask
-    // for them at once, and a job that always fails doesn't start again and again.
+    // did (a repack's own swap marks the next, and its refusal waits for an insert). A removal's
+    // look leaves `looking` first, so another can be asked.
+    RemovalOps.swapped(context, job.jobId, now);
     ReclaimOps.afterJob(sql, now);
     SearchOps.afterJob(sql, now);
+    RemovalOps.afterJob(sql, now);
     MirrorOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);
   });
