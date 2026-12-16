@@ -3,10 +3,13 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/timeline/0001-messages.sql";
+import migration0002 from "../../../migrations/timeline/0002-sessions.sql";
+import type * as Ingest from "../ingest/ingest.ts";
 import type * as Timeline from "./timeline.ts";
 
 const timelineMigrations: readonly Migration[] = [
   { aspect: "timeline", version: 1, name: "messages", sql: migration0001 },
+  { aspect: "timeline", version: 2, name: "sessions", sql: migration0002 },
 ];
 
 type MessageRow = {
@@ -109,6 +112,51 @@ function selectActsOf(
     .toArray();
 }
 
+type SessionRow = {
+  readonly seq: number;
+  readonly at: number;
+  readonly accountId: number;
+  readonly session: string;
+  readonly moment: Ingest.SessionMoment;
+  readonly why: Ingest.SessionWhy | null;
+  readonly until: number | null;
+  readonly detail: string | null;
+};
+
+/** Keep a moment of an agent's session, as its Account delivered it (once: the stream is ordered and acked). */
+function insertSession(sql: SqlStorage, e: Ingest.AccountSessionEvent): void {
+  sql.exec(
+    "INSERT INTO timeline_session (account_id, session, moment, why, until, detail, at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?)",
+    e.accountId,
+    e.session,
+    e.moment,
+    e.why,
+    e.until,
+    e.detail,
+    e.at,
+  );
+}
+
+/** The session moments of `accountIds` (the caller bounds them), older than `before` by (at, seq), newest first. */
+function selectSessions(
+  sql: SqlStorage,
+  accountIds: readonly number[],
+  before: readonly [number, number],
+  limit: number,
+): SessionRow[] {
+  return sql
+    .exec<SessionRow>(
+      "SELECT seq, at, account_id AS accountId, session, moment, why, until, detail " +
+        "FROM timeline_session WHERE account_id IN (SELECT value FROM json_each(?)) " +
+        "AND (at, seq) < (?, ?) ORDER BY at DESC, seq DESC LIMIT ?",
+      JSON.stringify(accountIds),
+      ...before,
+      limit,
+    )
+    .toArray();
+}
+
 /** Whether `accountId` has a message with `other`, either way: one index seek. */
 function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
   return (
@@ -122,9 +170,11 @@ function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
   );
 }
 
-export type { ActRow, MessageRow };
+export type { ActRow, MessageRow, SessionRow };
 export {
   insertMessage,
+  insertSession,
+  selectSessions,
   selectActsOf,
   selectMessages,
   spokeWith,

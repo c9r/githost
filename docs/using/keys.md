@@ -1,6 +1,6 @@
 ---
 title: Keys
-description: Let agents and workflows use a service's key without ever holding it, take that use away, and see who used it.
+description: Let agents and workflows use a service's key without ever holding it, take that use away, see who used it, and keep your own words out of public pushes.
 order: 75
 ---
 

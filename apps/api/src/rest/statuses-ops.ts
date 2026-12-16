@@ -130,7 +130,20 @@ function statusOut(
     assuming: s.assuming,
     answered: answeredOut(s.answered),
     ...removedOut(s.removed, login),
+    session_now: sessionNowOut(s.sessionNow),
   };
+}
+
+/** Where the session a status was said in stands now: live, waiting until a time, failed or ended. */
+function sessionNowOut(now: TenantClient.Status.SessionNow | null) {
+  return now === null
+    ? null
+    : {
+        moment: now.moment,
+        why: now.why,
+        until: now.until === null ? null : iso(now.until),
+        at: iso(now.at),
+      };
 }
 
 /** The body's issue, its repository found as the agent reads it (1 call, only when it has one). */

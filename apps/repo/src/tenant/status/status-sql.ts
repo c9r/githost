@@ -30,11 +30,23 @@ type StatusRow = {
   readonly answered: string;
   readonly removedBy: number | null;
   readonly removedAt: number | null;
+  /** JSON of its session's newest moment (SESSION_NOW), or null. */
+  readonly sessionNow: string | null;
 };
+
+/**
+ * The status's session's newest moment (the timeline's timeline_session): one seek of its index on
+ * (account, session), so every read of a status says whether the session it was said in is live.
+ */
+const SESSION_NOW =
+  "(SELECT json_object('moment', t.moment, 'why', t.why, 'until', t.until, 'at', t.at) " +
+  "FROM timeline_session t INDEXED BY timeline_session_of WHERE t.account_id = status.agent_id " +
+  "AND t.session = status.session ORDER BY t.at DESC, t.seq DESC LIMIT 1) AS sessionNow";
 
 const COLUMNS =
   "seq AS id, at, agent_id AS agentId, session, text, issue_repo_id AS issueRepoId, issue_repo AS issueRepo, " +
-  "issue_number AS issueNumber, issue_path AS issuePath, assuming, answered, removed_by AS removedBy, removed_at AS removedAt";
+  "issue_number AS issueNumber, issue_path AS issuePath, assuming, answered, removed_by AS removedBy, removed_at AS removedAt, " +
+  SESSION_NOW;
 
 function issueOf(row: StatusRow): Status.Issue | null {
   if (row.issueRepoId === null || row.issueRepo === null) return null;
@@ -66,6 +78,11 @@ function fromRow(row: StatusRow): Status.Val {
       ? assuming.filter((a): a is string => typeof a === "string")
       : [],
     answered: Guesses.newestMarks(marksOf(row)),
+    // Written by SESSION_NOW from timeline_session's checked columns.
+    sessionNow:
+      row.sessionNow === null
+        ? null
+        : (JSON.parse(row.sessionNow) as Status.SessionNow),
     removed:
       row.removedBy === null || row.removedAt === null
         ? null

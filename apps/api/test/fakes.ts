@@ -1930,6 +1930,12 @@ async function fakeTenant(
         { n: 1, at: Date.UTC(2026, 11, 3), path: "decisions/one-server.md" },
       ],
       removed: null,
+      sessionNow: {
+        moment: "waiting",
+        why: "limit",
+        until: Date.UTC(2026, 11, 3, 1),
+        at: Date.UTC(2026, 11, 3),
+      },
     };
     if (s.method === "DELETE") return { status: 204, body: null };
     if (s.method === "POST") return { status: 201, body: said };

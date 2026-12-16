@@ -86,6 +86,13 @@ const SAID = {
       decision: "decisions/one-server.md",
     },
   ],
+  // Its session waits on a usage limit, until an hour later.
+  session_now: {
+    moment: "waiting",
+    why: "limit",
+    until: "2026-12-03T01:00:00.000Z",
+    at: "2026-12-03T00:00:00.000Z",
+  },
 };
 
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */

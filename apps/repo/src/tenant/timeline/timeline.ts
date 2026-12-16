@@ -3,6 +3,7 @@
 // are read where they're kept (status, views' actor_feed, the audit log's copies), so nothing is
 // stored twice.
 import type * as Audit from "@githost/lib/audit";
+import type * as Ingest from "../ingest/ingest.ts";
 import type * as Status from "../status/status.ts";
 
 /** A page's most events. */
@@ -14,8 +15,14 @@ const MAX_RECORD = 20;
 /** A message's most bytes, as the Inbox takes it (threads-ops.ts MAX_TEXT). */
 const MAX_TEXT = 16 * 1024;
 
-type TimelineKind = "message" | "status" | "push" | "act";
-const KINDS: readonly TimelineKind[] = ["message", "status", "push", "act"];
+type TimelineKind = "message" | "status" | "push" | "act" | "session";
+const KINDS: readonly TimelineKind[] = [
+  "message",
+  "status",
+  "push",
+  "act",
+  "session",
+];
 
 type TimelineAccountKind = "user" | "agent";
 
@@ -104,11 +111,24 @@ interface TimelineAct extends TimelineBase {
   readonly after: Audit.State | null;
 }
 
+/** A moment of one of the agent's sessions: started, resumed, waiting until a time, failed, ended. */
+interface TimelineSession extends TimelineBase {
+  readonly kind: "session";
+  readonly session: string;
+  readonly moment: Ingest.SessionMoment;
+  readonly why: Ingest.SessionWhy | null;
+  /** When it carries on by itself: a waiting moment's. */
+  readonly until: number | null;
+  /** The runner's own words, as it said them. */
+  readonly detail: string | null;
+}
+
 type TimelineEvent =
   | TimelineMessage
   | TimelineStatus
   | TimelinePush
-  | TimelineAct;
+  | TimelineAct
+  | TimelineSession;
 
 /** Whose: one agent's, those of the agents one account made, or every agent's here. */
 type TimelineOf =
@@ -148,6 +168,7 @@ export type {
   TimelineOf as Of,
   TimelinePage as Page,
   TimelinePush as Push,
+  TimelineSession as SessionEvent,
   TimelineQuery as Query,
   TimelineRecordAnswer as RecordAnswer,
   TimelineRecordBody as RecordBody,
