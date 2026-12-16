@@ -67,7 +67,7 @@ import {
   viewSaid,
   type Change,
 } from "./views-page";
-import { repoParam } from "./format";
+import { pullPath, repoParam } from "./format";
 import {
   defaultFields,
   fieldsOf,
@@ -976,6 +976,12 @@ export async function boardPage(
               parent: values.parent,
             }),
           );
+          // A default branch that takes only pull requests: the project's pull request, opened.
+          if (made.pull !== null)
+            return Astro.redirect(
+              `${pullPath(name, made.pull)}?${new URLSearchParams({ done: `Started ${values.name} on ${made.branch ?? "its own branch"}, and opened this pull request to add it.` })}`,
+              303,
+            );
           return Astro.redirect(
             `${here}?${new URLSearchParams({ made: made.path, as: values.name })}`,
             303,

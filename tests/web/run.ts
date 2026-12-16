@@ -5125,6 +5125,41 @@ try {
           ),
         `file an issue with no issues folder yet: ${filed.status} ${filed.location}`,
       );
+      // main taking changes only by pull request: Start project puts it on its own branch and opens
+      // the pull request, and the writer lands on it, never on a git command.
+      await api(
+        "PUT",
+        "/api/v3/repos/acceptance/starts/branches/main/protection",
+        {
+          body: {
+            required_status_checks: null,
+            enforce_admins: true,
+            required_pull_request_reviews: {
+              required_approving_review_count: 1,
+            },
+            restrictions: null,
+          },
+        },
+      );
+      const proposed = await wb.post(page, {
+        op: "start",
+        name: "Coast path",
+        parent: "",
+      });
+      expect(
+        proposed.status === 303 &&
+          /^\/acceptance\/starts\/pull\/\d+\?done=/.test(
+            proposed.location ?? "",
+          ),
+        `start on a protected branch: ${proposed.status} ${proposed.location}`,
+      );
+      const pr = await wb.get(proposed.location!);
+      expect(
+        pr.html.includes("Project: Coast path") &&
+          pr.html.includes("project/coast-path") &&
+          pr.html.includes("opened this pull request to add it"),
+        "the pull request page doesn't show the proposed project",
+      );
     },
   );
 
