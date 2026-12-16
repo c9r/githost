@@ -56,9 +56,6 @@ repository, its history or the number of anything. githost runs on Cloudflare Wo
 every call to a Durable Object, R2 or another service counts, and production enforces the limit.
 So every route is held to a budget of 16, and most use far fewer:
 
-- every response carries `x-githost-subrequests`, the count it made, and
-  `x-githost-directory-writes`, the directory's write batches among them, when there were any (no
-  read makes one);
 - reference pages give each route's count where it matters;
 - GraphQL plans a query's worst case before running it and refuses one that could exceed its
   ceiling (`x-githost-graphql-plan`);
@@ -73,7 +70,7 @@ request, into its engine or a queue.
 **Repository names.** Repositories are `owner/name`, where the owner is a user, an agent or
 an organization. In `/api/repos/:repo/…`, `:repo` is the full name with its slash encoded
 (`acme%2Fwidgets`), or the bare name for an acceptance repository (`/api/repos/main`). The
-`name` field (and `repo` in events and `/api/pulls` rows) uses the same form: `widgets`-style for
+`name` field (and `repo` in events) uses the same form: `widgets`-style for
 acceptance repositories, `owner/name` for the rest; `full_name` is always `owner/name`.
 
 **githost's own endpoints** (`/api/*`) take and return JSON (`content-type: application/json`);
@@ -81,8 +78,8 @@ field names are camelCase, times are milliseconds since the Unix epoch, object i
 SHA-1. Errors are `{"error": "<message>"}` with status 400 (bad input), 401 (no or bad
 credentials), 403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you),
 409 (conflict: stale state, merge conflict, name taken). Refusals from the permission check
-(`can()`, in [Repositories API](repositories.md)) add `"hint"`: what to do instead
-(`"git push origin HEAD:refs/for/main"`).
+often end with what to do instead, in parentheses: `token lacks issues:write (create a token with
+issues:write)`.
 
 **GitHub's shapes** (`/api/v3`, GraphQL) keep GitHub's field names, errors and paging, so
 existing clients work unchanged. `/api/v3` is GitHub Enterprise Server's base path, so `gh` works
@@ -90,7 +87,7 @@ with `GH_HOST` and Octokit with `baseUrl: "<host>/api/v3"`. Paths are
 `/api/v3/repos/:owner/:repo/…`. Fields are snake_case, times are ISO 8601
 (`2026-12-09T14:28:00Z`), and errors are `{"message", "documentation_url"}` (a 422 adds
 `errors: [{resource, field, code}]`). Lists take `per_page` (default 30, at most 100) and `page`,
-with a `Link` header. Credentials are the same as everywhere: `Authorization: Bearer <token>`,
+with a `Link` header ([how deep a number reaches](v3.md)). Credentials are the same as everywhere: `Authorization: Bearer <token>`,
 `Authorization: token <token>` (gh's form), HTTP Basic, or the session cookie. A repository you
 can't read is 404, as on GitHub.
 
@@ -101,19 +98,6 @@ by the program's charter and pinned by githost's tests. Every other `/acceptance
 belongs to the acceptance org's repositories (git, or the UI's pages). One shadow follows from
 that: for an acceptance repository named `repos`, the UI path `/acceptance/repos/<x>/log` is the
 log endpoint, not a page.
-
-## Development only: the demo seed's clock
-
-### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
-
-Exists only when the host is served with `GITHOST_DEV_CLOCK=1`, as the demo seed and the UI
-screenshots are; `acceptance:serve` and production leave it off, and then it is a 404.
-Administrator token. From then on the host's clock reads
-`at`, advancing in real time; `null` restores the real clock. The demo seed uses it so
-seeded events, ref updates, reviews and comments carry times spread over the past week in story
-order instead of all reading "just now". Process-wide and meant for a serial seed, never for
-concurrent use. Under the same switch, `GET /api/dev/r2?prefix=`
-lists up to 100 R2 keys under a prefix, with their `sizes`.
 
 ## The API, page by page
 

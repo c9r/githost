@@ -13,7 +13,10 @@ import { standIn } from "./stand-in.ts";
 const mcp = await startStub();
 mcp.setBudget({ budget_usd: 25, spent_usd: 0, headroom_usd: 25 });
 
-type Job = { id: string; kind: string; session: string } & Record<string, unknown>;
+type Job = { id: string; kind: string; session: string } & Record<
+  string,
+  unknown
+>;
 
 const jobs: Job[] = [];
 const acks: Record<string, unknown> = {};
@@ -22,7 +25,11 @@ const reports: unknown[] = [];
 const disk = new Map<string, Buffer>();
 const transcripts = new Map<string, Buffer>();
 /** Every credential the container sent, by where it sent it. */
-const sent = { runner: new Set<string>(), claude: new Set<string>(), disk: new Set<string>() };
+const sent = {
+  runner: new Set<string>(),
+  claude: new Set<string>(),
+  disk: new Set<string>(),
+};
 /** When each session started. */
 const started = new Map<string, string>();
 let saves = 0;
@@ -50,22 +57,37 @@ createServer((req, res) => {
         waiting: jobs.length,
         reports: reports.at(-1) ?? null,
         disk: Object.fromEntries([...disk].map(([k, v]) => [k, v.length])),
-        transcripts: Object.fromEntries([...transcripts].map(([k, v]) => [k, v.length])),
+        transcripts: Object.fromEntries(
+          [...transcripts].map(([k, v]) => [k, v.length]),
+        ),
         answers: standIn.answers,
         usage: mcp.usage.length,
-        sent: { runner: [...sent.runner], claude: [...sent.claude], disk: [...sent.disk] },
+        sent: {
+          runner: [...sent.runner],
+          claude: [...sent.claude],
+          disk: [...sent.disk],
+        },
       });
     if (path === "/test/job") {
       jobs.push(JSON.parse((await body(req)).toString()) as Job);
       return json({});
     }
+    if (path === "/mcp" && req.headers.host !== "mcp.githost.internal") {
+      // A deployed githost sends this to its sign-in page: MCP has a host of its own.
+      res.writeHead(303, { location: "/signin" });
+      res.end();
+      return;
+    }
     if (path === "/mcp") {
       const answer = await fetch(mcp.url, {
         method: req.method ?? "POST",
-        ...(req.method === "POST" ? { body: await body(req) } : {}),
+        ...(req.method === "POST"
+          ? { body: new Uint8Array(await body(req)) }
+          : {}),
       });
       res.writeHead(answer.status, {
-        "content-type": answer.headers.get("content-type") ?? "application/json",
+        "content-type":
+          answer.headers.get("content-type") ?? "application/json",
       });
       res.end(Buffer.from(await answer.arrayBuffer()));
       return;
@@ -91,17 +113,30 @@ createServer((req, res) => {
       res.end(found);
       return;
     }
-    if (!path.startsWith("/api/runner")) return json({ error: "stand-in" }, 404);
+    if (!path.startsWith("/api/runner"))
+      return json({ error: "stand-in" }, 404);
     sent.runner.add(cred);
-    if (path === "/api/runner") return json({ id: "r1", name: "a1", capacity: 1, sessions: [] });
+    if (path === "/api/runner")
+      return json({
+        ...{ id: "r1", name: "a1", capacity: 1, sessions: [] },
+        mcp_url: "http://mcp.githost.internal/mcp",
+      });
     if (path === "/api/runner/jobs/take") {
-      const { wait } = JSON.parse((await body(req)).toString()) as { wait: number };
-      for (let i = 0; i < Math.min(wait, 5) * 10 && jobs.length === 0; i++)
+      const { wait } = JSON.parse((await body(req)).toString()) as {
+        wait: number;
+      };
+      for (
+        let i = 0;
+        i < Math.min(wait, 5) * 10 && jobs.length === 0 && !res.destroyed;
+        i++
+      )
         await new Promise((r) => setTimeout(r, 100));
-      const job = jobs.shift() ?? null;
+      // A killed container's call stays here a moment; it mustn't take the next one's job.
+      const job = res.destroyed ? null : (jobs.shift() ?? null);
       // The agent's live session, as githost's `session` tool tells the plugin.
       if (job !== null && job.kind !== "stop") {
-        if (!started.has(job.session)) started.set(job.session, new Date().toISOString());
+        if (!started.has(job.session))
+          started.set(job.session, new Date().toISOString());
         mcp.setSession({
           id: job.session,
           state: "working",
@@ -116,11 +151,17 @@ createServer((req, res) => {
       acks[ack] = JSON.parse((await body(req)).toString());
       return json({});
     }
-    const [, session = "", what] = /^\/api\/runner\/sessions\/([^/]+)\/(\w+)$/.exec(path) ?? [];
+    const [, session = "", what] =
+      /^\/api\/runner\/sessions\/([^/]+)\/(\w+)$/.exec(path) ?? [];
     if (what === "token")
-      return json({ token: "gha_for-this-session", expires_at: Math.floor(Date.now() / 1000) + 3600 });
+      return json({
+        token: "gha_for-this-session",
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      });
     if (what === "state") {
-      const { state } = JSON.parse((await body(req)).toString()) as { state: string };
+      const { state } = JSON.parse((await body(req)).toString()) as {
+        state: string;
+      };
       states.push({ session, state, saves });
       return json({});
     }

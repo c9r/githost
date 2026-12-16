@@ -40,7 +40,7 @@ import {
   signedIn,
   type Names,
 } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -142,7 +142,10 @@ async function threadPage(
   place: ThreadPlace | undefined,
 ): Promise<Page<NotificationThread>> {
   const ref = inboxOf(deps);
-  const limit = limitOf({ limit: q.limit ?? NOTIFICATIONS_LIMIT });
+  const { limit, skip } = spanOf({
+    ...q,
+    limit: q.limit ?? NOTIFICATIONS_LIMIT,
+  });
   const cursor = keyOf(q, "threads");
   const answer = await inboxThreads(deps.inbox, ref, {
     all: q.all === true,
@@ -153,6 +156,7 @@ async function threadPage(
     place,
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const names = await namesOf(
     deps,
@@ -163,6 +167,7 @@ async function threadPage(
     // A thread whose repository has left the directory (a deletion in flight) is left out.
     items: answer.threads.flatMap((t) => shapeThread(deps, t, names) ?? []),
     next: answer.next === null ? null : cursorOf("threads", answer.next),
+    ...(answer.withheld === undefined ? {} : { withheld: answer.withheld }),
   };
 }
 
@@ -346,6 +351,8 @@ export async function countNotifications(deps: Deps): Promise<CountAnswer> {
 /** What the agents' channel answers: one delivery of lines, or null when nothing's ready. */
 export interface DeliveryAnswer {
   readonly delivery: ReturnType<typeof deliveryShape>;
+  /** What the caller's token or grant keeps from it; absent when nothing is. */
+  readonly withheld?: readonly string[];
 }
 
 /**
@@ -371,6 +378,7 @@ export async function namedDelivery(
       },
       people: (id) => names.accounts.get(id),
     }),
+    ...(taken.withheld === undefined ? {} : { withheld: taken.withheld }),
   };
 }
 

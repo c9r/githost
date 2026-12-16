@@ -8,6 +8,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import { Miniflare } from "miniflare";
 import { makeKeys } from "../../../config/keys.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
+import { runnerEgress } from "../src/runner-egress.ts";
 import { builtWorker } from "./built-worker.ts";
 
 const DIR = resolve(import.meta.dirname, "..");
@@ -219,6 +220,39 @@ void describe("RunnerEgress", () => {
       "an egress with no dispatch",
     );
     assert.equal(seen.length, 0, "nothing reached the origin");
+  });
+
+  void it("tells the runner's object of its own calls that githost accepted, and of no other", async () => {
+    const heard: string[] = [];
+    const ask = (
+      path: string,
+      { works = true, status = 200, method = "GET" } = {},
+    ): Promise<Response> =>
+      runnerEgress(new Request(`http://gateway.internal${path}`, { method }), {
+        dispatch: MINE,
+        gateway: `http://${base}`,
+        heard: async (dispatch) => {
+          heard.push(dispatch);
+          if (!works) throw new Error("the object is restarting");
+          await Promise.resolve();
+        },
+        send: () => Promise.resolve(new Response("sent", { status })),
+      });
+    assert.equal(await (await ask(`${CI}/workflows`)).text(), "sent");
+    assert.deepEqual(heard, [MINE]);
+    assert.equal((await ask("/api/v3/user")).status, 403);
+    for (const status of [302, 401, 403, 404, 500])
+      assert.equal((await ask(`${CI}/x`, { status })).status, status);
+    const checkout = "/acme/widgets/git-upload-pack";
+    assert.equal((await ask(checkout, { method: "POST" })).status, 200);
+    // Any of these a process a job left behind can make without end.
+    assert.deepEqual(heard, [MINE], "a refused call or a checkout isn't work");
+    // Its failure never costs the runner its call.
+    assert.equal(
+      await (await ask(`${CI}/workflows`, { works: false })).text(),
+      "sent",
+    );
+    assert.equal(heard.length, 2);
   });
 
   void it("hands a redirect back instead of following it", async () => {

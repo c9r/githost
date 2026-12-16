@@ -25,6 +25,7 @@ import * as PacksSql from "../src/packs/packs-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { codeGrant } from "../src/code/code-ops.ts";
@@ -145,7 +146,11 @@ async function seed(repoId: number, count: number, key: string): Promise<void> {
       RefsSql.apply(
         sql,
         commands,
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         Date.now(),
         false,
       );
@@ -304,7 +309,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: oid(9999), new: ahead }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -443,7 +452,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: ahead, new: mine }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -455,7 +468,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: ahead, new: theirs }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -514,6 +531,7 @@ describe("forks", () => {
             refs: [],
             paths: [],
             hooks: false,
+            countsAs: null,
             grantVersion: null,
             grant: null,
             teams: [],
@@ -536,6 +554,7 @@ describe("forks", () => {
             refs: [],
             paths: [],
             hooks: false,
+            countsAs: null,
             grantVersion: null,
             grant: null,
             teams: [],
@@ -617,6 +636,7 @@ describe("forks", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -636,7 +656,7 @@ describe("forks", () => {
     const judged = await sync();
     expect(judged.status).toBe(422);
     expect(await judged.json<{ message: string }>()).toMatchObject({
-      message: expect.stringContaining("no syncs on Fridays"),
+      message: expect.stringContaining("no syncs on Fridays") as unknown,
     });
     expect(
       await runInDurableObject(
@@ -672,7 +692,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: theirs, new: oid(0xe55) }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -855,8 +879,8 @@ describe("forks", () => {
       });
     await insert(990_001, "public");
     await insert(990_002, "private");
-    const listed = async (p: Principal | null): Promise<number[]> => {
-      const res = await domain(parentId).fetch("https://repo/forks", {
+    const listed = async (p: Principal | null, q = ""): Promise<number[]> => {
+      const res = await domain(parentId).fetch("https://repo/forks" + q, {
         headers:
           p === null
             ? {}
@@ -887,6 +911,11 @@ describe("forks", () => {
     };
     expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
     expect(await listed(null)).toEqual([990_001]);
+    // A numbered page counts the forks its reader sees.
+    expect(await listed(user(PARENT, "openly"), "?per_page=1&skip=1")).toEqual([
+      990_001,
+    ]);
+    expect(await listed(null, "?per_page=1&skip=1")).toEqual([]);
     expect(await listed(narrow)).toEqual([990_001]);
     const snapshot = await domain(parentId).fetch(
       "https://repo/forks/snapshot",
@@ -935,7 +964,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: oid(9999), new: ahead }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -1021,6 +1054,7 @@ describe("forks", () => {
         objects: 10,
         bytes: 1000,
         duplicates,
+        stray: false,
       });
       const marks = (): Record<string, number> =>
         Object.fromEntries(
@@ -1041,7 +1075,13 @@ describe("forks", () => {
       ForksOps.addPacks(sql, [pack("r1/a")], 1);
       listPack(
         sql,
-        { ...pack("r2/own"), agent: "x", cut: null, merged: null },
+        {
+          ...pack("r2/own"),
+          agent: "x",
+          cut: null,
+          merged: null,
+          stray: undefined,
+        },
         2,
       );
       ForksOps.addPacks(sql, [pack("r1/a"), pack("r1/b")], 3);
@@ -1144,6 +1184,7 @@ describe("forks", () => {
               refs: [],
               paths: [],
               hooks: false,
+              countsAs: null,
               grantVersion: q.accountId === HELPER ? 3 : null,
               grant: null,
               teams: [],
@@ -1347,7 +1388,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/feature", old: ZERO_OID, new: feature }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -1411,6 +1456,7 @@ describe("forks", () => {
       ),
     ).toEqual([parentId]);
     const pushed = oid(0xbeef);
+    const lead = 2 ** 40 + 4303;
     await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
       instance.context = undefined;
       const context = instance.initContext();
@@ -1426,12 +1472,11 @@ describe("forks", () => {
               forced: false,
             },
           ],
+          // An agent that the owner's agent `lead` made, with no role of its own in either.
           {
-            by: { accountId: 4303, ownerId: null },
-            kind: "user",
+            act: actOf(lead + 1, 4303, { chain: [lead, 4303] }),
             reason: "push",
             session: null,
-            chain: [],
           },
           Date.now(),
           false,
@@ -1494,7 +1539,89 @@ describe("forks", () => {
         instance.context = undefined;
         return PullsSql.selectRow(context.sql, number)?.headOid;
       });
+    // Whom its pusher counts as, the base's own Tenant says.
+    const tenantMade = await env.TenantDomain.getByName("t4303").fetch(
+      "https://tenant.local/",
+      {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "auth",
+              key: TEST_KEYS.authPrivate,
+              sub: { kind: "service", purpose: "construct", anonymous: true },
+            })),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          tenantId: 4303,
+          kind: "User",
+          firstOwner: null,
+        }),
+      },
+    );
+    expect(tenantMade.status).toBeLessThan(300);
     expect(await follow(null)).toBe(pushed);
+    // A required review there counts the push as its maker's, as it would one made to the base.
+    expect(
+      await runInDurableObject(
+        domain(parentId),
+        (_: RepoDomain, state: DurableObjectState) => {
+          const { sql } = state.storage;
+          const row = PullsSql.selectRow(sql, number);
+          return PullsSql.selectPusher(sql, number, row?.revision ?? 0);
+        },
+      ),
+    ).toMatchObject({ accountId: lead + 1, countsAs: { accountId: lead } });
+    // So where the last pusher can't approve, neither can another agent of that maker; somebody
+    // else can.
+    const approvedBy = (by: number, roleFrom: Acts.RoleFrom | null) =>
+      runInDurableObject(domain(parentId), (instance: RepoDomain) => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no parent");
+        const { sql } = context;
+        const row = PullsSql.selectRow(sql, number);
+        const migrated = Protection.MIGRATED.reviews;
+        if (row === undefined || migrated === null) throw new Error("no pull");
+        ProtectionSql.put(
+          sql,
+          "refs/heads/main",
+          {
+            ...Protection.MIGRATED,
+            reviews: { ...migrated, count: 1, lastPush: true },
+          },
+          null,
+          Date.now(),
+        );
+        PullsSql.insertReview(sql, {
+          reviewId: 9000,
+          number,
+          author: { accountId: by, ownerId: null },
+          authorRelation: "collaborator",
+          state: "APPROVED",
+          body: "",
+          revision: row.revision,
+          commitOid: pushed,
+          teams: [],
+          act: actOf(by, null, { roleFrom }),
+          delegatedBy: [],
+          at: Date.now(),
+          reach: null,
+        });
+        const { approvals } = MergeOps.gate(
+          { context, claims: undefined, iss: undefined },
+          { acting: null, bypass: false },
+          number,
+        );
+        sql.exec("DELETE FROM reviews WHERE review_id = 9000");
+        ProtectionSql.remove(sql, "refs/heads/main");
+        return approvals.length;
+      });
+    expect(await approvedBy(lead + 2, { accountId: lead, login: "lead" })).toBe(
+      0,
+    );
+    expect(await approvedBy(4399, null)).toBe(1);
 
     // The author can't read the head any longer (hardening M1): its next push moves nothing here.
     const later = oid(0xbeef2);
@@ -1517,7 +1644,6 @@ describe("forks", () => {
             act: actOf(4303),
             reason: "push",
             session: null,
-            chain: [],
           },
           Date.now(),
           false,
@@ -1627,7 +1753,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/feature", old: ZERO_OID, new: feature }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -1700,7 +1830,15 @@ describe("forks", () => {
           ForksOps.headGone(
             access,
             forkId,
-            [{ key: forkPack, objects: 1, bytes: 10, duplicates: 0 }],
+            [
+              {
+                key: forkPack,
+                objects: 1,
+                bytes: 10,
+                duplicates: 0,
+                stray: true,
+              },
+            ],
             false,
             Date.now(),
           ),

@@ -12,6 +12,7 @@ import { copyText } from "../src/lib/docs/copy.ts";
 import { shotTags, frontMatter } from "../src/lib/docs/loader.ts";
 import { buildIndex, plain } from "../src/lib/docs/index-build.ts";
 import { search, words } from "../src/lib/docs/search.ts";
+import { API_ROUTES } from "../../api/src/routes.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -258,5 +259,70 @@ void test("every shot the docs name exists in light and dark (scripts/docs-shots
       "--check",
     ],
     { stdio: "pipe" },
+  );
+});
+
+/** A path's segments, a docs placeholder (`:name`, `<name>`, `{name}`, `…`) as null: it stands for a route's parameter. */
+const segments = (path: string): (string | null)[] =>
+  path
+    .split("/")
+    .filter(Boolean)
+    .map((p) => (/^[:<{…]/.test(p) ? null : p));
+
+/** Whether api serves `method path`, as the docs write it. A route's `*rest` takes one segment or more. */
+const served = (method: string, path: string): boolean => {
+  const said = segments(path);
+  return API_ROUTES.some((route) => {
+    if (route.method !== method) return false;
+    const parts = route.path.split("/").filter(Boolean);
+    const rest = parts.at(-1)?.startsWith("*") ?? false;
+    if (rest ? said.length < parts.length : said.length !== parts.length)
+      return false;
+    return parts.every((part, i) => /^[:*]/.test(part) || said[i] === part);
+  });
+};
+
+/** The routes under /api that docs/ names and api doesn't serve: `file<TAB>METHOD path`, sorted. */
+const unserved = (): string[] => {
+  const found = new Set<string>();
+  const files = execFileSync("git", ["ls-files", "docs"], {
+    cwd: root,
+    encoding: "utf8",
+  })
+    .split("\n")
+    .filter((f) => f.endsWith(".md"));
+  for (const file of files)
+    for (const [, methods = "", path = ""] of readFileSync(
+      root + file,
+      "utf8",
+    ).matchAll(
+      /\b((?:(?:GET|POST|PUT|PATCH|DELETE)[|/])*(?:GET|POST|PUT|PATCH|DELETE)) `?(\/api\/[^\s`?)#"'\\,;[|]*)/g,
+    )) {
+      const said = path.replace(/[.:]$/, "");
+      for (const method of methods.split(/[|/]/))
+        if (!served(method, said)) found.add(`${file}\t${method} ${said}`);
+    }
+  return [...found].sort();
+};
+
+// An agent does what the docs say, so a route they name has to be there. docs-dead-routes.tsv lists
+// the ones that were wrong when this test was written (2026-12-15), and it only gets shorter.
+void test("every /api route the docs name is one api serves", () => {
+  const known = readFileSync(
+    new URL("docs-dead-routes.tsv", import.meta.url),
+    "utf8",
+  )
+    .split("\n")
+    .filter(Boolean);
+  const now = unserved();
+  assert.deepEqual(
+    now.filter((r) => !known.includes(r)),
+    [],
+    "the docs name a route api doesn't serve: correct the page, or the route if it changed by mistake",
+  );
+  assert.deepEqual(
+    known.filter((r) => !now.includes(r)),
+    [],
+    "these are right now: delete their lines from apps/web/test/docs-dead-routes.tsv",
   );
 });

@@ -24,6 +24,8 @@ import migration0017 from "../../migrations/ci/0017-artifacts.sql";
 import migration0018 from "../../migrations/ci/0018-placeholders.sql";
 import migration0019 from "../../migrations/ci/0019-dispatch-watch.sql";
 import migration0020 from "../../migrations/ci/0020-group-dispatches.sql";
+import migration0021 from "../../migrations/ci/0021-dispatch-commit.sql";
+import migration0022 from "../../migrations/ci/0022-job-rates.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -54,6 +56,8 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 18, name: "placeholders", sql: migration0018 },
   { aspect: "ci", version: 19, name: "dispatch-watch", sql: migration0019 },
   { aspect: "ci", version: 20, name: "group-dispatches", sql: migration0020 },
+  { aspect: "ci", version: 21, name: "dispatch-commit", sql: migration0021 },
+  { aspect: "ci", version: 22, name: "job-rates", sql: migration0022 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -119,6 +123,7 @@ type CheckRow = {
   readonly logParts: number;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
+  readonly summaryBytes: number | null;
 };
 
 const CHECK_COLUMNS =
@@ -130,7 +135,8 @@ const CHECK_COLUMNS =
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
-  "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent";
+  "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent, " +
+  "(SELECT s.bytes FROM ci_summaries s WHERE s.job_id = c.check_id) AS summaryBytes";
 
 /** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
 const CHECK_RUN_JOIN =
@@ -186,7 +192,7 @@ function fromCheckRow(
     logParts: r.logParts,
     workflowName: r.workflowName,
     runEvent: r.runEvent,
-    summaryBytes: null,
+    summaryBytes: r.summaryBytes,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
@@ -465,6 +471,7 @@ function selectChecksAt(
   head: Repo.Oid,
   after: string,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = retentionMs(sql);
   return sql
@@ -473,10 +480,11 @@ function selectChecksAt(
         CHECK_COLUMNS +
         " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
         CHECK_RUN_JOIN +
-        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ?",
+        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
       head,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromCheckRow(repoId, r, retention));
@@ -691,16 +699,18 @@ function selectStatusHistory(
   oid: Repo.Oid,
   before: number,
   limit: number,
+  skip = 0,
 ): Ci.StatusVal[] {
   return sql
     .exec<StatusRow>(
       "SELECT " +
         STATUS_COLUMNS +
         " FROM ci_statuses s WHERE s.oid = ?1 AND (?2 = 0 OR s.status_id < ?2)" +
-        " ORDER BY s.status_id DESC LIMIT ?3",
+        " ORDER BY s.status_id DESC LIMIT ?3 OFFSET ?4",
       oid,
       before,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromStatusRow(repoId, r));
@@ -1050,15 +1060,17 @@ function selectAnnotations(
   checkId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.AnnotationVal[] {
   return sql
     .exec<AnnotationRow>(
       "SELECT " +
         ANNOTATION_COLUMNS +
-        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ?",
+        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ? OFFSET ?",
       checkId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromAnnotationRow(repoId, r));
@@ -1261,6 +1273,7 @@ function selectSuiteChecks(
   latest: boolean,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = retentionMs(sql);
   return sql
@@ -1273,10 +1286,11 @@ function selectSuiteChecks(
         (latest
           ? " AND EXISTS (SELECT 1 FROM ci_check_latest l WHERE l.head_oid = c.head_oid AND l.name = c.name AND l.check_id = c.check_id)"
           : "") +
-        " ORDER BY c.check_id LIMIT ?",
+        " ORDER BY c.check_id LIMIT ? OFFSET ?",
       suiteId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromCheckRow(repoId, r, retention));

@@ -328,6 +328,7 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     kind: v.runner.kind,
     capacity: v.runner.capacity,
     owner: { login: owner?.login ?? "", type: v.runner.ownerType },
+    mcp_url: `${call.env.MCP_ORIGIN.trim().replace(/\/+$/, "")}/mcp`,
     sessions: v.sessions.map((s) => ({
       session: s.id,
       agent: named.agents.get(s.agentId)?.login ?? "",

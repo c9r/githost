@@ -57,8 +57,6 @@ const DISK_NAME = /^\/disk\/([A-Za-z0-9][A-Za-z0-9._-]{0,199})$/;
 interface AgentEgress {
   readonly of: AgentGithost.Of;
   readonly githost: AgentGithost.Githost;
-  /** Claude's API's origin (CLAUDE_API). */
-  readonly claudeApi: string;
   /** Agents' saved folders. */
   readonly folders: R2Bucket;
 }
@@ -113,7 +111,7 @@ async function claude(
   egress: AgentEgress,
 ): Promise<Response> {
   const place: Door.Place = {
-    origin: egress.claudeApi,
+    origin: egress.githost.claudeApi,
     calls: CLAUDE_CALLS,
     headers: CLAUDE_HEADERS,
   };

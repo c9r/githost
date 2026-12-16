@@ -8,13 +8,8 @@
     },
     "action": "markdown",
     "params": {
-      "docs": [
-        "Fixes #12, see abcdef1, thanks @rhea.",
-        ""
-      ],
-      "shas": [
-        "abcdef1"
-      ],
+      "docs": ["Fixes #12, see abcdef1, thanks @rhea.", ""],
+      "shas": ["abcdef1"],
       "refs": {
         "issues": {
           "12": false
@@ -28,13 +23,8 @@
   "engine": {
     "note": "what the Repo DO sends EngineDomain: refs.full added, the grant's scope keys the live packs",
     "params": {
-      "docs": [
-        "Fixes #12, see abcdef1, thanks @rhea.",
-        ""
-      ],
-      "shas": [
-        "abcdef1"
-      ],
+      "docs": ["Fixes #12, see abcdef1, thanks @rhea.", ""],
+      "shas": ["abcdef1"],
       "refs": {
         "full": "acme/atlas",
         "issues": {

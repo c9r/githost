@@ -46,8 +46,9 @@ export const MCP_ORIGIN = "MCP_ORIGIN";
 
 /**
  * mcp's origin in an instance, for every Worker that declares MCP_ORIGIN: mcp serves the protected
- * resource `<origin>/mcp`, and auth grants connector tokens for exactly that resource, so both read
- * it from one setting, mcp's host. A var can't set it, or the two could name different resources.
+ * resource `<origin>/mcp`, auth grants connector tokens for exactly that resource, and api sends
+ * runners' sessions there, so all read it from one setting, mcp's host. A var can't set it, or they
+ * could name different resources.
  */
 export function mcpOriginOf(
   role: Role,
@@ -55,7 +56,7 @@ export function mcpOriginOf(
 ): string {
   if (instance?.workers?.[role]?.vars?.[MCP_ORIGIN] !== undefined)
     throw new Error(
-      `${role}: MCP_ORIGIN comes from mcp's host, the one setting auth and mcp share; remove it from ${role}'s vars`,
+      `${role}: MCP_ORIGIN comes from mcp's host, the one setting every Worker shares; remove it from ${role}'s vars`,
     );
   const host = instance?.workers?.mcp?.host;
   if (host === undefined)
@@ -182,12 +183,12 @@ export function workerConfig(
       name,
       entrypoint,
       compatibilityDate: COMPATIBILITY_DATE,
-      compatibilityFlags: [
-        "nodejs_compat",
-        ...(spec.fetchesOwnHost === true
-          ? ["global_fetch_strictly_public" as const]
-          : []),
-      ],
+      // Every Worker's `fetch` goes out as the internet's does. Without this flag, Cloudflare sends a
+      // request for the instance's own zone straight to the origin server, past its security settings,
+      // and several Workers fetch addresses other people choose (a webhook's, an image's in Markdown,
+      // an OAuth client's, a browser's push service): on a zone with other sites, those would be
+      // reachable from inside. engine also needs it for a CI runner's calls to the instance's host.
+      compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
       exports: {
         // Its cache-enabled entrypoints (edge-cache.md); the default stays uncached.
         ...Object.fromEntries(

@@ -19,6 +19,7 @@ import type * as Ctx from "../inbox-context.ts";
 import { actorOf, isIdList, parseText, stored } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import type * as Inbox from "../inbox.ts";
+import * as ChainSql from "../chain/chain-sql.ts";
 import * as SlotsSql from "../slots/slots-sql.ts";
 import * as WakeSql from "./wake-sql.ts";
 
@@ -71,23 +72,31 @@ function armJudge(context: Ctx.Context, at: number): void {
 
 /**
  * What waits unacked, but for what was only sent: who caused it (actors and changers, ≤
- * WAKE_AUTHORS), who of them asked it to look now, and its reasons.
+ * WAKE_AUTHORS, without the agent's maker where they may have left its organization), who of them asked it to look now, and its reasons.
  */
 function waiting(context: Ctx.Context): {
   readonly authors: number[];
   readonly writers: number[];
   readonly reasons: string[];
 } {
-  const rows = SlotsSql.waiting(context.sql, CAUSE_ROWS);
+  const rows = SlotsSql.waiting(
+    context.sql,
+    CAUSE_ROWS,
+    ChainSql.selectScope(context.sql),
+  );
   const authors = new Set<number>();
   const writers = new Set<number>();
+  const maker = ChainSql.makerOf(ChainSql.select(context.sql));
   for (const r of rows) {
+    const add = (id: number): void => {
+      if (r.makerOut === 0 || id !== maker) authors.add(id);
+    };
     const actor = stored(r.actor, actorOf);
-    if (actor !== undefined) authors.add(actor.accountId);
+    if (actor !== undefined) add(actor.accountId);
     const asked = parseText(r.askers);
     if (isIdList(asked)) for (const id of asked) writers.add(id);
     const by = parseText(r.by);
-    if (isIdList(by)) for (const id of by) authors.add(id);
+    if (isIdList(by)) for (const id of by) add(id);
   }
   return {
     authors: [...authors].slice(0, WAKE_AUTHORS),

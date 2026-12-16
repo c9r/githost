@@ -2,7 +2,11 @@
 // each one DO subrequest. The caller mints the seal for the route's purpose (tenant-routes.ts names
 // it) and passes it as `access.token`; a principal's route takes the principal's seal.
 
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   fetchDomain,
   formatAuthorization,
@@ -110,6 +114,7 @@ async function listTenantRepos(
           ownerId: q.ownerId,
           cursor: q.cursor,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -208,6 +213,31 @@ async function tenantGrant(
   ).json<Reach.GrantAnswer>();
 }
 
+const keyQuery = (q: Reach.KeyQuery): string =>
+  query({ repoId: q.repoId, accountId: q.accountId, homeId: q.homeId });
+
+/** `GET /reach/key-standing` (repo `authorize`), at the repository's payer's. */
+async function tenantKeyStanding(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.KeyQuery,
+): Promise<Reach.KeyStanding> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/key-standing" + keyQuery(q))
+  ).json<Reach.KeyStanding>();
+}
+
+/** `GET /reach/key-grant` (repo `authorize`), at the agent's home. */
+async function tenantKeyGrant(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.KeyQuery,
+): Promise<Reach.KeyGrant> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/key-grant" + keyQuery(q))
+  ).json<Reach.KeyGrant>();
+}
+
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
 async function tenantMembersWhich(
   access: Tenant.DomainAccess,
@@ -281,6 +311,10 @@ async function tenantAssignable(
   ).json<Reach.AssignableAnswer>();
 }
 
+/** A page by id: where it resumes, its size, and what a numbered page passes over. */
+const pageOf = (q: Reach.PageQuery): string =>
+  query({ after: q.after, limit: q.limit, skip: skipOf(q) });
+
 /** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
@@ -296,6 +330,7 @@ async function listTenantMembers(
         query({
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
           role: q.role,
           sort: q.sort === "login" ? q.sort : null,
           cursor: q.cursor ?? null,
@@ -368,12 +403,7 @@ async function listTenantTeams(
   q: Reach.PageQuery,
 ): Promise<Reach.TeamsAnswer> {
   return (
-    await callTenant(
-      access,
-      ref,
-      "GET",
-      "/reach/teams" + query({ after: q.after, limit: q.limit }),
-    )
+    await callTenant(access, ref, "GET", "/reach/teams" + pageOf(q))
   ).json<Reach.TeamsAnswer>();
 }
 
@@ -491,13 +521,16 @@ async function restoreTenantBase(
   await callTenant(access, ref, "PUT", "/reach/restore/base", body);
 }
 
-/** `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup. */
+/**
+ * `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup, or with a
+ * null role an agent shut out again.
+ */
 async function restoreTenantAccess(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
   accountId: number,
-  body: Reach.GrantPut,
+  body: Reach.RestorePut,
 ): Promise<void> {
   await callTenant(
     access,
@@ -540,6 +573,7 @@ async function tenantPeople(
           affiliation: q.affiliation,
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Reach.PeopleAnswer>();
@@ -928,10 +962,7 @@ async function listTenantTeamMembers(
       access,
       ref,
       "GET",
-      "/reach/teams/" +
-        seg(teamId) +
-        "/members" +
-        query({ after: q.after, limit: q.limit }),
+      "/reach/teams/" + seg(teamId) + "/members" + pageOf(q),
     )
   ).json<Reach.TeamMembersAnswer>();
 }
@@ -1004,10 +1035,7 @@ async function listTenantTeamRepos(
       access,
       ref,
       "GET",
-      "/reach/team-slugs/" +
-        seg(slug) +
-        "/repos" +
-        query({ after: q.after, limit: q.limit }),
+      "/reach/team-slugs/" + seg(slug) + "/repos" + pageOf(q),
     )
   ).json<Reach.TeamReposAnswer>();
 }
@@ -1027,12 +1055,54 @@ async function listTenantRepoTeams(
       "/reach/repos/" +
         seg(repoId) +
         "/teams" +
-        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+        (q === undefined ? "" : pageOf(q)),
     )
   ).json<Reach.RepoTeamsAnswer>();
 }
 
+/** `GET /reach/repos/:repoId/grants` (a repository admin, or S(api, admin)): a page by account id. */
+async function listTenantGrants(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  q?: Reach.PageQuery,
+): Promise<Reach.GrantsAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/repos/" +
+        seg(repoId) +
+        "/grants" +
+        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+    )
+  ).json<Reach.GrantsAnswer>();
+}
+
+/** `GET /reach/repos/:repoId/shut-out` (a repository admin, or S(api, admin)): a page by account id. */
+async function listTenantShutOut(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  q?: Reach.PageQuery,
+): Promise<Reach.ShutOutAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/repos/" +
+        seg(repoId) +
+        "/shut-out" +
+        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+    )
+  ).json<Reach.ShutOutAnswer>();
+}
+
 export {
+  listTenantGrants as grants,
+  listTenantShutOut as shutOut,
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
   tenantTeamNamed as teamNamed,
@@ -1082,6 +1152,8 @@ export {
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,
+  tenantKeyGrant as keyGrant,
+  tenantKeyStanding as keyStanding,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
   tenantAssignable as assignable,

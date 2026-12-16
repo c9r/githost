@@ -133,7 +133,9 @@ function addedOf(a: Tenant.Reach.PeopleAnswer, who: People): Added {
         paths: p.paths,
       },
     }))
-    .sort((x, y) => x.at - y.at || x.grant.name.localeCompare(y.grant.name))
+    .sort((x, y) =>
+      x.at === y.at ? x.grant.name.localeCompare(y.grant.name) : x.at - y.at,
+    )
     .map((x) => x.grant);
   return { grants, more: a.next !== null };
 }

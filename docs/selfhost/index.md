@@ -27,11 +27,11 @@ README has the commands.
 
 ## The other pages here
 
-These describe the system as it was before the split. Each says at its top what that means for it.
+Some of these still describe githost as it was before the split. Those say so at the top.
 
 - [Sign-in](signin.md): GitHub, Google or your organization's provider.
 - [Upgrading](upgrading.md): how githost's storage changes from one release to the next.
 - [Backups](backup.md): exporting a repository whole, and restoring it.
 - [Data retention](retention.md): what's kept forever, and what expires.
-- [Deploying](deploy.md): what runs where, the limits it stays within, and what it costs.
+- [Deploying](deploy.md): what an instance runs, what limits it, what it costs, and plans and billing.
 - [Push notifications](push.md): the key they need, and what the push services see.

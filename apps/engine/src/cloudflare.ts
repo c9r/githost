@@ -5,12 +5,14 @@ import type {
   Queue,
   R2Bucket,
 } from "@cloudflare/workers-types";
+import type { ContainerDomain } from "./container-domain.ts";
 import type { EngineDomain } from "./engine-domain.ts";
+import type { RunnerDomain } from "./runner-domain.ts";
 
 interface EngineEnv {
   readonly EngineDomain: DurableObjectNamespace<EngineDomain>;
-  readonly RunnerDomain: DurableObjectNamespace;
-  readonly ContainerDomain: DurableObjectNamespace;
+  readonly RunnerDomain: DurableObjectNamespace<RunnerDomain>;
+  readonly ContainerDomain: DurableObjectNamespace<ContainerDomain>;
   /** Agents' home folders, saved from their containers: `<runner id>/<name>` (agent-egress.ts). */
   readonly folders: R2Bucket;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */
@@ -53,7 +55,7 @@ interface EngineEnv {
   readonly CLAUDE_TOKEN_ACCOUNT: string;
   /** The longest an agent's container runs at a stretch, in minutes; "" for a day. */
   readonly AGENT_MAX_MINUTES: string;
-  /** Claude's API's origin: https://api.anthropic.com, or a test's stand-in. */
+  /** Claude's API's origin: https://api.anthropic.com, or a test's stand-in, which gets made-up keys only. */
   readonly CLAUDE_API: string;
 }
 

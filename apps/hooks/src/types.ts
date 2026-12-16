@@ -2,12 +2,41 @@
 // run, sandboxed, inside a push and can refuse it. Named `pushhooks` apart from webhooks (src/hooks/).
 // The types every piece shares: the engine's answer, the stored registration, a run's record.
 
+/** What can happen to an issue, under the names GitHub's `issues` webhook gives it. */
+export const ISSUE_ACTIONS = [
+  "opened",
+  "edited",
+  "closed",
+  "reopened",
+  "labeled",
+  "unlabeled",
+  "assigned",
+  "unassigned",
+  "milestoned",
+  "demilestoned",
+  "locked",
+  "unlocked",
+] as const;
+export type IssueAction = (typeof ISSUE_ACTIONS)[number];
+
 /**
  * The events a hook can register for. `push`: before the ref moves; pass or refuse. `pushed`:
- * after it moved, from the queue, at least once; act through `$` (notebooks/pushed.md).
+ * after it moved, from the queue, at least once; act through `$` (notebooks/pushed.md). `issues`:
+ * something happened to an issue, `issues.labeled` that one thing; acts as `pushed` does, off the
+ * queue, as whoever landed register.ts (notebooks/workflows.md).
  */
-export type HookEvent = "push" | "pushed";
-export const EVENTS: readonly HookEvent[] = ["push", "pushed"];
+export type IssueEventName = "issues" | `issues.${IssueAction}`;
+export type HookEvent = "push" | "pushed" | IssueEventName;
+export const EVENTS: readonly HookEvent[] = [
+  "push",
+  "pushed",
+  "issues",
+  ...ISSUE_ACTIONS.map((a) => `issues.${a}` as const),
+];
+
+/** Whether `h` reacts to `event`: `issues.labeled`, and so `issues`. */
+export const reactsTo = (h: RegisteredHook, event: string): boolean =>
+  h.event === event || h.event === event.split(".")[0];
 
 /** A registered hook's matcher and identity, as stored (register.ts runs once to collect them). */
 export interface RegisteredHook {
@@ -26,6 +55,11 @@ export interface RegisteredHook {
   partial: boolean;
   /** Has a `.catch` handler. */
   catches: boolean;
+  /**
+   * An `issues` hook's: "anyone", to react to what people who can't write here do too. Null: only
+   * to what someone who can write did.
+   */
+  from: "anyone" | null;
 }
 
 /** githost's own hooks, switched on by `.githost/config`'s `builtins:` (globs from the root). */
@@ -73,6 +107,22 @@ export interface Run {
   message: string | null;
   ms: number;
   bundle: string | null;
+  /** What set it off, when that's no ref update: then `ref`, `old` and `new` are empty. */
+  cause?: RunCause | undefined;
+}
+
+/**
+ * Why something githost did for someone happened: an event in a repository, what it was about, and
+ * who did it. A session a workflow starts records the same, and a wake could ("this comment, by
+ * ines"), so nothing in it is a hook's own.
+ */
+export interface RunCause {
+  /** The event, as GitHub names it: `issues.labeled`. */
+  event: string;
+  /** What it was about. */
+  subject: { kind: "issue"; number: number };
+  /** Who did it, by id and by the login they had; null: githost itself. */
+  by: { accountId: number; login: string } | null;
 }
 
 /** What a push hands the Repo DO about its hooks: every run, and the registration it makes. */
@@ -268,6 +318,18 @@ export interface SandboxPushedInput {
   pulls: PushedPull[];
 }
 
+/** What an `issues` hook reacts to: GitHub's `issues` webhook payload, as githost's webhooks send it. */
+export interface SandboxEventInput {
+  /** The event with its action: `issues.labeled`. */
+  event: string;
+  /** The issue's number: a notice's key when the hook gives none. */
+  number: number;
+  payload: Record<string, unknown>;
+  /** Indices of the registered hooks that matched. */
+  hooks: number[];
+}
+
+/** A reaction's answer, `pushed`'s and an issue's alike. */
 export interface SandboxPushedResult {
   runs: {
     hook: string;

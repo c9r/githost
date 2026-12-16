@@ -3,6 +3,7 @@
 import * as Acts from "../acts/acts.ts";
 import { parsePrincipalClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf } from "../issues/issues-http.ts";
@@ -62,7 +63,7 @@ const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 /** POST /forks/synchronized's body, or 400. */
 function parseSynchronized(body: Record<string, unknown>): Forks.Synchronized {
-  const { head, ref, before, after, forced, by } = body;
+  const { head, ref, before, after, forced, act } = body;
   if (
     !isId(head) ||
     typeof ref !== "string" ||
@@ -75,15 +76,9 @@ function parseSynchronized(body: Record<string, unknown>): Forks.Synchronized {
     return Parse.contract(
       "synchronized takes {head, ref, before, after, forced, act}",
     );
-  let actor: Repo.Actor | null = null;
-  if (by !== null && by !== undefined) {
-    if (typeof by !== "object") return Parse.contract("by must be an actor");
-    const { accountId, ownerId } = by as Record<string, unknown>;
-    if (!isId(accountId) || (ownerId !== null && !isId(ownerId)))
-      return Parse.contract("by must be {accountId, ownerId}");
-    actor = { accountId, ownerId };
-  }
-  return { head, ref, before, after, forced, by: actor };
+  const told = Acts.parseTold(act);
+  if (told === undefined) return Parse.contract("act must be a list of acts");
+  return { head, ref, before, after, forced, act: told };
 }
 
 async function routeForks(
@@ -198,6 +193,7 @@ async function routeForks(
           access,
           url.searchParams.get("cursor"),
           perPage,
+          skipParam(url),
         ),
       );
     }

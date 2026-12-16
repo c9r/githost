@@ -9,6 +9,7 @@
 import {
   muteShape,
   repoSubscriptionShape,
+  thingShape,
   watchShape,
 } from "@githost/github-shapes/notifications";
 import { repoNamedShape } from "@githost/github-shapes/repos";
@@ -36,7 +37,7 @@ import {
   MAX_LIMIT,
   cursorOf,
   keyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -52,6 +53,7 @@ export const BOUNDS = {
   repoWatches: 2,
   readRepoWatch: 2,
   putRepoWatch: 2,
+  putRepoOnce: 2,
   deleteRepoWatch: 2,
 } as const;
 
@@ -123,11 +125,12 @@ export async function listMutes(
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof muteShape>>> {
   const ref = { accountId: signedIn(deps).accountId };
-  const limit = limitOf({ limit: q.limit ?? MAX_LIMIT });
+  const { limit, skip } = spanOf({ ...q, limit: q.limit ?? MAX_LIMIT });
   const cursor = keyOf(q, "mutes");
   const answer = await inboxMutes(deps.inbox, ref, {
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const { repos } = await namesOf(
     deps,
@@ -175,11 +178,12 @@ export async function listWatches(
   Page<ReturnType<typeof watchShape<ReturnType<typeof repoNamedShape>>>>
 > {
   const ref = { accountId: signedIn(deps).accountId };
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "watches");
   const answer = await inboxWatches(deps.inbox, ref, {
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const { repos } = await namesOf(
     deps,
@@ -288,6 +292,38 @@ export async function putRepoWatch(
   const d = await watchedRepo(deps, owner, name);
   const put = await WatchesClient.putWatch(deps.collab, d.id, watchId, def);
   return { watch: repoWatchShape(deps, d, put.watch), created: put.created };
+}
+
+/**
+ * `PUT /repos/:owner/:repo/watches/:id` (ours) `{run | commit | issue | pull_request, why}`: told
+ * once when that thing is done. The watch with `waits_for`, or, when it's done already, `done` in
+ * words, and no watch is kept.
+ * Calls: directory repoByName, the Repo's PUT /watches/:id/once (2).
+ */
+export async function putRepoOnce(
+  deps: Deps,
+  owner: string,
+  name: string,
+  watchId: string,
+  ask: { readonly thing: Watches.Thing; readonly why: string },
+): Promise<
+  | (ReturnType<typeof repoWatchShape> & { readonly waits_for: string })
+  | (ReturnType<typeof thingShape> & {
+      readonly id: string;
+      readonly why: string;
+      readonly done: string;
+    })
+> {
+  const d = await watchedRepo(deps, owner, name);
+  const put = await WatchesClient.putOnce(deps.collab, d.id, watchId, ask);
+  return "done" in put
+    ? {
+        ...thingShape(ask.thing),
+        id: watchId,
+        why: ask.why,
+        done: put.done.what,
+      }
+    : { ...repoWatchShape(deps, d, put.watch), waits_for: put.waitsFor };
 }
 
 /**

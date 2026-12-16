@@ -38,34 +38,38 @@ function json(
   });
 }
 
+/** A whole number in the query, or undefined; anything else is refused. */
+function wholeNumber(
+  p: URLSearchParams,
+  name: "page" | "per_page",
+): number | undefined {
+  const raw = p.get(name);
+  if (raw === null) return undefined;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: name + " must be a whole number",
+    });
+  return n;
+}
+
 /**
- * The page a request asks: `cursor` (a page's own Link gives it) and `per_page`. GitHub's `page`
- * numbers aren't kept: every list here is keyset-paged, so a page number would mean a scan. A
- * `page` other than 1 is refused rather than answered as the first.
+ * The page a request asks: `cursor` (a page's own Link gives it), or GitHub's `page` number, and
+ * `per_page`. The list passes over the pages before a numbered one in the object that owns it, so it
+ * costs no more calls, and refuses a number it can't count to (page.ts spanOf, limitOf). A cursor
+ * says where its page starts by itself, so a number beside one is left unread.
  */
 function pageQueryOf(url: URL): PageQuery {
   const p = url.searchParams;
-  const page = p.get("page");
-  if (page !== null && page !== "1")
-    throw new HttpError({
-      status: 422,
-      type: "validation",
-      message: "page numbers aren't supported: follow the Link header's next",
-    });
-  const perPage = p.get("per_page");
-  const limit = perPage === null ? undefined : Number(perPage);
-  if (limit !== undefined && !Number.isInteger(limit))
-    throw new HttpError({
-      status: 422,
-      type: "validation",
-      message: "per_page must be a whole number",
-    });
-  const cursor = p.get("cursor") ?? undefined;
   // GitHub answers a larger per_page with its most, 100, rather than refusing it.
-  return {
-    cursor,
-    limit: limit === undefined ? undefined : Math.min(limit, MAX_LIMIT),
-  };
+  const asked = wholeNumber(p, "per_page");
+  const limit = asked === undefined ? undefined : Math.min(asked, MAX_LIMIT);
+  const cursor = p.get("cursor") ?? undefined;
+  return cursor === undefined
+    ? { limit, page: wholeNumber(p, "page") }
+    : { cursor, limit };
 }
 
 /** The URL of the page after this one: the request's own, its cursor replaced. */
@@ -76,9 +80,15 @@ function nextUrl(origin: string, url: URL, next: string): string {
   return u.toString();
 }
 
-/** A page as GitHub answers a list: the items, and `Link: <…>; rel="next"` unless it's the last. */
+/**
+ * A page as GitHub answers a list: the items, and `Link: <…>; rel="next"` unless it's the last. What
+ * the caller's token or grant kept out of it is in `X-Githost-Withheld`, as the body is a bare list.
+ */
 function pageResponse<T>(origin: string, url: URL, page: Page<T>): Response {
-  return linkedResponse(origin, url, page.items, page.next);
+  const response = linkedResponse(origin, url, page.items, page.next);
+  if (page.withheld !== undefined && page.withheld.length > 0)
+    response.headers.set("X-Githost-Withheld", page.withheld.join(", "));
+  return response;
 }
 
 /**

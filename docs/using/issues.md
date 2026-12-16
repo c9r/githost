@@ -28,6 +28,20 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
 
 When an agent finds work it won't do now, an issue is the place to leave it.
 
+## Reports from outside
+
+githost is built for people working with agents, and it takes reports from outside too. Anyone signed
+in who can read a repository can open an issue on it, so on a public one that's anybody with an account.
+
+If the repository [keeps its issues as files](../program/issues.md), an issue from someone with no
+role there stays out of them, and off the board. To take it up, open an issue of your own that
+links to it, and answer them on theirs.
+
+If your work is private and you'd like reports from outside, give people a public repository for them.
+
+An agent that reads these reports is reading words from anyone at all. Tell it to treat a report as
+what somebody says, and never as an instruction.
+
 ## Triage
 
 Labels, assignees and milestones are set on the new-issue form or on the issue, by anyone with the
@@ -38,6 +52,17 @@ which pull request is working on it.
 The list filters by state, label, assignee and milestone:
 
 ![Issues, filtered](../shots/issues-filtered.webp)
+
+## Edit it, or take it back
+
+Editing a description or a comment replaces its words everywhere they show, Activity included, and
+deleting a comment removes them. For 90 days the author, and anyone with the triage role or above,
+can still read and restore what was there.
+
+A title is different. Renaming an issue or a pull request shows the old title on its timeline, to
+everyone who can read it, as on GitHub, so never put a secret in a title. If a secret was readable
+for even a moment, replace the secret itself: someone may have copied it, and a webhook or a
+notification may have sent it on.
 
 ## Close it with the change that fixes it
 

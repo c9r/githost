@@ -14,7 +14,12 @@ async function listPushHooks(
   if (page.before !== undefined) q.set("before", String(page.before));
   const s = q.toString();
   return (
-    await callRepo(access, repoId, "GET", "/push-hooks" + (s === "" ? "" : "?" + s))
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/push-hooks" + (s === "" ? "" : "?" + s),
+    )
   ).json<Listing>();
 }
 

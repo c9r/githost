@@ -5,6 +5,9 @@
 // fork). Refs past the snapshot's first page come by `forks/copy-refs`, one page a step; a step
 // that meets a pack the fork doesn't list yet borrows it first, so every ref it writes has its
 // objects. No R2 object is copied.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import { isAgentId } from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -82,6 +85,7 @@ function lent(sql: SqlStorage): Forks.Pack[] {
     objects: p.objects,
     bytes: p.bytes,
     duplicates: p.duplicates,
+    stray: p.stray !== undefined,
   }));
 }
 
@@ -352,10 +356,18 @@ function addPacks(
   const listed = new Set(PacksSql.select(sql).map((p) => p.key));
   const fresh = packs.filter((p) => !listed.has(p.key));
   const against = packs.map((p) => p.key);
-  for (const { key, objects, bytes, duplicates } of fresh)
+  for (const { key, objects, bytes, duplicates, stray } of fresh)
     PacksSql.insert(
       sql,
-      { key, objects, bytes, agent: "fork", cut: null, merged: null },
+      {
+        key,
+        objects,
+        bytes,
+        agent: "fork",
+        cut: null,
+        merged: null,
+        stray: stray ? [PacksSql.UNKNOWN_TIP] : [],
+      },
       { kind: "counted", duplicates, against },
       now,
     );
@@ -390,7 +402,6 @@ const forkWrite = (act: Acts.Def): Refs.Write => ({
   act,
   reason: "fork",
   session: null,
-  chain: [],
 });
 
 /**
@@ -467,6 +478,7 @@ async function listForks(
   access: Repo.ContextAccess,
   cursor: string | null,
   perPage: number,
+  skip: number,
 ): Promise<Forks.List> {
   const viewer = await allows(access, "contents:read");
   let before: ForksSql.Cursor | null = null;
@@ -485,6 +497,7 @@ async function listForks(
     viewer.accountId,
     before,
     Math.min(Math.max(perPage, 1), Forks.MAX_FORKS_PAGE),
+    skip,
   );
 }
 
@@ -497,7 +510,8 @@ interface ForksSyncOutgoingMessage {
   readonly before: Repo.Oid;
   readonly after: Repo.Oid;
   readonly forced: boolean;
-  readonly by: Repo.Actor | null;
+  /** Who moved it (acts). */
+  readonly act: Acts.Id;
   /** The last base told: the step resumes after it. */
   readonly cursor: number;
 }
@@ -515,14 +529,14 @@ function headPushed(
     readonly after: Repo.Oid;
     readonly forced: boolean;
   },
-  by: Repo.Actor | null,
+  act: Acts.Def,
 ): void {
   if (push.after === ZERO_OID || !ForksSql.hasOutgoing(sql, ref)) return;
   const message: ForksSyncOutgoingMessage = {
     type: "forks/sync-outgoing",
     ref,
     ...push,
-    by,
+    act: ActsSql.put(sql, act),
     cursor: 0,
   };
   QueueSql.enqueue(sql, message, { priority: Queue.PRIORITY_BACKGROUND });
@@ -556,7 +570,7 @@ async function syncOutgoingStep(
       before: message.before,
       after: message.after,
       forced: message.forced,
-      by: message.by,
+      act,
     });
     if (answer === "gone" || answer.open === 0) done.push(base);
   }
@@ -606,15 +620,40 @@ function synchronized(
 }
 
 /** A head repository's push, which this base's pulls from it follow (forks/follow). */
-interface ForksFollowMessage extends Forks.Synchronized {
+interface ForksFollowMessage extends Omit<Forks.Synchronized, "act"> {
   readonly type: "forks/follow";
+  /** Who pushed it there (acts). */
+  readonly act: Acts.Id;
+}
+
+/**
+ * Whose role a head repository's pusher has here, where not its own: this repository's own Tenant
+ * says (1 call), since a role in the fork is nobody's role here. Not asked for a person, or for an
+ * agent a person made: each counts as itself. Without the agent's home, so nothing is asked of its
+ * grant: it may have been revoked since it pushed, and its push still counts.
+ */
+async function pusherRoleFrom(
+  context: Repo.Context,
+  { accountId, chain }: Acts.Def,
+): Promise<Acts.RoleFrom | null> {
+  const maker = chain[0];
+  if (accountId === null || maker === undefined || !isAgentId(maker))
+    return null;
+  const answer = await context.ports.tenant.role(context.entity.tenantId, {
+    repoId: context.entity.repoId,
+    accountId,
+    chain,
+    homeId: null,
+  });
+  return answer.countsAs;
 }
 
 /**
  * forks/follow, in a base: the open pulls headed at `m.ref` in `m.head` follow its push
  * (MergeQueueOps.pushedHead, as a push here does, as whoever pushed), each only while its author
  * reads the head now (the head's forks/readers, ≤ 2 calls: MAX_TRACKING authors, MAX_READERS a
- * call), and only while the head's branch is still at `m.after`: a step retried after a later
+ * call), as whom its Tenant says the pusher counts (≤ 1 more),
+ * and only while the head's branch is still at `m.after`: a step retried after a later
  * push, or run after it, would move the pulls back to an older head (main's syncForkPulls skipped
  * a sync once the branch had moved again). The later push's own step carries them. Someone who opened a pull from a repository they could read then, and can't now, gets
  * none of its later commits (hardening M1). A failed call throws, and the queue retries the step.
@@ -662,13 +701,21 @@ async function followStep(
     }),
   );
   if (follows.size === 0) return;
+  const pushed = ActsSql.select(context.sql, m.act);
+  // It held no role here to push with: the one it had was the head repository's.
+  const act: Acts.Def = {
+    ...pushed,
+    role: null,
+    roleFrom: await pusherRoleFrom(context, pushed),
+  };
+  const actor = Acts.actorOf(act);
   context.storage.transactionSync(() =>
     MergeQueueOps.pushedHead(
       { context, claims: undefined, iss: undefined },
       MergeQueuePath.domainPath,
       actor === null
         ? null
-        : { actor: m.by, role: null, relation: "contributor", chain: [] },
+        : recorded({ actor, act, role: null, relation: "contributor" }),
       {
         branch: m.ref,
         before: m.before,
@@ -773,6 +820,7 @@ function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
       objects: p.objects,
       bytes: p.bytes,
       duplicates: p.duplicates,
+      stray: p.stray !== undefined,
     }));
 }
 

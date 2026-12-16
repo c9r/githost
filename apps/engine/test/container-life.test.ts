@@ -84,6 +84,7 @@ class World {
       githost: {
         origin: "https://githost.example",
         serviceKeys: ring,
+        claudeApi: "https://api.anthropic.com",
         claudeToken: { account: "", token: undefined },
         claudeKeys: keys.shared["CLAUDE_KEYS"] ?? "",
         send: (request) => {

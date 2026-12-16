@@ -7,6 +7,67 @@ const starts = (content: string, e: CiTriggers.TriggerEvent) =>
   CiTriggers.triggerOf(content, e).starts;
 
 describe("CiTriggers", () => {
+  it("says what running a workflow by hand asks for, and that others can't be", () => {
+    const of = CiTriggers.dispatchInputsOf;
+    expect(of("on: workflow_dispatch")).toEqual([]);
+    expect(of("on: [push, workflow_dispatch]")).toEqual([]);
+    expect(of("on:\n  workflow_dispatch:\n")).toEqual([]);
+    expect(of("on: push")).toBeNull();
+    expect(of("on:\n  push:\n")).toBeNull();
+    expect(of("on: [")).toBeNull();
+    expect(
+      of(
+        [
+          "on:",
+          "  workflow_dispatch:",
+          "    inputs:",
+          "      where:",
+          "        description: Where to",
+          "        type: choice",
+          "        required: true",
+          "        options: [staging, production]",
+          "        default: staging",
+          "      dry: { type: boolean, default: true }",
+          "      count: { type: number, default: 3 }",
+          "      note:",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      {
+        name: "where",
+        description: "Where to",
+        required: true,
+        default: "staging",
+        kind: "choice",
+        options: ["staging", "production"],
+      },
+      {
+        name: "dry",
+        description: null,
+        required: false,
+        default: "true",
+        kind: "boolean",
+        options: [],
+      },
+      {
+        name: "count",
+        description: null,
+        required: false,
+        default: "3",
+        kind: "number",
+        options: [],
+      },
+      {
+        name: "note",
+        description: null,
+        required: false,
+        default: "",
+        kind: "string",
+        options: [],
+      },
+    ]);
+  });
+
   it("reads `on:` as a name, a list or a map, and the workflow's name", () => {
     expect(starts("on: push", push("refs/heads/main"))).toBe(true);
     expect(starts("on: [pull_request, push]", push("refs/heads/a"))).toBe(true);
@@ -21,6 +82,20 @@ describe("CiTriggers", () => {
     expect(
       CiTriggers.triggerOf("on: push", push("refs/heads/a")).name,
     ).toBeNull();
+  });
+
+  it("leaves to the runner what it can't judge: no readable on:, names that aren't text, a bad pattern", () => {
+    const main = push("refs/heads/main");
+    for (const file of [
+      "jobs: {}",
+      "on:\njobs: {}",
+      "on: 3",
+      "on:\n  push:\n    branches: [1.0]\n",
+      "on:\n  push:\n    branches: ['[z-a]']\n",
+      "on: [push",
+      "",
+    ])
+      expect(starts(file, main), file).toBe(true);
   });
 
   it("applies a push's branches and tags as GitHub does: only one kind filters out the other", () => {
