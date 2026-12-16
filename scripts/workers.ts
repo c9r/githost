@@ -19,6 +19,7 @@ import {
   readBuildOutput,
 } from "@cloudflare/build-output-utils";
 import {
+  fetch as miniflareFetch,
   Log,
   LogLevel,
   Miniflare,
@@ -151,6 +152,34 @@ function withRoutes(
 export type Outbound = (
   request: MiniflareRequest,
 ) => Promise<MiniflareResponse>;
+
+/**
+ * A test run's own servers on loopback, reached by a public name, only when the run asks for them
+ * (GITHOST_TEST_RECEIVERS=1): a fetch to `r<port>.receiver.test` goes to 127.0.0.1:<port>, and every
+ * other fetch goes out as asked. Webhook receivers (tests/api/hookserver.ts) and a connected app's
+ * metadata document (tests/system/connected-chat.test.ts) are fetched this way: the Worker sees a
+ * public https name, so its address checks stay on and no setting turns them off. `.test` is
+ * reserved (RFC 2606): nothing real answers there. Otherwise undefined: the network, as in production.
+ */
+export function testReceivers(): Outbound | undefined {
+  if (process.env.GITHOST_TEST_RECEIVERS !== "1") return undefined;
+  return async (request) => {
+    const url = new URL(request.url);
+    const m = /^r(\d{1,5})\.receiver\.test$/.exec(url.hostname);
+    if (m?.[1] === undefined) return miniflareFetch(request);
+    url.protocol = "http:";
+    url.hostname = "127.0.0.1";
+    url.port = m[1];
+    // The request as sent; redirects not followed, as both callers ask.
+    return miniflareFetch(url, {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      redirect: "manual",
+      ...(request.body === null ? {} : { duplex: "half" }),
+    });
+  };
+}
 
 export interface Project {
   /** The app's directory: its Build Output is <dir>/.cloudflare/output/v1. */
