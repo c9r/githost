@@ -16,7 +16,8 @@
 //      the account's registry doesn't hold is built here with Docker and pushed)
 //   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
-//      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
+//      githost-auth.<env>.env, and Stripe's two secrets from the same file when it has them
+//      (billing stays off without); R2's S3 credentials, a bucket-scoped API token
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
 //      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>, which sends
 //      everything to <host>/mcp)
@@ -39,6 +40,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -74,6 +76,13 @@ import {
 import { loadConfig, validHost } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
+import {
+  builtShape,
+  readLive,
+  uploadProblems,
+  type BuiltConfig,
+  type Shape,
+} from "./selfhost/drops.ts";
 import { readServing, servingProblems } from "./selfhost/serving.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -86,6 +95,7 @@ import {
   providerCredentials,
   readEnvFile,
   refreshReadme,
+  stripeCredentials,
   writeEnvFile,
   type SecretsEnv,
 } from "./selfhost/secrets.ts";
@@ -181,6 +191,10 @@ if (creds.on.length === 0)
   fail(
     `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
   );
+// Stripe's secrets ride in the same file: auth declares them, and a half pair is refused here, before
+// anything is made, rather than deployed as billing that can never turn on.
+const stripe = stripeCredentials(authFile);
+if ("error" in stripe) fail(stripe.error);
 /** The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc, `signin`). */
 const signinVars: Record<string, string> = {};
 if (cfg.signin?.github?.url !== undefined)
@@ -567,6 +581,12 @@ for (const c of creds.on) {
 say(
   `  sign-in: ${creds.on.map((c) => c.keys.id).join(", ")} (from ${envFileName("auth", env)})`,
 );
+// Given to every Worker that declares them (auth), as the providers' are; never kept in the
+// system file, since the operator's file is already their copy.
+Object.assign(own, stripe.values);
+say(
+  `  billing: ${Object.keys(stripe.values).length > 0 ? `Stripe's secrets (from ${envFileName("auth", env)})` : "off (no Stripe secrets)"}`,
+);
 
 // R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
 // its value (R2's S3 secret). Made once and kept; the value never leaves this process.
@@ -822,6 +842,47 @@ for (const role of order) {
   if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
   say(`  ${workerName(role)}: built`);
 }
+
+// Cloudflare checks each upload against what's live at that moment, and a refusal partway leaves the
+// instance on two releases. So walk the uploads first, from what's live (scripts/selfhost/drops.ts).
+step("Each upload against what's live");
+const liveShapes = new Map<string, Shape>();
+const plannedShapes = new Map<string, Shape>();
+for (const role of order) {
+  const name = workerName(role);
+  let now: Shape | undefined;
+  try {
+    now = await readLive(run, name);
+  } catch (e) {
+    fail(`couldn't read what ${name} serves: ${(e as Error).message}`);
+  }
+  if (now !== undefined) liveShapes.set(name, now);
+  const built = join(
+    roleDir(role),
+    ".cloudflare/output/v1/workers/default/worker.config.json",
+  );
+  if (!existsSync(built))
+    fail(`${name}'s build left no ${relative(root, built)} to check.`);
+  plannedShapes.set(
+    name,
+    builtShape(name, JSON.parse(readFileSync(built, "utf8")) as BuiltConfig),
+  );
+}
+const refused = uploadProblems(
+  order.map(workerName),
+  liveShapes,
+  plannedShapes,
+);
+if (refused.length > 0) {
+  if (plan) planStops.push(...refused);
+  else
+    fail(
+      `nothing was uploaded, but Cloudflare would refuse an upload partway:\n  ${refused.join("\n  ")}`,
+    );
+} else
+  say(
+    `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
+  );
 if (plan) {
   if (planStops.length > 0)
     fail(

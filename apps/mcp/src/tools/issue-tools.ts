@@ -16,10 +16,14 @@ import * as InboxClient from "@githost/repo/inbox";
 import { NOBODY } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import type * as Said from "@githost/repo/said";
+import * as SaidClient from "@githost/repo/said-client";
 import * as PullsClient from "@githost/repo/pulls-client";
+import * as RecordClient from "@githost/repo/record-client";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
+  UNREAD,
   EDIT,
   INBOX_PURPOSE,
   MAX_ASSIGNEES,
@@ -27,6 +31,7 @@ import {
   MAX_LIST,
   S,
   WRITE_ONCE,
+  answeredOf,
   collab,
   idsOf,
   isResult,
@@ -243,11 +248,53 @@ const issues: Tool = {
   },
 };
 
+/** How many of the statuses on an issue are read, and how many of those an answer carries. */
+const SAID_READ = 30;
+const SAID_SHOWN = 8;
+
+/**
+ * What agents said on an issue, for whoever takes it up next: each agent's newest, and its earlier
+ * ones that were assuming something, because a later status that leaves a guess out doesn't say
+ * anyone confirmed it. Null where they can't be read: the issue is answered all the same, and says so.
+ */
+async function saidOf(
+  ctx: ToolContext,
+  repoId: number,
+  about: Issues.Val,
+): Promise<readonly Said.Val[] | null> {
+  const path = about.file?.path;
+  let page: Said.List;
+  try {
+    page = await ctx.call("repo", (token) =>
+      SaidClient.list(collab(ctx, token), repoId, {
+        of: {
+          kind: "issue",
+          number: about.number,
+          ...(path === undefined ? {} : { path }),
+        },
+        before: null,
+        limit: SAID_READ,
+      }),
+    );
+  } catch (error) {
+    console.error("issue: what agents said in r" + String(repoId), error);
+    return null;
+  }
+  const seen = new Set<number>();
+  return page.statuses
+    .filter((s) => {
+      const newest = !seen.has(s.agentId);
+      seen.add(s.agentId);
+      return s.removed === null && (newest || s.assuming.length > 0);
+    })
+    .slice(0, SAID_SHOWN);
+}
+
 const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
+    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written, and one in `answered` has had an answer since: the decision file it names says what. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -264,8 +311,8 @@ const issue: Tool = {
   annotations: { title: "Read an issue", ...READ },
   purpose: COLLAB_PURPOSE,
   otherPurposes: [INBOX_PURPOSE],
-  // The directory batch, the page, the names, and (on a first read) the Inbox's mark.
-  bound: 4,
+  // The directory batch, the page, and on a first read what agents said and the Inbox's mark; the names.
+  bound: 5,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -284,9 +331,12 @@ const issue: Tool = {
     );
     const t = page.timeline;
     const items = t.middle !== null ? t.middle.items : [...t.head, ...t.tail];
+    const said =
+      from === undefined ? await saidOf(ctx, repoId, page.issue) : [];
     const named = await namedByIds(ctx.directory, [
       ...issueIds(page.issue),
       ...items.flatMap(itemIds),
+      ...(said ?? []).map((s) => s.agentId),
     ]);
     if (from === undefined)
       await ctx.call(
@@ -326,6 +376,18 @@ const issue: Tool = {
         ),
         body: page.issue.body,
       },
+      ...(said === null ? { statuses_error: UNREAD } : {}),
+      ...(said === null || said.length === 0
+        ? {}
+        : {
+            statuses: said.map((s) => ({
+              agent: loginOf(named, s.agentId),
+              at: iso(s.at),
+              text: s.text,
+              ...(s.assuming.length === 0 ? {} : { assuming: s.assuming }),
+              ...answeredOf(s),
+            })),
+          }),
       timeline: {
         total: t.total,
         from: t.middle?.from ?? 0,
@@ -410,7 +472,7 @@ const updateIssue: Tool = {
   name: "update_issue",
   title: "Update an issue",
   description:
-    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole). Pass only what changes.",
+    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole), or where it stands on the repository's board (triage and up): `column`, one of the board's (see board; its closed column closes it, any other reopens it), and `rank`, its order there, lowest first. Any issue moves this way, a file or not. Pass only what changes.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -424,12 +486,20 @@ const updateIssue: Tool = {
       },
       labels: S.labels,
       assignees: S.logins("Who works on it, replacing who did"),
+      column: {
+        type: "string",
+        description: "The board column to move it to, one of board's",
+      },
+      rank: {
+        type: "number",
+        description: "Its order in its column, lowest first",
+      },
     },
     ["repo", "number"],
   ),
   annotations: { title: "Update an issue", ...EDIT },
   purpose: COLLAB_PURPOSE,
-  bound: 2,
+  bound: 3,
   write: true,
   tells: true,
   async handler(a, ctx) {
@@ -456,11 +526,18 @@ const updateIssue: Tool = {
       );
     const title = str(a, "title");
     const body = str(a, "markdown");
+    const column = str(a, "column");
+    const rankArg = a["rank"];
     if (
-      [title, body, state, reason, labels, assignees].every(
-        (x) => x === undefined,
-      )
+      rankArg !== undefined &&
+      (typeof rankArg !== "number" || !Number.isFinite(rankArg))
     )
+      return badArguments("rank must be a number");
+    const rank = rankArg;
+    const edits = [title, body, state, reason, labels, assignees].some(
+      (x) => x !== undefined,
+    );
+    if (!edits && column === undefined && rank === undefined)
       return badArguments("pass at least one thing to change");
     const full = r.owner + "/" + r.name;
     const names = await resolve(ctx, r.owner, r.name, [
@@ -471,24 +548,43 @@ const updateIssue: Tool = {
     const ids = idsOf(names, assignees ?? []);
     if (typeof ids === "string") return badArguments(ids);
     const repoId = names.repo.id;
-    const updated = await ctx.call("repo", (token) =>
-      IssuesClient.edit(collab(ctx, token), repoId, number, {
-        title,
-        body,
-        state,
-        stateReason: reason,
-        labels,
-        assignees: assignees === undefined ? undefined : ids,
-        ...mentionsAmong(names, body, full),
-      }),
-    );
+    const updated = edits
+      ? await ctx.call("repo", (token) =>
+          IssuesClient.edit(collab(ctx, token), repoId, number, {
+            title,
+            body,
+            state,
+            stateReason: reason,
+            labels,
+            assignees: assignees === undefined ? undefined : ids,
+            ...mentionsAmong(names, body, full),
+          }),
+        )
+      : null;
+    // Where it stands on the board: the record's move, by number, whichever kind the issue is.
+    if (column !== undefined || rank !== undefined)
+      await ctx.call("repo", (token) =>
+        RecordClient.moveCards(collab(ctx, token), repoId, {
+          said: column !== undefined ? `Moved to ${column}` : "Reordered",
+          cards: [
+            {
+              path: "#" + String(number),
+              ...(column === undefined ? {} : { column }),
+              ...(rank === undefined ? {} : { rank: String(rank) }),
+            },
+          ],
+        }),
+      );
     return toolResult(
       false,
       {
         number,
-        state: updated.state,
-        state_reason: updated.stateReason,
-        url: pageOf(ctx, names, number, updated.isPull),
+        ...(updated === null
+          ? {}
+          : { state: updated.state, state_reason: updated.stateReason }),
+        ...(column === undefined ? {} : { column }),
+        ...(rank === undefined ? {} : { rank }),
+        url: pageOf(ctx, names, number, updated?.isPull ?? false),
       },
       "updated #" + String(number),
     );

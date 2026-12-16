@@ -40,7 +40,8 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -118,6 +119,7 @@ const grant = (over: Partial<Reach.AgentGrant> = {}): Reach.AgentGrant => ({
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
   ...over,
 });
 
@@ -195,7 +197,8 @@ async function decideCounted(
         crossRefs: NO_CROSS_REFS,
         webhooks: NO_WEBHOOKS,
         forks: unusedForks,
-        runner: NO_RUNNER,
+        jobs: NO_JOBS,
+        planner: NO_PLANNER,
         tenant: {
           role: async () => {
             calls.role++;
@@ -223,6 +226,7 @@ async function decideCounted(
           },
           reserve: async () => ({ ok: true, reservationId: "r" }),
           chargeCi: () => Promise.resolve(),
+          places: () => Promise.reject(new Error("no places here")),
           admitCi: () => Promise.resolve({ ok: true as const }),
           settle: async () => {},
           usage: () =>
@@ -245,6 +249,8 @@ async function decideCounted(
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
           }),
+          removeStatus: () => Promise.resolve(),
+          markAnswered: () => Promise.resolve(),
           audit: () => Promise.resolve(),
           unlist: async () => {},
         },
@@ -340,6 +346,22 @@ const refused = (status: number, type: string): Outcome => ({
   ok: false,
   status,
   type,
+});
+
+describe("can: branch rules are an admin's", () => {
+  it("refuses maintain branch protection and rulesets, as GitHub does, while it keeps the repository's settings", async () => {
+    const at = (role: "maintain" | "admin", action: Action) =>
+      decide({ action, claims: person(PERSON), reach: { role } });
+    expect([
+      await at("maintain", "rules:admin"),
+      await at("maintain", "settings:write"),
+      await at("admin", "rules:admin"),
+    ]).toEqual([
+      { ok: false, status: 403, type: "forbidden" },
+      { ok: true, role: "maintain", bypass: null },
+      { ok: true, role: "admin", bypass: null },
+    ]);
+  });
 });
 
 describe("can: which refusal it is", () => {
@@ -445,6 +467,89 @@ describe("can: which refusal it is", () => {
       ["token_limit", "contents=write"],
       ["role_required", undefined],
     ]);
+  });
+});
+
+describe("can: workflows", () => {
+  const PATHS = [
+    ".github/workflows/x.yml",
+    ".githost/workflows/x.yml",
+    ".githost/register.ts",
+    ".githost/config",
+  ];
+  /** What each path takes: GitHub's header value. */
+  const TAKES = [
+    "workflows=write",
+    "workflows=write",
+    "workflows=write",
+    "administration=write",
+  ];
+  /** What can()'s path gate answers for each path, as [ok, code, accepted]. */
+  const gated = async (claims: Claims) => {
+    let told: Answer | undefined;
+    await decide({
+      claims,
+      action: "contents:write",
+      params: push("topic"),
+      reach: writer,
+      tell: (a) => {
+        told = a;
+      },
+    });
+    if (told === undefined) throw new Error("refused outright");
+    const gate = told.paths;
+    return [
+      gate.check(["src/a.ts"], true).ok,
+      ...PATHS.map((p) => {
+        const r = gate.check([p], true);
+        return r.ok ? "ok" : [r.code, r.accepted];
+      }),
+    ];
+  };
+  const token = (scopes: ClaimsToken["scopes"]): ClaimsToken => ({
+    id: "t",
+    expiresAt: null,
+    repos: "all",
+    scopes,
+    refs: null,
+    paths: null,
+    agentsOrg: null,
+  });
+
+  it("holds a token or an agent grant with contents: write alone off every workflow, the hooks and the repository's config", async () => {
+    const refusedAs = (code: string) => [
+      true,
+      ...TAKES.map((accepted) => [code, accepted]),
+    ];
+    expect(await gated(person(PERSON, token({ contents: "write" })))).toEqual(
+      refusedAs("token_limit"),
+    );
+    expect(await gated(agent(grant()))).toEqual(refusedAs("agent_grant"));
+  });
+
+  it("lets each through with its permission, and a person's full credential or an unrestricted agent as before", async () => {
+    const free = [true, ...PATHS.map(() => "ok")];
+    const both: ClaimsToken["scopes"] = {
+      contents: "write",
+      workflows: "write",
+      administration: "write",
+    };
+    expect(await gated(person(PERSON, token(both)))).toEqual(free);
+    expect(await gated(agent(grant({ scopes: both })))).toEqual(free);
+    // Workflows without administration: the config alone is refused.
+    expect(
+      await gated(
+        person(PERSON, token({ contents: "write", workflows: "write" })),
+      ),
+    ).toEqual([
+      true,
+      "ok",
+      "ok",
+      "ok",
+      ["token_limit", "administration=write"],
+    ]);
+    expect(await gated(person(PERSON))).toEqual(free);
+    expect(await gated(agent())).toEqual(free);
   });
 });
 
@@ -789,7 +894,11 @@ describe("can: branch protection", () => {
     ).toMatchObject({ ok: true, bypass: null });
   });
 
-  it("lets an admin through when admins aren't enforced, and a named account, reporting the bypass", async () => {
+  it("lets an admin through when admins aren't enforced, and a named account, reporting the bypass and what it skips", async () => {
+    const skipped: (readonly string[])[] = [];
+    const tell = (a: Answer) => {
+      skipped.push(a.skipped);
+    };
     const loose: Protection.Rule = { ...MIGRATED, enforceAdmins: false };
     expect(
       await decide({
@@ -799,6 +908,7 @@ describe("can: branch protection", () => {
         reach: admin,
         patterns: ["main"],
         rules: [loose],
+        tell,
       }),
     ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
     const named: Protection.Rule = { ...MIGRATED, bypass: [PERSON] };
@@ -810,6 +920,7 @@ describe("can: branch protection", () => {
         reach: writer,
         patterns: ["main"],
         rules: [named],
+        tell,
       }),
     ).toEqual({ ok: true, role: "write", bypass: "refs/heads/main" });
     // A force push past the rule is the admin's alone, as on GitHub: the named bypass covers pull
@@ -833,8 +944,29 @@ describe("can: branch protection", () => {
         reach: admin,
         patterns: ["main"],
         rules: [loose],
+        tell,
       }),
     ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
+    // A rule without a pull request requirement: an admin's force push past it is named too
+    // (rev-authority).
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: force,
+        reach: admin,
+        patterns: ["main"],
+        rules: [{ ...loose, reviews: null }],
+        tell,
+      }),
+    ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
+    // Written to the audit log with the move (audit-bypass.ts).
+    expect(skipped).toEqual([
+      ["pull_request"],
+      ["pull_request"],
+      ["pull_request", "non_fast_forward"],
+      ["non_fast_forward"],
+    ]);
   });
 
   it("lets a member of an allowed team through, and no other team", async () => {
@@ -1133,13 +1265,15 @@ describe("can: path grants", () => {
           crossRefs: NO_CROSS_REFS,
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
-          runner: NO_RUNNER,
+          jobs: NO_JOBS,
+          planner: NO_PLANNER,
           tenant: {
             role: async () => answer,
             roles: () => Promise.reject(new Error("no roles batch here")),
             grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: async () => ({ ok: true, reservationId: "r" }),
             chargeCi: () => Promise.resolve(),
+            places: () => Promise.reject(new Error("no places here")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: async () => {},
             usage: () =>
@@ -1162,6 +1296,8 @@ describe("can: path grants", () => {
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],
             }),
+            removeStatus: () => Promise.resolve(),
+            markAnswered: () => Promise.resolve(),
             audit: () => Promise.resolve(),
             unlist: async () => {},
           },

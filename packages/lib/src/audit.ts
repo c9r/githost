@@ -40,6 +40,8 @@ type AuditWhy =
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"
+  /** A retired agent, leaving an organization's members. */
+  | "agent-retired"
   | "revoked-above";
 
 /**
@@ -144,7 +146,8 @@ type AuditWhat =
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
-  readonly kind: "account" | "team" | "everyone";
+  /** `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. */
+  readonly kind: "account" | "team" | "everyone" | "workflows";
   readonly id: number | string;
 }
 

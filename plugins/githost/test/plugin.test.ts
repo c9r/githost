@@ -39,6 +39,11 @@ import {
   renderMessage,
   keeper,
   resend,
+  Nudge,
+  STRETCH_MS,
+  ASK_EVERY_MS,
+  asks,
+  renderAsk,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
 
@@ -91,6 +96,8 @@ class Session {
   /** When set, the engine refuses the next submission with this reason. */
   refuse: string | undefined;
   submitted = 0;
+  /** githost's server connected, before what the session reads: one entry per connect. */
+  readonly connects: string[] = [];
 }
 
 /** Claude Code's `$`, reduced to what the plugin calls, its MCP calls going to the stub over HTTP. */
@@ -117,6 +124,10 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
           };
         };
         return body.result;
+      },
+      async connect(server) {
+        session.connects.push(server);
+        return { isConnected: true };
       },
     },
     prompt: {
@@ -164,6 +175,9 @@ void describe("the message", () => {
       paths: ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md"],
     },
     message: undefined,
+    answers: [],
+    request: "",
+    replies: [],
     reach: undefined,
     meantFor: undefined,
   };
@@ -192,6 +206,52 @@ void describe("the message", () => {
       ...(other ? { other_owner: true } : {}),
     },
     text,
+  });
+
+  void test("replies to an answer: each in its writer's words, what it asks said first", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "r1",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          {
+            thread: "9",
+            reason: "reply",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/pause.md",
+              title: "Pausing ends an outage",
+              url: "https://git.example.com/acme/web/decisions/decisions/pause.md",
+            },
+            change: "replies",
+            replies: [
+              {
+                by: "rue",
+                text: "I fixed #4 and told elm.",
+                question: "Should the monthly totals change too?",
+              },
+              { by: "wyn", text: "I told joss about #5." },
+            ],
+          },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const out = render(d);
+    assert.ok(
+      out.includes(
+        [
+          "  rue asks you: Should the monthly totals change too?",
+          "  rue replied:",
+          "  > I fixed #4 and told elm.",
+          "  wyn replied:",
+          "  > I told joss about #5.",
+        ].join("\n"),
+      ),
+      out,
+    );
   });
 
   void test("a message from an agent of another owner says so", () => {
@@ -429,6 +489,38 @@ void describe("the message", () => {
     } finally {
       await s.close();
     }
+  });
+
+  void test("an answer a connected app recorded says through which", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "a",
+        lines: [
+          {
+            thread: "9",
+            reason: "answer",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/ship.md",
+              title: "Ship it?",
+              url: "https://g.example/acme/web/decisions/ship.md",
+            },
+            change: "answered hold by ana",
+            answers: [
+              { answer: "hold", by: "ana", through: "Claude (claude.ai)" },
+            ],
+            request: "",
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.equal(
+      render(d).split("\n")[2],
+      "  ana, through Claude (claude.ai), answered: hold",
+    );
   });
 
   void test("nothing a title says starts a line of its own", () => {
@@ -1494,6 +1586,7 @@ void describe("in Claude Code", () => {
       "mcp__githost__ack_delivery",
       "mcp__githost__session",
       "mcp__githost__report_usage",
+      "mcp__githost__status_since",
     ]);
 
     const s = await startStub();
@@ -1514,6 +1607,8 @@ void describe("in Claude Code", () => {
       await hooks.get("session.start")?.hook(h, {}, next);
       await hooks.get("session.start")?.hook(h, {}, next); // a second start keeps one loop
       assert.ok(ticker !== undefined);
+      // githost's server is connected at the start, before the session is read for the prompt.
+      assert.deepEqual(session.connects, ["githost"]);
       await ticker();
       assert.equal(session.submitted, 0);
       // A subagent's turn ending isn't the session's.
@@ -1684,6 +1779,7 @@ void describe("in Claude Code", () => {
                   isError: false,
                   structuredContent: answers[tool],
                 }),
+          connect: () => Promise.resolve({ isConnected: true }),
         },
         prompt: {
           submit: async ({ text }) => {
@@ -1751,5 +1847,169 @@ void describe("in Claude Code", () => {
     } finally {
       mock.timers.reset();
     }
+  });
+});
+
+void describe("asking again about the status", () => {
+  const T0 = Date.UTC(2026, 11, 16, 9);
+  const SAID = {
+    id: 7,
+    text: "Moving the carriers to the new queue",
+    issue: "mona/kiosk#4",
+    assuming: ["One server runs it"],
+    at: new Date(T0).toISOString(),
+  };
+  const PUSH = {
+    at: new Date(T0 + 60_000).toISOString(),
+    repo: "mona/kiosk",
+    kind: "refs.pushed",
+    ref: "refs/heads/carriers",
+    head: "0a1b2c3",
+  };
+  const OPENED = {
+    at: new Date(T0 + 120_000).toISOString(),
+    repo: "mona/kiosk",
+    kind: "issues.opened",
+    number: 9,
+    title: "Carriers drop on retry",
+  };
+
+  /** A session at `now`, githost answering `answer()`, and what was said. */
+  function world(answer: () => unknown) {
+    let now = T0;
+    const said: string[] = [];
+    let asked = 0;
+    const n = new Nudge(
+      () => {
+        asked++;
+        return Promise.resolve(answer());
+      },
+      (text) => {
+        said.push(text);
+        return Promise.resolve();
+      },
+      () => now,
+    );
+    /** A turn of `ms`, then its end's check. */
+    const turn = async (ms: number) => {
+      n.started();
+      now += ms;
+      n.ended();
+      return n.check();
+    };
+    const idle = (ms: number) => {
+      now += ms;
+    };
+    return { said, turn, idle, asked: () => asked };
+  }
+
+  void test("a push since the status: the status word for word, what was done, and the question, once", async () => {
+    const w = world(() => ({
+      agent: true,
+      status: SAID,
+      since: [OPENED, PUSH],
+      more: false,
+    }));
+    assert.equal(await w.turn(3 * 60_000), true);
+    assert.equal(
+      w.said[0],
+      [
+        "githost: you've done work since you last said what you're on. You said:",
+        "> Moving the carriers to the new queue",
+        "  for mona/kiosk#4",
+        "  assuming: One server runs it",
+        "Since then:",
+        '- opened issue mona/kiosk#9 "Carriers drop on retry"',
+        "- pushed mona/kiosk carriers (0a1b2c3)",
+        "Is this still what you're on, and are you assuming anything new? Keeping it as it is counts as an answer; `status` changes it.",
+      ].join("\n"),
+    );
+    // The same work: not again, however often the turns end.
+    for (let i = 0; i < 5; i++) assert.equal(await w.turn(ASK_EVERY_MS), false);
+    assert.equal(w.said.length, 1);
+  });
+
+  void test("no push: only after about half an hour of its own turns, and never for time alone", async () => {
+    const w = world(() => ({
+      agent: true,
+      status: SAID,
+      since: [OPENED],
+      more: false,
+    }));
+    assert.equal(await w.turn(10 * 60_000), false);
+    // Hours asleep or waiting on someone count for nothing.
+    w.idle(5 * 3_600_000);
+    assert.equal(await w.turn(10 * 60_000), false);
+    assert.equal(w.said.length, 0);
+    assert.equal(await w.turn(STRETCH_MS - 20 * 60_000 + 1), true);
+    assert.equal(w.said.length, 1);
+  });
+
+  void test("asks githost at most every few minutes, at a turn's end", async () => {
+    const w = world(() => ({
+      agent: true,
+      status: SAID,
+      since: [],
+      more: false,
+    }));
+    await w.turn(1000);
+    await w.turn(1000);
+    await w.turn(1000);
+    assert.equal(w.asked(), 1);
+    await w.turn(ASK_EVERY_MS);
+    assert.equal(w.asked(), 2);
+  });
+
+  void test("after asking, again only after another stretch; a new status starts afresh", async () => {
+    let status = SAID;
+    const w = world(() => ({
+      agent: true,
+      status,
+      since: [PUSH],
+      more: false,
+    }));
+    assert.equal(await w.turn(ASK_EVERY_MS), true);
+    assert.equal(await w.turn(STRETCH_MS / 2), false);
+    assert.equal(await w.turn(STRETCH_MS / 2), true);
+    // It said something new, and pushed since: asked about that, at once.
+    status = { ...SAID, id: 8, text: "Retrying the carriers" };
+    assert.equal(await w.turn(ASK_EVERY_MS), true);
+    assert.match(w.said.at(-1) ?? "", /^> Retrying the carriers$/m);
+  });
+
+  void test("never asks a person, nor an agent with nothing done and little time", async () => {
+    const person = world(() => ({
+      agent: false,
+      status: null,
+      since: [],
+      more: false,
+    }));
+    assert.equal(await person.turn(2 * STRETCH_MS), false);
+    const quiet = world(() => ({
+      agent: true,
+      status: null,
+      since: [],
+      more: false,
+    }));
+    assert.equal(await quiet.turn(10 * 60_000), false);
+    assert.equal(await quiet.turn(STRETCH_MS), true);
+    assert.match(quiet.said[0] ?? "", /haven't said what you're on/);
+  });
+
+  void test("says how many more there were", () => {
+    const many = Array.from({ length: 12 }, () => OPENED);
+    const text = renderAsk({
+      status: null,
+      since: many.map((d) => ({ ...d, ref: undefined, head: undefined })),
+      more: true,
+    });
+    assert.match(text, /- and more$/m);
+  });
+
+  void test("on by default; off; or half the sessions, by the session id's last digit", () => {
+    assert.equal(asks(undefined, ""), true);
+    assert.equal(asks("off", "0123456789abcdef0124"), false);
+    assert.equal(asks("half", "0123456789abcdef0124"), true);
+    assert.equal(asks("half", "0123456789abcdef0125"), false);
   });
 });

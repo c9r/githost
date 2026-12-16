@@ -9,22 +9,31 @@
 // write. `decision` says it as `viewer.can_decide`; `decide` refuses whoever it says can't, before
 // anything is written. Deciding reads the file's text (S(mcp, code)) and commits against the blob
 // it read, so a concurrent change is refused (409), never overwritten.
+import { decisionSlug } from "@githost/lib/record-page";
 import { namedByIds, type Named } from "@githost/directory/read";
 import {
+  BECAUSE_MAX,
+  becauseOf,
   frontOf,
   frontValue,
-  withoutKeys,
-  yamlValue,
+  withDecided,
 } from "@githost/lib/front-matter";
+import * as Answers from "@githost/repo/answers";
+import * as AnswersClient from "@githost/repo/answers-client";
+import * as IssuesClient from "@githost/repo/issues-client";
 import type { Principal } from "@githost/lib/claims";
 import * as CommitsClient from "@githost/repo/commits-client";
 import type * as Record_ from "@githost/repo/record";
+import { MAX_READABLE, readable } from "@githost/repo/reads";
 import * as RecordClient from "@githost/repo/record-client";
+import { ANSWER_REQUEST } from "@githost/rest/notifications";
 import { CODE_PURPOSE, readText } from "./code-tools.ts";
 import {
   COLLAB_PURPOSE,
   S,
+  WRITE_ONCE,
   collab,
+  idsOf,
   isResult,
   iso,
   loginOf,
@@ -35,6 +44,7 @@ import {
 import {
   READ,
   badArguments,
+  int,
   object,
   str,
   toolResult,
@@ -70,7 +80,7 @@ const decisionPage = (
   "/" +
   names.repo.name +
   "/decisions/" +
-  segments(path);
+  segments(decisionSlug(path));
 
 /** An option, a recommendation or an answer: one line, as front matter keeps it. */
 function choiceError(v: unknown, what: string): string | null {
@@ -160,6 +170,74 @@ async function readDecision(
   return c;
 }
 
+/** The record read back after an answer is committed, at most, and the waits before each. */
+const RECORD_READS = 3;
+const RECORD_WAITS_MS: readonly number[] = [1_500, 2_000, 3_000];
+const NOT_RECORDED =
+  "The record hasn't read it yet. For a few seconds more, `decision` reads it as open and it can't be passed on.";
+
+/**
+ * Wait for the record to read an answer just committed, so whoever gave it finds it when they read
+ * it back, and can pass it on straight away. The record reads a commit on its next pass, a second
+ * or two after it (RecordOps.refsMoved), and then knows who was told: the answer's `after`. At most
+ * RECORD_READS reads; true once the record holds the committed blob and its answer.
+ */
+async function untilRecorded(
+  ctx: ToolContext,
+  names: Resolved,
+  path: string,
+  blob: string | undefined,
+): Promise<boolean> {
+  if (blob === undefined) return false;
+  for (const ms of RECORD_WAITS_MS.slice(0, RECORD_READS)) {
+    await new Promise<void>((done) => setTimeout(done, ms));
+    try {
+      const c = await ctx.call("repo", (token) =>
+        RecordClient.readRecordFile(collab(ctx, token), names.repo.id, path),
+      );
+      if (c.file.oid === blob && c.after !== null) return true;
+    } catch {
+      // A read that fails is one try: the answer is committed either way.
+    }
+  }
+  return false;
+}
+
+const READS_PURPOSE = "reads";
+
+/**
+ * Of the other repositories an answer was passed on to, those the caller reads, by lowercase name
+ * (1 call, none for none): their names, and why the answer reaches them, are for their readers.
+ */
+async function readableElsewhere(
+  ctx: ToolContext,
+  c: Record_.Conversation,
+): Promise<ReadonlySet<string>> {
+  const repos = [
+    ...new Set(
+      (c.after?.told ?? []).flatMap((t) =>
+        t.repo === null ? [] : [t.repo.toLowerCase()],
+      ),
+    ),
+  ].slice(0, MAX_READABLE);
+  if (repos.length === 0) return new Set();
+  const answer = await ctx.call(
+    "repo",
+    (token) =>
+      readable(
+        { RepoService: ctx.bindings.RepoService, token },
+        {
+          names: repos.map((r) => ({
+            owner: r.slice(0, r.indexOf("/")),
+            name: r.slice(r.indexOf("/") + 1),
+          })),
+        },
+      ),
+    READS_PURPOSE,
+  );
+  return new Set(answer.found.map((f) => f.asked.toLowerCase()));
+}
+
 const isConversation = (
   x: Record_.Conversation | ToolResult,
 ): x is Record_.Conversation => "file" in x;
@@ -168,12 +246,13 @@ const decision: Tool = {
   name: "decision",
   title: "A decision",
   description:
-    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it) and whether it was reported; its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones. Take an answer from here, never from the raw file, whose names are only claims.",
+    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`) and what they said back (`replies`), as far as you can see: work in a repository you can't read isn't listed, so they may not be everyone; for something an agent was assuming, whose it was (`assumed_by`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones. Take an answer from here, never from the raw file, whose names are only claims.",
   inputSchema: object({ repo: S.repo, path: DECISION_PATH }, ["repo", "path"]),
   annotations: { title: "A decision", ...READ },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the file, the names.
-  bound: 3,
+  otherPurposes: [READS_PURPOSE],
+  // The directory batch, the file, the names, and which other repositories it reached they read.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -191,8 +270,16 @@ const decision: Tool = {
       s === null || s.author.accountId === null ? [] : [s.author.accountId],
     );
     const pusher = facts.decided?.pushedBy?.accountId;
+    const seen = Answers.seenBy(c.after, await readableElsewhere(ctx, c));
     const named = await namedByIds(ctx.directory, [
-      ...new Set([...ids, ...(pusher === undefined ? [] : [pusher])]),
+      ...new Set([
+        ...ids,
+        ...(pusher === undefined ? [] : [pusher]),
+        ...(c.after?.told ?? []).flatMap((t) =>
+          t.byId === null ? [t.accountId] : [t.accountId, t.byId],
+        ),
+        ...(c.after?.replies ?? []).map((x) => x.accountId),
+      ]),
     ]);
     // An empty `decided:` is open, as the record's index reads it.
     const value = first(f.front["decided"])?.trim();
@@ -206,6 +293,7 @@ const decision: Tool = {
       recommend: first(f.front["recommend"]) ?? null,
       for: strings(f.front["for"]),
       decided,
+      because: decided === null ? null : (first(f.front["because"]) ?? null),
       reported: first(f.front["reported"]) === "true",
       decided_by:
         decided !== null && by !== null
@@ -221,8 +309,34 @@ const decision: Tool = {
           : null,
       known: decided === null || facts.known,
       asked_by: whoOf(f.added, named),
+      /** The agent whose assumption the title is, and `decided` what someone said to it; null for a question. */
+      assumed_by: first(f.front["assumed_by"]) ?? null,
       // Feedback waits on the asker while the decision is open.
       feedback: decided === null ? whoOf(facts.feedback, named) : null,
+      told: seen.told.map((t) => ({
+        login: loginOf(named, t.accountId),
+        at: iso(t.at),
+        /** Passed on by them; null when githost told them. */
+        by: loginOf(named, t.byId),
+        /** False: the agent is retired, so nobody was there to tell. */
+        reached: t.reached,
+        /** The pull request or issue it may reach; null for whoever asked. */
+        number: t.number,
+        /** The repository it's in, when it isn't this one. */
+        ...(t.repo === null ? {} : { repo: t.repo }),
+        ...(t.work === null
+          ? {}
+          : { title: t.work.title, state: t.work.state }),
+        /** In the words of whoever passed it on. */
+        why: t.why,
+      })),
+      replies: seen.replies.map((x) => ({
+        login: loginOf(named, x.accountId),
+        at: iso(x.at),
+        text: x.text,
+        /** What it asks whoever answered; null when it asks nothing. */
+        question: x.question,
+      })),
       oid: facts.oid ?? f.oid,
       body: f.body,
       body_truncated: f.bodyTruncated,
@@ -391,6 +505,8 @@ interface Deciding {
    * doesn't matter. False: the caller decides, so the decision must ask them (`viewer.can_decide`).
    */
   readonly reported: boolean;
+  /** What `because` is for; a tool without one takes no reason. */
+  readonly becauseDescription?: string;
   readonly message: (answer: string) => string;
   readonly done: string;
   /**
@@ -413,6 +529,15 @@ function decidingTool(t: Deciding): Tool {
         repo: S.repo,
         [pathArg]: DECISION_PATH,
         [t.arg]: { type: "string", description: t.argDescription },
+        ...(t.becauseDescription === undefined
+          ? {}
+          : {
+              because: {
+                type: "string",
+                maxLength: BECAUSE_MAX,
+                description: t.becauseDescription,
+              },
+            }),
         ...(t.chat === true
           ? {
               oid: {
@@ -443,8 +568,9 @@ function decidingTool(t: Deciding): Tool {
     },
     purpose: COLLAB_PURPOSE,
     otherPurposes: [CODE_PURPOSE],
-    // The directory batch, the decision (deciding only), the file's text, the commit.
-    bound: 4,
+    // The directory batch, the decision (deciding only), the file's text, the commit, and the record
+    // read back at most RECORD_READS times.
+    bound: 4 + RECORD_READS,
     write: true,
     async handler(a, ctx) {
       const r = repoName(a);
@@ -460,6 +586,14 @@ function decidingTool(t: Deciding): Tool {
           : null);
       if (bad !== null) return badArguments(bad);
       const answer = typeof given === "string" ? given.trim() : "";
+      const because =
+        t.becauseDescription === undefined
+          ? undefined
+          : becauseOf(str(a, "because"));
+      if (because !== undefined && because.length > BECAUSE_MAX)
+        return badArguments(
+          "because is at most " + String(BECAUSE_MAX) + " characters",
+        );
       const names = await resolve(ctx, r.owner, r.name, []);
       if (isResult(names)) return names;
       if (!t.reported) {
@@ -511,23 +645,21 @@ function decidingTool(t: Deciding): Tool {
       }
       const was = first(frontValue(front.lines, "decided"));
       const wasReported = frontValue(front.lines, "reported") === "true";
-      if (was === answer && wasReported === t.reported)
+      const wasBecause = first(frontValue(front.lines, "because"));
+      if (
+        was === answer &&
+        wasReported === t.reported &&
+        (because === undefined || because === wasBecause)
+      )
         return toolResult(
           false,
           { path, decided: answer, unchanged: true, sha: read.oid },
           "already decided: " + answer,
         );
       // A decision the caller makes is theirs: a `reported` left from an earlier answer goes.
-      const lines = [
-        ...withoutKeys(front.lines, ["decided", "reported"]),
-        "decided: " + yamlValue(answer),
-        ...(t.reported ? ["reported: true"] : []),
-      ];
-      const content =
-        read.text.slice(0, front.open) +
-        lines.join("\n") +
-        "\n" +
-        read.text.slice(front.end);
+      const next = withDecided(read.text, answer, t.reported, because);
+      if ("refused" in next) return badArguments(path + " is " + next.refused);
+      const content = next.text;
       const repoId = names.repo.id;
       const done = await ctx.call("repo", (token) =>
         CommitsClient.commitFiles(collab(ctx, token), repoId, {
@@ -541,10 +673,25 @@ function decidingTool(t: Deciding): Tool {
         }),
       );
       const page = decisionPage(ctx, names, path);
+      const recorded = await untilRecorded(ctx, names, path, done.blobs[path]);
       return toolResult(
         false,
-        { path, decided: answer, commit: done.commit, page },
-        t.done + ": " + page,
+        {
+          path,
+          decided: answer,
+          ...(because === undefined ? {} : { because }),
+          commit: done.commit,
+          page,
+          /** False: the record hasn't read it yet, so `decision` still reads it open for a few seconds. */
+          recorded,
+          // Whoever asked hears an answer from githost, but not their own commit of one.
+          ...(t.reported ? { request: ANSWER_REQUEST } : {}),
+        },
+        t.done +
+          ": " +
+          page +
+          (recorded ? "" : "\n\n" + NOT_RECORDED) +
+          (t.reported ? "\n\n" + ANSWER_REQUEST : ""),
       );
     },
   };
@@ -557,6 +704,8 @@ const decide = decidingTool({
     "For the person a decision asks, deciding it: sets `decided: <option>` on the decision file, on the default branch, as you, and keeps every other line (the question, the options and their sections). Refused, with `decision`'s reason, when the decision doesn't ask you or you can't write. The commit is yours, so the record says you decided. Reads the file first and commits against the blob it read, so a concurrent change is refused (409), never overwritten. For an answer someone else gave you in words, use record_reported_decision.",
   arg: "option",
   argDescription: "Your answer: one of the file's options, when it lists them.",
+  becauseDescription:
+    "Optional: why, in a sentence of your own. It's kept with your answer under your name and goes with it to whoever asked and everyone it's passed on to.",
   reported: false,
   message: (answer) => "Decided: " + answer,
   done: "decided",
@@ -569,10 +718,249 @@ const recordReportedDecision = decidingTool({
     "For an answer the person deciding gave in words (in a chat or a message) rather than on the decision's page: sets `decided: <answer>` and `reported: true` on the decision file, on the default branch, as you, and keeps every other line. The commit is yours, so the record says you recorded it, not that they decided on githost. Reads the file first and commits against the blob it read, so a concurrent change is refused (409), never overwritten.",
   arg: "decided",
   argDescription: "The answer: one of the file's options, when it lists them.",
+  becauseDescription:
+    "What they said about why, in their exact words, when they gave a reason. It's kept with the answer and goes with it to everyone it's passed on to, so leave your own reading of it out: that goes in your reply.",
   reported: true,
   message: (answer) => "Decided (reported): " + answer,
   done: "recorded",
 });
+
+/** The words an answer is passed on with, and a reply: the Repo's WHY_MAX and REPLY_MAX. */
+const WHY_MAX = 500;
+const REPLY_MAX = 2000;
+/** A question in a reply: the Repo's QUESTION_MAX. */
+const QUESTION_MAX = 500;
+
+const TOLD: Readonly<Record<"told" | "already" | "gone", string>> = {
+  told: "told",
+  already: "already told of this answer about this work",
+  gone: "retired, so there's nobody to tell; kept with the decision, so the person sees the work",
+};
+
+/** A pull request or issue in another repository than the decision's. */
+interface WorkElsewhere {
+  readonly repo: string;
+  readonly repoId: number;
+  readonly number: number;
+  readonly authorId: number;
+}
+
+/** The work `in` names, read as the caller; null when it names the decision's own repository or none. */
+async function workIn(
+  ctx: ToolContext,
+  a: ToolArgs,
+  number: number | undefined,
+  here: string,
+): Promise<WorkElsewhere | ToolResult | string | null> {
+  const given = str(a, "in");
+  if (given === undefined || given.toLowerCase() === here.toLowerCase())
+    return null;
+  if (number === undefined) return "in goes with a number";
+  const r = repoName({ repo: given });
+  if (typeof r === "string") return r;
+  const names = await resolve(ctx, r.owner, r.name, []);
+  if (isResult(names)) return names;
+  const repoId = names.repo.id;
+  const { author } = await ctx.call("repo", (token) =>
+    IssuesClient.get(collab(ctx, token), repoId, number),
+  );
+  return {
+    repo: r.owner + "/" + r.name,
+    repoId,
+    number,
+    authorId: author.accountId,
+  };
+}
+
+/**
+ * Say on the work itself that an answer may reach it. The answer's own words stay where they were
+ * given, for that repository may be read by people who can't read this one; so does the link, which
+ * names this one and the question, unless anyone can read it (`page`). False when it couldn't be
+ * written.
+ */
+async function commentThere(
+  ctx: ToolContext,
+  work: WorkElsewhere,
+  page: string | null,
+  why: string,
+): Promise<boolean> {
+  try {
+    await ctx.call("repo", (token) =>
+      IssuesClient.commentOn(collab(ctx, token), work.repoId, work.number, {
+        body:
+          (page === null
+            ? "Something this may rest on has been answered: "
+            : "[An answer](" + page + ") may reach here: ") + why,
+        mentions: [],
+      }),
+    );
+    return true;
+  } catch {
+    // Its author has been told by now, and asking again wouldn't comment: say so instead of failing.
+    return false;
+  }
+}
+
+const tellAboutDecision: Tool = {
+  name: "tell_about_decision",
+  title: "Pass an answer on",
+  description:
+    "Tells whoever has work that a decision's answer may reach, one piece of work a call: name its pull request or issue by `number` (its author is told, and your reason is a comment there too; your own gets the comment, so whoever opens it sees the answer there), or, for work with neither yet, the `agent` doing it. They hear the answer in the words of whoever gave it, then your `why`, marked as yours; an agent that's asleep is woken for it if you can write here. The decision's page shows who has been told. Anyone who can write here, asked the question, or was told of the answer may pass it on.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      path: DECISION_PATH,
+      number: {
+        type: "integer",
+        minimum: 1,
+        description: "The pull request or issue the answer may reach.",
+      },
+      in: {
+        type: "string",
+        description:
+          "With a number: the repository it's in, owner/name, when that isn't the decision's. The comment left there gives your reason without the answer's words, and links to the answer only when its repository is public.",
+      },
+      agent: {
+        type: "string",
+        description:
+          "Without a number: whose work it may reach, an agent as owner/name or a person's login.",
+      },
+      elsewhere: {
+        type: "boolean",
+        description:
+          "With an agent: the work isn't on any pull request it has open here. Without this, an agent that has one is refused, with their numbers.",
+      },
+      why: {
+        type: "string",
+        maxLength: WHY_MAX,
+        description:
+          "Why it may reach their work, in your words: what in it rests on the old understanding. Don't restate the answer; it goes with this. Whoever reads their repository reads this too, so leave out anything only this one's readers should know.",
+      },
+    },
+    ["repo", "path", "why"],
+  ),
+  annotations: { title: "Pass an answer on", ...WRITE_ONCE },
+  purpose: COLLAB_PURPOSE,
+  // The directory batch, the write, the name of whoever was told; for work in another repository, that
+  // repository, the work, and the comment there.
+  bound: 6,
+  write: true,
+  async handler(a, ctx) {
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const path = cleanPath(str(a, "path"));
+    const why = str(a, "why")?.trim() ?? "";
+    if (path === "" || why === "")
+      return badArguments("path and why are required");
+    const number = int(a, "number", 1, Number.MAX_SAFE_INTEGER);
+    if (typeof number === "string") return badArguments(number);
+    const agent = str(a, "agent")?.replace(/^@/, "");
+    if ((number === undefined) === (agent === undefined))
+      return badArguments(
+        "name the work: number for a pull request or issue, or agent for work with neither",
+      );
+    const logins = agent === undefined ? [] : [agent];
+    const names = await resolve(ctx, r.owner, r.name, logins);
+    if (isResult(names)) return names;
+    const ids = idsOf(names, logins);
+    if (typeof ids === "string") return badArguments(ids);
+    const repoId = names.repo.id;
+    const work = await workIn(ctx, a, number, r.owner + "/" + r.name);
+    if (typeof work === "string") return badArguments(work);
+    if (work !== null && "content" in work) return work;
+    const done = await ctx.call("repo", (token) =>
+      AnswersClient.tell(collab(ctx, token), repoId, {
+        path,
+        number: number ?? null,
+        repo: work?.repo ?? null,
+        accountId: work?.authorId ?? ids[0] ?? null,
+        elsewhere: a["elsewhere"] === true,
+        why,
+      }),
+    );
+    const login = loginOf(
+      await namedByIds(ctx.directory, [done.accountId]),
+      done.accountId,
+    );
+    const page = decisionPage(ctx, names, path);
+    const commented =
+      work === null || done.how === "already"
+        ? null
+        : await commentThere(ctx, work, done.open ? page : null, why);
+    return toolResult(
+      false,
+      {
+        login,
+        number: done.number,
+        result: done.how,
+        ...(work === null ? {} : { in: work.repo }),
+        ...(commented === null ? {} : { commented }),
+        page,
+      },
+      String(login) +
+        ": " +
+        TOLD[done.how] +
+        (commented === false
+          ? ", but nothing could be written on " +
+            String(work?.repo) +
+            "#" +
+            String(done.number) +
+            ", so whoever reads it won't see this"
+          : ""),
+    );
+  },
+};
+
+const replyToDecision: Tool = {
+  name: "reply_to_decision",
+  title: "Reply to an answer",
+  description:
+    "Says something back about a decision's answer, in your own words, beside it on its page, and it reaches whoever answered. If you need them to decide or tell you something, put it in `question`, apart from the rest: replies to one answer reach them together, and the ones that ask something come first. When you asked: a sentence or two on where you looked for work resting on the old understanding, naming the repositories, and what you haven't looked at or can't see, such as other repositories and work that isn't pushed. When you were told of it: what it changes in your work, or that it changes nothing.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      path: DECISION_PATH,
+      text: {
+        type: "string",
+        maxLength: REPLY_MAX,
+        description: "What you want to say, in the first person.",
+      },
+      question: {
+        type: "string",
+        maxLength: QUESTION_MAX,
+        description:
+          "Optional: what you're asking whoever answered, in a sentence or two. Leave it out when you're only reporting.",
+      },
+    },
+    ["repo", "path", "text"],
+  ),
+  annotations: { title: "Reply to an answer", ...WRITE_ONCE },
+  purpose: COLLAB_PURPOSE,
+  // The directory batch, the write.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const path = cleanPath(str(a, "path"));
+    const text = str(a, "text")?.trim() ?? "";
+    const asked = str(a, "question")?.trim() ?? "";
+    if (path === "" || text === "")
+      return badArguments("path and text are required");
+    const names = await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
+    const repoId = names.repo.id;
+    await ctx.call("repo", (token) =>
+      AnswersClient.reply(collab(ctx, token), repoId, {
+        path,
+        text,
+        question: asked === "" ? null : asked,
+      }),
+    );
+    const page = decisionPage(ctx, names, path);
+    return toolResult(false, { path, page }, "replied: " + page);
+  },
+};
 
 /**
  * The connector's `decide`: a person's own answer, given in a chat. It writes only a decision file,
@@ -595,9 +983,13 @@ const chatDecide = decidingTool({
 
 export {
   askDecision,
+  decisionPage,
+  untilRecorded,
   chatDecide,
   decide,
   decision,
   recordReportedDecision,
+  replyToDecision,
+  tellAboutDecision,
   viaTrailers,
 };

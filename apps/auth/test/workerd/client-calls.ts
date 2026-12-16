@@ -365,6 +365,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     const params = paramsOf(f);
+    // ?tree is the same route's tree of them.
+    if (params.has("tree"))
+      return AgentsClient.agentTree(access, ref, {
+        under: num(params, "under"),
+        depth: num(params, "depth"),
+        after: str(params, "after"),
+        limit: num(params, "limit"),
+      });
     return AgentsClient.listAgents(access, ref, {
       after: str(params, "after"),
       limit: num(params, "limit"),
@@ -645,6 +653,10 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.reportUsage(access, ref, f.body);
   },
+  "POST /usage/claude": (
+    f: Fixture<Readonly<Record<string, unknown>>, unknown>,
+    sent: Sent[],
+  ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -722,6 +734,14 @@ const CALLS = {
       since: params.get("since"),
       sessions: params.get("sessions"),
     });
+  },
+  "PUT /budget": (
+    f: Fixture<Budget.SetBody, Budget.SetAnswer>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.setBudget(access, ref, f.body);
   },
   "POST /budget/above": (f: Fixture<Budget.AboveBody, null>, sent: Sent[]) => {
     const access = account(f, sent);

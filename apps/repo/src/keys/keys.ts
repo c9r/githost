@@ -118,6 +118,35 @@ interface KeyView {
   /** When anyone last sent a request with it; null: never, or not in the record any more. */
   readonly lastUsedAt: number | null;
   readonly users: readonly UserView[];
+  /** Given to the repository's workflows; null: no CI job may use it. */
+  readonly workflows: WorkflowsView | null;
+  /** The last use of it that ended, whoever has it now; null: none has. */
+  readonly taken: TakenView | null;
+}
+
+/**
+ * A use that ended: an agent's or the workflows', `by` whom (null: nobody, as when the repository changed hands,
+ * `why`) and `at` when. From the audit log, which keeps it.
+ */
+interface TakenView {
+  readonly who:
+    | { readonly kind: "agent"; readonly id: number }
+    | { readonly kind: "workflows" };
+  readonly by: number | null;
+  readonly at: number;
+  readonly why: "repository-transferred" | null;
+}
+
+/**
+ * A key given to the repository's workflows: a trusted plan's CI job may use it, whatever branch its workflow
+ * is on. A person gives it on purpose, as they give an agent its use.
+ */
+interface WorkflowsView {
+  readonly givenBy: number;
+  readonly givenAt: number;
+  readonly until: number | null;
+  /** When a job last sent a request with it; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
 }
 
 /** A key in the list. */
@@ -133,6 +162,7 @@ interface KeyRow {
   /** The first LISTED_USERS it was given to, and how many there are in all. */
   readonly users: readonly UserView[];
   readonly userCount: number;
+  readonly workflows: WorkflowsView | null;
 }
 
 /** GET /keys: every key here, by name. */
@@ -174,6 +204,8 @@ interface SaveBody extends KeysWrite {
   readonly about: string;
   readonly value: string;
   readonly where: KeyPlace.Place;
+  /** Given to the repository's workflows in the same write. */
+  readonly workflows: boolean;
 }
 
 /** PUT /keys/:number, from Repo: what's to be different; null for what isn't. */
@@ -186,6 +218,11 @@ interface ChangeBody extends KeysWrite {
   readonly about: string | null;
   readonly value: string | null;
   readonly where: KeyPlace.Place | null;
+}
+
+/** PUT /keys/:number/workflows, from Repo. */
+interface WorkflowsBody extends KeysWrite {
+  readonly until: number | null;
 }
 
 /** PUT /keys/:number/users/:agentId, from Repo. */
@@ -201,6 +238,63 @@ interface Use extends KeyPlace.Request {
   /** The key's id. */
   readonly key: string;
 }
+
+/** An agent's ask for a key it lacks: the name, where it would go, and why, in its words. */
+interface Ask {
+  readonly id: number;
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly name: string;
+  readonly place: KeyPlace.Place;
+  readonly why: string;
+  readonly askedAt: number;
+}
+
+/** POST /asks, from Repo for the agent its claim is for. */
+interface AskBody {
+  readonly ownerId: number;
+  readonly name: string;
+  readonly where: KeyPlace.Place;
+  readonly why: string;
+}
+
+/**
+ * PUT /asks/:id, from Repo for a person: give the agent the key it asked for. With `value`, a key of that name
+ * is saved first at `where`, required, in the same write; without, the one saved already is given.
+ */
+interface AnswerBody extends KeysWrite {
+  readonly value: string | null;
+  readonly where: KeyPlace.Place | null;
+  readonly until: number | null;
+  /** The person has seen that the value looks like another service's key than `where` reaches, and means it. */
+  readonly sure: boolean;
+  /** As a give's: the key saved under the ask's name may be one whose agent has retired. */
+  readonly admin: boolean;
+}
+
+/**
+ * An ask as a person reads it. `usual`: the service githost knows by the asked name, and the hosts its keys go
+ * to; null for a name it doesn't know. `usualHosts`: every asked host is one of those, compared whole (never a
+ * prefix or suffix, so api.stripe.com.example.net isn't Stripe's). Where it's false, an answer should start
+ * from the usual hosts and say the agent asked for others; where there's no `usual`, show each asked host plainly.
+ */
+interface AskView extends Ask {
+  readonly usual: {
+    readonly service: string;
+    readonly hosts: readonly string[];
+  } | null;
+  readonly usualHosts: boolean;
+}
+
+/** GET /asks. */
+interface AsksAnswer {
+  readonly asks: readonly AskView[];
+}
+
+/** Most open asks a repository keeps: one more is refused until one is answered or declined. */
+const MAX_ASKS = 20;
+/** Most one agent may have open in a repository, so one can't crowd out the rest. */
+const MAX_AGENT_ASKS = 3;
 
 /** Who asked to use a key: an agent, or a CI job by its id. */
 interface UsedBy {
@@ -237,6 +331,18 @@ interface Used {
 /** GET /keys/:number/uses: latest first. `after`: ask again with ?after= for the next page; null at the end. */
 interface UsedAnswer {
   readonly uses: readonly Used[];
+  readonly after: string | null;
+}
+
+/** A CI job's run, as Repo adds it to the record: its id and its number in the repository. */
+interface UsedRun {
+  readonly id: number;
+  readonly number: number;
+}
+
+/** The record as Repo answers it: each job's row with its run (null: an agent's, or a run that's gone). */
+interface RunsUsedAnswer {
+  readonly uses: readonly (Used & { readonly run: UsedRun | null })[];
   readonly after: string | null;
 }
 
@@ -332,6 +438,16 @@ interface KeysContextAccess {
 }
 
 export type {
+  TakenView,
+  RunsUsedAnswer,
+  UsedRun,
+  WorkflowsBody,
+  WorkflowsView,
+  AnswerBody,
+  Ask,
+  AskBody,
+  AsksAnswer,
+  AskView,
   ChangeBody,
   GiveBody,
   KeyDef as Def,
@@ -368,6 +484,8 @@ export type {
 };
 export {
   CLAUDE_HOST,
+  MAX_AGENT_ASKS,
+  MAX_ASKS,
   KEEP_USED_MS,
   USED_PAGE,
   LISTED_USERS,

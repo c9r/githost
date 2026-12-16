@@ -69,9 +69,12 @@ const tenant: Tenant.Port = {
     reservationId: "res-" + String(body.repoId),
   }),
   chargeCi: () => Promise.resolve(),
+  places: () => Promise.reject(new Error("no places here")),
   admitCi: () => Promise.resolve({ ok: true as const }),
   settle: async () => {},
   deliver: async (_t, b) => ({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
+  removeStatus: () => Promise.resolve(),
+  markAnswered: () => Promise.resolve(),
   audit: () => Promise.resolve(),
   unlist: async () => {},
   usage: () =>

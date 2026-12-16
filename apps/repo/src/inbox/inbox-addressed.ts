@@ -13,6 +13,8 @@ const ADDRESSED: Readonly<Record<Inbox.Reason, boolean>> = {
   team_mention: true,
   delegated: true,
   decision: true,
+  answer: true,
+  reply: true,
   next: true,
   goal_closed: true,
   message: true,

@@ -230,6 +230,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       result = parseResult(JSON.parse(job.result ?? "null"));
     } catch (error) {
       refuse(context, job.jobId, "report: " + messageOf(error), now);
+      RemovalOps.swapped(sql, job.jobId);
       return;
     }
     if (!result.ok) refuse(context, job.jobId, "engine: " + result.error, now);

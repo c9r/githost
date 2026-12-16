@@ -23,7 +23,8 @@ import type { Env } from "../cloudflare.ts";
 import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
 import type * as Engine from "./engine-port.ts";
-import type * as Runner from "./runner-port.ts";
+import type * as JobsPort from "./jobs-port.ts";
+import type * as PlanPort from "./plan-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
@@ -274,7 +275,10 @@ interface RepoPorts {
   readonly directory: Directory.Port;
   readonly inbox: Inbox.Port;
   readonly engine: Engine.Port;
-  readonly runner: Runner.Port;
+  /** What a CI run does next, and which a push starts (the engine's planner). */
+  readonly planner: PlanPort.Port;
+  /** The CI jobs' containers, one each. */
+  readonly jobs: JobsPort.Port;
   readonly forks: ForksPort.Port;
   /** The visibility beacon's purge (beacon.ts), for `repo/beacon-purge`. */
   readonly beacon: BeaconPort.Port;

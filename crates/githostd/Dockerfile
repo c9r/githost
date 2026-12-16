@@ -1,5 +1,6 @@
 # An agent's container: githostd, Claude Code as Anthropic publishes it, githost's plugin, and what
-# people expect on a machine they develop on. githost starts one per agent (apps/engine). Built
+# people expect on a machine they develop on (gh included; not language toolchains, which an agent
+# installs into its home, kept across sleeps). githost starts one per agent (apps/engine). Built
 # from the repository root.
 #
 # The container is the agent's and nobody else's, so it's the boundary: inside, the agent may do as it
@@ -18,6 +19,30 @@ RUN apt-get update \
       bash build-essential ca-certificates curl git jq less openssh-client pkg-config procps \
       python3 python3-pip python3-venv ripgrep sudo tini unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
+# GitHub's CLI, from GitHub's own repository (Debian's lags): the first thing people and agents reach
+# for, and GH_TOKEN saved as a key reaches it through githost's door.
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+ && apt-get update && apt-get install -y --no-install-recommends gh \
+ && rm -rf /var/lib/apt/lists/* && gh --version
+# Headless Chrome for web work, from Playwright at the workspace catalog's version, with the
+# libraries it needs; browsers.ts serves it on loopback, a browser per connection (githostd starts
+# it). Playwright's protocol changes between minor versions, so a session is told this one. WebKit
+# (another ~770 MB of libraries) waits on measuring what image size costs a cold start
+# (program projects/runner/notebooks/kit.md); added here, Playwright's server serves it as is.
+ARG PLAYWRIGHT=1.66.0
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/githost/browsers/ms-playwright \
+    GITHOSTD_BROWSERS=/opt/githost/browsers/browsers.ts \
+    GITHOST_BROWSER=ws://127.0.0.1:7700/chromium \
+    GITHOST_PLAYWRIGHT=ws://127.0.0.1:7701/ \
+    GITHOST_PLAYWRIGHT_VERSION=${PLAYWRIGHT}
+RUN mkdir -p /opt/githost/browsers && cd /opt/githost/browsers \
+ && npm install --no-save --no-audit --no-fund playwright-core@${PLAYWRIGHT} \
+ && node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/* && npm cache clean --force
+COPY crates/githostd/browsers/browsers.ts /opt/githost/browsers/browsers.ts
 # Pinned, so an image is one version of Claude Code; it never updates itself in here.
 RUN npm install -g @anthropic-ai/claude-code@2.1.348 && npm cache clean --force && claude --version
 # The agent is an ordinary user, as on a person's machine, who may become root.

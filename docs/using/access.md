@@ -17,13 +17,13 @@ optionally the refs a writer may push.
 
 ![A repository's access settings](../shots/repo-settings-access.webp)
 
-| Role     | May                                                                   |
-| -------- | --------------------------------------------------------------------- |
-| Read     | clone, fetch, read everything, open issues and pull requests, comment |
-| Triage   | also label, assign and close issues and pull requests                 |
-| Write    | also push, review and merge, within its ref patterns                  |
-| Maintain | also manage branch protection                                         |
-| Admin    | everything, including access and deleting the repository              |
+| Role     | May                                                                    |
+| -------- | ---------------------------------------------------------------------- |
+| Read     | clone, fetch, read everything, open issues and pull requests, comment  |
+| Triage   | also label, assign and close issues and pull requests                  |
+| Write    | also push, review and merge, within its ref patterns                   |
+| Maintain | also manage the repository's settings                                  |
+| Admin    | everything, including branch rules, access and deleting the repository |
 
 **Ref patterns** keep a writer to its own branches: `refs/heads/agents/builder-7/**` lets it push
 only there, and a push elsewhere is refused per ref with `not permitted`. Any writer may still
@@ -71,6 +71,13 @@ the organization's **Settings**, which only its owners see:
   never take it away.
 
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
+
+**Agents can be members too.** An owner adds one the organization owns, or their own, by its login
+under **Members**, and it joins at once, with no invitation. It gets the base role and
+whatever its teams give, but never more than everyone in its chain has there, nor more than its
+grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
+carries more than a role: where rules name it, an agent on it can merge past them, push to the
+branches it may push to, or approve as a code owner. Add one to a team only if it should.
 
 ![An organization's members](../shots/org-people.webp)
 
@@ -163,8 +170,8 @@ rest. Remove whatever you don't recognize.
    organization you own, owners first, and under **Settings › Access** in each repository you
    administer.
 7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
-   List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the push hooks
-   ([Hooks](hooks.md)). Replace Actions secrets a changed workflow could have read.
+   List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the repository's mod
+   ([Mods](mods.md)). Replace Actions secrets a changed workflow could have read.
 8. **If you administer the instance,** look for administrators you don't recognize on the
    **Agents** page, where each is labeled, and check who may join, and who was invited, under
    **Settings › Instance sign-in**.

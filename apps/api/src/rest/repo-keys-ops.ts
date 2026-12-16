@@ -74,7 +74,7 @@ function untilOf(body: unknown): number | null {
 }
 
 /**
- * @route /api/repos/:owner/:repo/keys/:name, and /agents/:login below it
+ * @route /api/repos/:owner/:repo/keys/:name, and /agents/:login and /workflows below it
  */
 async function routeRepoKeys(
   call: RestCall,
@@ -86,6 +86,9 @@ async function routeRepoKeys(
   const [name, area, login, ...more] = rest;
   if (name === undefined || name === "" || more.length > 0) return notFound();
   const deps = await askerOf(call);
+  // Asks: no key is named "asks" (a key's name is in capitals).
+  if (name === "asks" && login === undefined)
+    return await routeAsks(call, deps, method, owner, repo, area);
   if (area === undefined) {
     const repoId = await repoIdOf(deps, owner, repo);
     switch (method) {
@@ -120,6 +123,24 @@ async function routeRepoKeys(
       ),
     );
   }
+  if (area === "workflows" && login === undefined) {
+    const repoId = await repoIdOf(deps, owner, repo);
+    switch (method) {
+      case "PUT": {
+        const until = untilOf(await bodyOf(call.request));
+        return json(
+          await KeysClient.giveWorkflowsNamed(deps.collab, repoId, name, {
+            until,
+          }),
+        );
+      }
+      case "DELETE":
+        await KeysClient.takeWorkflowsNamed(deps.collab, repoId, name);
+        return new Response(null, { status: 204 });
+      default:
+        return notAllowed();
+    }
+  }
   if (area !== "agents" || login === undefined || login === "")
     return notFound();
   if (method !== "PUT" && method !== "DELETE") return notAllowed();
@@ -136,6 +157,34 @@ async function routeRepoKeys(
       until: untilOf(body),
     }),
   );
+}
+
+/** /api/repos/:owner/:repo/keys/asks, and /:id below it. */
+async function routeAsks(
+  call: RestCall,
+  deps: Deps,
+  method: string,
+  owner: string,
+  repo: string,
+  id: string | undefined,
+): Promise<Response> {
+  if (id === undefined) {
+    if (method !== "GET" && method !== "POST") return notAllowed();
+    const body = method === "POST" ? await bodyOf(call.request) : undefined;
+    const repoId = await repoIdOf(deps, owner, repo);
+    return method === "GET"
+      ? json(await KeysClient.asks(deps.collab, repoId))
+      : json(await KeysClient.ask(deps.collab, repoId, body), 201);
+  }
+  if (!/^\d{1,16}$/.test(id)) return notFound();
+  if (method !== "PUT" && method !== "DELETE") return notAllowed();
+  const body = method === "PUT" ? await bodyOf(call.request) : undefined;
+  const repoId = await repoIdOf(deps, owner, repo);
+  if (method === "DELETE") {
+    await KeysClient.decline(deps.collab, repoId, Number(id));
+    return new Response(null, { status: 204 });
+  }
+  return json(await KeysClient.answer(deps.collab, repoId, Number(id), body));
 }
 
 export { routeRepoKeys };

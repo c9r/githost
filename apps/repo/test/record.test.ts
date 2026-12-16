@@ -24,6 +24,12 @@ import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
 import * as RecordGuide from "../src/record/record-guide.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
+import * as AnswersOps from "../src/answers/answers-ops.ts";
+import * as AnswersActor from "../src/answers/answers-actor.ts";
+import * as AnswersSql from "../src/answers/answers-sql.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -79,6 +85,7 @@ function withEngine(
   access: Repo.ContextAccess,
   engine: Engine.Port,
   codeOwners?: Repo.Context["ports"]["directory"]["codeOwners"],
+  ended?: Repo.Context["ports"]["directory"]["ended"],
 ): Repo.ContextAccess {
   const { context } = access;
   return {
@@ -91,6 +98,7 @@ function withEngine(
         directory: {
           ...context.ports.directory,
           ...(codeOwners === undefined ? {} : { codeOwners }),
+          ...(ended === undefined ? {} : { ended }),
         },
       },
     },
@@ -205,8 +213,6 @@ function push(
         act: actOf(1),
         reason: "push",
         session: null,
-        chain: [],
-        countsAs: null,
       },
       at,
       true,
@@ -472,6 +478,82 @@ describe("record: keeping the index", () => {
     });
     expect(out.between).toBe(0);
     expect(out.after).toEqual(["issues/a.md", "issues/b.md"]);
+  });
+
+  it("seeks the adding commit of files a rebuild couldn't name one for, a few a pass, and fills them in", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            // A rebuild of a long history: its walk named nobody for a.md, and c.md's version too.
+            full(
+              A,
+              index(A, [
+                issue("issues/a.md", { changed_by: commit(A, SECOND) }),
+                issue("issues/b.md", {
+                  added_by: commit(A, SECOND),
+                  changed_by: commit(A, SECOND),
+                }),
+                issue("issues/c.md", { oid: "c".repeat(40) }),
+              ]),
+            ),
+            {
+              ...full(B, index(B, [], "diff")),
+              issues: {
+                ...index(B, [], "diff"),
+                found: {
+                  "issues/a.md": {
+                    added_by: commit("1".repeat(40), SECOND - 5_000),
+                    changed_by: null,
+                  },
+                  "issues/c.md": { added_by: null, changed_by: null },
+                },
+              },
+            },
+            full(C, index(C, [], "diff")),
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      push(access, A, B, T0 + 2_000);
+      await RecordOps.compute(access, T0 + 3_500);
+      const created = (path: string) =>
+        RecordSql.selectFileRow(access.context.sql, "record_files", path)
+          ?.added_at ?? null;
+      const after = ["issues/a.md", "issues/c.md"].map(created);
+      const meta = (k: "armed" | "seek_idle") =>
+        RecordSql.metaGet(access.context.sql, k);
+      // It found one, and one is still missing: it arms the next pass itself, no push needed.
+      const armedAfterFind = meta("armed") !== undefined;
+      push(access, B, C, T0 + 4_000);
+      await RecordOps.compute(access, T0 + 5_500);
+      // A sweep that found none: idle, and nothing armed for it.
+      return {
+        after,
+        armedAfterFind,
+        idle: meta("seek_idle"),
+        armedAfterNone: meta("armed"),
+      };
+    });
+    // The rebuild seeks nothing; the diff after it seeks both, c.md with its blob for its version.
+    expect("seek" in (calls[0]?.issues ?? {})).toBe(false);
+    expect(calls[1]?.issues).toMatchObject({
+      seek: [
+        { path: "issues/a.md" },
+        { path: "issues/c.md", oid: "c".repeat(40) },
+      ],
+    });
+    expect(out.after).toEqual([SECOND - 5_000, null]);
+    // Fewer than a batch: the next pass starts over, and seeks only what's still unfound.
+    expect(calls[2]?.issues).toMatchObject({
+      seek: [{ path: "issues/c.md", oid: "c".repeat(40) }],
+    });
+    expect(out.armedAfterFind).toBe(true);
+    expect([out.idle, out.armedAfterNone]).toEqual(["1", undefined]);
   });
 
   it("keeps what githost wrote during a rebuild across its swap, where it's newer than what the rebuild read", async () => {
@@ -901,8 +983,6 @@ describe("record: whom a diff tells", () => {
           act: actOf(11),
           reason: "push",
           session: null,
-          chain: [],
-          countsAs: null,
         },
         1,
         T0,
@@ -1018,8 +1098,6 @@ describe("record: whom a diff tells", () => {
           act: actOf(11),
           reason: "push",
           session: null,
-          chain: [],
-          countsAs: null,
         },
         1,
         T0,
@@ -1293,6 +1371,176 @@ describe("record: the board, similar issues, and decision files", () => {
     title: string,
     front: Record<string, string | string[]>,
   ) => issue(path, { title, front });
+
+  it("shows a repository's numbered issues as cards on the default columns, with no .githost folder, wherever they were moved", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const open = (
+        title: string,
+        minutes: number,
+        place?: [string, number],
+      ) => {
+        const n = IssuesSql.allocateNumber(sql, "issue", null, T0);
+        sql.exec(
+          "INSERT INTO issues (number, title, author_id, author_relation, created_at, updated_at, board_state, board_rank) VALUES (?, ?, 1, 'owner', ?, ?, ?, ?)",
+          n,
+          title,
+          T0 + minutes * 60_000,
+          T0 + minutes * 60_000,
+          place?.[0] ?? null,
+          place?.[1] ?? null,
+        );
+        return n;
+      };
+      const first = open("Reported first", 1);
+      const later = open("Reported later", 2);
+      const doing = open("Being done", 3, ["doing", 1]);
+      const shut = open("Fixed", 4, ["doing", 2]);
+      IssuesSql.update(sql, {
+        number: shut,
+        state: "closed",
+        updatedAt: T0 + 5 * 60_000,
+      });
+      const pull = IssuesSql.allocateNumber(sql, "pull", null, T0);
+      sql.exec(
+        "INSERT INTO issues (number, is_pull, title, author_id, author_relation, created_at, updated_at) VALUES (?, 1, 'A pull request', 1, 'owner', ?, ?)",
+        pull,
+        T0,
+        T0,
+      );
+      const lay = (b: Record_.Board) =>
+        b.columns.map((c) => [c.value, c.cards.map((k) => [k.path, k.number])]);
+      const board = RecordOps.board(access, "", null, T0);
+      const viewed = RecordOps.board(access, "", null, T0, {
+        q: "is:open",
+        me: undefined,
+      });
+      // A reopen takes it out of the column it was moved to, as a close does: where its state puts it.
+      IssuesSql.update(sql, {
+        number: doing,
+        state: "closed",
+        updatedAt: T0 + 6 * 60_000,
+      });
+      IssuesSql.update(sql, {
+        number: doing,
+        state: "open",
+        updatedAt: T0 + 7 * 60_000,
+      });
+      return {
+        numbers: [first, later, doing, shut],
+        schema: board.schema?.states,
+        editable: board.columnsEditable,
+        board: lay(board),
+        viewed: lay(viewed),
+        reopened: lay(RecordOps.board(access, "", null, T0)),
+      };
+    });
+    const [first, later, doing, shut] = out.numbers;
+    const card = (n: number | undefined) => [`#${String(n)}`, n];
+    expect(out.schema).toEqual(["todo", "doing", "done"]);
+    expect(out.editable).toBe(false);
+    // Open ones with no place in the first column, newest first; the moved one where it was moved;
+    // the closed one in the closed column; never the pull request.
+    expect(out.board).toEqual([
+      ["todo", [card(later), card(first)]],
+      ["doing", [card(doing)]],
+      ["done", [card(shut)]],
+    ]);
+    expect(out.viewed).toEqual([
+      ["todo", [card(later), card(first)]],
+      ["doing", [card(doing)]],
+      ["done", []],
+    ]);
+    expect(out.reopened).toEqual([
+      ["todo", [card(doing), card(later), card(first)]],
+      ["doing", []],
+      ["done", [card(shut)]],
+    ]);
+  });
+
+  it("moves a numbered issue on the board where it's kept, closing it in the closed column, with its move in its timeline", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const open = (title: string, minutes: number) => {
+        const n = IssuesSql.allocateNumber(sql, "issue", null, T0);
+        sql.exec(
+          "INSERT INTO issues (number, title, author_id, author_relation, created_at, updated_at) VALUES (?, ?, 1, 'owner', ?, ?)",
+          n,
+          title,
+          T0 + minutes * 60_000,
+          T0 + minutes * 60_000,
+        );
+        return n;
+      };
+      const acting = (role: "read" | "triage"): Issues.Acting =>
+        recorded({
+          actor: { accountId: 7, ownerId: null },
+          relation: "collaborator",
+          role,
+          act: actOf(7, null, { role }),
+        });
+      const columns = { closed: "done", first: "todo" };
+      const a = open("First", 1);
+      const b = open("Second", 2);
+      const refused = (() => {
+        try {
+          IssuesOps.placeOnBoard(
+            access,
+            acting("read"),
+            [{ number: a, column: "doing" }],
+            columns,
+            T0,
+          );
+          return null;
+        } catch (e) {
+          return e instanceof HttpError ? e.status : "other";
+        }
+      })();
+      IssuesOps.placeOnBoard(
+        access,
+        acting("triage"),
+        [
+          { number: a, column: "doing", rank: "2" },
+          { number: b, column: "done" },
+        ],
+        columns,
+        T0 + 10,
+      );
+      const lay = (x: Record_.Board) =>
+        x.columns.map((c) => [
+          c.value,
+          c.cards.map((k) => [k.number, k.rank, k.movable]),
+        ]);
+      return {
+        numbers: [a, b],
+        refused,
+        board: lay(RecordOps.board(access, "", null, T0, null, () => null)),
+        states: [a, b].map((n) => IssuesSql.selectRow(sql, n)?.state),
+        events: sql
+          .exec<{ number: number; event: string; data: string }>(
+            "SELECT number, event, data FROM issue_events ORDER BY event_id",
+          )
+          .toArray()
+          .map((r) => {
+            const d = JSON.parse(r.data) as { from?: string; column?: string };
+            return [r.number, r.event, d.from ?? null, d.column ?? null];
+          }),
+      };
+    });
+    const [a, b] = out.numbers;
+    expect(out.refused).toBe(403);
+    expect(out.board).toEqual([
+      ["todo", []],
+      ["doing", [[a, "2", true]]],
+      ["done", [[b, null, true]]],
+    ]);
+    expect(out.states).toEqual(["open", "closed"]);
+    // Moved from where it stood (the first open column); the closed one says it closed, no more.
+    expect(out.events).toEqual([
+      [a, "moved_columns_in_project", "todo", "doing"],
+      [b, "closed", null, null],
+    ]);
+  });
 
   it("lists a column's unranked cards newest first after its ranked ones, so a card just made is on the first page", async () => {
     const at = (path: string, minutes: number | null, rank?: string) =>
@@ -2206,10 +2454,349 @@ describe("record: the board, similar issues, and decision files", () => {
       [{ accountId: 13, reason: "decision" }],
       // Dave decided: Erin is newly asked, and Alice (the asker) hears it's decided; never Dave.
       [
+        { accountId: 7, reason: "answer", reach: "now" },
         { accountId: 14, reason: "decision" },
-        { accountId: 7, reason: "state_change" },
       ],
     ]);
+  });
+
+  it("a changed answer, a changed reason and an answer taken back reach the asker and everyone told, as the first did", async () => {
+    const answered = (
+      at: string,
+      front: Record<string, string | string[]>,
+    ): Extract<CodeRecordFile, { kind: "decision"; title: string }> => ({
+      path: "decisions/where.md",
+      project: "",
+      kind: "decision",
+      title: "Where do results live?",
+      front,
+      oid: at,
+      body: "",
+      body_truncated: false,
+      decided_by: commit(at, SECOND, "13+dave@noreply.127.0.0.1"),
+      known: true,
+      changed_by: commit(at, SECOND, "13+dave@noreply.127.0.0.1"),
+    });
+    const D = "d".repeat(40);
+    const E = "e".repeat(40);
+    const F = "1".repeat(40);
+    const asked: CodeRecordFile = {
+      ...answered(B, { for: ["dave"] }),
+      decided_by: null,
+      asked_by: commit(B, SECOND),
+      changed_by: commit(B, SECOND),
+    };
+    const steps: [string, CodeRecordFile][] = [
+      [B, asked],
+      [C, answered(C, { for: ["dave"], decided: "sqlite" })],
+      [D, answered(D, { for: ["dave"], decided: "postgres" })],
+      [
+        E,
+        answered(E, {
+          for: ["dave"],
+          decided: "postgres",
+          because: "We run several servers.",
+        }),
+      ],
+      [
+        F,
+        {
+          ...asked,
+          changed_by: commit(F, SECOND, "13+dave@noreply.127.0.0.1"),
+        },
+      ],
+    ];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            ...steps.map(([at, file]) => full(at, index(at, [file], "diff"))),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: { login: "acme", organization: true },
+            ids: new Map(
+              names.flatMap((n): [string, number][] =>
+                n === "dave" ? [[n, 13]] : [],
+              ),
+            ),
+          }),
+      );
+      push(access, ZERO, A, T0);
+      const after: unknown[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        await RecordOps.compute(access, T0 + i);
+        // Alice, who asked, passes the first answer on to 21, whose work rests on it.
+        if (i === 2)
+          AnswersOps.tell(
+            access,
+            {
+              actor: { accountId: 7, ownerId: 13 },
+              role: "write",
+              relation: "collaborator",
+              countsAs: null,
+              refs: [],
+            },
+            {
+              path: "decisions/where.md",
+              number: null,
+              repo: null,
+              accountId: 21,
+              elsewhere: false,
+              why: "Your reader opens the SQLite file.",
+            },
+            {
+              gone: false,
+              names: { by: "dave", repository: "acme/app", origin: "" },
+            },
+            T0 + i,
+          );
+        if (i === 0) continue;
+        after.push(
+          RecordOps.conversation(
+            access,
+            "decisions/where.md",
+            "read",
+          ).after?.told.map((t) => [t.accountId, t.why, t.byId]) ?? null,
+        );
+      }
+      const events = access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as { tell: unknown; own: unknown });
+      return { after, tells: events.map((e) => e.tell), last: events.at(-1) };
+    });
+    const both = [
+      { accountId: 7, reason: "answer", reach: "now" },
+      { accountId: 21, reason: "answer", reach: "now" },
+    ];
+    expect(out.tells).toEqual([
+      [{ accountId: 13, reason: "decision" }],
+      [{ accountId: 7, reason: "answer", reach: "now" }],
+      both,
+      both,
+      // Open again: Dave did it, so isn't told it's asked of them.
+      both,
+    ]);
+    // Why the first answer reached them isn't said again of the next.
+    const passedOn = [21, null, null];
+    expect(out.after).toEqual([
+      null,
+      [
+        [7, null, null],
+        [21, "Your reader opens the SQLite file.", 7],
+      ],
+      [[7, null, null], passedOn],
+      [[7, null, null], passedOn],
+      null,
+    ]);
+  });
+
+  it("an answer goes to the agent that was assuming it, not to whoever wrote the file; to nobody once that agent is retired", async () => {
+    const wren = 2 ** 40 + 5;
+    const front = {
+      assumed_by: "acme/wren",
+      status: "41.2",
+      for: "dave",
+      decided: "Our phone app calls v1.",
+    };
+    const dave = commit(B, SECOND, "13+dave@noreply.127.0.0.1");
+    const file: CodeRecordFile = {
+      path: "decisions/nobody-calls-v1-wren-41-2.md",
+      project: "",
+      kind: "decision",
+      title: "Nobody outside calls v1",
+      front,
+      oid: B,
+      body: "",
+      body_truncated: false,
+      asked_by: dave,
+      decided_by: dave,
+      known: true,
+      changed_by: dave,
+    };
+    /** `pusher`: who githost saw push the deciding commit, whatever author it names. */
+    const run = (
+      retired: boolean,
+      pusher: number | null = 13,
+      authoredBy = dave,
+    ) =>
+      withCollab(async (plain) => {
+        const checked: (readonly number[])[] = [];
+        const access = withEngine(
+          plain,
+          scripted(
+            [
+              full(A, index(A, [])),
+              full(
+                B,
+                index(
+                  B,
+                  [{ ...file, decided_by: authoredBy, changed_by: authoredBy }],
+                  "diff",
+                ),
+              ),
+            ],
+            [],
+          ),
+          (_owner, names) =>
+            Promise.resolve({
+              owner: { login: "acme", organization: true },
+              ids: new Map(
+                names.flatMap((n): [string, number][] =>
+                  n === "dave"
+                    ? [[n, 13]]
+                    : n === "acme/wren"
+                      ? [[n, wren]]
+                      : [],
+                ),
+              ),
+            }),
+          (ids) => {
+            checked.push(ids);
+            return Promise.resolve(new Set(retired ? ids : []));
+          },
+        );
+        push(access, ZERO, A, T0);
+        if (pusher !== null)
+          access.context.sql.exec(
+            "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind) VALUES (?, ?, NULL, 1, ?, 'user')",
+            B,
+            pusher,
+            T0,
+          );
+        for (let i = 0; i < 2; i += 1) await RecordOps.compute(access, T0 + i);
+        return {
+          checked,
+          tell: access.context.sql
+            .exec<{ payload: string }>(
+              "SELECT payload FROM repo_events WHERE type = 'record.file_changed'",
+            )
+            .toArray()
+            .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell),
+          told: RecordOps.conversation(access, file.path, "read").after?.told,
+          about: AnswersSql.selectAbout(access.context.sql, ["acme/wren#41.2"]),
+        };
+      });
+    const working = await run(false);
+    expect(working.checked).toEqual([[wren]]);
+    expect(working.tell).toEqual([
+      [{ accountId: wren, reason: "answer", reach: "now" }],
+    ]);
+    expect(working.told).toMatchObject([{ accountId: wren, reached: true }]);
+    expect(working.about).toMatchObject([
+      { said: front.decided, byId: 13, told: 1, replied: 0 },
+    ]);
+    // Whoever pushed it gave it. An author is only a name a commit carries, so one naming the agent
+    // itself doesn't keep the answer from it.
+    const forged = await run(
+      false,
+      44,
+      commit(B, SECOND, String(wren) + "+acme/wren@noreply.127.0.0.1"),
+    );
+    expect(forged.tell.flat()).toContainEqual(working.tell.flat()[0]);
+    expect(forged.about).toMatchObject([{ byId: 44, told: 1 }]);
+    // Pushed by the agent: it knows, whoever the commit says wrote it.
+    expect((await run(false, wren)).tell.flat()).toEqual([]);
+    expect((await run(false, null)).about).toMatchObject([
+      { byId: null, told: 1 },
+    ]);
+    const retired = await run(true);
+    expect(retired.tell.flat()).toEqual([]);
+    expect(retired.told).toMatchObject([{ accountId: wren, reached: false }]);
+    expect(retired.about).toMatchObject([{ told: 0 }]);
+  });
+
+  it("an answer a rebuild of the index finds changed reaches whom it would have, once, and a first build tells nobody", async () => {
+    const wren = 2 ** 40 + 5;
+    const C = "c".repeat(40);
+    const dave = commit(C, SECOND, "13+dave@noreply.127.0.0.1");
+    const file = (decided?: string): CodeRecordFile => ({
+      path: "decisions/nobody-calls-v1-wren-41-2.md",
+      project: "",
+      kind: "decision",
+      title: "Nobody outside calls v1",
+      front: {
+        assumed_by: "acme/wren",
+        status: "41.2",
+        for: "dave",
+        ...(decided === undefined ? {} : { decided }),
+      },
+      oid: B,
+      body: "",
+      body_truncated: false,
+      asked_by: dave,
+      decided_by: decided === undefined ? null : dave,
+      known: true,
+      changed_by: dave,
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [file("Old news.")])),
+            full(B, index(B, [file("Our phone app calls v1.")])),
+            full(C, index(C, [])),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: { login: "acme", organization: true },
+            ids: new Map(
+              names.flatMap((n): [string, number][] =>
+                n === "acme/wren" ? [[n, wren]] : n === "dave" ? [[n, 13]] : [],
+              ),
+            ),
+          }),
+      );
+      const { sql } = access.context;
+      const late = (): AnswersActor.Message[] =>
+        sql
+          .exec<{ payload: string }>("SELECT payload FROM actor_queue")
+          .toArray()
+          .map((r) => JSON.parse(r.payload) as AnswersActor.Message)
+          .filter((m) => m.type === "answers/late");
+      const tells = (): number =>
+        sql
+          .exec("SELECT 1 FROM repo_events WHERE type = 'record.file_changed'")
+          .toArray().length;
+      const at = (): unknown =>
+        AnswersSql.selectAbout(sql, ["acme/wren#41.2"]).map((a) => [
+          a.said,
+          a.told,
+        ]);
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const first = late().length;
+      push(access, A, B, T0 + 1);
+      await RecordOps.compute(access, T0 + 1);
+      const queued = late();
+      for (const m of [...queued, ...queued])
+        await AnswersActor.receive(access, m);
+      const heard = [tells(), at()];
+      push(access, B, C, T0 + 2);
+      await RecordOps.compute(access, T0 + 2);
+      return { first, queued, heard, gone: at() };
+    });
+    expect(out).toEqual({
+      first: 0,
+      queued: [
+        {
+          type: "answers/late",
+          path: "decisions/nobody-calls-v1-wren-41-2.md",
+        },
+      ],
+      heard: [1, [["Our phone app calls v1.", 1]]],
+      gone: [],
+    });
   });
 
   it("an answer a connected app gave says so to its asker and to the person it answered as, until it's taken back", async () => {
@@ -2311,8 +2898,8 @@ describe("record: the board, similar issues, and decision files", () => {
     const [, answered, back] = out.events;
     // Dave is told of their own answer, since an app gave it; Alice, who asked, as ever.
     expect(answered?.["tell"]).toEqual([
+      { accountId: 7, reason: "answer", reach: "now" },
       { accountId: 13, reason: "decision", mine: true },
-      { accountId: 7, reason: "state_change" },
     ]);
     expect(answered?.["change"]).toMatchObject({
       now: { state: "decided", through: "Claude (claude.ai)" },
@@ -2322,7 +2909,9 @@ describe("record: the board, similar issues, and decision files", () => {
       13: { now: { answered: "hold" }, was: { answered: "" } },
     });
     // Taken back: the asker is told it's open again, and nothing still says the app answered.
-    expect(back?.["tell"]).toEqual([{ accountId: 7, reason: "state_change" }]);
+    expect(back?.["tell"]).toEqual([
+      { accountId: 7, reason: "answer", reach: "now" },
+    ]);
     expect(back?.["change"]).toMatchObject({
       now: { state: "open", through: "" },
     });
@@ -2785,7 +3374,7 @@ describe("record: the board and decisions under review (plat-actors' review of /
       }
       return after;
     });
-    const told = [[{ accountId: 7, reason: "state_change" }]];
+    const told = [[{ accountId: 7, reason: "answer", reach: "now" }]];
     // Told at the pass the file says it's decided (the third), and not again at the fourth.
     expect(out[2]).toEqual(told);
     expect(out[3]).toEqual(told);
@@ -3120,6 +3709,15 @@ describe("record: the board's and similar issues' reads stay bounded (plat-actor
       ).toBe(true);
       expect(p.filter((d) => /^SCAN record_files\b/.test(d))).toEqual([]);
     }
+    // A board's numbered issues: down issues_state, open and closed each, never every issue.
+    expect(
+      plans.cards.filter((d) => /^SCAN i\b|^SCAN issues\b/.test(d)),
+    ).toEqual([]);
+    expect(
+      plans.cards.filter((d) =>
+        /SEARCH i USING (COVERING )?INDEX issues_state \(state=\?\)/.test(d),
+      ),
+    ).toHaveLength(2);
     // In the index's order: no sort of every issue before the limit.
     expect(plans.recent.some((d) => d.includes("record_files_changed"))).toBe(
       true,
@@ -4495,6 +5093,36 @@ describe("a role's guide (GET /record/guide)", () => {
       ].join("\n"),
     ).flatMap((l) => (l.path === undefined ? [] : [l.path]));
     expect(paths).toEqual(["a.md", "f.md", "g.md", "h.md"]);
+  });
+
+  it("reads a program's kit from .githost/settings.json and mcp.json, refusing one that isn't what Claude Code takes", () => {
+    expect(RecordGuide.kitOf(null, null)).toBeNull();
+    const servers = {
+      "cloudflare-docs": {
+        type: "http",
+        url: "https://docs.mcp.cloudflare.com/mcp",
+      },
+    };
+    expect(
+      RecordGuide.kitOf(
+        '{"env":{"A":"1"}}',
+        JSON.stringify({ mcpServers: servers }),
+      ),
+    ).toEqual({ settings: { env: { A: "1" } }, mcpServers: servers });
+    expect(RecordGuide.kitOf(null, "{}")).toEqual({ mcpServers: {} });
+    for (const [settings, mcp, says] of [
+      ["{", null, /settings\.json isn't JSON/],
+      ["[]", null, /settings\.json is a JSON object/],
+      [null, '{"mcpServers":[]}', /mcpServers is an object/],
+      [null, '{"mcpServers":{"githost":{}}}', /not githost/],
+      [null, '{"mcpServers":{"a b":{}}}', /server's name/],
+      [null, '{"mcpServers":{"a":"x"}}', /a is an object/],
+      ['{"x":"' + "y".repeat(40_000) + '"}', null, /at most 32 KB/],
+    ] as const)
+      expect(
+        () => RecordGuide.kitOf(settings, mcp),
+        String(settings) + String(mcp),
+      ).toThrow(says);
   });
 
   it("is cut on a line, never inside a character, with the note saying so", () => {
