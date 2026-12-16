@@ -82,7 +82,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { codeVersionOf } from "@githost/lib/code-version";
-import { HttpError } from "@githost/lib/http-error";
+import { errorText, HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import {
   applyAspectMigrations,
@@ -268,7 +268,7 @@ class RepoDomain extends DurableObject<Env> {
         response = await this.route(routing);
       } catch (error) {
         if (!(error instanceof HttpError) || error.status === 500)
-          console.error(error);
+          console.error(`${routing.path}: ${errorText(error)}`, error);
         response = toHttpErrorResponse(error);
       } finally {
         if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
