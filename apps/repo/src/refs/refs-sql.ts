@@ -139,6 +139,18 @@ function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
   return second === undefined ? [first] : [first, second];
 }
 
+/** Every object a ref shows its readers: each one's target, and an annotated tag's own object. */
+function selectTargets(sql: SqlStorage): Set<string> {
+  const rows = sql
+    .exec<{ oid: string; peeled: string | null }>(
+      "SELECT oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
+    )
+    .toArray();
+  return new Set(
+    rows.flatMap((r) => (r.peeled === null ? [r.oid] : [r.oid, r.peeled])),
+  );
+}
+
 /** The branches whose tip is `oid`, by name, at most `limit`: a seek of refs_target. */
 function branchesAt(sql: SqlStorage, oid: string, limit: number): string[] {
   return sql
@@ -753,6 +765,7 @@ export {
   selectRefs as selectMany,
   targetsWithPrefix,
   branchesAt,
+  selectTargets,
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,
