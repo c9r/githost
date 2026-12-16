@@ -4663,6 +4663,55 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toMatchObject({ statuses: [{ text: "On it" }] });
   });
 
+  it("leaves a revoked agent out of the latest until it's restored", async () => {
+    const home = tenantName("person");
+    const tell = (seq: number, grant: unknown) =>
+      deliver(home, { kind: "account", id: A.agent }, [
+        {
+          type: "account/grant",
+          seq,
+          at: seq,
+          accountId: A.agent,
+          version: seq,
+          grant,
+        },
+      ]);
+    const listed = async (): Promise<readonly unknown[]> =>
+      Promise.all(
+        ["", "?creatorId=" + String(A.person)].map(async (q) => {
+          const page: unknown = await ok(
+            home,
+            "GET",
+            "/statuses/latest" + q,
+            as("person"),
+          );
+          const agents: unknown = Reflect.get(Object(page), "agents");
+          return Array.isArray(agents) ? agents.length : "no list";
+        }),
+      );
+    await deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.person],
+      },
+    ]);
+    expect(await listed()).toEqual([1, 1]);
+    const grant = { refs: null, paths: null, expiresAt: null };
+    // As auth tells it: nothing allowed while revoked, and its own grant again on a restore.
+    await tell(4, { ...grant, scopes: {}, repos: [] });
+    expect(await listed()).toEqual([0, 0]);
+    await tell(5, { ...grant, scopes: {}, repos: [] });
+    expect(await listed()).toEqual([0, 0]);
+    await tell(6, { ...grant, scopes: { contents: "read" }, repos: "all" });
+    expect(await listed()).toEqual([1, 1]);
+    await tell(7, { ...grant, scopes: {}, repos: [] });
+    await tell(8, null);
+    expect(await listed()).toEqual([1, 1]);
+  });
+
   it("gives with the latest what the agent was last assuming on the same issue, when it no longer says", async () => {
     const home = tenantName("person");
     const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 7 };

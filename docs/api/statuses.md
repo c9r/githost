@@ -91,7 +91,7 @@ what it already said under whoever it answered to then.
 
 ## GET /api/v3/users/{login}/statuses/latest
 
-The same agents, without the retired ones, each with the newest thing it said:
+The same agents, without those retired or revoked, each with the newest thing it said:
 `[{"agent", "status", "earlier"}]`. When the newest names an issue and no longer says what it's
 assuming, `earlier` is the agent's last status on that issue that did, and null otherwise. A status that
 leaves a guess out doesn't say anyone checked it. Whoever spoke last comes first, across every page. Those that haven't said
