@@ -1027,6 +1027,49 @@ void describe("engine clients", () => {
     assert.equal(outside.status, 403);
   });
 
+  void it("lists its flights' parts whole and deletes them under a job grant, never another repository's", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const job = await grant("job", scope, REPO);
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    const own = [`flights/${REPO}/f1/0`, `flights/${REPO}/f1/1`];
+    const other = "flights/r999/f2/0";
+    for (const k of [...own, other]) await bucket.put(k, "part");
+    const listed = await client("list", {
+      grant: job,
+      scope,
+      cursor: null,
+      area: "flights",
+    });
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const keys = (record(await listed.json()).objects as unknown[]).map((o) =>
+      String(record(o).key),
+    );
+    assert.deepEqual(keys, own);
+    // The orphan sweep lists packs (no area): a flight is never one, so it skips flights on purpose;
+    // their parts go with the engine's linger delete, the purge, or R2's lifecycle rule.
+    const packs = await client("list", { grant: job, scope, cursor: null });
+    assert.equal(packs.status, 200, await packs.clone().text());
+    const packKeys = (record(await packs.json()).objects as unknown[]).map(
+      (o) => String(record(o).key),
+    );
+    assert.ok(packKeys.every((k) => !k.includes("flights")));
+    const outside = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: [other],
+    });
+    assert.equal(outside.status, 403);
+    const deleted = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: own,
+    });
+    assert.equal(deleted.status, 200, await deleted.clone().text());
+    for (const k of own) assert.equal(await bucket.head(k), null);
+    assert.ok((await bucket.head(other)) !== null);
+    await bucket.delete(other);
+  });
+
   void it("lists and deletes the repository's packs under a job grant only", async () => {
     const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
     const job = await grant("job", scope, REPO);
