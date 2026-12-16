@@ -1144,7 +1144,8 @@ describe("a file registered before `push` was the webhook's", () => {
                 {
                   module: "register.ts",
                   name: "tell",
-                  event: "pushed",
+                  // Gone since: only an old registration has it.
+                  event: "pushed" as "push",
                   ref: null,
                   paths: null,
                   content: false,
