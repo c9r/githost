@@ -25,6 +25,7 @@ import { whileStopped } from "../while-stopped.ts";
 import type { Env } from "../cloudflare.ts";
 import type { EnginePort } from "../packs/engine-port.ts";
 import { readFrame } from "../packs/frame.ts";
+import { bytesBody, peek, stagePack } from "./push-parts.ts";
 import type {
   Command,
   FetchLine,
@@ -39,6 +40,7 @@ import {
   type ProposeOptions,
   type ReceiveCommit,
   type ReceiveOutcome,
+  type ReceiveStage,
   type ReceiveStart,
   type ReceiveStarted,
   type Report,
@@ -156,10 +158,11 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
-        // No `accept: LINES`: a clone with no cover ready has the engine build it, while one is
-        // asked for, rather than waiting on it. A repository pushed to faster than a cover is built
-        // (program, on githost.ai) never got one, and its clones failed. The relay stays (waited),
-        // for when a cover survives the pushes made while it's built.
+        // No `accept: LINES` yet: a clone with no base and rest ready has the engine build it while
+        // they're asked for (cover-ops.ts), rather than waiting on them. A wait that ends with a rest
+        // failed or superseded ends in an error line, and a busy repository's rests aren't measured
+        // yet; lines come back once such a wait falls back to the engine instead. The relay stays
+        // (waited).
       },
       body: JSON.stringify(head),
     },
@@ -361,11 +364,11 @@ async function postReceive(
       }),
     ]);
   const repo = env.RepoDomain.getByName(storageKey(repoId));
-  const call = async (
+  const send = (
     path: string,
-    body: ReceiveStart | ReceiveCommit,
-  ): Promise<Response> => {
-    const res = await repo.fetch("https://repo/git/receive/" + path, {
+    body: ReceiveStart | ReceiveStage | ReceiveCommit,
+  ): Promise<Response> =>
+    repo.fetch("https://repo/git/receive/" + path, {
       method: "POST",
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
@@ -375,6 +378,11 @@ async function postReceive(
       },
       body: JSON.stringify(body),
     });
+  const call = async (
+    path: string,
+    body: ReceiveStart | ReceiveCommit,
+  ): Promise<Response> => {
+    const res = await send(path, body);
     if (!res.ok) throw await fromHttpErrorResponse(res);
     return res;
   };
@@ -385,27 +393,34 @@ async function postReceive(
       atomic,
       declared: head.declared,
       hooksOption: hooksOption(head.options.pushOptions),
+      staged: false,
     })
   ).json<ReceiveStarted>();
   if ("refused" in started) return answer([line(started)]);
   if ("report" in started)
     return answer([line({ report: inOrder(head.commands, started.report) })]);
   const s = started.started;
-  // Held to progress, not to a total time (main's push-deadline.ts): each chunk the engine takes
-  // re-arms the watch, and once the body has all gone the engine has the same time again to
-  // answer. One that stops taking the body or never answers ends the push, and no ref moves.
-  const engineAnswer = await watched(
-    rest,
-    (body) =>
-      engine.domain.receivePack(
-        { EngineDomain: env.EngineDomain },
-        s.engine,
-        body,
-      ),
-    ENGINE_STALL_MS,
-  );
+  // The pack's upload, asked for only once it's read past MAX_DIRECT: "unknown" from a RepoDomain
+  // before push-via-r2's stage (a deploy's minutes when objects still run the old code).
+  const stage = async (): Promise<
+    { readonly uploadId: string } | "unknown"
+  > => {
+    const res = await send("stage", { id: s.id });
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return "unknown";
+    }
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const id: unknown = Reflect.get(Object(await res.json()), "uploadId");
+    if (typeof id !== "string" || id === "")
+      throw new Error("repo's stage answered no upload");
+    return { uploadId: id };
+  };
+  const engineAnswer = await received(env, engine, s.engine, stage, rest);
   const verdict =
-    engineAnswer === STALLED ? null : await judgePush(hooks, s, engineAnswer);
+    engineAnswer === STALLED
+      ? null
+      : await judgePush(hooks, s, engineAnswer);
   const committed = await (
     await call("commit", {
       id: s.id,
@@ -424,6 +439,7 @@ async function postReceive(
       hooks: verdict,
       session,
       propose: proposeOptions(head.options.pushOptions),
+      staged: engineAnswer !== STALLED && engineAnswer.staged,
     })
   ).json<{ report: Report }>();
   const report = inOrder(head.commands, committed.report);
@@ -439,6 +455,106 @@ async function postReceive(
     }),
   ]);
 }
+
+/**
+ * The engine's answer for a push's pack (push-via-r2.md). One within MAX_DIRECT bytes is held here
+ * and sent as it is; a larger one is written to R2 at the receive's key first, and the engine reads
+ * it from there. Either way the call can be made again from what's held: a cut one (a deploy's
+ * reset, a Container stopped, a connection lost) is, at most ENGINE_TRIES times, so once git has
+ * sent its pack nothing short of losing R2 loses it. `staged`: the pack is in R2 whatever the
+ * engine answered, which the commit garbages unless it lists it.
+ */
+/** Start's receive, open. */
+type Started = Extract<ReceiveStarted, { started: unknown }>["started"];
+
+export async function received(
+  env: Pick<Env, "packs" | "EngineDomain">,
+  engine: EnginePort,
+  head: Started["engine"],
+  stage: () => Promise<{ readonly uploadId: string } | "unknown">,
+  pack: ReadableStream<Uint8Array>,
+): Promise<
+  | (ReceiveAnswer & { staged: boolean })
+  | typeof STALLED
+> {
+  // Held to progress, not to a total time (main's push-deadline.ts): each chunk re-arms the watch.
+  // A client that stops sending ends the push, and no ref moves. What git declared isn't asked: at
+  // githost.ai's edge a push comes with no length, so the pack itself says which way it goes.
+  const read = await watched(
+    pack,
+    (body) => peek(body, MAX_DIRECT),
+    ENGINE_STALL_MS,
+  );
+  if (read === STALLED) return STALLED;
+  let held: Uint8Array = new Uint8Array(0);
+  let staged = false;
+  if (read.ended) held = read.head;
+  else {
+    const staging = await stage();
+    // A RepoDomain from before the stage: piped to the engine as it comes, once, as before
+    // push-via-r2, since nothing is held to try it again with.
+    if (staging === "unknown") {
+      const piped = await watched(
+        read.rest,
+        (body) =>
+          engine.domain.receivePack(
+            { EngineDomain: env.EngineDomain },
+            { ...head, stored: false },
+            body,
+          ),
+        ENGINE_STALL_MS,
+      );
+      return piped === STALLED ? STALLED : { ...piped, staged: false };
+    }
+    const upload = env.packs.resumeMultipartUpload(
+      // Where the engine's egress reads it: a pack's R2 key is `packs/<key>` (engine packstore.ts).
+      `packs/${head.key}`,
+      staging.uploadId,
+    );
+    const written = await watched(
+      read.rest,
+      (body) => stagePack(upload, body, MAX_STAGED_BYTES),
+      ENGINE_STALL_MS,
+    );
+    if (written === STALLED) return STALLED;
+    staged = true;
+  }
+  const call = { ...head, stored: staged };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const answer = await watched(
+        bytesBody(held),
+        (body) =>
+          engine.domain.receivePack(
+            { EngineDomain: env.EngineDomain },
+            call,
+            staged ? null : body,
+          ),
+        ENGINE_STALL_MS,
+      );
+      if (answer === STALLED && attempt < ENGINE_TRIES) continue;
+      return answer === STALLED ? STALLED : { ...answer, staged };
+    } catch (e) {
+      // A refusal is the engine's answer, not a cut: 4xx goes to git as it did.
+      if (attempt >= ENGINE_TRIES || (e instanceof HttpError && e.status < 500))
+        throw e;
+      console.warn(
+        `receive ${head.key}: engine call ${String(attempt)} cut (${e instanceof Error ? e.message : String(e)}); again`,
+      );
+    }
+  }
+}
+
+/**
+ * A pack this size or less goes to the engine as it is, held here for a retry. Held per push, not
+ * from push-parts' pool: kept small, so 40 pushes at once on one isolate hold 10 MiB at most. Most
+ * agents' pushes are a few KiB; one larger pays a put to R2 and the engine's read of it back.
+ */
+const MAX_DIRECT = 256 * 1024;
+/** The most a staged pack may be: above git's 100 MB body cap (serve.ts MAX_PUSH_BODY), never reached by one it let through. */
+const MAX_STAGED_BYTES = 128 * 1024 * 1024;
+/** Calls of the engine for one push's pack: the first, and two after a cut. */
+const ENGINE_TRIES = 3;
 
 /**
  * A push's `-o session=<url>` (provenance, docs/api/record.md): its normalized URL, null without

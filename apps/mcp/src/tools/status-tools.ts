@@ -10,6 +10,7 @@ import {
   reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import {
   agentNowView,
@@ -39,6 +40,7 @@ import {
   READ,
   badArguments,
   int,
+  isObject,
   object,
   str,
   toolResult,
@@ -101,9 +103,40 @@ const askDropped = (dropped: readonly TenantClient.Status.Dropped[]): string =>
         String(d.status) +
         ", belief " +
         String(d.n) +
-        "). Was it confirmed, found wrong, or no longer relevant? Say so in your next status, with how you know. If it was wrong and others' work rests on it, comment on the issue where they'll read it.",
+        "). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know, and name it in that one's answers. If it was wrong and others' work rests on it, comment on the issue where they'll read it.",
     )
     .join("\n");
+
+/** Beliefs named in `answers` that the status didn't drop: said back, so a mistyped one shows. */
+const sayNotDropped = (
+  notDropped: readonly TenantClient.Status.Belief[],
+): string =>
+  "answers named " +
+  notDropped
+    .map((b) => "status " + String(b.status) + " belief " + String(b.n))
+    .join(", ") +
+  ", which this status doesn't drop: it still says it, someone answered it, or it was asked about before. Check you meant it.";
+
+/** `answers`: absent as none; the message when it's wrong. */
+function answersOf(a: ToolArgs): TenantClient.Status.Belief[] | string {
+  const v = a["answers"];
+  if (v === undefined || v === null) return [];
+  const form =
+    "answers is a list of at most " +
+    String(Status.MAX_ANSWERS) +
+    " beliefs, each {status, n}";
+  if (!Array.isArray(v) || v.length > Status.MAX_ANSWERS) return form;
+  const items: readonly unknown[] = v;
+  const out: TenantClient.Status.Belief[] = [];
+  for (const b of items) {
+    if (!isObject(b)) return form;
+    const status = int(b, "status", 1, Number.MAX_SAFE_INTEGER);
+    const n = int(b, "n", 1, Status.MAX_ASSUMING);
+    if (typeof status !== "number" || typeof n !== "number") return form;
+    out.push({ status, n });
+  }
+  return out;
+}
 
 const isRefusal = (
   x: TenantClient.Status.Issue | ToolResult | null,
@@ -133,6 +166,19 @@ const status: Tool = {
         description:
           "What you're taking for granted that would change the work if it were wrong. One short sentence each, one belief in each, with how you know it and what you haven't checked.",
       },
+      answers: {
+        type: "array",
+        maxItems: Status.MAX_ANSWERS,
+        items: object(
+          {
+            status: { type: "integer", minimum: 1 },
+            n: { type: "integer", minimum: 1, maximum: Status.MAX_ASSUMING },
+          },
+          ["status", "n"],
+        ),
+        description:
+          "The beliefs of your earlier statuses this one answers, or carries in other words, each {status, n} as the ask named it: they aren't asked about as dropped.",
+      },
     },
     [],
   ),
@@ -153,6 +199,8 @@ const status: Tool = {
           String(Status.MAX_ASSUMING) +
           " sentences",
       );
+    const answers = answersOf(a);
+    if (typeof answers === "string") return badArguments(answers);
     const p = ctx.principal;
     if (p.kind !== "agent" || p.owner === null)
       return badArguments("only an agent says what it's on");
@@ -165,6 +213,7 @@ const status: Tool = {
         text,
         issue,
         assuming: assuming ?? [],
+        answers,
       }),
     );
     const readers = await ctx.call(
@@ -178,7 +227,10 @@ const status: Tool = {
         ),
       COLLAB_PURPOSE,
     );
-    const dropped = said.dropped.map((d) => ({
+    // A Tenant still on the previous release doesn't send it: none asked about, rather than a 500 after the write.
+    const asked = sinceLastRelease(said.dropped, []);
+    const notDropped = sinceLastRelease(said.notDropped, []);
+    const dropped = asked.map((d) => ({
       status: d.status,
       n: d.n,
       belief: d.belief,
@@ -189,13 +241,21 @@ const status: Tool = {
         id: said.id,
         at: iso(said.at),
         readers,
-        ...(dropped.length === 0
+        ...(dropped.length === 0 ? {} : { dropped, ask: askDropped(asked) }),
+        ...(notDropped.length === 0
           ? {}
-          : { dropped, ask: askDropped(said.dropped) }),
+          : {
+              not_dropped: notDropped.map((b) => ({
+                status: b.status,
+                n: b.n,
+              })),
+              note: sayNotDropped(notDropped),
+            }),
       },
       "Said. " +
         readers +
-        (dropped.length === 0 ? "" : "\n" + askDropped(said.dropped)),
+        (dropped.length === 0 ? "" : "\n" + askDropped(asked)) +
+        (notDropped.length === 0 ? "" : "\n" + sayNotDropped(notDropped)),
     );
   },
 };

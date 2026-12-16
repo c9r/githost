@@ -747,6 +747,70 @@ describe("retiring an agent", () => {
       ).toBe(200);
   });
 
+  it("backs off a hand-back that keeps failing, and passes over its repository in the end", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const lead = await makeAgent("lead");
+    await runInDurableObject(
+      env.InboxDomain.getByName("i" + String(lead.id)),
+      async (_instance, state) => {
+        await state.storage.put("openWork", [{ repoId: 31, key: "1" }]);
+      },
+    );
+    await runInDurableObject(
+      env.RepoDomain.getByName("r31"),
+      async (_instance, state) => {
+        await state.storage.put("failing", true);
+      },
+    );
+    const retired = await call(
+      agentStub(lead.id),
+      "person",
+      "POST",
+      "/retire",
+      {
+        reason: null,
+      },
+    );
+    expect(retired.status).toBe(202);
+    await settle(lead.id);
+    const state = () =>
+      runInDurableObject(agentStub(lead.id), (_instance, s) => ({
+        tree: TreeSql.selectState(s.storage.sql),
+        due: s.storage.sql
+          .exec<{ scheduled: number }>(
+            "SELECT scheduled FROM actor_queue WHERE type = 'tree/step'",
+          )
+          .toArray()
+          .map((r) => r.scheduled),
+      }));
+    // It failed, and its next try waits: never at once, which ran it about once a second live.
+    const failed = await state();
+    expect(failed.tree.workPending).toBe(true);
+    expect(failed.tree.attempt).toBeGreaterThan(0);
+    expect(failed.due).toHaveLength(1);
+    expect(failed.due[0]).toBeGreaterThan(Date.now());
+    const tries = (await sentTo(env.RepoDomain, "r31")).filter(
+      (t) => t.path === "/hand-back",
+    ).length;
+    expect(tries).toBe(failed.tree.attempt);
+    // After enough failed steps in a row, the next passes the repository over and the retirement
+    // settles.
+    await runInDurableObject(agentStub(lead.id), (_instance, s) => {
+      s.storage.sql
+        .exec("UPDATE TreeState SET attempt = 12 WHERE id = 1 RETURNING id")
+        .toArray();
+      s.storage.sql
+        .exec(
+          "UPDATE actor_queue SET scheduled = 0 WHERE type = 'tree/step' RETURNING messageId",
+        )
+        .toArray();
+    });
+    await settle(lead.id);
+    const settled = await state();
+    expect(settled.tree.workPending).toBe(false);
+    expect(settled.due).toEqual([]);
+  });
+
   it("moves up a child that joins while a page of its children is being moved, whatever its id", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     const lead = await makeAgent("lead");

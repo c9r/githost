@@ -368,7 +368,11 @@ const commitFiles: Tool = {
     return toolResult(
       false,
       { ...done, page: ctx.links + "/" + full + "/commit/" + done.commit },
-      "committed " + done.commit,
+      done.already === true
+        ? "already there: " +
+            done.commit +
+            " holds every file as asked, so nothing was committed"
+        : "committed " + done.commit,
     );
   },
 };

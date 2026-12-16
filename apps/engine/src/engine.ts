@@ -101,6 +101,12 @@ export interface ReceiveHead extends Granted, Sizing {
   hooks: HookSpec | null;
   /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][], n: paths[]}`), for one only. */
   pathGrant: { s: string[][]; n?: string[] } | null;
+  /**
+   * The pack is already in R2 at `key` (push-via-r2.md): the body holds only the commands, and the
+   * engine reads the pack from there, writes only its index, and answers the same when asked again.
+   * Absent: false, the pack follows in the body.
+   */
+  stored?: boolean | undefined;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -344,7 +350,16 @@ export type CodeAction =
   | "tree-commits"
   | "push-hooks"
   | "search";
-export interface CodeRequest extends Granted {
+/** A grant for code reads, with the packs it fills only on a miss (CodeRequest's `lazy`). */
+export interface CodeGranted extends Granted {
+  /**
+   * Of the scope's `keys`, the hidden packs (repo's packsFor): filled only if the read names an
+   * object the others lack (code.rs view_for). Empty when none may be left out.
+   */
+  readonly lazy: readonly string[];
+}
+
+export interface CodeRequest extends CodeGranted {
   action: CodeAction;
   /**
    * The action's own parameters, as today's body has them less `repo` and `packs`, which the
@@ -1492,11 +1507,19 @@ export type Job =
    */
   | { kind: "reaches"; rootsKey: string; commit: string; files: boolean }
   /**
-   * A clone's cover (cover.rs; program design/clone-cover.md): one pack of everything the roots at
-   * `rootsKey` reach (the advertised refs), stored at `key` (`<repo>/cover-<name>.pack`) for full
-   * clones to stream when the live packs can't be. No index is stored.
+   * A clone's cover (cover.rs; program design/clone-cover.md, design/cover-base.md): one pack of what
+   * the roots at `rootsKey` reach, stored at `key` (`<repo>/cover-<name>.pack`) for full clones to
+   * stream when the live packs can't be. A base (`index`) has its pack index stored beside it; a rest
+   * (`beyond`) leaves out what the base at `beyond.key` holds and what `beyond.tip` reaches, so the
+   * two streamed back to back hold nothing twice. Neither: everything the roots reach.
    */
-  | { kind: "cover"; rootsKey: string; key: string }
+  | {
+      kind: "cover";
+      rootsKey: string;
+      key: string;
+      index?: true;
+      beyond?: { key: string; tip: string };
+    }
   /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
    * when given, adding what changed since, else whole. New segments go to R2 under `prefix`
@@ -1946,10 +1969,11 @@ export interface LogsZipResult {
 export interface ListRequest extends Granted {
   cursor: string | null;
   /**
-   * What it lists under the grant's write prefix: its packs (absent), or its code search segments,
-   * whose keys come back whole (`search/<repo>/<name>.seg`, as delete takes them).
+   * What it lists under the grant's write prefix: its packs (absent), its code search segments,
+   * whose keys come back whole (`search/<repo>/<name>.seg`, as delete takes them), or its flights'
+   * parts (`flights/<repo>/<flight>/<part>`, whole too: clone-via-r2.md).
    */
-  area?: "search" | undefined;
+  area?: "search" | "flights" | undefined;
 }
 export interface ListPage {
   objects: { key: string; uploaded: number; size: number }[];

@@ -5259,7 +5259,7 @@ jobs:
         again.status === 200 &&
           again.html.includes("Not started.") &&
           again.html.includes("path=field-notes%2FSTATUS.md"),
-        `again: ${again.status}`,
+        `again: ${again.status} ${again.location}`,
       );
       const blank = await wb.get("/acceptance/blank/projects");
       expect(
@@ -6670,7 +6670,7 @@ jobs:
         assignee: AGENT_LOGIN("builder"),
         labels: "copy, launch",
       });
-      const there = await b.get(made.location ?? page);
+      const there = await issueAt(b, made.location ?? page);
       expect(
         made.status === 303 &&
           (made.location ?? "").startsWith(

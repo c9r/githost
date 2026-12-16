@@ -90,4 +90,19 @@ function packsFor(
   return packs.filter((p) => !p.hidden);
 }
 
-export { isOwn, packsFor, readableFor, visibleQueries };
+/**
+ * Of `packs`, those a code read fills only if it names an object the others lack (code.rs
+ * view_for): the hidden packs packsFor leaves out when asked with no ids, so none while a hidden
+ * pack is marked or stray. They hold only what no visible root reaches, and nothing visible comes
+ * to depend on one unmarked (a push's check never takes them, a repack never merges one, and every
+ * other ref write marks them `moved`), so an object in the others reaches only the others.
+ */
+function lazyFor(
+  context: Repo.Context,
+  packs: readonly PacksSql.Val[],
+): readonly string[] {
+  const filled = new Set(packsFor(context, [], packs).map((p) => p.key));
+  return packs.filter((p) => !filled.has(p.key)).map((p) => p.key);
+}
+
+export { isOwn, lazyFor, packsFor, readableFor, visibleQueries };

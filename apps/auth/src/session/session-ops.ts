@@ -60,6 +60,7 @@ import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
+import * as TreeOps from "../tree/tree-ops.ts";
 import * as UsageSql from "../usage/usage-sql.ts";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
@@ -371,8 +372,8 @@ async function requireMayRun(
 }
 
 /**
- * Who may read its sessions: the agent itself, its person owner, its chain (still a member, 1), or an
- * owner of its organization (1), as may read its budget. 404 otherwise.
+ * Who may read its sessions: the agent itself, its person owner, its chain (still a member, 1), an
+ * owner of its organization (1), or a deputy of it (2), as may read its budget. 404 otherwise.
  */
 async function requireReader(access: Account.ContextAccess): Promise<void> {
   const { context } = access;
@@ -384,6 +385,8 @@ async function requireReader(access: Account.ContextAccess): Promise<void> {
   if (principal !== undefined && chain.includes(principal.id)) {
     if (await AccountOps.isChainMember(access, chain)) return;
   } else if (await AccountOps.isOrgOwner(access)) return;
+  // A deputy may start, stop and fund it, so it reads how its sessions went (DeputyOps, 2).
+  else if ((await DeputyOps.deputyOf(access, Date.now())) !== undefined) return;
   throw notFound();
 }
 
@@ -1423,7 +1426,8 @@ async function pickRunner(
  * refused; then the runner's stop job (1), queued again when it's
  * asked again, since the first may never have reached the runner. A runner with nothing
  * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that
- * failed is queued, and said (503) after the job is queued. A retired agent is refused (422).
+ * failed is queued, and said (503) after the job is queued. A retired agent is refused (422). The
+ * agents it made pass up to its creator, from its queue (TreeOps.startPass).
  */
 async function stopAgent(
   access: Account.ContextAccess,
@@ -1452,6 +1456,9 @@ async function stopAgent(
     if (stopping)
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
     if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
+    // Its agents answer to whoever answers for it now, from its queue; starting it again doesn't
+    // bring them back.
+    TreeOps.startPass(context, by.id, now);
     if (overdue) endOverdue(context, open, now);
     recompact(context);
     return stopped || stopping;
@@ -2450,10 +2457,13 @@ function endedMoment(before: Session.Val, why: string): Moment {
     until: null,
     detail,
   });
-  if (why === "stopped") return ended("stopped");
+  // Asked for, whatever the runner added: "stopped, not confirmed: …", "retired; its folder was kept: …".
+  if (why.startsWith("stopped"))
+    return ended("stopped", why === "stopped" ? null : Session.wordsOf(why));
   if (why === "revoked") return ended("revoked");
   if (why.startsWith("renewed")) return ended("renewed");
-  if (why === "retired") return ended("retired");
+  if (why.startsWith("retired"))
+    return ended("retired", why === "retired" ? null : Session.wordsOf(why));
   // A start, resume or renew whose job failed: it never got going.
   if (why.startsWith("failed: "))
     return {
@@ -2564,6 +2574,8 @@ async function sessionMoved(
   if (session === undefined || session.runner !== body.runner) return;
   const until = waitOf(body, now);
   let moment: Moment | undefined;
+  // Set inside the write below: a property, since a closure's assignment to a `let` isn't seen here.
+  const caught = { up: false };
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
@@ -2589,6 +2601,20 @@ async function sessionMoved(
         after.state === "asleep" ? until : null,
       );
     moment = after === undefined ? undefined : momentOf(session, body, until);
+    // A session its home hasn't been told of (it began before githost kept moments) is said to be at
+    // work at its next move, so it isn't read as no session at all.
+    if (
+      after !== undefined &&
+      (moment !== undefined ||
+        after.state === "running" ||
+        after.state === "asleep") &&
+      SessionSql.markMomentTold(context.sql, ref, now) &&
+      moment === undefined
+    ) {
+      moment = { moment: "resumed", why: null, until: null, detail: null };
+      // Its maker isn't told: nothing happened to it, its home just hadn't heard.
+      caught.up = true;
+    }
     if (moment !== undefined)
       StreamOps.record(
         context,
@@ -2616,7 +2642,7 @@ async function sessionMoved(
     return after;
   });
   // Back at work after a wait or a refused wake, or ended unasked: whoever made it hears (1).
-  if (moment?.moment === "resumed")
+  if (moment?.moment === "resumed" && !caught.up)
     await tellMaker(
       access,
       context.entity,

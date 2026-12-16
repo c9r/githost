@@ -1,0 +1,50 @@
+---
+/**
+ * The sidebar's Notifications: Subscribe or Unsubscribe, as on GitHub, and why you hear of it now
+ * (docs/using/notifications.md#subscriptions). The page's one read carries the viewer's
+ * subscription (repo's IssueViewer.subscription), so it costs no call; the button posts the page's
+ * own `subscribe`/`unsubscribe` action (lib/collab-forms.ts). Signed in only.
+ *
+ * @example <SideSubscribe subscription={page.viewer.subscription} noun="issue" action={here} />
+ */
+import Button from "../Button.astro";
+
+interface Props {
+  /** The viewer's subscription; null when they never were. `subscribed` false: they unsubscribed. */
+  subscription: { readonly subscribed: boolean; readonly reason: string } | null;
+  noun: "issue" | "pull request";
+  /** The page that takes the post. */
+  action: string;
+}
+const { subscription, noun, action } = Astro.props;
+const on = subscription !== null && subscription.subscribed;
+// Why, in the words GitHub's sidebar uses, with what each reason is on githost. A reason repo adds
+// later than this table still reads as a sentence.
+const WHY: Readonly<Record<string, string>> = {
+  author: "you opened it",
+  comment: "you commented",
+  assign: "you were assigned",
+  mention: "you were mentioned",
+  status: "you named it in a status",
+  review: "you're reviewing it",
+  manual: "you subscribed",
+};
+---
+{Astro.locals.me !== null && (
+  <section class="side-sec" id="side-notify" aria-labelledby="side-notify-h">
+    <h2 id="side-notify-h" class="side-h">Notifications</h2>
+    <form method="post" action={action}>
+      <Button type="submit" size="sm" block name="action" value={on ? "unsubscribe" : "subscribe"} icon={on ? "bell-slash" : "bell"}>{on ? "Unsubscribe" : "Subscribe"}</Button>
+    </form>
+    <p class="hint notify-why">
+      {on && subscription !== null
+        ? <>You’re receiving notifications because {WHY[subscription.reason] ?? "you're taking part"}.</>
+        : subscription !== null
+          ? <>You unsubscribed. You hear of this {noun} again if someone mentions you{noun === "pull request" ? ", assigns you or asks your review" : " or assigns you"}.</>
+          : <>You’re not receiving notifications from this {noun}.</>}
+    </p>
+  </section>
+)}
+<style>
+  .notify-why { margin: var(--space-2) 0 0; }
+</style>

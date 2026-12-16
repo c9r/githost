@@ -315,9 +315,31 @@ function jobOf(raw: unknown, v: Verified): Job {
     }
     case "cover": {
       const key = newKey();
-      if (!key.slice(v.claim.repo.length + 1).startsWith("cover-"))
-        return bad("A cover's key is named cover-");
-      return { kind, rootsKey: rootsKey(), key };
+      const isCover = (k: string): boolean =>
+        k.startsWith(`${v.claim.repo}/cover-`) && validPackKey(k);
+      if (!isCover(key)) return bad("A cover's key is named cover-");
+      const index = get("index");
+      const beyond = get("beyond");
+      if (index !== undefined && index !== true)
+        return bad("A cover's index is true or absent");
+      if (beyond === undefined)
+        return { kind, rootsKey: rootsKey(), key, ...(index ? { index } : {}) };
+      if (index !== undefined) return bad("A base is built beyond nothing");
+      const base: unknown =
+        typeof beyond === "object" && beyond !== null
+          ? Reflect.get(beyond, "key")
+          : undefined;
+      const tip: unknown =
+        typeof beyond === "object" && beyond !== null
+          ? Reflect.get(beyond, "tip")
+          : undefined;
+      if (typeof base !== "string" || !isCover(base) || base === key)
+        return bad(
+          "A rest is built beyond another of this repository's covers",
+        );
+      if (typeof tip !== "string" || !OID.test(tip))
+        return bad("A rest's base tip isn't an object id");
+      return { kind, rootsKey: rootsKey(), key, beyond: { key: base, tip } };
     }
     case "rewrite": {
       const pack = get("pack");
@@ -849,10 +871,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         : undefined;
     const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
-    if (action === "archive") return this.archive(v, own);
+    const lazy = lazyOf(body, v.scope.keys);
+    if (action === "archive") return this.archive(v, own, lazy);
     if (action === "merge" || action === "make")
-      return this.writing(v, action, own);
-    return this.codeCall(v, action, own, null);
+      return this.writing(v, action, own, lazy);
+    return this.codeCall(v, action, own, null, lazy);
   }
 
   /**
@@ -861,10 +884,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * prefix; the engine checks both again (code.rs), from the `write` this passes and no other code
    * call carries.
    */
-  private writing(
+  private async writing(
     v: Verified,
     action: "merge" | "make",
     own: Record<string, unknown>,
+    lazy: readonly string[],
   ): Promise<Response> {
     const repo = v.claim.repo;
     const key = own["key"];
@@ -882,18 +906,20 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           action +
           " writes only on a push grant, under its repository's prefix",
       });
-    return this.codeCall(v, action, own, repo);
+    return this.codeCall(v, action, own, repo, lazy);
   }
 
   /**
    * The Container's code action, with the packs and the egress grants added, and the prefix it may
-   * write: a merge's or a made object's, null for every read.
+   * write: a merge's or a made object's, null for every read. `lazy` are the packs it fills only
+   * if the read names an object the others lack (lazyOf).
    */
   private async codeCall(
     v: Verified,
     action: string,
     own: Record<string, unknown>,
     write: string | null,
+    lazy: readonly string[],
   ): Promise<Response> {
     const egress = await this.egressFor(v, write !== null);
     const payload = JSON.stringify({
@@ -901,6 +927,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       write,
       repo: v.claim.repo,
       packs: v.scope.keys,
+      lazy,
       egress_grants: Object.fromEntries(egress.grants),
     } satisfies Record<string, unknown>);
     const headers = new Headers({ "content-type": "application/json" });
@@ -985,6 +1012,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   private async archive(
     v: Verified,
     own: Record<string, unknown>,
+    lazy: readonly string[],
   ): Promise<Response> {
     const { head, ...params } = own;
     const commit = params.commit;
@@ -995,6 +1023,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         "archive",
         { ...params, force },
         null,
+        lazy,
       );
       if (!built.ok) return built;
       const a: unknown = await built.json();
@@ -1110,7 +1139,14 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                 }
               : job.kind === "cover"
                 ? {
-                    body: { packs: v.scope.keys, key: job.key },
+                    body: {
+                      packs: v.scope.keys,
+                      key: job.key,
+                      ...(job.index === true ? { index: true } : {}),
+                      ...(job.beyond === undefined
+                        ? {}
+                        : { haves: [job.beyond.tip], exclude: job.beyond.key }),
+                    },
                     rootsKey: job.rootsKey,
                   }
                 : job.kind === "mirror"
@@ -1436,6 +1472,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         "x-githost-paths",
         encodeURIComponent(JSON.stringify(h.pathGrant)),
       );
+    if (Reflect.get(Object(head), "stored") === true)
+      headers.set("x-githost-stored", "1");
     const body = joined(
       [nativeHead(v.scope.keys, egress.grants), commandList(h.commands)],
       rest,
@@ -2103,3 +2141,4 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return Number(text);
   }
 }
+

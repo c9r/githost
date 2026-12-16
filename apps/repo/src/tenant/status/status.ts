@@ -9,6 +9,8 @@ const MAX_TEXT = 500;
 /** The most beliefs one status lists, and the most characters of each. */
 const MAX_ASSUMING = 5;
 const MAX_BELIEF = 300;
+/** The most beliefs one status answers (`answers`). */
+const MAX_ANSWERS = 10;
 /** The most one page answers. */
 const MAX_PAGE = 100;
 /** The most agents each group of `GET /statuses/around` answers, and the most it counts. */
@@ -35,6 +37,21 @@ interface StatusDef {
   readonly assuming: readonly string[];
 }
 
+/** What an agent says, as it says it: a status, and the beliefs it answers. */
+interface StatusSay extends StatusDef {
+  /**
+   * Beliefs of the agent's earlier statuses that this one answers, or carries in other words: none
+   * is asked about as dropped. The answer is this status's own words; the list isn't kept.
+   */
+  readonly answers: readonly StatusBelief[];
+}
+
+/** One belief of a status: the status's id, and its place in `assuming`, from 1. */
+interface StatusBelief {
+  readonly status: number;
+  readonly n: number;
+}
+
 /**
  * A belief the agent's last status on the same issue said and the new one doesn't, nobody
  * answered: the agent is asked, once, how it turned out, and says so in its next status.
@@ -48,6 +65,12 @@ interface StatusDropped {
 /** A status just said, with the beliefs it dropped. */
 interface StatusSaid extends StatusVal {
   readonly dropped: readonly StatusDropped[];
+  /**
+   * Beliefs named in `answers` that this status doesn't drop: it still says them in the same words,
+   * someone answered them, or they're an earlier status's, asked about before. Said back so that a
+   * mistyped one doesn't hide a real drop, which is then in `dropped`.
+   */
+  readonly notDropped: readonly StatusBelief[];
 }
 
 /** Who removed a status, and when. */
@@ -296,8 +319,10 @@ export type {
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,
+  StatusSay as Say,
   StatusRemoved as Removed,
   StatusDropped as Dropped,
+  StatusBelief as Belief,
   StatusSaid as Said,
   StatusRemovedFrom as RemovedFrom,
   StatusAnswered as Answered,
@@ -320,6 +345,7 @@ export {
   MAX_AROUND,
   MAX_COUNTED,
   MAX_ASSUMING,
+  MAX_ANSWERS,
   MAX_BELIEF,
   MAX_PAGE,
   MAX_SINCE,

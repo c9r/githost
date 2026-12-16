@@ -4419,7 +4419,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{text, issue?, assuming?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it, and `dropped`: the beliefs of its last status on that issue it no longer says, which it's asked about once and answers in its next status. 403 for a person, 422 for a repository it can't read.",
+      "{text, issue?, assuming?, answers?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it, `dropped`: the beliefs of its last status on that issue it no longer says and didn't name in `answers`, which it's asked about once and answers in its next status, and `not_dropped`: those named in `answers` it doesn't drop. 403 for a person, 422 for a repository it can't read or an answer that names no belief of its own.",
   },
   {
     aspect: "principals",
@@ -4726,6 +4726,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{reason?}: end an agent for good: its owner by login (1), the agent at its owner (1), auth's POST /retire at its Account (1), which decides who may and hands what it held up in its own saga. 202.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/reassign",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "{to}: hand one of your agents to another of yours: each by its owner (2) and its key (2), auth's POST /tree/children/:id/reassign at the caller's Account (1), which decides who may and moves it in its own saga. 202.",
   },
   {
     aspect: "principals",

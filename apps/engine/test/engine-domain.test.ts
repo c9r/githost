@@ -156,11 +156,15 @@ async function client(
   });
 }
 
-/** git's own check of a pack: index-pack reads it whole and verifies its trailer. */
-function indexPack(pack: Uint8Array): string {
+/** git's own check of a pack: index-pack reads it whole and verifies its trailer (`strict`: and that no object is in it twice). */
+function indexPack(pack: Uint8Array, strict = false): string {
   const file = join(tmp, `check-${String(Date.now())}.pack`);
   writeFileSync(file, pack);
-  return execFileSync("git", ["index-pack", file], { encoding: "utf8" }).trim();
+  return execFileSync(
+    "git",
+    ["index-pack", ...(strict ? ["--strict"] : []), file],
+    { encoding: "utf8" },
+  ).trim();
 }
 
 before(async () => {
@@ -359,6 +363,8 @@ void describe("EngineDomain", () => {
     const body = JSON.stringify({
       grant: await grant("code", scope),
       scope,
+      // Its only pack as lazy: the tree names a commit no other pack holds, so it's filled anyway.
+      lazy: [packKey],
       action: "tree",
       params: { commit: tip, path: "" },
     });
@@ -384,6 +390,7 @@ void describe("EngineDomain", () => {
         JSON.stringify({
           grant: await grant("code", scope),
           scope,
+          lazy: [],
           action: "archive",
           params: {
             commit: tip,
@@ -411,10 +418,10 @@ void describe("EngineDomain", () => {
     assert.equal((await sized.arrayBuffer()).byteLength, 0);
   });
 
-  void it("refuses a call whose grant is for another purpose, or whose scope was changed", async () => {
+  void it("refuses a call whose grant is for another purpose, whose scope was changed, or whose lazy packs it doesn't grant", async () => {
     const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
     const fetchGrant = await grant("fetch", scope);
-    const tree = { action: "tree", params: { commit: tip } };
+    const tree = { action: "tree", params: { commit: tip }, lazy: [] };
     const wrongPurpose = await domain(
       "/warm",
       JSON.stringify({ grant: await grant("job", scope), scope }),
@@ -431,6 +438,17 @@ void describe("EngineDomain", () => {
     assert.equal(widened.status, 401);
     const none = await domain("/code/tree", JSON.stringify(tree));
     assert.equal(none.status, 401);
+    // `lazy` narrows what's filled, never what's granted: a key the scope doesn't list is refused.
+    const outside = await domain(
+      "/code/tree",
+      JSON.stringify({
+        grant: await grant("code", scope),
+        scope,
+        ...tree,
+        lazy: [`${REPO}/other.pack`],
+      }),
+    );
+    assert.equal(outside.status, 400, await outside.clone().text());
   });
 
   void it("refuses a grant for another repository", async () => {
@@ -522,6 +540,7 @@ void describe("engine clients", () => {
         JSON.stringify({
           grant: g,
           scope,
+          lazy: [],
           action: "merge",
           params: {
             key: k,
@@ -809,7 +828,96 @@ void describe("engine clients", () => {
         ).status,
         400,
       );
-    await bucket.delete(`packs/${cover}`);
+    // Every cover's index is stored beside it, and goes with it.
+    assert.ok((await bucket.head(`packs/${indexOf(cover)}`)) !== null);
+    for (const k of [cover, indexOf(cover)]) await bucket.delete(`packs/${k}`);
+
+    // A base of the first tip, its index beside it, and a rest of the second beyond it: concat
+    // streams the two as one pack that git's strict index-pack takes, nothing in it twice.
+    const base = `${REPO}/cover-1700000000005-base.pack`;
+    const rest = `${REPO}/cover-1700000000006-rest.pack`;
+    const baseRoots = `${REPO}/1700000000005-base.roots`;
+    await bucket.put(`packs/${baseRoots}`, `${tip}\n`);
+    const built = async (
+      id: string,
+      j: Record<string, unknown>,
+    ): Promise<{ objects: number; bytes: number }> => {
+      const res = await client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: id,
+        job: { kind: "cover", ...j },
+      });
+      assert.equal(res.status, 200, await res.clone().text());
+      const r = record((await report(id)).result);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      const v = record(r.value);
+      assert.ok(typeof v.objects === "number" && typeof v.bytes === "number");
+      return { objects: v.objects, bytes: v.bytes };
+    };
+    const b = await built("cover-base", {
+      rootsKey: baseRoots,
+      key: base,
+      index: true,
+    });
+    assert.ok(
+      (await bucket.head(`packs/${REPO}/cover-1700000000005-base.idx`)) !==
+        null,
+      "the base's index is stored beside it",
+    );
+    const r = await built("cover-rest", {
+      rootsKey,
+      key: rest,
+      beyond: { key: base, tip },
+    });
+    const bothScope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second, base, rest],
+      forget: [],
+    };
+    const both = await client("concat", {
+      grant: await grant("fetch", bothScope),
+      scope: bothScope,
+      packs: [base, rest],
+      objects: b.objects + r.objects,
+    });
+    assert.equal(both.status, 200, await both.clone().text());
+    assert.match(
+      indexPack(new Uint8Array(await both.arrayBuffer()), true),
+      /^[0-9a-f]{40}$/,
+    );
+    assert.equal(
+      b.objects + r.objects,
+      cv.objects,
+      "base and rest hold what the whole cover did",
+    );
+    // A rest is built beyond another cover of this repository, never beside an index of its own.
+    for (const [i, j] of [
+      { rootsKey, key: rest, beyond: { key: packKey, tip } },
+      { rootsKey, key: rest, beyond: { key: base, tip: "main" } },
+      { rootsKey, key: rest, beyond: { key: base, tip }, index: true },
+    ].entries())
+      assert.equal(
+        (
+          await client("startJob", {
+            grant: job,
+            scope,
+            objects: 0,
+            bytes: 0,
+            job_id: `cover-bad-rest-${String(i)}`,
+            job: { kind: "cover", ...j },
+          })
+        ).status,
+        400,
+      );
+    assert.ok(
+      (await bucket.head(`packs/${indexOf(rest)}`)) !== null,
+      "a rest's index is stored beside it too",
+    );
+    for (const k of [base, rest, baseRoots, indexOf(base), indexOf(rest)])
+      await bucket.delete(`packs/${k}`);
 
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {
@@ -1025,6 +1133,49 @@ void describe("engine clients", () => {
       keys: ["search/r999/1-x.seg"],
     });
     assert.equal(outside.status, 403);
+  });
+
+  void it("lists its flights' parts whole and deletes them under a job grant, never another repository's", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const job = await grant("job", scope, REPO);
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    const own = [`flights/${REPO}/f1/0`, `flights/${REPO}/f1/1`];
+    const other = "flights/r999/f2/0";
+    for (const k of [...own, other]) await bucket.put(k, "part");
+    const listed = await client("list", {
+      grant: job,
+      scope,
+      cursor: null,
+      area: "flights",
+    });
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const keys = (record(await listed.json()).objects as unknown[]).map((o) =>
+      String(record(o).key),
+    );
+    assert.deepEqual(keys, own);
+    // The orphan sweep lists packs (no area): a flight is never one, so it skips flights on purpose;
+    // their parts go with the engine's linger delete, the purge, or R2's lifecycle rule.
+    const packs = await client("list", { grant: job, scope, cursor: null });
+    assert.equal(packs.status, 200, await packs.clone().text());
+    const packKeys = (record(await packs.json()).objects as unknown[]).map(
+      (o) => String(record(o).key),
+    );
+    assert.ok(packKeys.every((k) => !k.includes("flights")));
+    const outside = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: [other],
+    });
+    assert.equal(outside.status, 403);
+    const deleted = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: own,
+    });
+    assert.equal(deleted.status, 200, await deleted.clone().text());
+    for (const k of own) assert.equal(await bucket.head(k), null);
+    assert.ok((await bucket.head(other)) !== null);
+    await bucket.delete(other);
   });
 
   void it("lists and deletes the repository's packs under a job grant only", async () => {
@@ -1273,6 +1424,7 @@ void describe("engine clients", () => {
       JSON.stringify({
         grant: await grant("code", own, null, TARGET),
         scope: own,
+        lazy: [],
         action: "tree",
         params: { commit: main, path: "" },
       }),
