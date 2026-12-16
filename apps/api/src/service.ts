@@ -41,6 +41,7 @@ import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as UserInbox from "./rest/user-inbox-ops.ts";
+import * as DeletedRepos from "./rest/deleted-repos-ops.ts";
 import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
@@ -68,6 +69,8 @@ import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { apiMaxSubrequests } from "./routes.ts";
+import { planLimitResponse } from "./rest/rest-http.ts";
+import { asRead, conventional, withoutBody } from "./rest/conventions.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
 const IMPORT_ID =
@@ -422,6 +425,27 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, undefined)
       : await get(() => UserAgents.getAgents(call));
+  // Deleted repositories: listed by owner, restored or deleted for good by id.
+  if (s.length === 2 && a === "user" && b === "deleted-repos")
+    return await get(() => DeletedRepos.getUserDeletedRepos(call));
+  if (
+    s.length === 3 &&
+    a === "orgs" &&
+    b !== undefined &&
+    c === "deleted-repos"
+  )
+    return await get(() => DeletedRepos.getOrgDeletedRepos(call, b));
+  if (s.length === 2 && a === "deleted-repos" && b !== undefined)
+    return routing.request.method === "DELETE"
+      ? await DeletedRepos.deleteForGood(call, b)
+      : notAllowed();
+  if (
+    s.length === 3 &&
+    a === "deleted-repos" &&
+    b !== undefined &&
+    c === "restore"
+  )
+    return await post(() => DeletedRepos.postRestore(call, b));
   // One of the caller's own agents (rest/user-agents-ops.ts), by name or `owner%2Fname`.
   if (s.length === 3 && a === "user" && b === "agents" && c !== undefined)
     return routing.request.method === "DELETE"
@@ -485,6 +509,35 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (s.length === 3 || s.length === 4)
   )
     return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
+  // Who may start agents on a computer (runners-ops.ts): a login, or an agent's owner/name.
+  if (
+    a === "user" &&
+    b === "runners" &&
+    c !== undefined &&
+    s[3] === "allowed" &&
+    s.length <= 6
+  )
+    return await RunnersOps.allowedRoute(
+      call,
+      { kind: "user" },
+      c,
+      s.length === 4 ? undefined : s.slice(4).join("/"),
+    );
+  if (
+    a === "orgs" &&
+    b !== undefined &&
+    c === "runners" &&
+    s[3] !== undefined &&
+    s[4] === "allowed" &&
+    s.length >= 5 &&
+    s.length <= 7
+  )
+    return await RunnersOps.allowedRoute(
+      call,
+      { kind: "org", login: b },
+      s[3],
+      s.length === 5 ? undefined : s.slice(5).join("/"),
+    );
   // The Claude key its agents run on in githost's containers (claude-key-ops.ts).
   if (a === "user" && b === "claude-key" && s.length === 2)
     return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "user" });
@@ -1576,8 +1629,12 @@ async function routePulls(
     return await only("GET", () => PullsOps.listFiles(call, owner, name, n));
   if (s.length === 3 && c === "commits")
     return await only("GET", () => PullsOps.listCommits(call, owner, name, n));
-  if (s.length === 3 && c === "queue")
-    return await only("PUT", () => PullsOps.putQueue(call, owner, name, n));
+  if (s.length === 3 && c === "queue") {
+    if (method === "PUT") return await PullsOps.putQueue(call, owner, name, n);
+    if (method === "DELETE")
+      return await PullsOps.deleteQueue(call, owner, name, n);
+    return notAllowed();
+  }
   if (s.length === 3 && c === "reviews") {
     if (method === "GET")
       return await PullsOps.listReviews(call, owner, name, n);
@@ -1939,7 +1996,11 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
-  // The engine's question about a saved key (key-ops.ts).
+  // The engine's questions about an agent's saved keys (key-ops.ts).
+  if (s.length === 1 && ci === "keys")
+    return routing.request.method === "GET"
+      ? await KeyOps.getKeys(routing)
+      : notAllowed();
   if (s.length === 2 && ci === "keys" && dispatches === "use")
     return routing.request.method === "POST"
       ? await KeyOps.postKeyUse(routing)
@@ -2216,9 +2277,9 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
   }
 }
 
-/** One request to api's host, `env` its bindings: what the entrypoint runs, and what tests call. */
 /**
- * One request, answered. The API shares the instance's own origin with people's sessions
+ * One request to api's host, `env` its bindings, answered: what the entrypoint runs, and what tests
+ * call. The API shares the instance's own origin with people's sessions
  * (config/workers.ts `apex`), so no answer may be read as a type it doesn't name.
  */
 async function handleApiRequest(
@@ -2226,7 +2287,9 @@ async function handleApiRequest(
   env: Bindings,
   after: (work: Promise<void>) => void,
 ): Promise<Response> {
-  const answer = await answerApiRequest(request, env, after);
+  const read = asRead(request, new URL(request.url));
+  const whole = await answerApiRequest(read, env, after);
+  const answer = read === request ? whole : await withoutBody(whole);
   // A copy: a response passed on from another Worker has headers that can't be set.
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
@@ -2246,10 +2309,14 @@ async function answerApiRequest(
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return settleRate(
       request,
-      await answerStranger(
+      await conventional(
         request,
         url,
-        await routeApiService({ env, url, path: url.pathname, request }),
+        await answerStranger(
+          request,
+          url,
+          await routeApiService({ env, url, path: url.pathname, request }),
+        ),
       ),
       after,
     );
@@ -2258,7 +2325,17 @@ async function answerApiRequest(
       return settleRate(request, refusedResponse(error), after);
     if (!(error instanceof HttpError) || error.status === 500)
       console.error(error);
-    return settleRate(request, toHttpErrorResponse(error), after);
+    return settleRate(
+      request,
+      await conventional(
+        request,
+        url,
+        error instanceof HttpError && error.planLimit !== undefined
+          ? planLimitResponse(error, error.planLimit, url.origin)
+          : toHttpErrorResponse(error),
+      ),
+      after,
+    );
   } finally {
     // An unread body holds resources whether the route answered or threw.
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());

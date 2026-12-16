@@ -51,6 +51,26 @@ void describe("releases", () => {
     );
   });
 
+  void it("adds the notes as HTML when they're asked for, in one render", async () => {
+    const { deps, counts } = world(stranger);
+    const one = await getRelease(
+      deps,
+      "mona",
+      "kiosk",
+      { kind: "latest" },
+      true,
+    );
+    assert.equal(one.body_html, `<p>${one.body ?? ""}</p>`);
+    assert.equal(counts.code, 1);
+    const page = await listReleases(deps, "mona", "kiosk", {}, true);
+    assert.equal(page.items[0]?.body_html, one.body_html);
+    assert.equal(
+      "body_html" in
+        (await getRelease(deps, "mona", "kiosk", { kind: "latest" })),
+      false,
+    );
+  });
+
   void it("creates from GitHub's body, refusing what it doesn't keep before any call", async () => {
     const { deps, collabCalls } = world(mona);
     const made = await createRelease(deps, "mona", "kiosk", {

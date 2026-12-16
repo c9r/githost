@@ -261,6 +261,40 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
   },
+  theAgentsWhoseTokensEnd: {
+    f: CredentialF.theAgentsWhoseTokensEnd,
+    call: (sent) =>
+      CALLS["GET /tokens/ending"](CredentialF.theAgentsWhoseTokensEnd, sent),
+  },
+  aPersonForgetsAnAgentsEnd: {
+    f: CredentialF.aPersonForgetsAnAgentsEnd,
+    call: (sent) =>
+      CALLS["DELETE /tokens/ending/:id"](
+        CredentialF.aPersonForgetsAnAgentsEnd,
+        sent,
+      ),
+  },
+  aPersonCarriesAgentsOn: {
+    f: CredentialF.aPersonCarriesAgentsOn,
+    call: (sent) =>
+      CALLS["PUT /tokens/ending"](CredentialF.aPersonCarriesAgentsOn, sent),
+  },
+  anAgentWithATokenThatNeverEndsIsntCarriedOn: {
+    f: CredentialF.anAgentWithATokenThatNeverEndsIsntCarriedOn,
+    call: (sent) =>
+      CALLS["PUT /tokens/end"](
+        CredentialF.anAgentWithATokenThatNeverEndsIsntCarriedOn,
+        sent,
+      ),
+  },
+  anAgentTellsItsPersonItsTokensEnd: {
+    f: CredentialF.anAgentTellsItsPersonItsTokensEnd,
+    call: (sent) =>
+      CALLS["POST /tokens/ending"](
+        CredentialF.anAgentTellsItsPersonItsTokensEnd,
+        sent,
+      ),
+  },
   theAgentsATokenMade: {
     f: CredentialF.theAgentsATokenMade,
     call: (sent) =>
@@ -646,6 +680,21 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
   capacity: {
     f: RunnerF.capacity,
     call: (sent) => CALLS["PUT /runners/:id/capacity"](RunnerF.capacity, sent),
+  },
+  allowAgent: {
+    f: RunnerF.allowAgent,
+    call: (sent) =>
+      CALLS["PUT /runners/:id/allowed/:accountId"](RunnerF.allowAgent, sent),
+  },
+  allowedList: {
+    f: RunnerF.allowedList,
+    call: (sent) =>
+      CALLS["GET /runners/:id/allowed"](RunnerF.allowedList, sent),
+  },
+  disallow: {
+    f: RunnerF.disallow,
+    call: (sent) =>
+      CALLS["DELETE /runners/:id/allowed/:accountId"](RunnerF.disallow, sent),
   },
   remove: {
     f: RunnerF.remove,

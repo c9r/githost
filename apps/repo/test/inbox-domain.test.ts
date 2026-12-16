@@ -692,6 +692,21 @@ describe("the Inbox's edge", () => {
     );
     expect(bad.status).toBe(400);
     await bad.text();
+    // One reason's threads, whatever else is there.
+    const all = (await threadsOf(name, "person", "?all=true")).threads;
+    const messages = (
+      await threadsOf(name, "person", "?all=true&reason=message")
+    ).threads;
+    expect(messages).toEqual(all.filter((t) => t.reason === "message"));
+    expect(messages.length).toBeLessThan(all.length);
+    const unknown = await call(
+      name,
+      "GET",
+      "/threads?reason=messages",
+      as("person"),
+    );
+    expect(unknown.status).toBe(400);
+    await unknown.text();
     const self = await call(name, "POST", "/messages", as("person"), {
       text: "hi",
       repoId: null,
@@ -2209,6 +2224,27 @@ describe("the agents' channel and the wake", () => {
     expect(next.frames[0]).toEqual({ kind: "hello", pending: 1 });
     expect(next.frames[1]?.kind).toBe("ready");
     next.ws.close(1000, "bye");
+  });
+
+  it("wakes an agent for what comes just after it went asleep, with its channel still open", async () => {
+    const name = await fresh("agent");
+    const { ws } = await openChannel(name);
+    const closed = new Promise<void>((r) => {
+      ws.addEventListener("close", () => {
+        ws.close();
+        r();
+      });
+    });
+    await ok(name, "POST", "/asleep", auth("asleep"), {
+      sessionId: "s-1",
+      at: 0,
+    });
+    await closed;
+    await until(async () => (await openSockets(name)) === 0);
+    // Closing that channel isn't the agent having listened until now, so there's no quiet minute.
+    await deliver(name, delivery(1, { event: "z1" }));
+    await settle(name, 35_000);
+    expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 });
 

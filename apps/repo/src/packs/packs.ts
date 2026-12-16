@@ -9,6 +9,7 @@
 
 import type { Fetcher, ReadableStream } from "@cloudflare/workers-types";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
+import type { RefusalCode } from "@githost/lib/http-error";
 import type {
   CodeActions,
   CodeResult,
@@ -177,7 +178,11 @@ export type ReceiveLine =
       report: {
         /** "ok", or why unpacking failed. */
         unpack: string;
-        refs: ({ ref: string; ok: true } | { ref: string; error: string })[];
+        refs: (
+          | { ref: string; ok: true }
+          /** `code`: which refusal, for the pusher's program (RefusalCode); git gets it as a line. */
+          | { ref: string; error: string; code?: RefusalCode | undefined }
+        )[];
         /**
          * What the push should tell the pusher (other work on the paths it changed): ≤ 4 lines of
          * ≤ 200 characters, then the link's line, written on band 2 (`remote:`) before

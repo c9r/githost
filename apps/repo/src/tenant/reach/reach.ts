@@ -2,6 +2,7 @@
 // teams, the base role, direct grants and invitations are written (program design/tenant.md).
 // Principals are account ids. Every change to a rule input bumps the Tenant's `epoch`, so a cache
 // keyed by it can never serve an older answer.
+import type * as Keys from "../../keys/keys.ts";
 
 /** A role on a repository, lowest first. */
 type Role = "read" | "triage" | "write" | "maintain" | "admin";
@@ -56,11 +57,6 @@ interface RoleAnswer {
   /** Folders and files narrowing writes; empty when no grant narrows them. */
   readonly paths: readonly GrantScope[];
   /**
-   * The principal's own grant names the hooks (`.githost/` or `.githost/register.ts`). Grants add:
-   * it holds whatever else gives the principal write, so it isn't one of `paths`' limits, which a
-   * grant is only where nothing else gives write.
-   */
-  readonly hooks: boolean;
   /**
    * Whom a required review counts the principal as, where that isn't itself: an agent an agent made,
    * holding no role here that somebody gave it, counts as the nearest agent above it that was given
@@ -133,17 +129,56 @@ interface KeyQuery {
   readonly homeId: number;
 }
 
-/** Cut off, itself or an agent above it; or without access to the repository. */
-type KeyRefusal = "agent" | "repository";
+/** Cut off, itself or an agent above it; stopped for now; or without access to the repository. */
+type KeyRefusal = "agent" | "stopped" | "repository";
 
+/** `endedAt`: when the agent last had no grant at all. What it was given before then isn't its any more. */
 type KeyStanding =
-  | { readonly may: true }
+  | { readonly may: true; readonly endedAt: number | null }
   | { readonly may: false; readonly why: KeyRefusal };
 
 /** `GET /reach/key-grant`, at the agent's home: its half of that, with who is above it. */
 type KeyGrant =
-  | { readonly may: true; readonly chain: readonly number[] }
+  | {
+      readonly may: true;
+      readonly chain: readonly number[];
+      readonly endedAt: number | null;
+    }
   | { readonly may: false; readonly why: KeyRefusal };
+
+/** `GET /reach/agent-keys/:accountId`: every repository where the agent may have a key, and maybe others. */
+interface AgentKeys {
+  readonly repoIds: readonly number[];
+  readonly more: boolean;
+  /** Whether an agent below it may have one: it can start those, and tell them what to do with it. */
+  readonly below: boolean;
+}
+
+/** One repository's keys an agent has. */
+interface AgentKeyRepo {
+  readonly repoId: number;
+  /** As `rhea/ledger`; null for one the directory doesn't have now, such as one being deleted. */
+  readonly fullName: string | null;
+  /**
+   * Whether the reader's role there lets them take these away: a hint for a page, which the repository
+   * settles when they try (an agent's own grant may refuse it). Null when the repository is another
+   * owner's, whose Tenant wasn't asked.
+   */
+  readonly mayTakeAway: boolean | null;
+  readonly keys: readonly Keys.Given[];
+}
+
+/**
+ * `GET /reach/agent-keys/:accountId/uses`: the keys an agent has, read from each repository as it is now.
+ * It doesn't say whether the agent may use them this moment: a stopped one may not, and has them again
+ * once it's started.
+ */
+interface AgentKeyUses {
+  /** Those with any; a page may have none and still have a `next`. */
+  readonly repos: readonly AgentKeyRepo[];
+  /** The `after` of the next page; null: that's all. */
+  readonly next: number | null;
+}
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
 interface WhichBody {
@@ -178,6 +213,8 @@ interface RolesBody {
    * a collaborator, as GitHub's `GET /repos/:o/:r/collaborators/:username` asks.
    */
   readonly granted?: boolean | undefined;
+  /** Each pair's writes too: the branches and paths its direct grant keeps it to. */
+  readonly limits?: boolean | undefined;
   /**
    * The chains of agents among `accounts`, where the caller knows them: an agent another agent made
    * acts with its maker's role, and its home may be elsewhere. This Tenant's own record of one wins.
@@ -219,6 +256,12 @@ interface RolesAnswer {
     readonly repoId: number;
     readonly accountId: number;
     readonly role: Role;
+    /**
+     * With `limits`: the patterns its direct grant keeps its writes to (null: every branch, every
+     * path). Null too where something else gives it write, since grants add.
+     */
+    readonly refs?: readonly string[] | null | undefined;
+    readonly paths?: readonly string[] | null | undefined;
   }[];
 }
 
@@ -640,8 +683,11 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  AgentKeyUses,
+  AgentKeyRepo,
   KeyGrant,
   KeyQuery,
+  AgentKeys,
   KeyRefusal,
   KeyStanding,
   TeamRepo,

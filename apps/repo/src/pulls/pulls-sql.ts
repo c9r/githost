@@ -20,6 +20,7 @@ import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
 import migration0008 from "../../migrations/pulls/0008-proposals.sql";
 import migration0009 from "../../migrations/pulls/0009-review-comments-review.sql";
 import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
+import migration0011 from "../../migrations/pulls/0011-code-oid.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -44,6 +45,7 @@ const pullsMigrations: readonly Migration[] = [
     sql: migration0009,
   },
   { aspect: "pulls", version: 10, name: "counts-unknown", sql: migration0010 },
+  { aspect: "pulls", version: 11, name: "code-oid", sql: migration0011 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -128,6 +130,8 @@ type ReviewCommentRow = {
   readonly startLine: number | null;
   readonly startSide: string | null;
   readonly commitOid: string;
+  /** The pull's head, where it holds the code of `commitOid` (only issue commits apart); else null. */
+  readonly headNow: string | null;
   readonly originalCommitOid: string;
   readonly originalLine: number;
   readonly originalStartLine: number | null;
@@ -144,6 +148,9 @@ const COMMENT_COLUMNS =
   "comment_id AS commentId, number, review_id AS reviewId, author_id AS authorId, " +
   "author_owner_id AS authorOwnerId, author_relation AS authorRelation, body, path, line, side, " +
   "start_line AS startLine, start_side AS startSide, commit_oid AS commitOid, " +
+  "(SELECT p.head_oid FROM pulls p WHERE p.number = review_comments.number AND p.code_oid = " +
+  ProvenanceSql.codeSql("review_comments.commit_oid") +
+  ") AS headNow, " +
   "original_commit_oid AS originalCommitOid, original_line AS originalLine, " +
   "original_start_line AS originalStartLine, diff_hunk AS diffHunk, in_reply_to AS inReplyTo, " +
   "created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt, version, reach";
@@ -293,7 +300,10 @@ function fromCommentRow(
     side: side(row.side),
     startLine: row.startLine,
     startSide: sideOrNull(row.startSide),
-    commitOid: row.commitOid,
+    // The latest commit its line applies to (GitHub's commit_id): a comment on an issue since moved
+    // the head and not the line. One whose line a push outdated stays where it was.
+    commitOid:
+      row.line === null ? row.commitOid : (row.headNow ?? row.commitOid),
     originalCommitOid: row.originalCommitOid,
     originalLine: row.originalLine,
     originalStartLine: row.originalStartLine,
@@ -342,12 +352,13 @@ type PullInsert = {
 function insertPull(sql: SqlStorage, pull: PullInsert): void {
   sql
     .exec(
-      "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, draft, " +
+      "INSERT INTO pulls (number, head_ref, head_oid, code_oid, head_repo_id, base_ref, base_oid, draft, " +
         "maintainer_can_modify, waiting_on, act, topic) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
       pull.number,
       pull.head.ref,
       pull.head.oid,
+      ProvenanceSql.codeOf(sql, pull.head.oid),
       pull.head.repoId,
       pull.base.ref,
       pull.base.oid,
@@ -412,8 +423,8 @@ function updatePull(sql: SqlStorage, update: PullUpdate): void {
   const columns: string[] = [];
   const values: (string | number | null)[] = [];
   if (update.headOid !== undefined) {
-    columns.push("head_oid = ?");
-    values.push(update.headOid);
+    columns.push("head_oid = ?", "code_oid = ?");
+    values.push(update.headOid, ProvenanceSql.codeOf(sql, update.headOid));
   }
   if (update.headGoneAt !== undefined) {
     columns.push("head_gone_at = ?");
@@ -497,6 +508,19 @@ function updatePull(sql: SqlStorage, update: PullUpdate): void {
       update.number,
     )
     .toArray();
+}
+
+/**
+ * The head follows a commit that stands for the same code (Refs.Write.standsFor): no new revision, so
+ * what was decided at this one stands. Its size and mergeability are the new head's to compute.
+ */
+function followHead(sql: SqlStorage, number: number, head: Repo.Oid): void {
+  sql.exec(
+    "UPDATE pulls SET head_oid = ?, commits = NULL, additions = NULL, deletions = NULL, " +
+      "changed_files = NULL, version = version + 1 WHERE number = ?",
+    head,
+    number,
+  );
 }
 
 function selectPullRow(sql: SqlStorage, number: number): PullRow | undefined {
@@ -1279,8 +1303,9 @@ function selectPusher(
   number: number,
   revision: number,
 ): {
-  readonly accountId: Repo.AccountId;
+  readonly accountId: Repo.AccountId | null;
   readonly countsAs: Reach.CountsAs | null;
+  readonly runPeople: readonly Repo.AccountId[];
 } | null {
   const row = sql
     .exec<{ act: number }>(
@@ -1289,7 +1314,12 @@ function selectPusher(
       revision,
     )
     .toArray()[0];
-  return row === undefined || row.by === null
+  if (row === undefined) return null;
+  const act = ActsSql.select(sql, row.act);
+  // A CI job's push is no account's: its run's people stand for it.
+  const accountId = act.accountId === JOB_ID ? null : act.accountId;
+  const runPeople = ActsSql.runPeopleOf(sql, act);
+  return accountId === null && runPeople.length === 0
     ? null
     : { accountId, countsAs: act.roleFrom, runPeople };
 }
@@ -2292,7 +2322,7 @@ function selectHeads(sql: SqlStorage, limit: number): Repo.Oid[] {
     .map((r) => r.oid);
 }
 
-/** The open pulls whose head is at `oid`, by number, at most `limit` (the pulls_head_oid index). */
+/** The open pulls whose head has `oid`'s code, by number, at most `limit` (the pulls_code_oid index). */
 function selectOpenAtHead(
   sql: SqlStorage,
   oid: Repo.Oid,
@@ -2301,8 +2331,8 @@ function selectOpenAtHead(
   return sql
     .exec<{ number: number }>(
       "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
-        "WHERE p.head_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY p.number LIMIT ?",
-      oid,
+        "WHERE p.code_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY p.number LIMIT ?",
+      ProvenanceSql.codeOf(sql, oid),
       limit,
     )
     .toArray()
@@ -2339,6 +2369,7 @@ export {
   VERSIONS_TABLE,
   nextId,
   insertPull as insert,
+  followHead,
   selectOpenProposal,
   selectAct,
   updatePull as update,

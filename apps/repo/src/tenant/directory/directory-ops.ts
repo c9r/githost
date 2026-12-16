@@ -8,6 +8,7 @@ import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as DirectoryCursor from "./directory-cursor.ts";
+import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "./directory-sql.ts";
 import type * as Directory from "./directory.ts";
 import { MAX_LIST_REPOS, MAX_SEARCH_COUNT } from "./directory.ts";
@@ -500,7 +501,7 @@ const countOf = (n: number): Directory.SearchTotal =>
 
 /** `DELETE /directory/repos/:repoId` (Repo's delete saga): the repository and its grants go. */
 function unlist(context: Tenant.Context, repoId: number): void {
-  context.storage.transactionSync(() => {
+  AuditActs.following(context, Date.now(), "repository-purged", () => {
     const removed = ViewsOps.repoGone(
       context,
       repoId,

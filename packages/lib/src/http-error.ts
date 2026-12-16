@@ -10,6 +10,111 @@
 // This is the Domains' error. The v3 API has its own HttpError (api's http.ts), which answers outside callers in GitHub's shapes and doesn't cross a Domain's edge.
 import type { DomainResponse } from "./domain-fetch.ts";
 
+type PlanLimitCode =
+  | "storage_limit"
+  | "ci_minutes_limit"
+  | "repositories_limit"
+  | "agents_limit";
+
+/**
+ * Why someone was refused, for a program that must choose what to do next: one fixed word, the same
+ * over REST (`code`) and git (a `remote:` line). docs/api/v3.md (Refusals) says what each asks for.
+ */
+type RefusalCode =
+  | PlanLimitCode
+  // Ask for access.
+  | "role_required"
+  | "token_limit"
+  | "agent_grant"
+  | "ref_limit"
+  | "path_limit"
+  | "grant_expired"
+  | "agent_stopped"
+  // Ask for money.
+  | "budget_spent"
+  | "budget_limit"
+  // Change the request.
+  | "branch_protected"
+  | "ref_reserved"
+  // Wait.
+  | "grant_pending"
+  | "rate_limited";
+
+/** The codes as a program may meet them: every one is here, or the build fails. */
+const REFUSAL_CODES: Readonly<Record<RefusalCode, true>> = {
+  storage_limit: true,
+  ci_minutes_limit: true,
+  repositories_limit: true,
+  agents_limit: true,
+  role_required: true,
+  token_limit: true,
+  agent_grant: true,
+  ref_limit: true,
+  path_limit: true,
+  grant_expired: true,
+  agent_stopped: true,
+  budget_spent: true,
+  budget_limit: true,
+  branch_protected: true,
+  ref_reserved: true,
+  grant_pending: true,
+  rate_limited: true,
+};
+
+const isRefusalCode = (v: unknown): v is RefusalCode =>
+  typeof v === "string" && Object.hasOwn(REFUSAL_CODES, v);
+
+/** The types that are one refusal each, wherever they're thrown. */
+const CODE_OF_TYPE: ReadonlyMap<string, RefusalCode> = new Map([
+  ["agent-stopped", "agent_stopped"],
+  ["grant-expired", "grant_expired"],
+  ["grant-pending", "grant_pending"],
+  ["no-grant", "grant_pending"],
+  ["budget", "budget_spent"],
+  ["paths", "path_limit"],
+  ["agent-out-of-reach", "token_limit"],
+]);
+
+/**
+ * What a payer's plan refused, so whoever was refused can act on it without reading the sentence:
+ * which limit, whose, its numbers (bytes of storage, minutes of CI, or a count), and the page where
+ * the plan is raised. The API answers it as `plan_limit` (docs/api/billing.md).
+ */
+interface PlanLimit {
+  readonly code: PlanLimitCode;
+  /** The payer's login: the person or organization whose plan it is. */
+  readonly account: string;
+  /** The plan's name in the operator's configuration. */
+  readonly plan: string;
+  readonly used: number;
+  readonly included: number;
+  /** Where refusing starts: the limit and its grace, or the count itself. */
+  readonly refusedAt: number;
+  /** The payer's plan page, whole. */
+  readonly page: string;
+}
+
+const PLAN_LIMIT_CODES: readonly unknown[] = [
+  "storage_limit",
+  "ci_minutes_limit",
+  "repositories_limit",
+  "agents_limit",
+];
+
+function isPlanLimit(v: unknown): v is PlanLimit {
+  if (typeof v !== "object" || v === null) return false;
+  const at = (k: keyof PlanLimit): unknown => Reflect.get(v, k);
+  return (
+    PLAN_LIMIT_CODES.includes(at("code")) &&
+    typeof at("account") === "string" &&
+    typeof at("plan") === "string" &&
+    typeof at("used") === "number" &&
+    typeof at("included") === "number" &&
+    typeof at("refusedAt") === "number" &&
+    typeof at("page") === "string"
+  );
+}
+
 interface HttpErrorInit {
   readonly status: number;
   /** A stable name the contracts list and callers match (`no-runner`, `unavailable`); undefined when the status says it all. */
@@ -20,24 +125,37 @@ interface HttpErrorInit {
    * `grant-pending` while a delivery catches up). Undefined for everything else.
    */
   readonly retryAfter?: number | undefined;
+  /** Set when a plan's limit refused it. */
+  readonly planLimit?: PlanLimit | undefined;
+  /** Which refusal it is, where `type` or `planLimit` doesn't say already. */
+  readonly code?: RefusalCode | undefined;
 }
 
 /** The error's body on the wire. */
 interface HttpErrorBody {
   readonly type?: string | undefined;
   readonly message: string;
+  readonly code?: RefusalCode | undefined;
+  readonly planLimit?: PlanLimit | undefined;
 }
 
 class HttpError extends Error {
   readonly status: number;
   readonly type: string | undefined;
   readonly retryAfter: number | undefined;
+  readonly planLimit: PlanLimit | undefined;
+  readonly code: RefusalCode | undefined;
   constructor(init: HttpErrorInit) {
     super(init.message);
     this.name = "HttpError";
     this.status = init.status;
     this.type = init.type;
     this.retryAfter = init.retryAfter;
+    this.planLimit = init.planLimit;
+    this.code =
+      init.code ??
+      init.planLimit?.code ??
+      (init.type === undefined ? undefined : CODE_OF_TYPE.get(init.type));
   }
 }
 
@@ -82,6 +200,11 @@ async function fromHttpErrorResponse(
         "type" in body && typeof body.type === "string" ? body.type : undefined,
       message: body.message,
       retryAfter: retryAfterOf(response),
+      planLimit:
+        "planLimit" in body && isPlanLimit(body.planLimit)
+          ? body.planLimit
+          : undefined,
+      code: "code" in body && isRefusalCode(body.code) ? body.code : undefined,
     });
   // Not our error's body (a platform error page, an empty 502): the status is all there is.
   // DomainResponse has no statusText, which HTTP/2 doesn't carry anyway.
@@ -92,5 +215,11 @@ async function fromHttpErrorResponse(
   });
 }
 
-export type { HttpErrorInit, HttpErrorBody, HttpErrorResponse };
-export { HttpError, fromHttpErrorResponse };
+export type {
+  HttpErrorInit,
+  HttpErrorBody,
+  HttpErrorResponse,
+  PlanLimit,
+  RefusalCode,
+};
+export { HttpError, fromHttpErrorResponse, isPlanLimit };

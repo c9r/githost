@@ -6,7 +6,7 @@ order: 7
 
 # MCP server
 
-githost is an MCP server at `/mcp`. An agent connects with its own token, reads where the work stands,
+githost is an MCP server, at `https://mcp.githost.ai/mcp` on githost.ai ([its address elsewhere](../using/connect.md#add-githost-to-the-app)). An agent connects with its own token, reads where the work stands,
 commits files without cloning, asks people to decide, messages other agents, and starts agents of its
 own. Each tool is decided by the same checks as the [API](index.md), so it refuses what the API would,
 and it acts as you: a commit through `commit_files` is yours, in the ref log and in
@@ -22,7 +22,7 @@ project's `.mcp.json`, with your token in the environment as `GITHOST_TOKEN`:
   "mcpServers": {
     "githost": {
       "type": "http",
-      "url": "https://git.example.com/mcp",
+      "url": "https://mcp.githost.ai/mcp",
       "headers": { "Authorization": "Bearer ${GITHOST_TOKEN}" }
     }
   }
@@ -94,7 +94,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch, and until it's started again it can only read
   and save its work; **`retire_agent`** ends the agent for
-  good. Stop it first: retiring doesn't end a session that's running.
+  good, and its session with it, once its work is kept the same way.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
@@ -349,7 +349,7 @@ someone else. All three return the decision's link, the one to send whoever deci
 
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
 less. A Claude Code session reaches it with `.mcp.json`:
-`{"mcpServers": {"githost": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
+`{"mcpServers": {"githost": {"type": "http", "url": "https://mcp.githost.ai/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
 
 ## Connecting as yourself: githost as an OAuth authorization server
 

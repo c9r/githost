@@ -59,6 +59,8 @@ interface Case {
   readonly patterns?: readonly string[];
   /** Told can()'s whole answer, for what an outcome leaves out. */
   readonly tell?: (answer: Answer) => void;
+  /** Told the code of a refusal. */
+  readonly refusedAs?: ((code: string | undefined) => void) | undefined;
 }
 
 const person = (id: number, token: ClaimsToken | null = null): Claims => ({
@@ -166,7 +168,6 @@ async function decideCounted(
         epoch: 1,
         refs: [],
         paths: [],
-        hooks: false,
         countsAs: null,
         grantVersion: null,
         teams: [],
@@ -222,6 +223,7 @@ async function decideCounted(
             }),
           teamIds: async () => [],
           expandTeams: async () => ({ members: [], next: null }),
+          owns: async () => false,
           deliver: async (_t, b) => ({
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
@@ -287,6 +289,7 @@ async function decideCounted(
           return { ok: true, role: a.role, bypass: a.bypass };
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
+          c.refusedAs?.(error.code);
           return { ok: false, status: error.status, type: error.type ?? "" };
         }
       };
@@ -314,6 +317,73 @@ const refused = (status: number, type: string): Outcome => ({
   ok: false,
   status,
   type,
+});
+
+describe("can: which refusal it is", () => {
+  it("names what's in the way: the role, the token, the grant, the branches given, protection, or a reserved ref", async () => {
+    const codeOf = async (c: Parameters<typeof decide>[0]) => {
+      let code: string | undefined;
+      const { ok } = await decide({
+        ...c,
+        refusedAs: (told) => {
+          code = told;
+        },
+      });
+      return ok ? "allowed" : code;
+    };
+    const narrow: ClaimsToken = {
+      id: "t",
+      expiresAt: null,
+      repos: "all",
+      scopes: { contents: "read" },
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+    };
+    const write = { action: "contents:write" as const, reach: writer };
+    const anyone = person(PERSON);
+    expect([
+      await codeOf({
+        ...write,
+        claims: anyone,
+        reach: { role: "read" },
+        params: push("topic"),
+      }),
+      await codeOf({
+        ...write,
+        claims: person(PERSON, narrow),
+        params: push("topic"),
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        reach: {
+          role: "write",
+          refs: [
+            { accountId: PERSON, login: "u22", patterns: ["refs/heads/a/*"] },
+          ],
+        },
+        params: push("refs/heads/b"),
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        params: push("main"),
+        patterns: ["main"],
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        params: push("refs/archive/x"),
+      }),
+    ]).toEqual([
+      "role_required",
+      "token_limit",
+      "ref_limit",
+      "branch_protected",
+      "ref_reserved",
+    ]);
+  });
 });
 
 describe("can: ref scopes", () => {
@@ -812,7 +882,7 @@ describe("can: who may act at all", () => {
 });
 
 describe("can: path grants", () => {
-  it("answers a gate that holds a path-limited writer to its folders, and the hooks to admins", async () => {
+  it("answers a gate that holds a path-limited writer to its folders, the hooks among them", async () => {
     const name = "can-paths";
     const stub = env.RepoDomain.getByName(
       name,
@@ -845,7 +915,6 @@ describe("can: path grants", () => {
           epoch: 1,
           refs: [],
           paths,
-          hooks: false,
           countsAs: null,
           grantVersion: null,
           grant: null,
@@ -880,6 +949,7 @@ describe("can: path grants", () => {
               }),
             teamIds: async () => [],
             expandTeams: async () => ({ members: [], next: null }),
+            owns: async () => false,
             deliver: async (_t, b) => ({
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],
@@ -929,13 +999,11 @@ describe("can: path grants", () => {
           { ref: "topic" },
         );
         return {
-          inside: limited.paths.check("topic", ["docs/a.md"], true).ok,
-          outside: limited.paths.check("topic", ["src/a.ts"], true),
-          capped: limited.paths.check("topic", ["docs/a.md"], false).ok,
-          hooksNeeded: plain.paths.needed("main"),
-          hooks: plain.paths.check("main", [".githost/register.ts"], true).ok,
-          elsewhere: plain.paths.check("topic", [".githost/register.ts"], true)
-            .ok,
+          inside: limited.paths.check(["docs/a.md"], true).ok,
+          outside: limited.paths.check(["src/a.ts"], true),
+          capped: limited.paths.check(["docs/a.md"], false).ok,
+          plain: plain.paths.limited,
+          hooks: plain.paths.check([".githost/register.ts"], true).ok,
         };
       },
     );
@@ -946,9 +1014,9 @@ describe("can: path grants", () => {
       source: "u22's grant",
     });
     expect(verdicts.capped).toBe(false);
-    expect(verdicts.hooksNeeded).toBe(true);
-    expect(verdicts.hooks).toBe(false);
-    expect(verdicts.elsewhere).toBe(true);
+    // A mod is code in the repository: any writer's, as every other file is.
+    expect(verdicts.plain).toBe(false);
+    expect(verdicts.hooks).toBe(true);
   });
 });
 

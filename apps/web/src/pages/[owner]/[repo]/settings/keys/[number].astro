@@ -1,0 +1,291 @@
+---
+// One saved key: where it may go, which agents may use it, and the ways to change it, take a use away or
+// remove it. Each opens in place (?edit=, ?give=1, ?confirm=). The key itself is never here: repo has no
+// way to read one back. Giving or changing one takes a person who signed in themselves, which Repo holds
+// them to; with a token, the page says so once and leaves those buttons out.
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../../../components/Button.astro";
+import Confirm from "../../../../../components/Confirm.astro";
+import Flash from "../../../../../components/Flash.astro";
+import IdentityMark from "../../../../../components/IdentityMark.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import KeyFields from "../../../../../components/keys/KeyFields.astro";
+import KeyPaste from "../../../../../components/keys/KeyPaste.astro";
+import KeysFrame from "../../../../../components/keys/KeysFrame.astro";
+import KeyWhy from "../../../../../components/keys/KeyWhy.astro";
+import { viewerCan } from "../../../../../lib/can";
+import { accountPath, iso, longDate, repoParam, repoSettingsPath } from "../../../../../lib/format";
+import { formText } from "../../../../../lib/form";
+import { PASTE_AGAIN, callText, firstProblem, headerText, readKey, readTyped, readUntil, readWhere, refusal, samePlace, typedOf, type KeyProblems } from "../../../../../lib/keys-form";
+import { changeKey, giveKey, keyAgents, keyPage, removeKey, takeKey, type KeyAct, type KeyUser } from "../../../../../lib/repo/keys";
+import { repoPage } from "../../../../../lib/repo/page";
+
+const { services } = Astro.locals;
+const number = /^[1-9]\d{0,8}$/.test(Astro.params.number ?? "") ? Number(Astro.params.number) : undefined;
+if (number === undefined) return Astro.rewrite("/404");
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const repo = found.detail.name;
+const list = repoSettingsPath(repo, "keys");
+const here = `${list}/${String(number)}`;
+if (!viewerCan(found.detail, "secrets:write")) return Astro.rewrite(list);
+const signedIn = Astro.locals.me?.signedIn === true;
+
+const posted = Astro.request.method === "POST" ? await Astro.request.formData() : undefined;
+let key = await keyPage(services, found, number);
+if (key === undefined) {
+  const was = posted === undefined ? "" : formText(posted, "was");
+  return Astro.redirect(`${list}?${new URLSearchParams({ did: "gone", ...(was === "" ? {} : { key: was }) })}`, 303);
+}
+
+const q = Astro.url.searchParams;
+type Open = "where" | "key" | "about" | "give" | undefined;
+const asked = q.get("give") === "1" ? "give" : q.get("edit");
+let open: Open = signedIn && (asked === "where" || asked === "key" || asked === "about" || asked === "give") ? asked : undefined;
+let typed = typedOf(key.where);
+let about = key.about;
+let agent = "";
+let until = "";
+let problems: KeyProblems = {};
+let stale = false;
+let noAccess = false;
+
+if (posted !== undefined) {
+  const action = formText(posted, "action");
+  const done = (did: string, more: Record<string, string> = {}, at = "") => Astro.redirect(`${here}?${new URLSearchParams({ did, ...more })}${at}`, 303);
+  const held = key;
+  if (action === "remove") {
+    await removeKey(services, found, number);
+    return Astro.redirect(`${list}?${new URLSearchParams({ did: "removed", key: held.name })}`, 303);
+  }
+  if (action === "take") {
+    const id = Number(formText(posted, "agent"));
+    if (Number.isSafeInteger(id) && id > 0) await takeKey(services, found, number, id);
+    return done("took");
+  }
+  if (action === "where" || action === "key" || action === "about" || action === "give") {
+    open = action;
+    // The version the form was filled from: repo saves nothing made from an older one, which could put
+    // back what someone else took out meanwhile.
+    const version = Number(formText(posted, "version"));
+    const pasted = formText(posted, "key").trim() !== "";
+    const value = pasted || action === "key" ? readKey(posted) : undefined;
+    if (value !== undefined && "problem" in value) problems.key = value.problem;
+    if (action === "where") typed = readTyped(posted);
+    if (action === "about") about = formText(posted, "about").trim();
+    if (action === "give") {
+      agent = formText(posted, "agent").trim();
+      until = formText(posted, "until");
+    }
+    const where = action === "where" ? readWhere(typed, held.where) : undefined;
+    if (where !== undefined && "problems" in where) problems = { ...problems, ...where.problems };
+    const ends = readUntil(until, Date.now());
+    if ("problem" in ends) problems.until = ends.problem;
+    if (action === "give" && agent === "") problems.agent = "Choose an agent.";
+    let gave: number | undefined;
+    let saved = false;
+    if (firstProblem(problems) === undefined) {
+      const sent = value !== undefined && "key" in value ? { value: value.key } : {};
+      try {
+        if (action === "give") gave = await giveKey(services, found, number, agent, "until" in ends ? ends.until : null);
+        else if (action === "about") await changeKey(services, found, number, { version, about });
+        else if (action === "key") await changeKey(services, found, number, { version, ...sent });
+        else if (where !== undefined && "place" in where && (pasted || !samePlace(where.place, held.where)))
+          await changeKey(services, found, number, { version, where: where.place, ...sent });
+        saved = true;
+      } catch (e) {
+        if (!(e instanceof HttpError) || (e.status >= 500 && e.type !== "unavailable")) throw e;
+        if (e.type === "key-changed") stale = true;
+        else problems = refusal(e, { repo, key: held.name, agent });
+        noAccess = e.type === "agent-no-access";
+      }
+    }
+    if (gave !== undefined) return done("gave", { agent: String(gave) }, "#who");
+    if (saved) return done(action === "where" ? "moved" : action === "key" ? "replaced" : "about");
+    if (stale) {
+      // As it is now, and none of what they typed: it was about another state of the key.
+      problems = {};
+      open = undefined;
+      key = (await keyPage(services, found, number)) ?? held;
+    } else if (pasted) problems.key ??= PASTE_AGAIN;
+    Astro.response.status = stale ? 409 : 422;
+  }
+}
+
+const focus = firstProblem(problems);
+const { where, users } = key;
+/** Requests shown outright: what to check before letting an agent use the key. More are folded. */
+const FEW = 5;
+const hosts = new Intl.ListFormat("en", { type: "conjunction" }).format(where.hosts);
+const didOf = q.get("did");
+const gaveTo = users.find((u) => String(u.agentId) === q.get("agent"));
+const shown = (u: KeyUser) => u.login ?? "an agent that’s gone";
+const did: { title: string; text: string } | undefined =
+  posted !== undefined ? undefined
+  : didOf === "saved" ? { title: "Saved.", text: "No agent may use it until you let one." }
+  : didOf === "gave" && gaveTo !== undefined ? { title: "Done.", text: `${shown(gaveTo)} may use it, by the name ${key.name}.${where.calls === null ? "" : " It never gets the key."}` }
+  : didOf === "took" ? { title: "Taken away.", text: "The next use of it there fails." }
+  : didOf === "moved" ? { title: "Saved.", text: "This is where it may go now." }
+  : didOf === "replaced" ? { title: "Replaced.", text: "The new key is used from now on. Everyone who could use it still can." }
+  : didOf === "about" ? { title: "Saved.", text: "Its description is changed." }
+  : undefined;
+const taking = q.get("confirm") === "take" ? users.find((u) => String(u.agentId) === q.get("agent")) : undefined;
+const removing = q.get("confirm") === "remove";
+const may = open === "give" ? await keyAgents(services, found) : { logins: [], more: false };
+const has = new Set(users.map((u) => u.login));
+const choices = may.logins.filter((l) => !has.has(l));
+const who = (a: KeyAct) => (a.byViewer ? "You" : (a.by ?? "Someone who’s gone"));
+const from = (u: KeyUser) => `From ${u.fromViewer ? "you" : (u.from ?? "someone who’s gone")}`;
+const now = Date.now();
+---
+<KeysFrame title={key.name} found={found}>
+  <p class="key-meta key-up"><a href={list}>Keys</a></p>
+  <PageHeader title={key.name} mono>
+    <Fragment slot="description">{key.about === "" ? <span class="muted">Nobody has said what it’s for.</span> : key.about}{signedIn && open !== "about" && <> <a href={`${here}?edit=about#about`}>Change<span class="sr-only"> what it’s for</span></a></>}</Fragment>
+  </PageHeader>
+  <div class="stack-lg">
+    {!signedIn && <Flash>You’re signed in with a token. Letting an agent use a key, or changing one, takes signing in yourself.</Flash>}
+    {did !== undefined && <Flash variant="success" title={did.title} focus>{did.text}</Flash>}
+    {stale && <Flash variant="attention" focus>{key.changed.byViewer ? "You changed this key somewhere else while you had it open here." : `${key.changed.by ?? "Someone"} changed this key while you had it open.`} Nothing of yours was saved. This is how it is now.</Flash>}
+
+    {open === "about" && (
+      <form method="post" action={here} class="set-sheet key-form" id="about">
+        <input type="hidden" name="was" value={key.name} /><input type="hidden" name="version" value={String(key.version)} />
+        <div class="set-body">
+          <div class="field">
+            <label for="key-about">What it’s for</label>
+            <input id="key-about" name="about" type="text" maxlength="200" autocomplete="off" value={about} data-focus-on-load />
+          </div>
+          <KeyWhy id="key-form-why" why={problems.form} />
+        </div>
+        <div class="set-foot"><Button href={here}>Cancel</Button><Button type="submit" variant="primary" name="action" value="about">Save</Button></div>
+      </form>
+    )}
+
+    <section class="set-sec" aria-labelledby="where-h" id="where">
+      <h2 id="where-h">Where it may go</h2>
+      {open === "where" ? (
+        <form method="post" action={here} class="set-sheet key-form">
+          <input type="hidden" name="was" value={key.name} /><input type="hidden" name="version" value={String(key.version)} />
+          <div class="set-body">
+            <KeyFields typed={typed} problems={problems} held={where} focus={focus} />
+            <KeyPaste label="The key, again" required={false} why={problems.key} focus={focus === "key"} hint="Changing the addresses or how it’s sent always needs it, and so does allowing more requests, unless you saved it. If you’re only taking requests away, leave this empty." />
+            <KeyWhy id="key-form-why" why={problems.form} />
+          </div>
+          <div class="set-foot"><Button href={here}>Cancel</Button><Button type="submit" variant="primary" name="action" value="where">Save</Button></div>
+        </form>
+      ) : (
+        <div class="set-sheet"><div class="set-body">
+          <div>{where.hosts.map((h) => <p class="key-host">{h}</p>)}</div>
+          {where.calls === null
+            ? <p class="key-plain">Any request there. githost adds the key on the way, but whoever uses it can do everything this key can, and may be able to get the key itself.</p>
+            : <p class="key-plain">Only for the requests below. githost adds the key on the way there, so the programs and agents using it never have it.</p>}
+          {where.calls !== null && (where.calls.length <= FEW
+            ? <ul class="key-requests">{where.calls.map((c) => <li><code>{callText(c)}</code></li>)}</ul>
+            : <details class="key-more"><summary>Exactly which {where.calls.length} requests</summary>
+                <ul class="key-requests">{where.calls.map((c) => <li><code>{callText(c)}</code></li>)}</ul>
+              </details>
+          )}
+          <p class="key-meta">Sent as {where.headers.map(headerText).join(" or ")}.</p>
+          {signedIn && <div class="key-acts"><Button href={`${here}?edit=where#where`} aria-label="Change where it may go">Change</Button></div>}
+        </div></div>
+      )}
+    </section>
+
+    <section class="set-sec" aria-labelledby="who-h" id="who">
+      <h2 id="who-h">Who may use it</h2>
+      <p class="set-sub">They can do anything with it that’s allowed above.</p>
+      <div class="set-sheet">
+        {users.length === 0 ? <p class="set-empty">No agent may use it yet.</p> : (
+          <ul class="set-rows" aria-labelledby="who-h">
+            {users.map((u) => (
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <IdentityMark name={u.login ?? "?"} kind={u.login === undefined ? "unknown" : "Bot"} size={32} />
+                    <div class="set-row-main">
+                      <p class="set-row-h">{u.login === undefined ? "An agent that’s gone" : <a class="set-name" href={accountPath(u.login, "Bot")}>{u.login}</a>}</p>
+                      <p class="set-row-d">{from(u)}{u.until !== null && <>, {u.until <= now ? "ended" : "until"} <time datetime={iso(u.until)}>{longDate(u.until)}</time></>}{u.mayPassOn && ", and may pass it on"}</p>
+                    </div>
+                  </div>
+                  {taking !== u && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take&agent=${String(u.agentId)}#take`} aria-label={`Take away from ${shown(u)}`}>Take away…</Button></div>}
+                </div>
+                {taking === u && (
+                  <Confirm id="take" title={`Take it away from ${shown(u)}?`} action={here} value="take" confirm="Take it away" cancel={`${here}#who`}>
+                    Its next use of {key.name} fails. You can let it use the key again later.
+                    <Fragment slot="fields"><input type="hidden" name="agent" value={String(u.agentId)} /><input type="hidden" name="was" value={key.name} /></Fragment>
+                  </Confirm>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {open === "give" ? (choices.length === 0 && !may.more ? (
+          <div class="set-add"><p class="key-plain">{may.logins.length === 0 ? `No agent has access to ${repo} yet.` : `Every agent with access to ${repo} may use it already.`} <a href={`${repoSettingsPath(repo, "access")}?add=1#grant`}>Give one access</a> first.</p></div>
+        ) : (
+          <form method="post" action={here} class="key-form key-give" id="give">
+            <input type="hidden" name="was" value={key.name} />
+            <div class="set-body">
+              <div class="field">
+                <label for="key-agent">Agent</label>
+                {may.more ? (
+                  <>
+                    <input id="key-agent" name="agent" type="text" class="mono" list="key-agents" required autocomplete="off" spellcheck="false" placeholder="owner/name" value={agent} aria-describedby={problems.agent === undefined ? "key-agent-hint" : "key-agent-why key-agent-hint"} aria-invalid={problems.agent === undefined ? undefined : "true"} data-focus-on-load />
+                    <datalist id="key-agents">{choices.map((l) => <option value={l} />)}</datalist>
+                  </>
+                ) : (
+                  <select id="key-agent" name="agent" required aria-describedby={problems.agent === undefined ? "key-agent-hint" : "key-agent-why key-agent-hint"} aria-invalid={problems.agent === undefined ? undefined : "true"} data-focus-on-load>{choices.map((l) => <option value={l} selected={l === agent}>{l}</option>)}</select>
+                )}
+                <KeyWhy id="key-agent-why" why={problems.agent} link={noAccess ? { href: `${repoSettingsPath(repo, "access")}?add=1#grant`, text: "Give it access" } : undefined} />
+                <span class="hint" id="key-agent-hint">{where.calls === null ? "It hears the name to use the key by. Any request is allowed, so it may be able to get the key itself." : "It hears the name to use the key by, and never gets the key."}</span>
+              </div>
+              <div class="field">
+                <label for="key-until">Until</label>
+                <input id="key-until" name="until" type="date" class="input" min={iso(now).slice(0, 10)} value={until} aria-describedby={problems.until === undefined ? "key-until-hint" : "key-until-why key-until-hint"} aria-invalid={problems.until === undefined ? undefined : "true"} />
+                <KeyWhy id="key-until-why" why={problems.until} />
+                <span class="hint" id="key-until-hint">Leave it empty to let it use the key until you take it away.</span>
+              </div>
+              <KeyWhy id="key-form-why" why={problems.form} />
+            </div>
+            <div class="set-foot"><Button href={`${here}#who`}>Cancel</Button><Button type="submit" variant="primary" name="action" value="give">Let it use the key</Button></div>
+          </form>
+        )) : signedIn && <div class="set-foot key-foot"><Button href={`${here}?give=1#give`}>Let an agent use it</Button></div>}
+      </div>
+      <p class="key-meta">Agents can use keys only while they run on githost.</p>
+    </section>
+
+    <section class="set-sec" aria-labelledby="key-h" id="key">
+      <h2 id="key-h">The key itself</h2>
+      {open === "key" ? (
+        <form method="post" action={here} class="set-sheet key-form">
+          <input type="hidden" name="was" value={key.name} /><input type="hidden" name="version" value={String(key.version)} />
+          <div class="set-body">
+            <KeyPaste label="The new key" why={problems.key} focus hint="It goes to the same places, and the same agents may use it." />
+            <KeyWhy id="key-form-why" why={problems.form} />
+          </div>
+          <div class="set-foot"><Button href={here}>Cancel</Button><Button type="submit" variant="primary" name="action" value="key">Replace it</Button></div>
+        </form>
+      ) : (
+        <div class="set-sheet">
+          <div class="set-body">
+            <p class="key-plain">{who(key.saved)} saved it on <time datetime={iso(key.saved.at)}>{longDate(key.saved.at)}</time>. Nobody can read it back here, you included.{key.changed.at > key.saved.at && <> {who(key.changed)} last changed where it may go on <time datetime={iso(key.changed.at)}>{longDate(key.changed.at)}</time>.</>}</p>
+            {!removing && <div class="key-acts">{signedIn && <Button href={`${here}?edit=key#key`}>Replace it</Button>}<Button href={`${here}?confirm=remove#remove`}>Remove it…</Button></div>}
+            {!removing && <p class="key-meta">Remove it, and the next use fails.</p>}
+          </div>
+          {removing && (
+            <Confirm id="remove" title={`Remove ${key.name}?`} action={here} value="remove" confirm="Remove it" cancel={`${here}#key`}>
+              {users.length === 0 ? "No agent may use it." : `${users.length === 1 ? shown(users[0]!) : `${String(users.length)} agents`} can use it now, and the next use fails.`} githost forgets the key. It still works at {hosts} until you end it there.
+              <input slot="fields" type="hidden" name="was" value={key.name} />
+            </Confirm>
+          )}
+        </div>
+      )}
+    </section>
+  </div>
+</KeysFrame>
+<style>
+  .key-up { margin-bottom: var(--space-2); }
+  .key-foot { justify-content: flex-start; }
+  .key-give { border-top: 1px solid var(--border-default); }
+  .key-give select, .key-give input { max-width: 24rem; }
+</style>

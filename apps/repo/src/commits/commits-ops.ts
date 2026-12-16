@@ -56,6 +56,7 @@ import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A try's calls: the engine's dirs and putPack, and with push hooks that could match, judging's 3. */
 const TRY_PLAIN = 2;
@@ -271,11 +272,16 @@ async function commitFiles(
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
   if (onto === null) {
     const paths = answer.paths.check(
-      ref,
       req.edits.map((e) => e.path),
       true,
     );
-    if (!paths.ok) fail(403, "forbidden", paths.reason);
+    if (!paths.ok)
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: paths.reason,
+        code: "path_limit",
+      });
   }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
   const actor = authorOf(answer);
@@ -302,7 +308,7 @@ async function commitFiles(
     bytes,
     use: "push",
   });
-  if (!held.ok) fail(403, "over-limit", held.message);
+  if (!held.ok) throw overLimit(held);
   committer ??= new Committer();
 
   let receive: PacksSql.Receive | undefined;
@@ -401,8 +407,8 @@ async function commitFiles(
         key,
         pack,
       );
-      // Judged as a push of this commit would be: the caller's role and .githost/ grant, the
-      // paths whole (path grants were checked above, so adminOnly is null).
+      // Judged as a push of this commit would be: the caller's role, and the
+      // paths whole.
       const judged =
         onto !== null
           ? null
@@ -411,8 +417,6 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               admin: answer.role === "admin",
-              hooksGranted: answer.paths.hooksGranted,
-              adminOnly: null,
               paths: req.edits.map((e) => e.path),
               pack: key,
             });
@@ -459,6 +463,10 @@ async function commitFiles(
             },
           };
         }
+        const under =
+          req.noCode === true && tip !== null
+            ? (ProvenanceSql.standsFor(sql, tip) ?? { oid: tip, since: 0 })
+            : undefined;
         const write: Refs.Write = {
           // githost commits an issue's file for someone who can't push here, as what they are here.
           act: {
@@ -468,11 +476,11 @@ async function commitFiles(
           },
           reason: "push",
           session: null,
-          chain: answer.subject.chain,
-          countsAs: answer.countsAs,
-          refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
           ...(req.as === undefined ? {} : { as: req.as }),
+          ...(under === undefined
+            ? {}
+            : { standsFor: { oid: under.oid, since: under.since + 1 } }),
         };
         const [result] = RefsOps.apply(
           access,
@@ -560,6 +568,7 @@ async function commitFiles(
             },
           },
           at,
+          { act: ActsSql.put(sql, write.act) },
         );
         return {
           end: "committed",

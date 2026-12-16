@@ -31,6 +31,7 @@ import * as CiSql from "../src/ci/ci-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -49,6 +50,7 @@ import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -187,7 +189,6 @@ async function world(): Promise<World> {
                       },
                     ]
                   : [],
-                hooks: false,
                 countsAs: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
@@ -226,6 +227,7 @@ async function world(): Promise<World> {
           }),
         teamIds: () => Promise.resolve([]),
         expandTeams: () => Promise.resolve({ members: [], next: null }),
+        owns: async () => false,
       },
       directory: {
         ...unusedDirectory,
@@ -515,8 +517,20 @@ describe("ci/dispatch", () => {
           seq: 41,
         };
         state.storage.transactionSync(() => {
-          CiDispatchOps.record(context, context.entity.repoId, event, 1);
-          CiDispatchOps.record(context, context.entity.repoId, event, 2);
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            event,
+            "writer",
+            1,
+          );
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            event,
+            "writer",
+            2,
+          );
         });
       },
     );
@@ -536,6 +550,15 @@ describe("ci/dispatch", () => {
     expect(await rows(w)).toMatchObject([
       { state: "refused", error: "acme has used 2,000 CI minutes" },
     ]);
+    // Never silent: the run it would have started is there, failed, with the plan's words.
+    const ended = await runInDurableObject(
+      w.stub,
+      (_instance: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec("SELECT status, conclusion FROM ci_runs WHERE attempt = 1")
+          .toArray(),
+    );
+    expect(ended).toEqual([{ status: "completed", conclusion: "failure" }]);
   });
 
   it("tries again with backoff while no runner takes it, then fails it past the horizon", async () => {
@@ -844,6 +867,7 @@ describe("ci/dispatch", () => {
                 payload: {},
               },
               Date.now(),
+              "writer",
             ),
           );
         event("pulls.opened", mine);
@@ -852,11 +876,11 @@ describe("ci/dispatch", () => {
         event("pulls.edited", mine); // not a trigger
         event("pulls.opened", fork); // a fork's head: marked, for no secrets and an approval
         return state.storage.sql
-          .exec<{ body: string }>(
-            "SELECT body FROM ci_dispatches ORDER BY created_at, rowid",
+          .exec<{ body: string; standing: string }>(
+            "SELECT body, standing FROM ci_dispatches ORDER BY created_at, rowid",
           )
           .toArray()
-          .map((r): unknown => JSON.parse(r.body));
+          .map((r): unknown => [JSON.parse(r.body), r.standing]);
       },
     );
     const pr = (action: string) => ({
@@ -873,16 +897,232 @@ describe("ci/dispatch", () => {
       },
     });
     expect(sent).toEqual([
-      pr("opened"),
-      pr("synchronize"),
-      pr("reopened"),
+      [pr("opened"), "writer"],
+      [pr("synchronize"), "writer"],
+      [pr("reopened"), "writer"],
+      // A fork's code is a stranger's to hooks, though a writer opened it.
+      [
+        {
+          event: "pull_request",
+          sha: B,
+          ref: "refs/pull/2/head",
+          pr: { ...pr("opened").pr, number: 2, fork: true },
+        },
+        "stranger",
+      ],
+    ]);
+  });
+
+  it("reads a fork pull's commit with the fork's packs borrowed, for its own run alone", async () => {
+    const w = await world();
+    const FORK_PACK = "r5555/f1.pack";
+    const OWN_PACK = `r${String(w.repoId)}/p1.pack`;
+    const loans: unknown[] = [];
+    const read: { action: string; keys: readonly string[] }[] = [];
+    let lent = true;
+    const number = await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        ForksSql.setNetwork(sql, w.repoId);
+        listPack(
+          sql,
+          {
+            key: OWN_PACK,
+            objects: 10,
+            bytes: 100,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+          },
+          1,
+        );
+        sql.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+          A,
+        );
+        const real = instance.portsOf();
+        instance.ports = {
+          ...real,
+          forks: {
+            ...unusedForks,
+            lend: (head, base, networkId, track, reader, caller) => {
+              loans.push({ head, base, networkId, track, reader, caller });
+              return Promise.resolve(
+                lent ? { keys: [FORK_PACK] } : ("unreadable" as const),
+              );
+            },
+          },
+          engine: {
+            ...real.engine,
+            code: (granted, action, params) => {
+              read.push({ action, keys: granted.scope.keys });
+              return real.engine.code(granted, action, params);
+            },
+          },
+        };
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("not constructed");
+        return state.storage.transactionSync(() => {
+          const n = IssuesSql.allocateNumber(sql, "pull", null, 1);
+          IssuesSql.insert(sql, {
+            repoId: w.repoId,
+            number: n,
+            title: "From a fork",
+            body: "",
+            author: person,
+            isPull: true,
+            authorRelation: "owner",
+            milestone: null,
+            createdAt: 1,
+          });
+          PullsSql.insert(sql, {
+            number: n,
+            head: { ref: "refs/heads/fix", oid: B, repoId: 5555 },
+            base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+            draft: false,
+            maintainerCanModify: true,
+            waitingOn: { kind: "reviewers", accounts: [] },
+            authorChain: [],
+            topic: null,
+            countsAs: null,
+          });
+          RecordEvent.event(
+            context,
+            {
+              type: "pulls.opened",
+              actor: person,
+              subject: { kind: "pull", id: String(n) },
+              payload: {},
+            },
+            Date.now(),
+          );
+          return n;
+        });
+      },
+    );
+    expect(number).toBe(1);
+
+    // Which workflows it starts: read with the fork's packs, lent to the pull's author.
+    await step(w);
+    const id = w.sent[0]?.dispatchId;
+    if (id === undefined) throw new Error("no dispatch sent");
+    const both = [OWN_PACK, FORK_PACK];
+    expect(read).toEqual([{ action: "workflows", keys: both }]);
+    expect(loans).toEqual([
       {
-        event: "pull_request",
-        sha: B,
-        ref: "refs/pull/2/head",
-        pr: { ...pr("opened").pr, number: 2, fork: true },
+        head: 5555,
+        base: { repoId: w.repoId, visibility: "private" },
+        networkId: w.repoId,
+        track: null,
+        reader: { accountId: OWNER, ownerId: null, grantVersion: null },
+        caller: null,
       },
     ]);
+    // The first try's calls: a loan more than any other dispatch's.
+    expect(
+      1 +
+        CiDispatchOps.DISPATCH_BATCH *
+          (w.admits.length + loans.length + read.length + w.sent.length),
+    ).toBe(CiDispatchOps.DISPATCH_COST);
+
+    // The runner's own read of them.
+    const dispatch = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    const files = await w.stub.fetch(
+      "https://repo/ci/dispatches/" + id + "/workflows",
+      { headers: { authorization: "Bearer " + dispatch } },
+    );
+    expect(files.status).toBe(200);
+    expect(read.at(-1)).toEqual({ action: "workflows", keys: both });
+
+    // The checkout, whole history and all: the engine's, over both, never the stored packs.
+    const fetched = async (
+      on: string,
+      wants: readonly string[],
+    ): Promise<unknown> => {
+      const res = await w.stub.fetch("https://repo/git/fetch", {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "git",
+              key: TEST_KEYS.gitPrivate,
+              sub: { kind: "service", purpose: "fetch", on },
+            })),
+        },
+        body: JSON.stringify({
+          repo: { owner: "acme", name: "ci" },
+          protocol: 2,
+          wants,
+          haves: [],
+          shallow: [],
+          deepen: null,
+          deepenSince: null,
+          deepenNot: [],
+          filter: null,
+          done: true,
+          caps: [],
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      return res.json();
+    };
+    const borrowed = { engine: { scope: { keys: both } } };
+    const own = { concat: { scope: { keys: [OWN_PACK] } } };
+    expect(await fetched(dispatch, [B])).toMatchObject(borrowed);
+    // Beside its base, for a paths filter.
+    expect(await fetched(dispatch, [B, A])).toMatchObject(borrowed);
+    // Never another commit of the fork's by its name, beside its own or alone.
+    const other = "e".repeat(40);
+    expect(await fetched(dispatch, [B, other])).toMatchObject(own);
+    expect(await fetched(dispatch, [other])).toMatchObject(own);
+
+    // Its job's token too (the real actions/checkout), while the job runs.
+    const run = await registerAs(w, id, JOBS);
+    const jobSeal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: {
+        kind: "job",
+        repoId: w.repoId,
+        run: run.runId,
+        job: run.jobs[0]?.jobId ?? 0,
+        attempt: 1,
+        perms: { contents: "read" },
+      },
+    });
+    expect(await fetched(jobSeal, [B])).toMatchObject(borrowed);
+
+    // Anyone else reads this repository's own packs, the owner too.
+    const owner = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "user",
+        id: OWNER,
+        login: "acme",
+        owner: null,
+        chain: [],
+        token: null,
+        credential: { kind: "signed-in" },
+        session: null,
+        grantVersion: null,
+      },
+    });
+    expect(await fetched(owner, [B])).toMatchObject(own);
+
+    // Once its author can't read the fork, git says so.
+    lent = false;
+    expect(await fetched(dispatch, [B])).toEqual({
+      error: "head: the pull's author can't read the head repository",
+    });
   });
 
   it("serves a sent dispatch's workflow files at its own commit, to that dispatch's claims only", async () => {
@@ -1030,9 +1270,10 @@ describe("ci/dispatch", () => {
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH; i++)
       await pushed(w, "refs/heads/b" + String(i), ZERO, A);
     await step(w);
-    // One logins read, and the calls of each dispatch on its first try.
+    // One logins read, and the calls of each dispatch on its first try: none a fork's, whose loan is
+    // one more each (below, "reads a fork pull's commit").
     expect(1 + w.admits.length + w.engineCalls.length + w.sent.length).toBe(
-      CiDispatchOps.DISPATCH_COST,
+      CiDispatchOps.DISPATCH_COST - CiDispatchOps.DISPATCH_BATCH,
     );
     expect(CiDispatchOps.DISPATCH_COST).toBeLessThanOrEqual(
       ALARM_BUDGETS.RepoDomain,
@@ -1508,7 +1749,7 @@ const ownerAnswer: CanAnswer = {
   countsAs: null,
   on: () => null,
   refs: [],
-  paths: pathGate([], "admin", () => false, false),
+  paths: pathGate([]),
 };
 
 /** Run `fn` over the constructed object's ContextAccess. */

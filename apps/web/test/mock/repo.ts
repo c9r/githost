@@ -3737,6 +3737,17 @@ export class RepoDomain {
       });
     }
     if (url.pathname === "/refs") {
+      // The branches and tags a path starts with, whole segments only.
+      const leads = url.searchParams.get("leads");
+      if (leads !== null)
+        return json({
+          items: [...refs, ...topics].filter((r) =>
+            `${leads}/`.startsWith(
+              `${leads.startsWith("refs/") ? r.name : r.name.replace(/^refs\/(heads|tags)\//, "")}/`,
+            ),
+          ),
+          next: null,
+        });
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.
       const prefix = url.searchParams.get("prefix") ?? "";
       const limit = Number(url.searchParams.get("limit") ?? "100");

@@ -36,6 +36,21 @@ async function listRefs(
 }
 
 /**
+ * `GET /refs?leads=`: the branches and tags whose name `path` starts with, whole segments only: how
+ * `docs/folding/README.md` is told to be README.md on docs/folding. One call, however many refs.
+ */
+async function refsLeading(
+  access: CollabAccess,
+  repoId: number,
+  path: string,
+): Promise<readonly Refs.Val[]> {
+  const page = await (
+    await callRepo(access, repoId, "GET", "/refs" + query({ leads: path }))
+  ).json<Repo.Page<Refs.Val>>();
+  return page.items;
+}
+
+/**
  * `POST /refs/kept/expire`: an administrator's expiry of the repository's kept tips kept at or
  * before `before` (ms; now when undefined). `access` carries api's `kept-expire` seal, made once
  * auth has said the caller is a site administrator.
@@ -349,6 +364,7 @@ export {
   listKept,
   listKeptRemovals,
   listRefs as list,
+  refsLeading as leading,
   logAfter,
   logBefore,
   refCounts as counts,
