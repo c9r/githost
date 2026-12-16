@@ -4,7 +4,7 @@
 // inbox/inbox.ts), read structurally; they carry ids, and a front hands the shapes the names its
 // one bulk directory read found. A name it didn't find is left out, never invented.
 import { iso } from "./time.ts";
-import { decisionSlug } from "@githost/lib/decision-page";
+import { decisionSlug } from "@githost/lib/record-page";
 import type { Account } from "./users.ts";
 
 /** One change to a subject since its reader last saw it (Inbox.Change). */
