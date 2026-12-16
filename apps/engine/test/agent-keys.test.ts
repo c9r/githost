@@ -7,7 +7,6 @@ import {
   importIssuerKeys,
   requireService,
 } from "@githost/lib/claims";
-import { isKeyName } from "@githost/lib/key-name";
 import * as KeyPlace from "@githost/lib/key-place";
 import { sealBox } from "@githost/lib/sealed-box";
 import { makeKeys, x25519Ring } from "../../../config/keys.ts";
@@ -193,9 +192,42 @@ void describe("keysFor", () => {
     assert.equal(got.hosts.get("registry.npmjs.org")?.[0]?.key, "r12.k1");
   });
 
+  void it("takes ordinary names, and refuses what makes programs load, or send, elsewhere", () => {
+    for (const name of ["NPM_TOKEN", "GH_TOKEN", "my_token", "_X"])
+      assert.ok(AgentKeys.isKeyName(name), name);
+    for (const name of [
+      "PATH",
+      "path",
+      "LD_AUDIT",
+      "ld_preload",
+      "DYLD_INSERT_LIBRARIES",
+      "HTTP_PROXY",
+      "https_proxy",
+      "NO_PROXY",
+      "PYTHONSTARTUP",
+      "PYTHONPATH",
+      "PERL5OPT",
+      "PERL5LIB",
+      "RUBYOPT",
+      "NODE_PATH",
+      "NODE_OPTIONS",
+      "PROMPT_COMMAND",
+      "BASH_FUNC_x",
+      "BASH_ENV",
+      "GITHOSTD_TOKEN",
+      "GIT_SSH_COMMAND",
+      "JAVA_TOOL_OPTIONS",
+      "",
+      "1TOKEN",
+      "A=B",
+      "X".repeat(129),
+    ])
+      assert.equal(AgentKeys.isKeyName(name), false, name);
+  });
+
   void it("refuses every variable it sets itself as a key's name", () => {
     for (const name of Object.keys(AgentKeys.TRUST_ENV))
-      assert.equal(isKeyName(name), false, name);
+      assert.equal(AgentKeys.isKeyName(name), false, name);
   });
 
   void it("intercepts MAX_HOSTS hosts at most, leaving out a key whole rather than in part", async () => {
