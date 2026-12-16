@@ -13,9 +13,21 @@ const API_IMPORTS: Accept = { iss: ["api"], purpose: "imports" };
 const PART = 64 << 20;
 /** R2 allows 10,000 parts. */
 const MAX_PARTS = 10_000;
-/** An import not applied by then goes (imports/expire): its upload aborted, or its object deleted. */
+/** An import's most bytes: as many parts as R2 allows, each of PART. */
+const MAX_IMPORT_BYTES = PART * MAX_PARTS;
+
+/** How many parts an import of `size` bytes is uploaded in. */
+const partsOf = (size: number): number => Math.ceil(size / PART);
+
+/** Part `n`'s exact length in an import of `size` bytes: PART, or what's left for the last. */
+const partLength = (size: number, n: number): number =>
+  n < partsOf(size) ? PART : size - (partsOf(size) - 1) * PART;
+/**
+ * An import not applied by then goes (imports/expire): its upload aborted, or its object deleted,
+ * and its reservation released. The Tenant holds a reservation as long (RESERVATION_TTL_MS).
+ */
 const IMPORT_UPLOAD_MS = 86_400_000;
-/** Open imports a repository holds at once: each holds R2 bytes no reservation covers yet. */
+/** Open imports a repository holds at once (each reserved for its declared size from its start). */
 const MAX_OPEN_IMPORTS = 4;
 const TOO_MANY_IMPORT_UPDATES =
   "this host accepts at most 5000 ref updates in one import";
@@ -47,7 +59,11 @@ const IMPORT_ID =
 /** POST /imports/start's answer. */
 interface ImportStarted {
   readonly id: string;
+  /** The size it declared, which its parts make exactly. */
+  readonly size: number;
   readonly partSize: number;
+  /** How many parts: each partSize bytes, the last what's left. */
+  readonly parts: number;
   /** Parts can go straight to R2 by presigned URL (R2's S3 credentials are set). */
   readonly direct: boolean;
 }
@@ -56,6 +72,8 @@ interface ImportStarted {
 interface PartUrl {
   readonly partNumber: number;
   readonly method: "PUT";
+  /** The part's exact length: the URL signs it as the PUT's Content-Length. */
+  readonly bytes: number;
   readonly url: string;
   readonly expires: string;
 }
@@ -64,6 +82,8 @@ interface PartUrl {
 interface PartTarget {
   readonly key: string;
   readonly uploadId: string;
+  /** The part's exact length. */
+  readonly bytes: number;
 }
 
 interface UploadedPart {
@@ -132,10 +152,13 @@ export {
   IMPORT_UPLOAD_MS,
   importKey,
   importObject,
+  MAX_IMPORT_BYTES,
   MAX_PARTS,
   PART,
   PART_URL_SECONDS,
   importWindowMs,
+  partLength,
+  partsOf,
   MAX_OPEN_IMPORTS,
   TOO_MANY_IMPORT_UPDATES,
 };

@@ -83,13 +83,16 @@ A repository's history can arrive as an import: a git bundle (v2 or v3) or a pac
 uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
 [Imports](../using/repositories.md#imports) shows it end to end with `curl`.
-- `POST …/imports` → `201 {id, partSize, direct}`. `partSize` is 64 MiB. `direct` is true when
-  parts can go straight to storage.
-- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, url, expires}`: `PUT` the
-  part's bytes to `url`, with no credentials, before `expires` (an hour). The response's `ETag`
-  header is the part's `etag`. Without `direct`, `404`.
+- `POST …/imports` `{size}` → `201 {id, size, partSize, parts, direct}`. `size` is the upload's
+  bytes, and counts against the owner's storage from now until the import is applied or goes: past
+  the storage limit, `403`. `partSize` is 64 MiB, and the upload is `parts` parts: each exactly
+  `partSize`, the last what's left. `direct` is true when parts can go straight to storage.
+- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, bytes, url, expires}`: `PUT`
+  the part's `bytes` bytes to `url`, with no credentials, before `expires` (an hour). The URL is
+  signed for that length, and storage refuses any other. The response's `ETag` header is the part's
+  `etag`. Without `direct`, `404`.
 - `PUT …/imports/:id/parts/:n` with the bytes → `{partNumber, etag}`, through githost. This
-  always works. `n` is 1 to 10,000; every part but the last is exactly `partSize`.
+  always works. `n` is 1 to `parts`, and a part of another length is `400`.
 - `POST …/imports/:id/complete` `{parts: [{partNumber, etag}], updates?: [{ref, old?, new}]}` →
   `{results: [{ref, old, new, error}]}`: `200` when every update applied, `409` when any was
   refused (each refusal says why: a pattern your grant doesn't cover, a protected branch, a stale
@@ -99,8 +102,8 @@ updates go through the same rules, compare-and-swap and ref log as a push, credi
   `422 import rejected: …`, and nothing is kept.
 
 Each request makes a fixed number of subrequests, whatever the size; completing makes about 7.
-An upload never completed is aborted a day after its start, and an applied import's object is
-deleted ([Deploying](../selfhost/deploy.md)).
+An upload never completed is aborted a day after its start, and its size stops counting then. An
+applied import's object is deleted ([Deploying](../selfhost/deploy.md)).
 
 ### Kept tips (`…/archived-refs`)
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref
@@ -113,7 +116,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
-  `bypass_pull_request_allowances.users|teams`),
+  `bypass_pull_request_allowances.users|teams`, and ours, `require_merger_approval`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.

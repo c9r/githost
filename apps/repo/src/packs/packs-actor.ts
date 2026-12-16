@@ -245,16 +245,23 @@ async function purgeStep(
   return 0;
 }
 
+/** One owner's borrowed keys: those listed here first, then those held for a deleted head's pulls. */
+function nextBorrowed(
+  context: Repo.Context,
+  repo: string,
+  limit: number,
+): string[] {
+  const listed = PacksSql.selectBorrowed(context.sql, repo + "/", limit);
+  return listed.length > 0 ? listed : ForksSql.selectHeld(context.sql, limit);
+}
+
 /** The own prefix is done: a purge that borrowed goes on to release what it did; any other is done. */
 function ownDone(
   context: Repo.Context,
   networkId: number | undefined,
   repo: string,
 ): number | "done" {
-  if (
-    networkId === undefined ||
-    PacksSql.selectBorrowed(context.sql, repo + "/", 1).length === 0
-  ) {
+  if (networkId === undefined || nextBorrowed(context, repo, 1).length === 0) {
     PacksSql.markPurged(context.sql);
     return "done";
   }
@@ -272,7 +279,7 @@ async function releaseBorrowedStep(
   networkId: number,
   repo: string,
 ): Promise<number | "done"> {
-  const keys = PacksSql.selectBorrowed(context.sql, repo + "/", 1000);
+  const keys = nextBorrowed(context, repo, 1000);
   if (keys.length === 0) {
     PacksSql.markPurged(context.sql);
     return "done";
@@ -291,6 +298,7 @@ async function releaseBorrowedStep(
   }
   context.storage.transactionSync(() => {
     for (const key of keys) PacksSql.deletePack(context.sql, key);
+    ForksSql.dropHeld(context.sql, keys);
   });
   return 0;
 }

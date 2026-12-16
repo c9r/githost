@@ -1579,7 +1579,8 @@ export interface RewriteResult extends RepackResult {
 /**
  * POST /adopt: bring objects from another repository of the network into this one (a fork's pull
  * request head into its base; a parent's branch into a fork). A `push` grant whose `read` holds the
- * source's prefix. Synchronous: the caller waits on it (forks.rs adopt).
+ * source's prefix, and whose keys are the source's packs and this repository's own: only what those
+ * hold of `have` is left out. Synchronous: the caller waits on it (forks.rs adopt).
  */
 export interface AdoptRequest extends Granted, Sizing {
   /** The repository the head lives in, and its live packs. */
@@ -1592,8 +1593,13 @@ export interface AdoptRequest extends Granted, Sizing {
   ancestor: string | null;
   /** Key for the new pack, under the grant's write prefix. */
   key: string;
+  /** Most bytes the new pack may have; a larger one isn't stored (`tooLarge`). Absent: no limit. */
+  maxBytes?: number | undefined;
 }
-/** `objects: 0`: nothing new, nothing stored. */
+/**
+ * `objects: 0`: nothing stored: nothing new; with `tooLarge`, more than `maxBytes`; with
+ * `headMissing`, a head that none of the listed packs hold, which the same packs answer again.
+ */
 export interface AdoptResult extends Forgotten {
   key: string;
   objects: number;
@@ -1601,6 +1607,8 @@ export interface AdoptResult extends Forgotten {
   duplicates: number;
   commits: string[];
   fastForward: boolean;
+  tooLarge: boolean;
+  headMissing: boolean;
 }
 
 /**
