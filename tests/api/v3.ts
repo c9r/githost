@@ -2287,7 +2287,7 @@ export async function v3Checks(t: Helpers) {
         req.on("end", () => res.end("ok"));
       });
       await new Promise<void>((r) => recv.listen(0, "127.0.0.1", r));
-      // Reached through scripts/serve.ts testReceivers: delivery refuses loopback.
+      // Reached through scripts/serve-system.ts testReceivers: delivery refuses loopback.
       const url = `http://r${(recv.address() as AddressInfo).port}.receiver.test`;
       try {
         const hook = (
