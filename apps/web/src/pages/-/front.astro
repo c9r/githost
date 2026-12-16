@@ -475,11 +475,7 @@ ines: geocoding: decide cache-ttl: honor
         <p class="oss">Open source under the MIT license. <a class="link-brand" href="https://github.com/c9r/githost">Read the code</a>.</p>
       </section>
 
-      <section class="section gets" aria-labelledby="gets-title">
-        <h2 id="gets-title">What you get</h2>
-        <FeatureList form="front" level={3} />
-        <p class="gets-all"><a class="link-brand" href="/pricing">{priced ? "See the whole list, and the price" : "See the whole list"}</a></p>
-      </section>
+      <div class="section gets"><FeatureList form="front" level={3} priced={priced} /></div>
 
       <section class="close" aria-labelledby="close-title">
         <div class="colony close-colony" aria-hidden="true">
@@ -1136,7 +1132,7 @@ ines: geocoding: decide cache-ttl: honor
   .chapters { display: flex; flex-direction: column; gap: 7.5rem; padding: 8rem var(--b-pad) 0; }
   .ch { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4.5rem; align-items: center; }
   .ch.flip .ch-text { order: 2; }
-  .ch h2, .pc h2, .facts h2, .beside h2, .close h2, .section h2 {
+  .ch h2, .pc h2, .facts h2, .beside h2, .close h2, .section :global(h2) {
     margin: 0 0 1rem;
     /* Flush with its words: not the app's inset for a head over a sheet (section-head.css). */
     padding-inline: 0;
@@ -1251,8 +1247,6 @@ ines: geocoding: decide cache-ttl: honor
 
   .section { padding: 8rem var(--b-pad) 0; }
   /* What you get: the heading on the left, as the page's other sections set theirs. */
-  .gets h2 { margin-bottom: clamp(2rem, 4vw, 3rem); }
-  .gets-all { margin: clamp(2rem, 4vw, 3rem) 0 0; font-size: var(--text-md); }
 
   /* ---- The close: the agents on their stem, ines apart from it, and the line that answers the hero's. */
   .close {

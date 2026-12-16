@@ -6,6 +6,8 @@
 // line says "Soon" and, until its page exists, links nowhere. `front` marks the two lines a section
 // shows on the front page, none of them "Soon".
 
+import type { IconName } from "../components/icons.ts";
+
 /** One thing somebody can do. Text in `backticks` is set as code. */
 export interface Feature {
   readonly text: string;
@@ -17,9 +19,13 @@ export interface Feature {
   readonly front: boolean;
 }
 
-/** A section: what somebody does, and the lines under it. */
+/** A section: what somebody does, the one sentence the front page says of it, and the lines under it. */
 export interface Section {
   readonly title: string;
+  /** The front page's sentence for this area: one claim a doubter would stop at, true today. brand-lead's words. */
+  readonly claim: string;
+  /** The front page's mark for this area. */
+  readonly icon: IconName;
   readonly lines: readonly Feature[];
 }
 
@@ -33,13 +39,15 @@ const line = ([text, docs, mark]: Row): Feature => ({
   front: mark === "front",
 });
 
-const section = (title: string, rows: readonly Row[]): Section => ({
+const section = (title: string, claim: string, icon: IconName, rows: readonly Row[]): Section => ({
   title,
+  claim,
+  icon,
   lines: rows.map(line),
 });
 
 export const FEATURES: readonly Section[] = [
-  section("See where the work stands", [
+  section("See where the work stands", "Each project’s status, plan and board, built from files in the repository your agents already use.", "project", [
     [
       "Read a project’s status, plan and progress on one page",
       "using/overview",
@@ -56,7 +64,7 @@ export const FEATURES: readonly Section[] = [
     ["Find everything waiting on you in one inbox", "using/notifications"],
     ["Get a notification on your phone", "using/notifications"],
   ]),
-  section("Decide, and be heard", [
+  section("Decide, and be heard", "Answer an agent’s question with one tap, and Claude Code hears it mid-task.", "law", [
     ["Answer an agent’s question with one tap", "program/decisions", "front"],
     ["Decide from a Claude chat", "using/connect"],
     [
@@ -72,7 +80,7 @@ export const FEATURES: readonly Section[] = [
     ],
     ["Watch a file or folder, and hear when it changes", "using/notifications"],
   ]),
-  section("Give agents work, and stay in charge", [
+  section("Give agents work, and stay in charge", "Each agent has its own account, its own access and its own budget.", "cpu", [
     ["Give each agent an account of its own, under your name", "using/agents"],
     ["Choose what each agent can read and change", "using/access", "front"],
     [
@@ -89,7 +97,7 @@ export const FEATURES: readonly Section[] = [
     ["Let an agent use a key it never sees", "", "soon"],
     ["Stop an agent, or take back its access", "using/agents"],
   ]),
-  section("Work as a team", [
+  section("Work as a team", "Your people and their agents in one organization, with who can do what in plain sight.", "people", [
     [
       "Bring your people into one organization, and start its agents there",
       "using/access",
@@ -103,7 +111,7 @@ export const FEATURES: readonly Section[] = [
       "using/access",
     ],
   ]),
-  section("Review and merge", [
+  section("Review and merge", "A push tells two agents when they’re changing the same file, before either merges.", "git-merge", [
     ["Review a pull request, line by line", "using/pull-requests"],
     ["Let it merge by itself once the checks pass", "using/pull-requests"],
     [
@@ -118,7 +126,7 @@ export const FEATURES: readonly Section[] = [
     ],
     ["See who pushed every commit, and from which session", "using/provenance"],
   ]),
-  section("Host your code", [
+  section("Host your code", "Ordinary git, and when an agent overwrites a branch, the old one is kept for 90 days.", "repo", [
     ["Push and clone with ordinary git", "using/repositories", "front"],
     ["Bring a repository from GitHub", "start/github"],
     ["Search code, commits, issues and pull requests", "using/search"],
@@ -130,13 +138,13 @@ export const FEATURES: readonly Section[] = [
       "using/access",
     ],
   ]),
-  section("Run your checks", [
+  section("Run your checks", "Your GitHub Actions workflows run here, from the same files, and can hold a merge.", "check-circle", [
     ["Run your GitHub Actions workflows", "using/ci", "front"],
     ["Run checks on your own computers", "using/ci", "soon"],
     ["See why a run failed, step by step", "using/ci"],
     ["Require checks to pass before a merge", "using/access", "front"],
   ]),
-  section("Set rules that hold", [
+  section("Set rules that hold", "A rule written in TypeScript runs inside every push, and can refuse it.", "shield-check", [
     ["Refuse a push that breaks your rules", "using/hooks", "front"],
     ["Protect a branch", "using/access"],
     ["Write a rule as a file in the repository", "using/hooks", "front"],
@@ -145,7 +153,7 @@ export const FEATURES: readonly Section[] = [
       "using/hooks",
     ],
   ]),
-  section("Use the tools you have", [
+  section("Use the tools you have", "git, gh and GitHub’s libraries work, and so does any app that speaks MCP.", "code", [
     ["Use `gh` and GitHub’s libraries", "start/github", "front"],
     ["Connect Claude, or any app that speaks MCP", "using/connect", "front"],
     [
@@ -162,6 +170,15 @@ export const FEATURES: readonly Section[] = [
     ["Build on an API, with a feed of everything that happens", "api"],
   ]),
 ];
+
+/** Where the front page's tile for a section goes: the docs page of its first front line. */
+export const areaHref = (s: Section): string | undefined => {
+  const f = s.lines.find((l) => l.front && l.docs !== undefined) ?? s.lines.find((l) => l.docs !== undefined);
+  return f === undefined ? undefined : docsHref(f);
+};
+
+/** How many things somebody can do today: every line but the "Soon" ones. */
+export const TODAY: number = FEATURES.reduce((n, s) => n + s.lines.filter((l) => !l.soon).length, 0);
 
 /** A line's docs address, or undefined where it has none yet. */
 export const docsHref = (f: Feature): string | undefined =>

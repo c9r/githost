@@ -838,19 +838,12 @@ try {
         !/href="\/pricing"[^>]*>Pricing</.test(r.html),
       "the header's /pricing link names a price without PLANS",
     );
-    // Each front line opens its docs page, as on /pricing.
-    const { FEATURES } = await import("../../apps/web/src/lib/features.ts");
-    const frontLines = FEATURES.flatMap((s) => s.lines).filter(
-      (l) => l.front && l.docs !== undefined,
-    ).length;
-    const frontLinks = (r.html.match(/<li[^>]*><a href="\/docs\//g) ?? [])
-      .length;
-    expect(
-      frontLinks === frontLines,
-      `${frontLinks} front lines open docs, want ${frontLines}`,
-    );
-    // What you get: every section, and one link to the whole list.
-    expect(/id="gets-title"/.test(r.html), "no What you get");
+    // What you get: a tile for each area, each opening that area's docs page.
+    const { FEATURES, areaHref } = await import("../../apps/web/src/lib/features.ts");
+    const areas = FEATURES.filter((s) => areaHref(s) !== undefined).length;
+    const tiles = (r.html.match(/<a class="fl-tile" href="\/docs\//g) ?? []).length;
+    expect(tiles === areas, `${tiles} tiles open docs, want ${areas}`);
+    expect(/id="fl-gets-title"/.test(r.html), "no What you get");
     expect(
       /href="\/pricing"/.test(r.html),
       "What you get doesn't link to /pricing",
