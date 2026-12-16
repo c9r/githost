@@ -30,8 +30,8 @@ import {
   mintEgress,
   mintKeyGrants,
 } from "./egress-auth.ts";
+import { PARTS_MAX } from "./flight-bounds.ts";
 import {
-  FLIGHT_MAX_PARTS,
   JOB_DEADLINE_MS,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
@@ -1691,8 +1691,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       throw new HttpError({ status: 400, message: "No body" });
     const { head, rest } = await readFramed(req.body);
     const v = await this.verified(head, keys, "upload-pack");
-    const asked: unknown =
-      rest === null ? null : await new Response(rest).json();
+    const asked: unknown = await new Response(rest).json();
     const hash: unknown = Reflect.get(Object(asked), "hash");
     const from: unknown = Reflect.get(Object(asked), "from");
     if (
@@ -1701,7 +1700,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       typeof from !== "number" ||
       !Number.isSafeInteger(from) ||
       from < 0 ||
-      from >= FLIGHT_MAX_PARTS
+      from >= PARTS_MAX
     )
       throw new HttpError({
         status: 400,

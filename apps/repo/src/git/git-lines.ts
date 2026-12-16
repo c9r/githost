@@ -49,10 +49,7 @@ class Lines {
       } else if (read.value instanceof Uint8Array)
         this.buffered += decoder.decode(read.value, { stream: true });
       else throw new Error("repo's fetch answer has a chunk that isn't bytes");
-      if (
-        this.buffered.length > this.max &&
-        !this.buffered.includes("\n")
-      )
+      if (this.buffered.length > this.max && !this.buffered.includes("\n"))
         throw new Error("repo's fetch answer has a line too long");
     }
   }

@@ -12,7 +12,8 @@ import type {
 import { unb64url } from "@githost/lib/bytes";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
-import { FLIGHT_MAX_PART, FLIGHT_MAX_PARTS, LAST_CHOICE } from "./engine.ts";
+import { LAST_CHOICE } from "./engine.ts";
+import { PART_MAX_BYTES, PARTS_MAX } from "./flight-bounds.ts";
 import type {
   CodeRequest,
   EngineReaderClient,
@@ -330,7 +331,7 @@ function flightOf(headers: Headers): FlightPlan | undefined {
     .map(Number);
   const [part0, size, count] = plan;
   const part = (n: number | undefined): n is number =>
-    n !== undefined && Number.isSafeInteger(n) && n > 0 && n <= FLIGHT_MAX_PART;
+    n !== undefined && Number.isSafeInteger(n) && n > 0 && n <= PART_MAX_BYTES;
   if (
     !/^[0-9a-f]{64}$/.test(hash) ||
     plan.length !== 3 ||
@@ -339,7 +340,7 @@ function flightOf(headers: Headers): FlightPlan | undefined {
     count === undefined ||
     !Number.isSafeInteger(count) ||
     count < 1 ||
-    count > FLIGHT_MAX_PARTS
+    count > PARTS_MAX
   )
     throw new HttpError({
       status: 502,

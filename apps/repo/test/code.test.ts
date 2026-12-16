@@ -193,6 +193,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
   return {
     domain: {
       receivePack: unused,
+      follow: async () => "unknown" as const,
       uploadPack: unused,
       importPack: unused,
       code: (_, req): Promise<CodeResult> => {
@@ -216,6 +217,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
     },
     service: { concat: unused },
     reader: {
+      follow: async () => "unknown" as const,
       uploadPack: () => Promise.reject(new Error("not a reader call")),
     },
   };

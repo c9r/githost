@@ -7,10 +7,10 @@
 // and when the pack ended, a few hundred bytes a minute. A follow cut, or silent past
 // FOLLOW_SILENCE_MS, is opened again from the first part not yet seen stored, at most
 // FOLLOW_REOPENS times. An engine that no longer knows the flight is asked no more: R2 is, part by
-// part, at most LAST_RESORT_HEADS times.
+// part, at most PART_LOOKS times.
 //
 // Bounded by construction (tests/api/budget.ts): per clone, 1 + FOLLOW_REOPENS follow calls, one
-// GET per part (at most FLIGHT_MAX_PARTS), and at most LAST_RESORT_HEADS HEADs, however large the
+// GET per part (at most PARTS_MAX), and at most PART_LOOKS HEADs, however large the
 // pack or long the build. A part read is streamed, never held: the memory is one part's stream
 // being relayed and the next one's opened.
 //
@@ -23,25 +23,21 @@ import type {
   R2ObjectBody,
   ReadableStream as CfReadableStream,
 } from "@cloudflare/workers-types";
+import { flightPartSize, type FlightPlan } from "@githost/engine/contract";
 import {
-  FLIGHT_MAX_PART,
-  FLIGHT_MAX_PARTS,
-  flightPartSize,
-  type FlightPlan,
-} from "@githost/engine/contract";
+  FOLLOW_CAP_MS,
+  FOLLOW_OPENS,
+  PART_LOOKS,
+  PART_MAX_BYTES,
+  PARTS_MAX,
+} from "@githost/engine/flights";
 import { Lines } from "./git-lines.ts";
 
-/** The longest a clone follows its build, from the head's answer: the follower's grant's life. */
-export const FOLLOW_CAP_MS = 10 * 60_000;
-
-/** How many times a cut follow is opened again. */
-export const FOLLOW_REOPENS = 4;
+/** How many times a cut follow is opened again: every open but the first. */
+const FOLLOW_REOPENS = FOLLOW_OPENS - 1;
 
 /** Silence that counts as a cut: the engine says something every 5 s, if only `{}`. */
 export const FOLLOW_SILENCE_MS = 20_000;
-
-/** R2 HEADs, at most, once the engine no longer knows the flight. */
-export const LAST_RESORT_HEADS = 8;
 
 /** Between those HEADs. */
 export const LAST_RESORT_EVERY_MS = 3_000;
@@ -104,8 +100,7 @@ type Event =
 async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
   const now = f.now ?? Date.now;
   const sleep =
-    f.sleep ??
-    ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const until = now() + FOLLOW_CAP_MS;
   const key = (n: number): string => `flights/${f.repo}/${f.plan.hash}/${n}`;
   /** The highest part seen stored, in order. */
@@ -146,7 +141,7 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
 
   /** The engine forgot the flight (it restarted): the next part, or its end, from R2 itself. */
   const fromR2 = async (): Promise<Event> => {
-    if (heads >= LAST_RESORT_HEADS)
+    if (heads >= PART_LOOKS)
       throw new FollowError("the engine no longer has this pack's build");
     if (heads > 0) await sleep(LAST_RESORT_EVERY_MS);
     heads++;
@@ -213,7 +208,8 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
       if (next > stored) {
         const inline = apply(await take());
         if (inline !== undefined) {
-          if (end === undefined) throw new FollowError("an inline pack ends nothing");
+          if (end === undefined)
+            throw new FollowError("an inline pack ends nothing");
           counted(inline);
           whole(end, relayed, tail);
           yield inline;
@@ -221,9 +217,9 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
         }
         continue;
       }
-      if (next >= FLIGHT_MAX_PARTS)
+      if (next >= PARTS_MAX)
         throw new FollowError(
-          `the pack has more than ${String(FLIGHT_MAX_PARTS)} parts`,
+          `the pack has more than ${String(PARTS_MAX)} parts`,
         );
       const got = await part(next);
       if (got === null)
@@ -240,7 +236,7 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
         if (
           next !== end.parts - 1 ||
           got.size !== end.total - relayed ||
-          got.size > FLIGHT_MAX_PART
+          got.size > PART_MAX_BYTES
         ) {
           await got.body.cancel().catch(() => undefined);
           throw new FollowError(
@@ -254,7 +250,9 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
         for (;;) {
           const r = await reader.read();
           if (r.done) break;
-          const chunk: Uint8Array = r.value;
+          const chunk: unknown = r.value;
+          if (!(chunk instanceof Uint8Array))
+            throw new FollowError(`part ${String(next)} isn't bytes`);
           read += chunk.byteLength;
           if (read > got.size)
             throw new FollowError(`part ${String(next)} runs past its length`);
@@ -271,11 +269,10 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
       next++;
     }
   } finally {
-    if (events instanceof Lines) await events.cancel("done").catch(() => undefined);
+    if (events instanceof Lines)
+      await events.cancel("done").catch(() => undefined);
     if (ahead !== undefined)
-      await ahead.got
-        .then((b) => b?.body.cancel())
-        .catch(() => undefined);
+      await ahead.got.then((b) => b?.body.cancel()).catch(() => undefined);
   }
 }
 
@@ -286,7 +283,9 @@ async function opened(
 ): Promise<Lines | "unknown" | "cut"> {
   try {
     const events = await f.open(from);
-    return events === "unknown" ? "unknown" : new Lines(events, FOLLOW_LINE_BYTES);
+    return events === "unknown"
+      ? "unknown"
+      : new Lines(events, FOLLOW_LINE_BYTES);
   } catch (e) {
     console.log(
       `follow ${f.repo}/${f.plan.hash}: open from ${String(from)} failed: ${e instanceof Error ? e.message : String(e)}`,
@@ -311,7 +310,9 @@ async function within<T>(
 /** One line of the follow, checked: anything the contract doesn't say is the engine's error. */
 function eventOf(v: unknown, stored: number): Event {
   if (typeof v !== "object" || v === null)
-    throw new FollowError("the engine's follow sent a line that isn't an event");
+    throw new FollowError(
+      "the engine's follow sent a line that isn't an event",
+    );
   const get = (k: string): unknown => Reflect.get(v, k);
   const stored0 = get("stored");
   if (stored0 !== undefined) {
@@ -319,10 +320,12 @@ function eventOf(v: unknown, stored: number): Event {
       typeof stored0 !== "number" ||
       !Number.isSafeInteger(stored0) ||
       stored0 < 0 ||
-      stored0 >= FLIGHT_MAX_PARTS ||
+      stored0 >= PARTS_MAX ||
       stored0 > stored + 1
     )
-      throw new FollowError(`the engine's follow says part ${String(stored0)} out of order`);
+      throw new FollowError(
+        `the engine's follow says part ${JSON.stringify(stored0)} out of order`,
+      );
     return { kind: "stored", n: stored0 };
   }
   if (get("failed") === true) {
@@ -346,15 +349,19 @@ function eventOf(v: unknown, stored: number): Event {
       typeof parts !== "number" ||
       !Number.isSafeInteger(parts) ||
       parts < 1 ||
-      parts > FLIGHT_MAX_PARTS
+      parts > PARTS_MAX
     )
-      throw new FollowError("the engine's follow ends with no total it can keep to");
+      throw new FollowError(
+        "the engine's follow ends with no total it can keep to",
+      );
     return { kind: "end", end: { total, trailer, parts } };
   }
   const inline = get("inline");
   if (inline !== undefined) {
     if (typeof inline !== "string" || !ends)
-      throw new FollowError("the engine's follow sent an inline pack it can't check");
+      throw new FollowError(
+        "the engine's follow sent an inline pack it can't check",
+      );
     return {
       kind: "inline",
       bytes: Uint8Array.from(atob(inline), (c) => c.charCodeAt(0)),

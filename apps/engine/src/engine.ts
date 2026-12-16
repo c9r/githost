@@ -9,6 +9,7 @@
 // the seal carries their digest, so the seal's size is fixed and no list meets a header's limit.
 // Every route verifies the seal and the digest before anything else.
 
+import { PART_MAX_BYTES } from "./flight-bounds.ts";
 import type {
   DurableObjectNamespace,
   Fetcher,
@@ -338,15 +339,9 @@ export interface FlightPlan {
   part0: number;
   /** The planned size of each part after it. */
   size: number;
-  /** The planned number of parts; a pack past its estimate may take more, up to FLIGHT_MAX_PARTS. */
+  /** The planned number of parts; a pack past its estimate may take more, up to PARTS_MAX (flight-bounds.ts). */
   count: number;
 }
-
-/** Most parts a followed pack has; each is one R2 GET of the follow (clone-via-r2.md). */
-export const FLIGHT_MAX_PARTS = 40;
-
-/** Most bytes one part holds: the engine's gateway PART (crates/engine main.rs). */
-export const FLIGHT_MAX_PART = 64 * 1024 * 1024;
 
 /**
  * One line of a flight's follow (`POST /flight/follow`, NDJSON), from the engine's own registry:
@@ -365,12 +360,12 @@ export type FlightEvent =
 
 /**
  * Part n's size in a flight's plan: part 0 small; then `size` up to the planned count; past the
- * estimate, each part twice the one before, up to FLIGHT_MAX_PART. The last part holds the rest.
+ * estimate, each part twice the one before, up to PART_MAX_BYTES. The last part holds the rest.
  */
 export function flightPartSize(plan: FlightPlan, n: number): number {
   if (n === 0) return plan.part0;
   if (n < plan.count) return plan.size;
-  return Math.min(plan.size * 2 ** (n - plan.count + 1), FLIGHT_MAX_PART);
+  return Math.min(plan.size * 2 ** (n - plan.count + 1), PART_MAX_BYTES);
 }
 
 /** What a follow asks: the flight, and the first part not yet seen stored. */
