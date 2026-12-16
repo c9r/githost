@@ -76,9 +76,12 @@ function grantOf(v: unknown): Reach.AgentGrant | null | undefined {
   return { scopes, repos, refs, paths, expiresAt };
 }
 
-/** An agent's stop from JSON: null for none, undefined when `v` is neither. */
+/**
+ * An agent's stop from JSON: null for none, undefined when `v` is neither. A fact without one was
+ * recorded by an auth from before agents could be stopped, and queued since: there was none.
+ */
 function stopOf(v: unknown): Reach.AgentStop | null | undefined {
-  if (v === null) return null;
+  if (v === null || v === undefined) return null;
   return isObject(v) && isInt(v.at) && isStr(v.by) && v.by !== ""
     ? { at: v.at, by: v.by }
     : undefined;

@@ -230,7 +230,8 @@ until the change is in force: it never keeps its old reach in the meantime.
   `DELETE /api/v3/users/<login>/stop`.
 
   A stop is undone by whoever made it, or by someone above them. An agent you stopped can't be started
-  again by the agent that made it, only by a person who may run it. If an owner of its organization
+  again by the agent that made it, only by a person who may run it. A chat you connected to
+  githost acts as you, so it can start it again too. If an owner of its organization
   stopped it, only an owner can start it again. The agents it started carry on, and so do the CI runs
   it began.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
