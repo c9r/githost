@@ -4518,9 +4518,16 @@ async function realRunnerChecks(
         // Where bubblewrap works, a job's network is its own and empty: these jobs call githost.
         GITHOST_RUNNER_NETWORK: "1",
       },
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: ["ignore", "pipe", "pipe"],
     },
   );
+  // What sandbox the runner found, as it says at start: bubblewrap where it works (GitHub's
+  // runner, whose job loosens AppArmor for it), NONE in an agent's session. Its stderr goes on.
+  let sandbox = "";
+  createInterface({ input: real.stderr }).on("line", (l) => {
+    process.stderr.write(l + "\n");
+    sandbox ||= /^runner: sandbox: (.*)$/.exec(l)?.[1] ?? "";
+  });
   try {
     const addr = await new Promise<string>((resolve, reject) => {
       createInterface({ input: real.stdout }).once("line", (l) => {
@@ -4784,9 +4791,10 @@ async function realRunnerChecks(
     await check(
       "ci: end to end: a job finds nothing that opens githost or another job (runner environment, file descriptors, the runner's door, another job's report route, the administrator's routes, another repository's git)",
       async () => {
-        // What a job could read of its runner: nothing of githost's own. Here (no sandbox
-        // in an agent's session) the job is unisolated by the test's explicit choice, so it can read
-        // the runner's environment: what it finds still opens nothing past its own dispatch.
+        // What a job could read of its runner: nothing of githost's own. Where bubblewrap works, the
+        // job is isolated and can't read the runner's environment at all. Where no sandbox works (an
+        // agent's session) it's unisolated by the test's explicit choice, so it can: what it finds
+        // still opens nothing past its own dispatch.
         const w = join(tmp, "esc");
         await git(tmp, "init", "-q", "-b", "main", w);
         mkdirSync(join(w, ".github/workflows"), { recursive: true });
@@ -4929,10 +4937,20 @@ async function realRunnerChecks(
           ...probes("admin"),
           ...probes("othergit"),
         ];
-        expect(
-          log.includes("is not isolated"),
-          "the job's log says it ran unisolated",
-        );
+        const isolated = sandbox !== "" && !sandbox.startsWith("NONE");
+        if (isolated)
+          expect(
+            !log.includes("is not isolated") &&
+              !must(probes("envnames")[0], "probe:envnames")
+                .split(",")
+                .some((n) => n.startsWith("GITHOST_RUNNER_")),
+            `isolated (${sandbox}): the job reads nothing of the runner's environment: ${probes("envnames").join(",")}`,
+          );
+        else
+          expect(
+            log.includes("is not isolated"),
+            `the job's log says it ran unisolated (${sandbox || "the runner named no sandbox"})`,
+          );
         // Last: the administrator's routes answer a job's seal 422, not 401 (auth refuses any
         // credential past 256 characters as a malformed body: apps/auth/src/credential/credential-ops.ts:228-239,
         // passed on by apps/api/src/caller/caller-ops.ts:127-135). Nothing opens, but it isn't a refusal.
