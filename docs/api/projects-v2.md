@@ -100,6 +100,18 @@ an item of. That covers opening, editing, commenting and closing. It adds an ite
 project, or removes one, only within that folder, so a move between folders is judged at both ends.
 An issue in no folder's project is judged as GitHub judges it.
 
+The rule reaches the rest of a folder's project too:
+
+- Its items' own writes (a field's value, Status, a position, a draft) are judged on its folder. A
+  person with no role in the folder's repository isn't narrowed by that repository's paths there.
+- Relinking it to another folder, unlinking it, or deleting the project lifts the old folder's rule.
+  Each is judged on the folder it leaves, as well as on the one it takes.
+- "Closes #n" in a commit on the default branch closes such an issue only when the paths of the
+  person who moved the branch cover its folders. Those are their grant's paths now, and the paths of
+  the token they pushed with. When they don't cover the folders, or can't be known (a merge made
+  elsewhere, or a branch moved by queued work), the issue stays open. Its timeline then says which
+  commit named it and why it wasn't closed (`held_open` on the `referenced` event, githost's own).
+
 ## Items follow their issues
 
 Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone, type and

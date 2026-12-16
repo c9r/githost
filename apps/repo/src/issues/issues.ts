@@ -457,6 +457,11 @@ type IssueEventData =
   | {
       readonly event: "referenced";
       readonly commitOid: Repo.Oid;
+      /**
+       * The commit closes it by its words, and githost left it open: why (the closer's paths don't
+       * cover a folder whose Project it's an item of, or they couldn't be known). Ours; absent else.
+       */
+      readonly heldOpen?: string;
     }
   | {
       readonly event: "cross-referenced";

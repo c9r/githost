@@ -114,6 +114,12 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         projectId,
         path,
       ),
+    folderWrites: async (repoId, projectId) =>
+      ProjectItemsClient.writes(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+      ),
     unfolder: async (repoId, projectId) =>
       ProjectItemsClient.folder(
         await membershipAccess(env, seal),

@@ -28,6 +28,8 @@ interface ProjectPorts {
     projectId: number,
     path: string,
   ) => Promise<void>;
+  /** The folder's repository judging a write to this folder-Project's items (the path rule). */
+  readonly folderWrites: (repoId: number, projectId: number) => Promise<void>;
   /** A repository told the Project is no longer a folder's board there. */
   readonly unfolder: (repoId: number, projectId: number) => Promise<void>;
   /** Its Repo told the item's Status (PUT /project-items/:n/:projectId). */
@@ -152,6 +154,19 @@ const framed = (ctx: ProjectContext): Projects.Framed => ({
 const callerOf = (ctx: ProjectContext): Projects.ProjectPerson =>
   ctx.caller ?? forbidden("Sign in to change a Project");
 
+/**
+ * The path rule on a folder's Project: a write to its items is a write to the folder, judged by the
+ * folder's repository on the person's paths (1). Nothing asked for a Project that's no folder's.
+ */
+async function mayWriteItems(
+  ctx: ProjectContext,
+  project: Projects.ProjectVal,
+): Promise<void> {
+  const folder = folderOf(project.folder);
+  if (folder !== undefined)
+    await ctx.ports.folderWrites(folder.repoId, project.id);
+}
+
 // ---- the Project ----
 
 /** GitHub's default Status options, as a new Project has them (each Project's own ids: statusOptions). */
@@ -267,8 +282,11 @@ async function patch(
   return next;
 }
 
-/** deleteProjectV2 (an admin): the index forgets it first, then the caller empties the object. */
-/** deleteProjectV2: an admin's. The answer is the Project as it was, counted (GitHub's payload). */
+/**
+ * deleteProjectV2: an admin's. A folder's Project lets go of its folder first, judged by the folder's
+ * repository on the person's paths as any unlinking is; then the index forgets it, and the caller
+ * empties the object. The answer is the Project as it was, counted (GitHub's payload).
+ */
 async function remove(ctx: ProjectContext): Promise<Projects.ProjectView> {
   const { project, role } = await allowed(ctx, "admin");
   const was: Projects.ProjectView = {
@@ -278,6 +296,14 @@ async function remove(ctx: ProjectContext): Promise<Projects.ProjectView> {
     fields: ProjectsSql.countFields(ctx.sql),
     fieldVals: ProjectsSql.selectFields(ctx.sql),
   };
+  const folder = folderOf(project.folder);
+  if (folder !== undefined)
+    // A repository that's gone has no folder left to guard.
+    await ctx.ports
+      .unfolder(folder.repoId, project.id)
+      .catch((error: unknown) => {
+        if (!(error instanceof HttpError && error.status === 404)) throw error;
+      });
   await ctx.ports.indexRelease(project.id);
   return was;
 }
@@ -715,7 +741,8 @@ async function addDraft(
   ctx: ProjectContext,
   d: Projects.DraftAdd,
 ): Promise<WithItem> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
+  await mayWriteItems(ctx, project);
   const creator = callerOf(ctx);
   roomForItem(ctx.sql);
   const itemId = ProjectsSql.insertItem(
@@ -890,7 +917,8 @@ async function patchItem(
   itemId: number,
   p: Projects.ItemPatch,
 ): Promise<Projects.ChangedItem> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
+  await mayWriteItems(ctx, project);
   const had = itemExpected(ctx, itemId, p.expect);
   const before = beforeOf(
     ctx,
@@ -998,7 +1026,8 @@ async function moveItem(
   itemId: number,
   move: Projects.ItemMove,
 ): Promise<Projects.ChangedItem> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
+  await mayWriteItems(ctx, project);
   const had = itemExpected(ctx, itemId, move.expect);
   const before = beforeOf(ctx, had, []);
   moveTo(ctx, itemId, move.after);
@@ -1017,6 +1046,12 @@ async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
   const { project } = await allowed(ctx, "write");
   const content =
     ProjectsSql.selectItem(ctx.sql, itemId)?.content ?? notFound();
+  // The folder's repository judges the leave itself; a draft, or an issue elsewhere, is judged here.
+  if (
+    content.type === "DraftIssue" ||
+    content.facts.repoId !== folderOf(project.folder)?.repoId
+  )
+    await mayWriteItems(ctx, project);
   if (content.type !== "DraftIssue")
     await ctx.ports
       .leave(content.facts.repoId, content.facts.number, project.id)
@@ -1044,8 +1079,8 @@ function folderOf(
 
 /**
  * The Project becomes the board of a folder (`PUT /folder`), or of none (`DELETE /folder`): its
- * admin's, and the folder's repository judges the person (contents:write, within their paths). The
- * new folder's repository learns it first, so a refusal changes nothing; then the old one's forgets.
+ * admin's, and the folder's repository judges the person (contents:write, within their paths) on
+ * the new folder and on the old one: lifting a folder's narrowing is a write to that folder too.
  * The Tenant (1), the new folder's Repo (1), the old one's (1), the directory (1).
  */
 async function setFolder(
@@ -1054,9 +1089,20 @@ async function setFolder(
 ): Promise<Projects.ProjectVal> {
   const { project } = await allowed(ctx, "admin");
   const was = folderOf(project.folder);
-  if (to !== null) await ctx.ports.folder(to.repoId, project.id, to.path);
-  if (was !== undefined && was.repoId !== to?.repoId)
+  if (was !== undefined && was.repoId !== to?.repoId) {
+    // Another repository: the old folder's lets go first, judging the person on the old folder, so
+    // a refusal there leaves the link as it was; a refusal at the new one puts the old one back.
     await ctx.ports.unfolder(was.repoId, project.id);
+    if (to !== null)
+      await ctx.ports
+        .folder(to.repoId, project.id, to.path)
+        .catch(async (error: unknown) => {
+          await ctx.ports.folder(was.repoId, project.id, was.path);
+          throw error;
+        });
+  } else if (to !== null)
+    // The same repository judges the new folder and the one it replaces together.
+    await ctx.ports.folder(to.repoId, project.id, to.path);
   const next: Projects.ProjectVal = {
     ...project,
     folder: to === null ? null : String(to.repoId) + ":" + to.path,

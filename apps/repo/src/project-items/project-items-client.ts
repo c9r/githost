@@ -116,6 +116,21 @@ async function folder(
   await res.text();
 }
 
+/** `POST /project-items/folders/:projectId/writes`: may the person write a folder-Project's items? */
+async function writes(
+  access: ProjectItemsAccess,
+  repoId: number,
+  projectId: number,
+): Promise<void> {
+  const res = await fetchDomain(
+    access.RepoDomain.getByName("r" + String(repoId)),
+    "https://repo.local/project-items/folders/" + String(projectId) + "/writes",
+    { method: "POST", headers: formatAuthorization(access.token) },
+  );
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  await res.text();
+}
+
 /** `DELETE /project-items/:n/:projectId`: the membership ends. */
 async function leave(
   access: ProjectItemsAccess,
@@ -139,4 +154,4 @@ type Listed = ProjectItemsSql.Listed;
 type ListedPage = ProjectItemsSql.ListedPage;
 
 export type { ProjectItemsAccess as Access, Listed, ListedPage };
-export { folder, join, leave, list, status };
+export { folder, join, leave, list, status, writes };

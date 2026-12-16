@@ -65,15 +65,27 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     // can() 2.
     subrequests: 2,
     summary:
-      "A Project becoming the board of folder {path} here (its admin's link): the person writes the repository (contents:write), within their paths. From then on the path rule holds its items' writers to the folder. 204.",
+      "A Project becoming the board of folder {path} here (its admin's link): the person writes the repository (contents:write), within paths covering the folder, and the folder it replaces here if any. From then on the path rule holds its items' writers to the folder. 204.",
   },
   {
     aspect: "project-items",
     method: "DELETE",
     path: "/project-items/folders/:projectId(\\d+)",
     accepts: [PROJECT_ITEMS],
-    subrequests: 0,
-    summary: "A Project no longer the board of a folder here. 204.",
+    // can() 2, when it was a folder's here.
+    subrequests: 2,
+    summary:
+      "A Project no longer the board of a folder here: it lifts the folder's narrowing, so the person writes the repository within paths covering that folder (403 else). 204.",
+  },
+  {
+    aspect: "project-items",
+    method: "POST",
+    path: "/project-items/folders/:projectId(\\d+)/writes",
+    accepts: [PROJECT_ITEMS],
+    // can() 2, when it's a folder's here.
+    subrequests: 2,
+    summary:
+      "Whether the person may write the items of a folder's Project (values, Status, position, drafts): their paths here must cover its folder (the path rule; 403). Someone with no role here isn't narrowed by it. 204.",
   },
 ];
 

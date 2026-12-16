@@ -200,25 +200,50 @@ async function routeProjectItems(
       return new Response(null, { status: 204 });
     }
     case "PUT /project-items/folders/:projectId(\\d+)": {
+      // A link, and a relink here: judged on the new folder and on the one it replaces, since
+      // lifting a folder's narrowing is a write to that folder too (rev-auth).
+      const projectId = idParam(params, "projectId");
       const path = folderPath(await bodyOf(request));
       const answer = await can(access, "contents:write");
-      const gate = answer.paths.check([path + "/"], true);
-      if (!gate.ok)
-        throw new HttpError({
-          status: 403,
-          type: "forbidden",
-          message: gate.reason,
-        });
+      ProjectItemsGate.mayRelink(sql, answer.paths, projectId, path);
       storage.transactionSync(() => {
-        ProjectItemsSql.setFolder(sql, idParam(params, "projectId"), path);
+        ProjectItemsSql.setFolder(sql, projectId, path);
       });
       return new Response(null, { status: 204 });
     }
-    case "DELETE /project-items/folders/:projectId(\\d+)":
-      storage.transactionSync(() => {
-        ProjectItemsSql.setFolder(sql, idParam(params, "projectId"), null);
-      });
+    case "DELETE /project-items/folders/:projectId(\\d+)": {
+      // An unlink lifts the folder's narrowing: judged on that folder.
+      const projectId = idParam(params, "projectId");
+      if (ProjectItemsSql.folderOf(sql, projectId) !== undefined) {
+        const answer = await can(access, "contents:write");
+        ProjectItemsGate.mayRelink(sql, answer.paths, projectId, undefined);
+        storage.transactionSync(() => {
+          ProjectItemsSql.setFolder(sql, projectId, null);
+        });
+      }
       return new Response(null, { status: 204 });
+    }
+    case "POST /project-items/folders/:projectId(\\d+)/writes": {
+      // A write to an item of a folder's Project (its values, Status, position, a draft): judged on
+      // the folder, as a commit to the folder's board was (5c7b1667b). Someone who can't read this
+      // repository has no role here for its paths to narrow: their write is the Project's to judge.
+      const projectId = idParam(params, "projectId");
+      if (ProjectItemsSql.folderOf(sql, projectId) !== undefined) {
+        const answer = await can(access, "issues:read").catch(
+          (error: unknown) => {
+            if (
+              error instanceof HttpError &&
+              (error.status === 404 || error.status === 403)
+            )
+              return undefined;
+            throw error;
+          },
+        );
+        if (answer !== undefined)
+          ProjectItemsGate.mayMoveItem(sql, answer.paths, projectId);
+      }
+      return new Response(null, { status: 204 });
+    }
     default:
       throw new HttpError({
         status: 404,

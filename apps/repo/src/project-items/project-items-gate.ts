@@ -3,6 +3,9 @@
 // folder-Project the issue is an item of, on every write (open, edit, comment, close). Adding an
 // item to a folder-Project, or removing one, is judged on that Project's folder, so a move between
 // folders is judged at both ends. An issue in no folder-Project is judged as GitHub judges it.
+// Relinking or unlinking a folder's Project is judged on the folder it leaves as well as the one it
+// takes. Writes to a folder-Project's items (values, Status, position, drafts) are judged on its
+// folder too, as mayMoveItem judges them, asked by the Project (POST …/writes).
 // Local reads only: the issue's memberships and the folder links here.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -48,4 +51,19 @@ function mayMoveItem(
   judge(paths, folder === undefined ? [] : [folder], "this Project");
 }
 
-export { mayMoveItem, mayWriteIssue };
+/**
+ * Project `projectId` becomes the board of folder `path` here, or of none (undefined): judged on the
+ * new folder and on the one it replaces, since lifting a folder's narrowing is a write to it too.
+ */
+function mayRelink(
+  sql: SqlStorage,
+  paths: PathGate | undefined,
+  projectId: number,
+  path: string | undefined,
+): void {
+  const was = ProjectItemsSql.folderOf(sql, projectId);
+  const folders = [path, was].filter((f) => f !== undefined);
+  judge(paths, [...new Set(folders)], "this Project");
+}
+
+export { mayMoveItem, mayRelink, mayWriteIssue };

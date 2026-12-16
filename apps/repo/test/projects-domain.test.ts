@@ -771,7 +771,42 @@ describe("its items follow their issues", () => {
         })
       ).status,
     ).toBe(400);
+    // Its items' writes ask the folder's repository (the path rule): its admin writes them.
+    await ok(
+      call(projectOf(p.id), owner, "POST", "/drafts", {
+        title: "In the folder",
+      }),
+    );
+    // To another repository's folder: the old one lets go, the new one keeps it.
+    const other = await makeRepo(OWNER);
+    await ok(
+      call(projectOf(p.id), owner, "PUT", "/folder", {
+        repoId: other.id,
+        path: "docs",
+      }),
+    );
+    const foldersAt = (id: number) =>
+      runInDurableObject(repoOf(id), (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ project_id: number; path: string }>(
+            "SELECT project_id, path FROM folder_projects",
+          )
+          .toArray(),
+      );
+    expect(await folders()).toEqual([]);
+    expect(await foldersAt(other.id)).toEqual([
+      { project_id: p.id, path: "docs" },
+    ]);
     await ok(call(projectOf(p.id), owner, "DELETE", "/folder"));
+    expect(await foldersAt(other.id)).toEqual([]);
+    // A deleted Project lets go of its folder first.
+    await ok(
+      call(projectOf(p.id), owner, "PUT", "/folder", {
+        repoId: repo.id,
+        path: "projects/hooks",
+      }),
+    );
+    await ok(call(projectOf(p.id), owner, "DELETE", "/"));
     expect(await folders()).toEqual([]);
   });
 
