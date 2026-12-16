@@ -210,7 +210,7 @@ function isServiceClaim(
 
 /**
  * Who sees this agent's grant: itself, its person owner, an owner of its organization (its Tenant,
- * 1), its chain (the same, 1) or a site administrator (their Account, 1). A person's fine-grained
+ * 1), its chain (the same, 1), a deputy of it (2) or a site administrator (their Account, 1). A person's fine-grained
  * token sees it only when it manages the organization's agents.
  */
 async function requireGrantReader(
@@ -227,6 +227,8 @@ async function requireGrantReader(
   const { sql, entity } = access.context;
   const chain = AgentsSql.selectTree(sql, entity.accountId)?.chain ?? [];
   if (await AccountOps.isChainMember(access, chain)) return;
+  // A deputy may set it, so it reads what it would replace (DeputyOps, 2).
+  if ((await DeputyOps.deputyOf(access, Date.now())) !== undefined) return;
   // A person's credential, or S(api, instance-export) for one (isSiteAdminReading): GET /grant only reads.
   if (await AccountOps.isSiteAdminReading(access)) return;
   throw forbidden();

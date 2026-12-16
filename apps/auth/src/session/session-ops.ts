@@ -371,8 +371,8 @@ async function requireMayRun(
 }
 
 /**
- * Who may read its sessions: the agent itself, its person owner, its chain (still a member, 1), or an
- * owner of its organization (1), as may read its budget. 404 otherwise.
+ * Who may read its sessions: the agent itself, its person owner, its chain (still a member, 1), an
+ * owner of its organization (1), or a deputy of it (2), as may read its budget. 404 otherwise.
  */
 async function requireReader(access: Account.ContextAccess): Promise<void> {
   const { context } = access;
@@ -384,6 +384,8 @@ async function requireReader(access: Account.ContextAccess): Promise<void> {
   if (principal !== undefined && chain.includes(principal.id)) {
     if (await AccountOps.isChainMember(access, chain)) return;
   } else if (await AccountOps.isOrgOwner(access)) return;
+  // A deputy may start, stop and fund it, so it reads how its sessions went (DeputyOps, 2).
+  else if ((await DeputyOps.deputyOf(access, Date.now())) !== undefined) return;
   throw notFound();
 }
 

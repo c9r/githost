@@ -261,6 +261,22 @@ describe("an organization's agent with agents: write", () => {
     ).toBe(202);
   });
 
+  it("reads what it may change: a sibling's budget and its sessions; one that isn't a deputy reads neither", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const c = await ofOrg("c", C_GRANT);
+    // lead, live: it could fund an agent but not see whether a top-up was already made, and doubled one.
+    const deputy = await sealOf(a);
+    expect((await send(c.id, deputy, "GET", "/budget")).status).toBe(200);
+    expect((await send(c.id, deputy, "GET", "/session/list")).status).toBe(200);
+    // c has no agents: write, so it's no deputy of a.
+    const other = await sealOf(c);
+    expect((await send(a.id, other, "GET", "/budget")).status).toBe(403);
+    expect((await send(a.id, other, "GET", "/session/list")).status).toBe(404);
+    // Nor once its person no longer owns the organization.
+    await setMembers("org", ["stranger"], ["person"]);
+    expect((await send(c.id, deputy, "GET", "/budget")).status).toBe(403);
+  });
+
   it("sets a sibling's grant: narrower freely, wider only within its own", async () => {
     const a = await ofOrg("a", A_GRANT);
     const b = await ofOrg("b", B_GRANT);
