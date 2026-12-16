@@ -626,6 +626,53 @@ describe("POST /commits", () => {
     expect(out.push).toEqual({ agentId: OWNER, login: "octo" });
   });
 
+  it("asked again for a commit it made (its answer lost), answers its tip as already there and writes nothing", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const ask = {
+        branch: "main",
+        message: "Edit README.md\n",
+        edits: [edit("README.md", "# web\n\nMore.\n", one.blobs["README.md"])],
+      };
+      const two = await CommitsOps.commitFiles(w.access, owner(), ask);
+      // The engine's root at the new tip: README.md at its new blob.
+      w.roots.set(two.commit, [
+        ["README.md", 0o100644, two.blobs["README.md"] ?? ""],
+      ]);
+      const before = w.calls.length;
+      const again = await CommitsOps.commitFiles(w.access, owner(), ask);
+      // Another content on the same stale base is still refused.
+      const other = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          ...ask,
+          edits: [
+            edit("README.md", "# web\n\nOther.\n", one.blobs["README.md"]),
+          ],
+        }),
+      );
+      return {
+        two,
+        again,
+        other,
+        tip: tipOf(w.access),
+        puts: w.calls.slice(before).filter((c) => c.startsWith("put")),
+        settles: settles(w.access),
+      };
+    });
+    expect(out.again).toEqual({
+      commit: out.two.commit,
+      tree: out.two.tree,
+      old: out.two.commit,
+      blobs: out.two.blobs,
+      already: true,
+    });
+    expect(out.tip).toBe(out.two.commit);
+    expect(out.puts).toEqual([]);
+    expect(out.other.status).toBe(409);
+    expect(out.settles.at(-1)).toBe(0);
+  });
+
   it("refuses a delete of a file that isn't there as gone, naming it", async () => {
     const r = await withCollab(async (base) => {
       const w = world(base);
