@@ -728,7 +728,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
-      "The agent's current session: the agent itself, its person owner or its chain (an administrator would cost a call, and reads make none).",
+      "The agent's current session: the agent itself, its person owner, its chain or an owner of its organization (the organization's Tenant says, 1; an administrator would cost another).",
   },
   {
     aspect: "session",
