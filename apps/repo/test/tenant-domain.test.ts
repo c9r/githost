@@ -1352,9 +1352,16 @@ describe("agents' grants", () => {
     ).toBe(404);
   });
 
-  it("holds an agent to its own grant on its owner's repository, though its owner administers it", async () => {
+  it("holds an agent to its own grant on a repository it administers", async () => {
     const t = tenantName("person");
     const path = "/reach/repos/" + String(REPOS.personRepo) + "/grants";
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "admin" },
+    );
     // The grant as the home holds it, at the version the agent's seal says.
     const asked = async (grant: Partial<Reach.AgentGrant>): Promise<number> => {
       await runInDurableObject(

@@ -59,6 +59,7 @@ async function openAt(seal: string, self: "repo" | "api") {
 describe("verify's seal", () => {
   it("comes from a credential that a fine-grained token can't widen: it makes no token, even for its person's agent", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("agent")).status).toBe(201);
     const make = async (token: "session" | "fine-grained"): Promise<number> => {
       const response = await stubOf("agent").fetch("https://auth/tokens", {
         method: "POST",

@@ -635,6 +635,7 @@ describe("the agents a token made or issued a token for", () => {
   });
 
   it("aren't shown to a session of the account's, though it's the account itself", async () => {
+    expect((await construct("agent")).status).toBe(201);
     const path = "/tokens/t-any/agents";
     const agent = ACCOUNTS.agent;
     const own = await principalSeal("agent", "full");

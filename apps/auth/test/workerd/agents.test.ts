@@ -326,6 +326,7 @@ describe("the acceptance interface's agents", () => {
 
   it("are made at their holder only, whoever auth's claim is for", async () => {
     await makeWorld(acceptanceAgent);
+    expect((await construct("person")).status).toBe(201);
     const refused = await stubOf("person").fetch(
       "https://auth/acceptance/agents",
       {
