@@ -65,6 +65,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ActsSql from "../acts/acts-sql.ts";
 import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -76,7 +77,11 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  applyAspectMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -284,6 +289,8 @@ class RepoDomain extends DurableObject<Env> {
 
   /** The Domain's context if constructed (whatever its state), else undefined. */
   initContext(): Repo.Context | undefined {
+    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
+    if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;

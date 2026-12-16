@@ -74,15 +74,17 @@ shows `error: RPC failed; HTTP 413`.
 ## Imports
 
 A repository's history can also arrive as an **import**: a git bundle (or a pack) of any size,
-uploaded in parts: `POST` an import, `PUT` each part, then `complete` it. Where the host has
+uploaded in parts: `POST` an import with its size, `PUT` each part, then `complete` it. The size
+counts against your storage from the start until the import is applied or a day passes. Where the host has
 set it up (`direct`), each part goes straight to storage at a URL githost signs for it. An import
 goes through the same checks, rules and log as a push, and is credited to you:
 
 ```sh
 git bundle create repo.bundle main                     # refs/heads/main, with its history
 API=$GITHOST/api/repos/<owner>/<repo>/imports; AUTH="authorization: Bearer $TOKEN"
-read ID SIZE DIRECT < <(curl -sf -X POST -H "$AUTH" $API | jq -r '"\(.id) \(.partSize) \(.direct)"')
-split -b "$SIZE" -d -a 4 repo.bundle part.             # parts of at most partSize (64 MiB)
+read ID SIZE DIRECT < <(curl -sf -X POST -H "$AUTH" -H 'content-type: application/json' \
+  -d "{\"size\": $(wc -c < repo.bundle)}" $API | jq -r '"\(.id) \(.partSize) \(.direct)"')
+split -b "$SIZE" -d -a 4 repo.bundle part.             # parts of partSize (64 MiB), the last shorter
 n=0; for f in part.*; do n=$((n+1))
   if [ "$DIRECT" = true ]; then                        # straight to storage; the ETag is the etag
     URL=$(curl -sf -H "$AUTH" $API/$ID/parts/$n | jq -r .url)

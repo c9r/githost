@@ -42,9 +42,9 @@ interface AuthEnv {
    */
   readonly CLAUDE_PUBLIC_KEYS: string;
   /**
-   * "on": this instance runs agents in its own containers, on a key given here or the operator's
-   * token. Anything else, the default, runs none, whatever keys it has: a container is spend on the
-   * operator's Cloudflare account, so it's theirs to turn on (Claude.containersOn).
+   * "on", the default: this instance runs agents in its own containers, on a key given here or the
+   * operator's token. Anything else runs none, whatever keys it has, for an operator who'd rather
+   * not (Claude.containersOn).
    */
   readonly AGENT_CONTAINERS: string;
   /**

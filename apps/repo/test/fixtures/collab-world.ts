@@ -172,6 +172,7 @@ async function withCollab<T>(
         ...WatchesSql.migrations,
         ...OverlapSql.migrations,
         ...ForksSql.migrations,
+        ...ActsSql.migrations,
         ...PushHooksSql.migrations,
         ...ObjectsSql.migrations,
       ]);

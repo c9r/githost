@@ -309,6 +309,33 @@ async function as(id: number | null): Promise<Record<string, string>> {
 }
 
 describe("Repo shell", () => {
+  it("answers not found from an object nobody constructed, and keeps no tables there", async () => {
+    const stub = env.RepoDomain.getByName(
+      "r987654",
+    ) as DurableObjectStub<RepoDomain>;
+    for (const [method, path] of [
+      ["POST", "/restore"],
+      ["GET", "/"],
+      ["DELETE", "/"],
+    ] as const) {
+      const res = await stub.fetch("https://repo" + path, {
+        method,
+        headers: await as(OWNER),
+      });
+      expect(res.status, `${method} ${path}`).toBe(404);
+    }
+    await runInDurableObject(
+      stub,
+      (_: RepoDomain, state: DurableObjectState) => {
+        const tables = state.storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'",
+          )
+          .toArray();
+        expect(tables).toEqual([]);
+      },
+    );
+  });
   it("constructs once, only from repo's own create", async () => {
     const f = fakes();
     const { stub } = await repo("private", f);

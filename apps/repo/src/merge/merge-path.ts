@@ -87,11 +87,17 @@ interface Prepared {
   readonly fork: boolean;
 }
 
+/** The pack a merge wrote. */
+interface MadePack {
+  readonly objects: number;
+  readonly bytes: number;
+}
+
 /** What the engine (or a fast-forward) made: the base's new tip, and the pack to record. */
 interface Made {
   readonly oid: Repo.Oid;
   readonly method: Merge.Done["method"];
-  readonly pack: { readonly objects: number; readonly bytes: number } | null;
+  readonly pack: MadePack | null;
   /** The merger's login, as the directory named it (provenance's pushed_by); null when unknown. */
   readonly login: string | null;
   /** A rebase's commits as [original, new], in order; empty for any other method. */
@@ -372,6 +378,13 @@ async function mergePull(
   return apply(access, as, number, req, pre, id, made, judged.verdict);
 }
 
+const packOf = (
+  pack: NonNullable<CodeActions["merge"]["answer"]["pack"]>,
+): MadePack => ({
+  objects: pack.objects,
+  bytes: pack.bytes,
+});
+
 /** The engine's merge of the head into the base tip, its pack written under `key`. */
 async function engineMerge(
   access: Repo.ContextAccess,
@@ -443,7 +456,7 @@ async function engineMerge(
       pack:
         out.pack === undefined || out.pack.objects === 0
           ? null
-          : { objects: out.pack.objects, bytes: out.pack.bytes },
+          : packOf(out.pack),
       login: logins.get(merger) ?? null,
       rewritten: [],
       hooks: out.hooks ?? null,
@@ -468,7 +481,7 @@ async function engineMerge(
     pack:
       out.pack === undefined || out.pack.objects === 0
         ? null
-        : { objects: out.pack.objects, bytes: out.pack.bytes },
+        : packOf(out.pack),
   };
 }
 
@@ -534,8 +547,6 @@ function apply(
       },
       reason: "merge",
       session: null,
-      // What the pull changes is inside the merger's paths (mergePull's check).
-      accepted: true,
     };
     // Judged by a registration another write has replaced since: go again.
     if (hooks !== null && !PushHooksOps.judgedByCurrent(sql, hooks))
@@ -611,6 +622,7 @@ function apply(
       PacksSql.insertGarbage(sql, receive.packKey, "no pack written", now);
       PacksActor.enqueueSettle(context, receive, 0);
     } else {
+      // A version this merge made of two is the merger's: nobody pushed it.
       PacksSql.insert(
         sql,
         {
@@ -915,8 +927,6 @@ function queueApplyLand(
     act: { ...acting.act, login: login ?? acting.act.login },
     reason: "queue",
     session: null,
-    // Inside the enqueuer's paths: queuePrepareLand.
-    accepted: true,
   };
   const [result] = RefsOps.apply(
     access,
@@ -988,11 +998,6 @@ function queueWriteRefs(
       kind: by.ownerId === null ? "user" : "agent",
       reason: "queue",
       session: null,
-      chain: [],
-      // A group holds what its enqueuer could merge, checked as it was enqueued.
-      accepted: true,
-      // No pull request's head: the queue's refs alone.
-      countsAs: null,
     },
     Date.now(),
     true,

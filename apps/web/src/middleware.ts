@@ -44,7 +44,8 @@ const SIGN_IN_PAGES = [
   "/join/claim",
   "/join/link",
 ];
-const PUBLIC = new Set(["/404", "/429", "/500", ...SIGN_IN_PAGES]);
+// /pricing is the same for everyone and asks nobody who's there: its header is the docs' server island.
+const PUBLIC = new Set(["/404", "/429", "/500", "/pricing", ...SIGN_IN_PAGES]);
 // Public pages that still ask who's there: signed in, the sign-in pages say so (and the claim is
 // made signed in), and a 404 keeps its header. Not /429 or /500: asking could fail the same way.
 const ASKS_WHO = new Set(["/404", ...SIGN_IN_PAGES]);

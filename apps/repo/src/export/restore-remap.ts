@@ -65,8 +65,7 @@ type Shape =
  */
 const JSON_SHAPES: Readonly<Record<string, Readonly<Record<string, Shape>>>> = {
   said: { answered: "walk" },
-  ref_log: { chain: "accounts" },
-  commit_pushes: { chain: "accounts" },
+  acts: { chain: "accounts" },
   repo_events: { payload: "walk", mentions: "accounts" },
   issue_events: { data: "walk" },
   issue_comments: { reach: "keyed" },

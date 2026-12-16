@@ -96,6 +96,12 @@ export function shots(s: Seed): Shot[] {
       path: "/changelog",
       auth: false,
     },
+    {
+      id: "pricing",
+      title: "Pricing and everything you get, signed out",
+      path: "/pricing",
+      auth: false,
+    },
     { id: "needs-you", title: "Home", path: "/" },
     {
       id: "needs-you-flash",

@@ -903,6 +903,33 @@ describe("ingest", () => {
 
 // ---- membership ----
 
+describe("an object nobody constructed", () => {
+  beforeEach(buildWorld);
+
+  it("answers not found, and keeps no tables there", async () => {
+    const object = "t987654";
+    for (const [method, path] of [
+      ["POST", "/reach/invitations/2/accept"],
+      ["DELETE", "/reach/invitations/2"],
+    ] as const) {
+      const res = await call(object, method, path, as("member"));
+      expect(res.status, `${method} ${path}`).toBe(404);
+      await res.text();
+    }
+    await runInDurableObject(
+      env.TenantDomain.getByName(object),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const tables = state.storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'",
+          )
+          .toArray();
+        expect(tables).toEqual([]);
+      },
+    );
+  });
+});
+
 describe("membership", () => {
   beforeEach(buildWorld);
   const t = (): string => tenantName("org");
