@@ -119,12 +119,14 @@ function searchInvolved(
 }
 
 /**
- * Open work: the items the principal authored, by row id after `after` (an item keeps its row as it
- * changes, so a cursor stays put while retire hands items back).
+ * Open work: the issues and pull requests the principal is involved in (its own Inbox holds no other),
+ * by row id after `after`: authored, assigned or asked to review alike, since an assignment isn't
+ * authorship. Retire reads it for the repositories to hand back in; the snapshot keeps no state, so
+ * a closed one's repository is visited too, and hands back nothing. An item keeps its row as it
+ * changes, so a cursor stays put while retire hands items back.
  */
 function openWork(
   sql: SqlStorage,
-  accountId: number,
   after: number,
   limit: number,
 ): { readonly items: Item[]; readonly last: number | null } {
@@ -132,9 +134,8 @@ function openWork(
     .exec<InvolvedRow>(
       "SELECT " +
         COLUMNS +
-        " FROM involved WHERE author_id = ? AND involved_id > ? AND kind IN ('issue', 'pull') " +
+        " FROM involved WHERE involved_id > ? AND kind IN ('issue', 'pull') " +
         "ORDER BY involved_id LIMIT ?",
-      accountId,
       after,
       limit,
     )

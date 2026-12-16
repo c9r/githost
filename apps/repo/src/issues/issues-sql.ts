@@ -14,6 +14,7 @@ import migration0008 from "../../migrations/issues/0008-cross-references.sql";
 import migration0009 from "../../migrations/issues/0009-commit-references.sql";
 import migration0010 from "../../migrations/issues/0010-decision-notes.sql";
 import migration0011 from "../../migrations/issues/0011-board.sql";
+import migration0012 from "../../migrations/issues/0012-assigned-by.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -55,6 +56,7 @@ const issuesMigrations: readonly Migration[] = [
     sql: migration0010,
   },
   { aspect: "issues", version: 11, name: "board", sql: migration0011 },
+  { aspect: "issues", version: 12, name: "assigned-by", sql: migration0012 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1305,16 +1307,38 @@ function selectAssignees(sql: SqlStorage, number: number): Repo.AccountId[] {
     .map((r) => r.accountId);
 }
 
+/**
+ * Assign `accountId`, keeping the act that did it (Acts.NOBODY: githost itself, and no one's to start
+ * an agent with).
+ */
 function insertAssignee(
   sql: SqlStorage,
   number: number,
   accountId: Repo.AccountId,
+  act: Acts.Id,
 ): void {
   sql
     .exec(
-      "INSERT OR IGNORE INTO issue_assignees (number, account_id) VALUES (?, ?) RETURNING number",
+      "INSERT OR IGNORE INTO issue_assignees (number, account_id, act) VALUES (?, ?, ?) RETURNING number",
       number,
       accountId,
+      act,
+    )
+    .toArray();
+}
+
+/** An issue's or pull request's assignee, and the act that assigned them. */
+interface Assigned {
+  readonly accountId: Repo.AccountId;
+  readonly act: Acts.Id;
+}
+
+/** Issue `number`'s assignees, with who assigned each (at most MAX_ASSIGNEES: one range of the key). */
+function selectAssigned(sql: SqlStorage, number: number): Assigned[] {
+  return sql
+    .exec<{ accountId: number; act: number }>(
+      "SELECT account_id AS accountId, act FROM issue_assignees WHERE number = ? ORDER BY account_id",
+      number,
     )
     .toArray();
 }
@@ -1331,6 +1355,49 @@ function deleteAssignee(
       accountId,
     )
     .toArray();
+}
+
+/** Open issues and pull requests `accountId` is assigned, by number, at most `limit`. */
+function selectOpenAssignedTo(
+  sql: SqlStorage,
+  accountId: Repo.AccountId,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT a.number FROM issue_assignees a JOIN issues i ON i.number = a.number " +
+        "WHERE a.account_id = ? AND i.state = 'open' ORDER BY a.number LIMIT ?",
+      accountId,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/**
+ * Open pull requests `authorId` wrote that don't have `assignee` yet and have room for one, by
+ * number, at most `limit`.
+ */
+function selectOpenPullsWithout(
+  sql: SqlStorage,
+  authorId: Repo.AccountId,
+  assignee: Repo.AccountId,
+  room: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT i.number FROM issues i WHERE i.author_id = ? AND i.is_pull = 1 AND i.state = 'open' " +
+        "AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.number = i.number AND a.account_id = ?) " +
+        "AND (SELECT count(*) FROM issue_assignees a WHERE a.number = i.number) < ? " +
+        "ORDER BY i.number LIMIT ?",
+      authorId,
+      assignee,
+      room,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
 }
 
 /** Remember that an issue mentioned these accounts (the `mentioned` filter); those it hadn't before. */
@@ -1648,6 +1715,25 @@ function selectCommenters(
       author,
       since,
       until,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+/** Who has commented on an issue, by account after `after`, at most `limit`: a page of participants. */
+function selectParticipants(
+  sql: SqlStorage,
+  number: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT DISTINCT author_id AS accountId FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "AND author_id > ? ORDER BY author_id LIMIT ?",
+      number,
+      after,
+      limit,
     )
     .toArray()
     .map((r) => r.accountId);
@@ -2265,6 +2351,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  Assigned,
   SliceFrom,
   ClosingRow,
   IssueRow,
@@ -2455,6 +2542,8 @@ export {
   updateIssue as update,
   selectCommentBodies,
   selectIssueRow as selectRow,
+  selectOpenAssignedTo,
+  selectOpenPullsWithout,
   selectIssue as select,
   selectIssues as list,
   selectIssuePlaces as listPlaces,
@@ -2479,6 +2568,7 @@ export {
   purgeMilestones,
   selectAssignees,
   insertAssignee,
+  selectAssigned,
   deleteAssignee,
   insertMentions,
   insertComment,
@@ -2493,6 +2583,7 @@ export {
   selectLastCommentAt,
   selectAuthorHistory,
   selectCommenters,
+  selectParticipants,
   selectReactionCounts,
   selectReactions,
   insertReaction,

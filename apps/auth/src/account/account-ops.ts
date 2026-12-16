@@ -10,6 +10,9 @@ import {
 import { reads } from "@githost/directory/d1";
 import { setSiteAdmin } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import type * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
@@ -612,11 +615,17 @@ function endAccount(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
   now: number,
+  actor: Audit.Actor,
 ): Account.Val {
-  return context.storage.transactionSync(() => endAccountIn(context, end, now));
+  return AuditActs.act(context, { actor, now }, () =>
+    endAccountIn(context, end, now),
+  );
 }
 
-/** endAccount's writes, in the caller's transaction (one that also queues what the end owes). */
+/**
+ * endAccount's writes, in the caller's transaction (one that also queues what the end owes), which
+ * runs an audit act: the account's and its tokens' entries need one.
+ */
 function endAccountIn(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
@@ -624,11 +633,37 @@ function endAccountIn(
 ): Account.Val {
   CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
   ConnectorSql.revokeAll(context.sql, now);
-  context.entity = AccountSql.update(context.sql, {
-    accountId: context.entity.accountId,
-    ...end,
-  });
+  context.entity = recordEnd(
+    context,
+    AccountSql.update(context.sql, {
+      accountId: context.entity.accountId,
+      ...end,
+    }),
+  );
   return context.entity;
+}
+
+/**
+ * The audit log's entry for an account revoked, retired or restored, under the act in force (which
+ * the change fails without): when it ended, before and after. What becomes `context.entity`.
+ */
+function recordEnd(context: Account.Context, next: Account.Val): Account.Val {
+  const was = context.entity;
+  const ends = (v: Account.Val) => ({
+    revokedAt: v.revokedAt,
+    retiredAt: v.retiredAt,
+  });
+  // An agent's end is an "agent" entry on it, with the rest of its life; a person's is the account's.
+  const id = was.accountId;
+  const agent = was.type === "Bot";
+  AuditSql.entry(context.sql, {
+    what: agent ? "agent" : "account",
+    who: { kind: "account", id },
+    on: { kind: agent ? "agent" : "account", id },
+    before: ends(was),
+    after: ends(next),
+  });
+  return next;
 }
 
 /** PUT /site-admin's body. */
@@ -699,6 +734,7 @@ async function putSiteAdmin(
 }
 
 export {
+  recordEnd,
   isChainMember,
   requireFullCredential,
   requireNotSession,

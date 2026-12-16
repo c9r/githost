@@ -2,7 +2,7 @@
 // `contract`. RepoService built it from the leaf's answers, already checked (pushhooks-check.ts);
 // this holds the shape, so a stored registration is always one judge() can read.
 import { HttpError } from "@githost/lib/http-error";
-import { isHookEvent } from "@githost/hooks/types";
+import { isHookEvent, scheduleProblem } from "@githost/hooks/types";
 import type {
   Builtins,
   HookEvent,
@@ -10,6 +10,8 @@ import type {
   RegisteredHook,
   Registration,
   Run,
+  Schedule,
+  StartPick,
 } from "@githost/hooks/types";
 import { BUILTIN, type RegistrationWrite, type Verdict } from "./pushhooks.ts";
 
@@ -59,6 +61,22 @@ function event(v: unknown, at: string): HookEvent {
     : contract(at + " must be an event a hook can have");
 }
 
+function start(v: unknown, at: string): string | StartPick {
+  if (typeof v === "string") return v;
+  if (!isRecord(v)) return contract(at + " must be a login or a pick");
+  if ("assignee" in v)
+    return { assignee: strings(v.assignee, at + ".assignee") };
+  if ("reviewer" in v)
+    return { reviewer: strings(v.reviewer, at + ".reviewer") };
+  return contract(at + " must be {assignee} or {reviewer}");
+}
+
+function schedule(v: unknown, at: string): Schedule {
+  if (!isRecord(v) || scheduleProblem(v.every, v.at) !== null)
+    return contract(at + " must be {every, at}");
+  return { every: v.every as Schedule["every"], at: str(v.at, at + ".at") };
+}
+
 function hook(v: unknown, at: string): RegisteredHook {
   if (!isRecord(v)) return contract(at + " must be an object");
   return {
@@ -69,10 +87,15 @@ function hook(v: unknown, at: string): RegisteredHook {
     paths: nullableStrings(v.paths, at + ".paths"),
     content: bool(v.content, at + ".content"),
     partial: bool(v.partial, at + ".partial"),
+    // Absent from one registered before push hooks could hear other work.
+    work: v.work === true,
     catches: bool(v.catches, at + ".catches"),
     from: v.from === "anyone" ? "anyone" : null,
     // Lost here, a hook landed by a push starts no agent: its run says its matcher names none.
-    ...(v.start === undefined ? {} : { start: str(v.start, at + ".start") }),
+    ...(v.start === undefined ? {} : { start: start(v.start, at + ".start") }),
+    ...(v.schedule === undefined
+      ? {}
+      : { schedule: schedule(v.schedule, at + ".schedule") }),
   };
 }
 

@@ -852,6 +852,7 @@ function selectNumberedIssues(
 type NumberedRow = {
   readonly number: number;
   readonly path: string;
+  readonly project: string;
   readonly branch: string | null;
   readonly title: string;
   readonly front: string;
@@ -861,6 +862,7 @@ type NumberedRow = {
   readonly added_at: number | null;
   readonly added_by: string | null;
   readonly changed_at: number | null;
+  readonly changed_by: string | null;
   /** 1 when its state is its own project's schema's closed value. */
   readonly is_closed: number;
   readonly comment_count: number;
@@ -896,15 +898,16 @@ const NUMBERED_COMMENTS =
   "(SELECT COUNT(*) FROM record_files c WHERE c.issue = f.path AND c.kind = 'comment')";
 const NUMBERED_ACTIVE =
   "MAX(COALESCE(f.changed_at, f.added_at, 0), COALESCE((SELECT MAX(c.added_at) FROM record_files c WHERE c.issue = f.path AND c.kind = 'comment'), 0))";
+// Its schema's closed value, or GitHub's own `closed`, as the board's alias puts it in that column.
 const NUMBERED_CLOSED =
-  "(COALESCE(json_extract(f.front, s.state_path), '') = s.closed)";
+  "(COALESCE(json_extract(f.front, s.state_path), '') = s.closed OR lower(COALESCE(json_extract(f.front, s.state_path), '')) = 'closed')";
 /** Its argument: every ClosedBy, as JSON. */
 const NUMBERED_FROM =
   " FROM (SELECT json_extract(value, '$.project') AS project, json_extract(value, '$.path') AS state_path, json_extract(value, '$.closed') AS closed FROM json_each(?)) s" +
   " JOIN record_files f ON f.kind = 'issue' AND f.project = s.project" +
   " JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path";
 const NUMBERED =
-  "SELECT n.number, f.path, f.branch, f.title, f.front, f.body, f.body_truncated, f.oid, f.added_at, f.added_by, f.changed_at, " +
+  "SELECT n.number, f.path, f.project, f.branch, f.title, f.front, f.body, f.body_truncated, f.oid, f.added_at, f.added_by, f.changed_at, f.changed_by, " +
   NUMBERED_CLOSED +
   " AS is_closed, " +
   NUMBERED_COMMENTS +
@@ -1179,6 +1182,28 @@ function selectComments(
       offset,
     )
     .toArray();
+}
+
+/**
+ * Who wrote `issue`'s comment files, as each file's first commit says (added_by, JSON), in that
+ * text's order after `after`, at most `limit`: a page of notify's participants on an issue file.
+ */
+function selectCommentAuthors(
+  sql: SqlStorage,
+  issue: string,
+  after: string,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ by: string }>(
+      "SELECT DISTINCT added_by AS by FROM record_files WHERE issue = ? AND kind = 'comment' " +
+        "AND added_by IS NOT NULL AND added_by > ? ORDER BY added_by LIMIT ?",
+      issue,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.by);
 }
 
 /** How many comment files the index holds on `issue` (record_files_issue's range). */
@@ -1470,19 +1495,43 @@ function selectAssignedBy(
   );
 }
 
-/** `assignee` of `path` was assigned by `by` (a name assigned again replaces who did it before). */
+/**
+ * `assignee` of `path` was assigned by `by`, whose act that was (a name assigned again replaces who
+ * did it before).
+ */
 function putAssignedBy(
   sql: SqlStorage,
   path: string,
   assignee: string,
-  by: Repo.AccountId,
+  by: {
+    readonly accountId: Repo.AccountId;
+    readonly act: Acts.Id;
+  },
 ): void {
   sql.exec(
-    "INSERT OR REPLACE INTO record_assigned (path, assignee, assigned_by) VALUES (?, ?, ?)",
+    "INSERT OR REPLACE INTO record_assigned (path, assignee, assigned_by, act) VALUES (?, ?, ?, ?)",
     path,
     assignee,
-    by,
+    by.accountId,
+    by.act,
   );
+}
+
+/** Who assigned each of an issue file's assignees, and the act that did. */
+function selectAssignedWith(
+  sql: SqlStorage,
+  path: string,
+): {
+  readonly assignee: string;
+  readonly by: Repo.AccountId;
+  readonly act: Acts.Id;
+}[] {
+  return sql
+    .exec<{ assignee: string; by: number; act: number }>(
+      "SELECT assignee, assigned_by AS by, act FROM record_assigned WHERE path = ?",
+      path,
+    )
+    .toArray();
 }
 
 /** Forget who assigned whom `path` no longer names (all of them for a file deleted: `keep` empty). */
@@ -1524,8 +1573,10 @@ export {
   selectCommentById,
   settleParents,
   countComments,
+  selectCommentAuthors,
   selectAssignedBy,
   putAssignedBy,
+  selectAssignedWith,
   keepAssignedBy,
   moveAssignedBy,
   pruneAssignedBy,

@@ -46,6 +46,7 @@ import {
   sliced,
   validIndexKey,
   validPackKey,
+  validReachKey,
 } from "./packstore.ts";
 import { startOwned } from "./uploads.ts";
 

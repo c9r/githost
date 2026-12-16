@@ -2,6 +2,7 @@
 // runners, what they used, and what they said. A session's job queue is its runner's RunnerQueue,
 // in repo; its record is here, at the agent.
 
+import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
@@ -64,6 +65,10 @@ interface SessionCause {
   readonly by: { readonly accountId: number; readonly login: string };
   /** It came by git, whose author lines can name anyone. */
   readonly brought: boolean;
+  /** It was about a pull request from a fork. Absent: it wasn't. */
+  readonly fork?: boolean;
+  /** Who chose the agent, when the event named it (start: {assignee} or {reviewer}). */
+  readonly picker?: { readonly accountId: number; readonly login: string };
 }
 
 /** What a mod's start was answered, kept by its key: the session started, or why not. */
@@ -168,6 +173,11 @@ interface SessionStartBody {
    * the size it has, the smallest for a new one. Refused for a start on a computer.
    */
   readonly size?: AgentSize | undefined;
+  /**
+   * In githost's own container: what it runs from this start on (lib's agent-image.ts). Left out, it
+   * keeps the image it has, the standard one for a new one. Refused for a start on a computer.
+   */
+  readonly image?: AgentImage | undefined;
 }
 
 /** PUT /session/goal. */

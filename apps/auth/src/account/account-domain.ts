@@ -19,10 +19,12 @@ import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
@@ -70,6 +72,8 @@ import * as AccountSql from "./account-sql.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  // Before any aspect whose triggers write to it.
+  ...AuditSql.migrations,
   ...AccountSql.migrations,
   ...CredentialSql.migrations,
   ...RateLimitSql.migrations,
@@ -590,7 +594,37 @@ class AccountDomain extends DurableObject<Env> {
     // A payer's limits follow, so its Tenant admits against them from the first push.
     PlanOps.recordLimits(context, now);
     if (body.type === "Bot") {
-      AgentsOps.constructGrant(context, body.grant, now);
+      // Made, with its first grant, in its audit log as its creator's (known here by id: their
+      // object's call, the creator's own act).
+      const creator = body.creatorId;
+      AuditActs.act(
+        context,
+        {
+          actor: {
+            by: { kind: "account", id: creator, owner: null, chain: [] },
+            through: null,
+            login: null,
+          },
+          now,
+        },
+        () => {
+          const agent = entity.accountId;
+          AuditSql.entry(context.sql, {
+            what: "agent",
+            who: { kind: "account", id: agent },
+            on: { kind: "agent", id: agent },
+            before: null,
+            after: {
+              owner: entity.ownerId,
+              creator,
+              chain: body.chain,
+              revokedAt: null,
+              retiredAt: null,
+            },
+          });
+          AgentsOps.constructGrant(context, body.grant, now);
+        },
+      );
       AgentsSql.insertTree(context.sql, entity.accountId, {
         creatorId: body.creatorId,
         chain: body.chain,
@@ -660,6 +694,11 @@ class AccountDomain extends DurableObject<Env> {
       budget:
         context.entity.type === "Bot"
           ? await BudgetOps.askShownState(context, access.rid)
+          : null,
+      grant:
+        context.entity.type === "Bot"
+          ? (AgentsSql.selectGrant(context.sql, context.entity.accountId) ??
+            null)
           : null,
     };
     return AccountOps.json(answer);

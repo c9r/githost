@@ -27,6 +27,7 @@ import type * as Issues from "../../src/issues/issues.ts";
 import * as SaidSql from "../../src/said/said-sql.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as MirrorSql from "../../src/mirror/mirror-sql.ts";
 import * as RetentionSql from "../../src/retention/retention-sql.ts";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
@@ -184,6 +185,7 @@ async function withCollab<T>(
         ...PushHooksSql.migrations,
         ...ObjectsSql.migrations,
         ...RetentionSql.migrations,
+        ...MirrorSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);

@@ -1649,6 +1649,26 @@ function notesRepo(request: Request): Response {
   if (request.headers.get("authorization") === null)
     return json({ type: "not-found", message: "Not Found" }, 404);
   const url = new URL(request.url);
+  // Work an answer is passed on to from atlas (Tell someone else): builder-1's pull request #3, and
+  // the comment left on it.
+  const single = /^\/issues\/(\d+)$/.exec(url.pathname)?.[1];
+  if (request.method === "GET" && single !== undefined)
+    return Number(single) === 3
+      ? json({
+          ...issue(3, "Status widget", BUILDER, { isPull: true }),
+          repoId: 10,
+        })
+      : json({ type: "not-found", message: "Not Found" }, 404);
+  if (request.method === "POST" && url.pathname === "/issues/3/comments")
+    return json(
+      {
+        repoId: 10,
+        commentId: 61,
+        body: "",
+        reactions: { total: 0, counts: NO_REACTIONS },
+      },
+      201,
+    );
   const row = {
     repoId: 10,
     ownerId: 101,
@@ -3218,6 +3238,26 @@ export class RepoDomain {
             known: true,
             feedback: null,
           },
+          // launch.md's answer reached whoever asked, builder-1, and nobody else yet.
+          after:
+            path === "decisions/launch.md"
+              ? {
+                  told: [
+                    {
+                      toldId: 1,
+                      accountId: BUILDER,
+                      number: null,
+                      repo: null,
+                      why: null,
+                      byId: null,
+                      reached: true,
+                      at: now - H,
+                      work: null,
+                    },
+                  ],
+                  replies: [],
+                }
+              : null,
           comments: [],
           commentsMore: false,
           commentsTotal: 0,
@@ -3642,6 +3682,22 @@ export class RepoDomain {
         },
         created: true,
       });
+    // An answer passed on (Tell someone else): told, or "already" for #9; a reason is required, as repo's.
+    if (request.method === "POST" && url.pathname === "/answers/tell") {
+      const t = (await request.json()) as {
+        number: number | null;
+        accountId: number | null;
+        why: string;
+      };
+      if (t.why.trim() === "")
+        return json({ type: "validation", message: "why is required" }, 422);
+      return json({
+        how: t.number === 9 ? "already" : "told",
+        accountId: t.accountId ?? BUILDER,
+        number: t.number,
+        open: false,
+      });
+    }
     // An issue opened: 201 as #6.
     if (request.method === "POST" && url.pathname === "/issues")
       return json(issue(6, "opened", ADA), 201);
@@ -3899,6 +3955,88 @@ export class RepoDomain {
       )
         ? json({ removed: 1 }, 202)
         : json({ type: "not-found", message: "not kept" }, 404);
+    }
+    // Its removals of a commit (removal-client): asking for oid(0xa1) starts removal 3, which is
+    // ready (old-idea's kept tip and pull #1 let go, a copy of one file elsewhere); 4 has main in
+    // the way; 5 is gone. Any other commit is refused as another under way.
+    if (url.pathname.startsWith("/refs/kept/removals")) {
+      const rest = url.pathname.slice("/refs/kept/removals".length);
+      const look = (holding: string[]) => ({
+        commit: oid(0xa1),
+        kind: "commit",
+        stored: true,
+        roots: 12,
+        holding,
+        holding_total: holding.length,
+        broken: [],
+        broken_total: 0,
+        files_total: 2,
+        files_checked: 2,
+        files_unread: 0,
+        copies_total: 1,
+        copies_unread: 0,
+        copies: [{ id: oid(0xc1), path: "config/prod.env", root: oid(0xc2) }],
+      });
+      if (request.method === "POST" && rest === "") {
+        const { commit } = (await request.json()) as { commit: string };
+        return commit === oid(0xa1)
+          ? json({ id: 3, state: "looking" }, 202)
+          : json(
+              {
+                type: "conflict",
+                message: "another removal is under way in this repository",
+              },
+              409,
+            );
+      }
+      if (request.method === "POST" && rest === "/3/confirm")
+        return json(
+          {
+            id: 3,
+            state: "confirmed",
+            commit: oid(0xa1),
+            confirmedBy: { accountId: 101, ownerId: null },
+            rounds: 0,
+            letGo: 0,
+          },
+          202,
+        );
+      if (request.method === "GET" && rest === "/3")
+        return json({
+          id: 3,
+          state: "ready",
+          commit: oid(0xa1),
+          look: look([]),
+          count: look([oid(0xa1), oid(0x9f)]),
+          letsGo: [
+            {
+              kind: "kept",
+              seq: 40,
+              ref: "refs/heads/old-idea",
+              oid: oid(0xa1),
+              at: Date.now() - 48 * 3_600_000,
+            },
+            { kind: "pull", number: 1, oid: oid(0x9f) },
+          ],
+        });
+      if (request.method === "GET" && rest === "/4")
+        return json({
+          id: 4,
+          state: "shown",
+          commit: oid(0xa1),
+          look: look([oid(0xaa)]),
+          inTheWay: [{ kind: "ref", ref: "refs/heads/main", oid: oid(0xaa) }],
+        });
+      if (request.method === "GET" && rest === "/5")
+        return json({
+          id: 5,
+          state: "gone",
+          commit: oid(0xa1),
+          letGo: 2,
+          commentsCleared: 1,
+          commentsUnchecked: 0,
+        });
+      return json({ type: "not-found", message: "no such removal" }, 404);
     }
     // Its kept tips (refs-client listKept, listDeleted): ada deleted old-idea two days ago, and
     // its tip is kept; with `ref`, that ref's kept tips. Newest first, one page.

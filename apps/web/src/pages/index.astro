@@ -143,6 +143,12 @@ const activity =
 const questions = asked.total + awaiting.length;
 const asks = [questions > 0 ? plural(questions, "open question") : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
 const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
+// Where the work stands in the repositories the agents worked in lately, newest first: the way to
+// each one's come-back page ([owner]/[repo]/standing.astro), from the feed already read.
+const STANDS_SHOWN = 3;
+const stands = [...new Set(feed.events.filter((e) => e.agent !== me?.name).map((e) => e.repo))];
+const standsShown = stands.slice(0, STANDS_SHOWN);
+const standsMore = stands.length - standsShown.length;
 // Nothing has happened yet (a new account): the empty states below say so, so the lede doesn't.
 const fresh = summary.length === 0 && seen === undefined;
 // First run: no repository you can push to (one you can only read, public, doesn't count) and no
@@ -161,6 +167,9 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
     <h1>Home</h1>
     {!firstRun && !(fresh && asks.length === 0) && <p class="ov-lede">{lede}</p>}
     {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
+    {!firstRun && me !== null && stands.length > 0 && (
+      <p class="ov-stands ink-links">Where the work stands in {standsShown.map((r, i) => <>{i > 0 && (i === standsShown.length - 1 && standsMore === 0 ? " and " : ", ")}<a href={`${repoPath(r)}/standing`}>{r}</a></>)}{standsMore > 0 && <> and {standsMore} more</>}: what comes first, who's on it and what they're assuming.</p>
+    )}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   {firstRun ? (
@@ -382,6 +391,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
   .ov-head { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-6); }
   .ov-head h1 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); line-height: 1.2; }
   .ov-lede { margin: 0; font-size: var(--text-md); color: var(--fg-muted); }
+  .ov-stands { margin: var(--space-2) 0 0; font-size: var(--text-body); }
   .flash { margin-bottom: var(--space-5); }
   .ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: var(--space-6) var(--space-8, 2.5rem); align-items: start; }
   .ov-main, .ov-side { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }

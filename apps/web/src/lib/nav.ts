@@ -310,6 +310,7 @@ export const TOP_LEVEL = [
   "changelog",
   "connect",
   "docs",
+  "features",
   "join",
   "login",
   "manifest.webmanifest",
@@ -513,7 +514,7 @@ export function repoSettingsNav(
     },
     {
       key: "actions",
-      label: "Secrets and variables",
+      label: "Actions",
       icon: "lock",
       href: repoSettingsPath(repo, "actions"),
       enabled: detail === undefined || viewerCan(detail, "secrets:write"),

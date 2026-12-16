@@ -881,7 +881,7 @@ function applyReceive(
       PacksActor.enqueueSettle(context, receive, 0);
     }
     // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
-    const told = OverlapOps.pushLines(context, applied, actor);
+    const told = OverlapOps.pushLines(context, applied, actor, now);
     const ignored =
       o.sessionsIgnored === 0
         ? []

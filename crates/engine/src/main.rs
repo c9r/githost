@@ -63,8 +63,11 @@ mod ranged;
 mod record;
 mod config;
 mod mirror;
+mod push;
 mod reclaim;
 mod reaches;
+mod cover;
+mod readable;
 mod logzip;
 mod jobs;
 #[cfg(test)]
@@ -137,6 +140,10 @@ struct FramedHead {
     packs: Vec<String>,
     #[serde(default)]
     egress_grants: HashMap<String, String>,
+    /// A fetch's wants that the Repo DO couldn't vouch for, and what they're checked against
+    /// (readable.rs).
+    #[serde(default)]
+    readable: Option<readable::Readable>,
 }
 
 /// Most bytes a framed head may take: a repository's whole pack list, with room to spare.
@@ -666,15 +673,15 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         }
         "upload-pack" => {
             // A framed head: the packs (and the egress grants) come in the body, never a header.
-            let (keys, body, cfg): (Vec<String>, Vec<u8>, &Cfg) = if header(&req, "x-githost-framed") == Some("1") {
+            let (keys, body, cfg, readable): (Vec<String>, Vec<u8>, &Cfg, _) = if header(&req, "x-githost-framed") == Some("1") {
                 let mut at = &body[..];
                 match read_framed(&mut at) {
-                    Ok((h, _)) => (h.packs, at.to_vec(), &with_grants(cfg, h.egress_grants)),
+                    Ok((h, _)) => (h.packs, at.to_vec(), &with_grants(cfg, h.egress_grants), h.readable),
                     Err(e) => return respond_json(req, 400, &serde_json::json!({"error": e.to_string()})),
                 }
             } else {
                 let keys = header(&req, "x-githost-packs").unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect();
-                (keys, body, cfg)
+                (keys, body, cfg, None)
             };
             // A reader that stops reading fails the response's writes after SEND_STALL, so it can't
             // hold this thread, or the packs below, for as long as it stays connected.
@@ -692,7 +699,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             let v2 = header(&req, "x-githost-protocol") == Some("2");
             let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
             let not = header(&req, "x-githost-deepen-not").map(str::to_owned);
-            upload_pack(&view, &repo, &body, v2, &tags, not.as_deref(), req);
+            let judge = match readable.as_ref().map(|r| readable::Judge::of(cfg, &repo, &view, r)).transpose() {
+                Ok(j) => j.map(|j| (j, readable.map(|r| r.ids).unwrap_or_default())),
+                Err(e) => return respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+            };
+            upload_pack(&view, &repo, &body, v2, &tags, not.as_deref(), judge.as_ref(), req);
         }
         "adopt" => match forks::adopt(cfg, &repo, &body) {
             Ok(v) => respond_json(req, 200, &v),
@@ -728,7 +739,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
 fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnOnce() -> (u16, serde_json::Value) + Send + 'static> {
     let err = |e: Box<dyn std::error::Error + Send + Sync>| (500, serde_json::json!({"error": e.to_string()}));
     let kind = match action {
-        "scan" | "rewrite" | "repack" | "check" | "reaches" => action.to_owned(),
+        "scan" | "rewrite" | "repack" | "check" | "reaches" | "mirror" | "cover" => action.to_owned(),
         _ => return None,
     };
     let (cfg, repo) = (cfg.clone(), repo.to_owned());
@@ -736,6 +747,10 @@ fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnO
         "scan" => reclaim::scan(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
         "check" => reclaim::check(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
         "reaches" => reaches::reaches(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
+        "cover" => cover::cover(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
+        // The mirror's push (push.rs): its own status inside the answer, so the job's status
+        // is the call's.
+        "mirror" => push::job(&cfg, &repo, &body).map(|v| (v["status"].as_u64().unwrap_or(200) as u16, v)).unwrap_or_else(err),
         // The rewrite's own job, waited for whatever it takes (`wait`): this thread is the caller.
         "rewrite" => match reclaim::rewrite(&cfg, &repo, &body) {
             Ok(Some(v)) => (200, v),
@@ -744,6 +759,11 @@ fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnO
         },
         _ => repack(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
     })
+}
+
+/// A clone's cover's key (cover.rs): a pack key whose name starts `cover-`.
+pub(crate) fn valid_cover_key(key: &str, repo: &str) -> bool {
+    valid_key(key, repo) && key[repo.len() + 1..].starts_with("cover-")
 }
 
 /// Pack keys look like `<repo>/<name>.pack`, with a URL- and path-safe name.
@@ -3318,7 +3338,12 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
 /// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
 /// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
-fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, req: tiny_http::Request) {
+/// `judge`: the wants the Repo DO couldn't vouch for, and the check they must pass (readable.rs);
+/// one that fails is refused as one no pack holds.
+#[allow(clippy::too_many_arguments)]
+fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, judge: Option<&(readable::Judge, Vec<String>)>, req: tiny_http::Request) {
+    // Timed from here, after the view's fill (logged by ensure_packs when it cost anything).
+    let timer = std::time::Instant::now();
     let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
     // A request git's own server refuses gets its `ERR` line, which git prints as
     // "remote error: <msg>".
@@ -3391,6 +3416,9 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
     // git's own refusal, while it can still be one: past the headers a failure only cuts the body.
     // Every pack the request lists is here (View::of), so what isn't found isn't stored.
     if let Some(id) = wants.iter().find(|id| !db.exists(id)) {
+        return refuse(req, &format!("upload-pack: not our ref {id}"));
+    }
+    if let Some(id) = judge.and_then(|(j, ids)| j.refused(ids)) {
         return refuse(req, &format!("upload-pack: not our ref {id}"));
     }
     let spec = FetchSpec {
@@ -3503,10 +3531,16 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         .and_then(|()| Ok(out.flush()?))
         .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
         .and_then(|()| Ok(out.flush()?));
+    // One line a pack, sent or not: a clone that stalls is otherwise silent until it fails
+    // (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at all).
+    let (wants, common) = (spec.wants.len(), spec.common.len());
     match sent {
-        Ok(()) => Chunked::end(out, true),
+        Ok(()) => {
+            eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}", timer.elapsed());
+            Chunked::end(out, true);
+        }
         Err(e) => {
-            eprintln!("engine: upload-pack {repo}: {e}");
+            eprintln!("engine: upload-pack {repo}: {e} ({wants} wants, {common} common, after {:?})", timer.elapsed());
             Chunked::end(out, false);
         }
     }
@@ -3699,7 +3733,7 @@ mod drop_merged_tests {
         let pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
         let body = pkt(&format!("want {want} side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
         let asks = body.clone();
-        let (status, read) = asked(&body, move |req| upload_pack(&View::of(&cfg, "r", &[]).unwrap(), "r", asks.as_bytes(), false, "", None, req));
+        let (status, read) = asked(&body, move |req| upload_pack(&View::of(&cfg, "r", &[]).unwrap(), "r", asks.as_bytes(), false, "", None, None, req));
         assert_eq!((status, read), (200, Ok(pkt(&format!("ERR upload-pack: not our ref {want}\n")))));
         std::fs::remove_dir_all(data).ok();
     }
@@ -3747,7 +3781,7 @@ mod drop_merged_tests {
         let body = format!("0032want {removed}\n00000009done\n");
         let (_, read) = asked(&body.clone(), {
             let cfg = cfg.clone();
-            move |req| upload_pack(&View::of(&cfg, "r", &["r/left.pack".into()]).unwrap(), "r", body.as_bytes(), false, "", None, req)
+            move |req| upload_pack(&View::of(&cfg, "r", &["r/left.pack".into()]).unwrap(), "r", body.as_bytes(), false, "", None, None, req)
         });
         assert!(read.unwrap().contains(&format!("not our ref {removed}")));
 

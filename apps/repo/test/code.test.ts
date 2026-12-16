@@ -45,6 +45,9 @@ import { unusedForks } from "./fixtures/forks-port.ts";
 import { listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
+/** Whatever packs the fixture lists: what a check is made against, beside the ids it names. */
+const ANY_KEYS: unknown = expect.any(Array);
+
 const MAIN = "2".repeat(40);
 const DEV = "3".repeat(40);
 const TAG = "5".repeat(40);
@@ -852,6 +855,12 @@ describe("RepoService /code", () => {
           kind: "tree",
           recursive: true,
           api: "https://h/api",
+          // A tree by its id: checked. A ref's commit isn't.
+          readable: {
+            reach: null,
+            fresh: ANY_KEYS,
+            ids: ["d".repeat(40)],
+          },
         },
       ],
       [
@@ -1037,8 +1046,21 @@ describe("RepoService /code", () => {
       params: { oid: "7".repeat(40), encoding: "base64" },
     });
     expect(out).toMatchObject({ ok: true, oid: "7".repeat(40), ref: null });
+    // Named by its id, so checked: no scan yet, so every listed pack is what it's checked against.
     expect(streamed.map((c) => [c.action, c.params])).toEqual([
-      ["object", { oid: "7".repeat(40), kind: "blob", encoding: "base64" }],
+      [
+        "object",
+        {
+          oid: "7".repeat(40),
+          kind: "blob",
+          encoding: "base64",
+          readable: {
+            reach: null,
+            fresh: ANY_KEYS,
+            ids: ["7".repeat(40)],
+          },
+        },
+      ],
     ]);
     expect(
       await codeClient.stream(a, {
@@ -1320,6 +1342,32 @@ describe("RepoService /code", () => {
       params: { page: 9 },
     });
     const missing = await files(9, {});
+    // #2's commits let go by a removal: no engine read, and words that say why.
+    await runInDurableObject(
+      stub(3111),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE pulls SET let_go_at = 1 WHERE number = 2",
+        );
+      },
+    );
+    const letGo = await files(2, {});
+    await runInDurableObject(
+      stub(3111),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE pulls SET let_go_at = NULL WHERE number = 2",
+        );
+      },
+    );
+    expect(letGo).toMatchObject({
+      ok: false,
+      status: 410,
+      value: {
+        message:
+          "this pull request's commits were removed from the repository for good, so its changes can't be shown",
+      },
+    });
     expect(
       [last, past].map((r) => ("ok" in r && r.ok ? r.value.files.length : -1)),
     ).toEqual([30, 0]);

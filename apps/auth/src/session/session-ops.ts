@@ -20,6 +20,7 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
+import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
@@ -38,7 +39,10 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
+import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
@@ -129,7 +133,7 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 /** POST /session's body. */
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
-  const { runner, goal, message, role, fresh, resume, size } = body;
+  const { runner, goal, message, role, fresh, resume, size, image } = body;
   const repos = Session.parseRepos(body.repos);
   if (typeof repos === "string") throw invalid(repos);
   if (
@@ -143,6 +147,8 @@ function parseStartBody(body: unknown): Session.StartBody {
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
   if (size !== undefined && size !== null && !isAgentSize(size))
     throw invalid("size: one of " + agentSizesSaid() + ", or left out");
+  if (image !== undefined && image !== null && !isAgentImage(image))
+    throw invalid("image: one of " + agentImagesSaid() + ", or left out");
   return {
     runner,
     goal: parseGoal(goal),
@@ -152,6 +158,7 @@ function parseStartBody(body: unknown): Session.StartBody {
     fresh,
     resume,
     ...(size === undefined || size === null ? {} : { size }),
+    ...(image === undefined || image === null ? {} : { image }),
   };
 }
 
@@ -525,7 +532,7 @@ function undo(
   renewed: SessionRenewed | null,
   now: number,
 ): void {
-  context.storage.transactionSync(() => {
+  AuditActs.following(context, now, "start-undone", () => {
     const { endedBy } = SessionSql.select(context.sql, ref) ?? {};
     // Refused by its runner's queue, so no job was ever queued: the refusal goes back to whoever
     // started it, and no session is left behind. Its transcript row goes at the next retention
@@ -550,7 +557,7 @@ function undo(
         );
     }
     endGrant(context, now);
-    if (StopSql.restoreMark(context.sql, ref.accountId, ref.id))
+    if (StopOps.restore(context, ref.id))
       AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
   });
@@ -925,6 +932,13 @@ async function startAs(
       message:
         "A size is for an agent in githost's own container; this one runs on a computer, which has the size it has",
     });
+  if (body.image !== undefined && container === null)
+    throw new HttpError({
+      status: 422,
+      type: "no-image",
+      message:
+        "An image is for an agent in githost's own container; this one runs on a computer, which has what it has",
+    });
   // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
   // and nothing has been recorded yet, so nothing is left live.
   agent = requireRunnable(context, was.budget);
@@ -960,7 +974,7 @@ async function startAs(
     renewed === undefined
       ? null
       : { ref: renewed, state: renewed.state, since: renewed.since };
-  const lifted = context.storage.transactionSync(() => {
+  const lifted = AuditActs.byCaller(access, now, () => {
     StopOps.requireSameStop(context, was.mark);
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
@@ -990,7 +1004,7 @@ async function startAs(
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
-    const lifted = StopSql.liftMark(sql, accountId, ref.id);
+    const lifted = StopOps.lift(context, ref.id);
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
     return lifted;
@@ -1031,10 +1045,11 @@ async function startAs(
         ...(container === null
           ? {}
           : {
-              container:
-                body.size === undefined
-                  ? container
-                  : { ...container, size: body.size },
+              container: {
+                ...container,
+                ...(body.size === undefined ? {} : { size: body.size }),
+                ...(body.image === undefined ? {} : { image: body.image }),
+              },
             }),
       },
     );
@@ -1106,6 +1121,7 @@ async function modStart(
     );
   if (lander.rank === "agent")
     await AgentsOps.requireStartsAgents(access, lander, now);
+  if (m.picker !== undefined) await refuseOwnPick(access, m.picker);
   const mark = StopOps.markOf(context);
   if (mark !== undefined)
     throw refusedByMod(
@@ -1126,6 +1142,10 @@ async function modStart(
     subject: m.cause.subject,
     by: m.cause.by,
     brought: m.cause.brought,
+    ...(m.cause.fork === true ? { fork: true } : {}),
+    ...(m.picker === undefined
+      ? {}
+      : { picker: { accountId: m.picker.id, login: m.picker.login } }),
   };
   const body: Session.StartBody = {
     runner: null,
@@ -1138,6 +1158,52 @@ async function modStart(
   return await startAs(access, lander, body, undefined, cause, now);
 }
 
+/**
+ * A mod starts no agent that its own chain picked (program project/hooks notebooks/api-as-author.md
+ * §6): an assignment or review request made by the agent itself, by an agent above it, or by one it
+ * made (or one they made), so agents can't set each other off in a loop. Below it is the picker's own
+ * chain's to say (GET /tree there, 1); a person or an account with no tree has none.
+ */
+async function refuseOwnPick(
+  access: Account.ContextAccess,
+  picker: Inbound.ModStartPerson,
+): Promise<void> {
+  const { context } = access;
+  const { entity } = context;
+  const refuse = (): never => {
+    throw refusedByMod(
+      entity.login +
+        " was picked by " +
+        (picker.id === entity.accountId
+          ? "itself"
+          : picker.login + ", an agent in its own chain") +
+        ", and a mod doesn't start an agent its own chain picked",
+    );
+  };
+  if (picker.id === entity.accountId) refuse();
+  if (picker.kind !== "agent") return;
+  const above =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  if (above.includes(picker.id)) refuse();
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "mod-start",
+    aud: ["auth"],
+    acting: { for: entity.accountId },
+    rid: access.rid,
+  });
+  try {
+    const tree = await AgentsClient.getTree(
+      { AccountDomain: context.env.AccountDomain, token },
+      { accountId: picker.id },
+    );
+    if (tree.chain.includes(entity.accountId)) refuse();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return;
+    throw error;
+  }
+}
+
 /** The line githost writes above a mod's words: which hook started the session, and on what. */
 function modLine(c: Session.Cause): string {
   return (
@@ -1148,12 +1214,15 @@ function modLine(c: Session.Cause): string {
     " started you, on " +
     c.event +
     " (" +
-    c.subject.type +
-    " " +
-    c.subject.id +
+    (c.fork === true
+      ? "a fork's pull request " + c.subject.id
+      : c.subject.type + " " + c.subject.id) +
     ") by " +
     c.by.login +
     (c.brought ? ", who brought it by git" : "") +
+    (c.picker === undefined
+      ? ""
+      : ", and " + c.picker.login + " chose you there") +
     "."
   );
 }
@@ -1335,7 +1404,7 @@ async function stopAgent(
   if (open === undefined && params.sessionOnly) throw noSession();
   // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
   const overdue = open !== undefined && isOverdue(open, now);
-  const changed = context.storage.transactionSync(() => {
+  const changed = AuditActs.byCaller(access, now, () => {
     const stopped = StopOps.putStop(context, by, now);
     const stopping = open !== undefined && open.state !== "stopping";
     if (stopping)
@@ -1423,10 +1492,10 @@ async function liftStop(
   const by = await StopOps.standingOf(access);
   if (held === undefined) return;
   StopOps.requireMayLift(context, by, held);
-  const lifted = context.storage.transactionSync(() => {
+  const lifted = AuditActs.byCaller(access, now, () => {
     requireNotRetired(refreshAgent(context));
     StopOps.requireSameStop(context, held);
-    const lifted = StopSql.liftMark(context.sql, context.entity.accountId, "");
+    const lifted = StopOps.lift(context, "");
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
     return lifted;
   });
@@ -1605,13 +1674,30 @@ async function setGoal(
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
-  const after = context.storage.transactionSync(() => {
+  const after = AuditActs.byCaller(access, now, () => {
     const set = SessionSql.setGoal(context.sql, live, {
       goal: body.goal,
       message: body.message,
       by: by.id,
       now,
     });
+    // That it was set, and its version: never the words, which stay where they can be taken out.
+    if (set !== undefined)
+      AuditSql.entry(context.sql, {
+        what: "goal",
+        who: { kind: "account", id: agent.accountId },
+        on: { kind: "agent", id: agent.accountId },
+        before: {
+          session: live.id,
+          version: live.goalVersion,
+          set: live.goal !== null,
+        },
+        after: {
+          session: set.id,
+          version: set.goalVersion,
+          set: set.goal !== null,
+        },
+      });
     // Its owner's list shows what it's on.
     if (set !== undefined) relist(context);
     if (set !== undefined && by.id !== agent.accountId)
@@ -1685,6 +1771,9 @@ function enqueueLine(context: Account.Context, line: Session.Line): void {
  * The line as the agent's Inbox takes it: the gateway's goal and role deliveries (events/goal.ts,
  * sessions-routes.ts setRole), reason `goal`, its subject the session, settled on facet `goal` or
  * `role`. The goal's event is per goal version, the role's per its setAt, so a repeat lands once.
+ * The goal's subject carries the session's id, which keys its slot: its version counts from 0 in
+ * each session, and a slot shared by the agent's sessions would take a later session's version 1
+ * for news already heard, and drop it unsaid. The role's setAt only grows, so its slot is the agent's.
  */
 function lineDelivery(
   agent: Account.BotDef,
@@ -1714,6 +1803,7 @@ function lineDelivery(
       event: "goal:" + line.session + ":" + String(line.version),
       subject: {
         type: "Session",
+        id: line.session,
         title: line.now === "" ? "Goal cleared" : "Goal: " + line.now,
         url: page,
       },

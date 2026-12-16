@@ -686,6 +686,70 @@ void describe("server rendering", () => {
     assert.doesNotMatch((await page()).html, /id="halt-h"/);
   });
 
+  void test("Who started whom: each agent under the one that started it, what it's on only where the viewer reads it", async (t) => {
+    if (await skipPending(t, "/agents/tree")) return;
+    const headers = { cookie: `githost_session=${SESSION}` };
+    // The Agents page leads to it.
+    assert.match(
+      await (await fetch(`${base}/agents`, { headers })).text(),
+      /href="\/agents\/tree"[^>]*>Who started whom</,
+    );
+    const res = await fetch(`${base}/agents/tree`, { headers });
+    assert.equal(res.status, 200);
+    // Her organizations (2), the tree, which of its repositories she reads, plus the shell's.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 6);
+    const page = await res.text();
+    assert.match(page, /<h1[^>]*>Who started whom</);
+    // Depth first, each under the one that started it: helper and ledger-bot in a list inside
+    // builder-1's item, fold-diacritics-in-lookups in one inside helper's; old-bot at the top.
+    const at = (name: string) => page.indexOf(`>${name}</a>`);
+    const order = [
+      "builder-1",
+      "helper",
+      "fold-diacritics-in-lookups",
+      "ledger-bot",
+      "old-bot",
+    ].map(at);
+    assert.ok(
+      order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1]!)),
+      `not depth first: ${order.join(",")}`,
+    );
+    assert.equal(page.match(/<ul class="tree"/g)?.length, 2);
+    // builder-1 is running.
+    assert.match(page, />builder-1<\/a>[\s\S]*?class="tree-state"/);
+    // What it's on: atlas#3, which ada reads; nothing of the repository she doesn't.
+    assert.match(
+      page,
+      /on <a href="\/acceptance\/atlas\/issues\/3"[^>]*>atlas#3<\/a>/,
+    );
+    // old-bot's access is revoked.
+    assert.match(page, />old-bot<\/a>[\s\S]*?revoked/);
+    assert.doesNotMatch(page, /vault|hidden\.md/);
+    // Those it started that the page doesn't hold.
+    assert.match(page, /and 1 more it started/);
+    // "started 2" leads to the part of the tree below ledger-bot.
+    assert.match(
+      page,
+      /href="\/agents\/tree\?under=ada%2Fledger-bot"[^>]*>started 2</,
+    );
+    const below = await fetch(`${base}/agents/tree?under=ada%2Fledger-bot`, {
+      headers,
+    });
+    assert.equal(below.status, 200);
+    const belowPage = await below.text();
+    assert.match(belowPage, /<h1[^>]*>Started by ledger-bot</);
+    assert.match(belowPage, />csv-reader<\/a>[\s\S]*?>csv-writer<\/a>/);
+    assert.equal(
+      (await fetch(`${base}/agents/tree?under=ada%2Fnobody`, { headers }))
+        .status,
+      404,
+    );
+    // A cursor auth refuses reads from the top.
+    const stale = await fetch(`${base}/agents/tree?after=zz`, { headers });
+    assert.equal(stale.status, 200);
+    assert.match(await stale.text(), />builder-1</);
+  });
+
   void test("a person creates an organization they own, and a refused name is the form's error", async (t) => {
     if (await skipPending(t, "/organizations/new")) return;
     const cookie = `githost_session=${SESSION}`;
@@ -2209,6 +2273,139 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("an administrator removes a commit for good: asks, sees what holds it, confirms", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const at = `${base}/acceptance/atlas/log/removals`;
+    const commit = "a1".repeat(20);
+    const log = await (
+      await fetch(`${base}/acceptance/atlas/log`, { headers: { cookie } })
+    ).text();
+    assert.match(
+      log,
+      /href="\/acceptance\/atlas\/log\/removals"[^>]*>removed for good</,
+    );
+    // What it can't reach comes first; ?commit= fills the field.
+    const ask = await fetch(`${at}?commit=${commit}`, { headers: { cookie } });
+    assert.equal(ask.status, 200);
+    // identify, the unread count, the repository (2).
+    assert.equal(ask.headers.get("x-githost-web-subrequests"), "4");
+    const asking = await ask.text();
+    assert.match(asking, /First, change the secret/);
+    assert.match(asking, new RegExp(`name="commit"[^>]*value="${commit}"`));
+    const post = (path: string, body: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(body),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie,
+        },
+        redirect: "manual",
+      });
+    const asked = await post("/acceptance/atlas/log/removals", {
+      commit: ` ${commit.toUpperCase()} `,
+    });
+    assert.equal(asked.status, 303);
+    assert.equal(
+      asked.headers.get("location"),
+      "/acceptance/atlas/log/removals/3",
+    );
+    // A short id is refused beside the field; repo's 409 (another under way) is said there too.
+    const short = await post("/acceptance/atlas/log/removals", {
+      commit: commit.slice(0, 8),
+    });
+    assert.equal(short.status, 422);
+    const shortPage = await short.text();
+    assert.match(shortPage, /Give the commit(?:'|&#39;)s full id/);
+    assert.match(shortPage, /id="rm-commit"[^>]*aria-invalid="true"/);
+    const busy = await post("/acceptance/atlas/log/removals", {
+      commit: "ab".repeat(20),
+    });
+    assert.equal(busy.status, 422);
+    assert.match(await busy.text(), /another removal is under way/);
+    // Ready: what it lets go of, by kind, and its file found elsewhere; Remove… asks first.
+    const ready = await fetch(`${at}/3`, { headers: { cookie } });
+    // identify, the unread count, the repository (2), the removal, the commit.
+    assert.equal(ready.headers.get("x-githost-web-subrequests"), "6");
+    const readyPage = await ready.text();
+    assert.match(readyPage, /Ready to remove/);
+    // The commit as its author left it, and what goes with it in words.
+    assert.match(
+      readyPage,
+      /<h1[^>]*>Remove “parse: split on commas outside quotes”</,
+    );
+    assert.match(readyPage, /a1a1a1a1<\/a> by Builder One, <time/);
+    assert.match(readyPage, /Every commit after it goes too/);
+    assert.match(
+      readyPage,
+      /The kept tip of <span class="ref"[^>]*><span class="ref-t"[^>]*>old-idea</,
+    );
+    assert.match(
+      readyPage,
+      /Pull request #1<\/a>, closed or merged\. It keeps its conversation/,
+    );
+    assert.match(readyPage, /config\/prod\.env/);
+    assert.match(readyPage, /not for the secret itself/);
+    assert.doesNotMatch(readyPage, />Remove a1a1a1a1</);
+    const confirming = await (
+      await fetch(`${at}/3?confirm=remove`, { headers: { cookie } })
+    ).text();
+    assert.match(confirming, />Remove a1a1a1a1</);
+    // The confirmation names what loses it, there and then.
+    assert.match(
+      confirming,
+      /<span class="ref-t"[^>]*>old-idea<\/span><\/span>(?:'|&#39;)s kept tip and pull request #1 lose it/,
+    );
+    assert.match(confirming, /This can(?:'|&#39;)t be undone/);
+    const confirmed = await post("/acceptance/atlas/log/removals/3", {
+      action: "confirm",
+    });
+    assert.equal(confirmed.status, 303);
+    assert.equal(
+      confirmed.headers.get("location"),
+      "/acceptance/atlas/log/removals/3?confirmed=1",
+    );
+    // In the way: main is named, linked to its history, and nothing is offered but asking again.
+    const shown = await (
+      await fetch(`${at}/4`, { headers: { cookie } })
+    ).text();
+    assert.match(shown, /Move these first/);
+    assert.match(
+      shown,
+      /href="\/acceptance\/atlas\/log\?ref=refs%2Fheads%2Fmain"/,
+    );
+    assert.doesNotMatch(shown, /Remove it…/);
+    const gone = await (await fetch(`${at}/5`, { headers: { cookie } })).text();
+    assert.match(
+      gone,
+      /The 2 kept tips and pull requests that held it no longer do/,
+    );
+    assert.match(gone, /<h1[^>]*>a1a1a1a1 is removed</);
+    assert.equal(
+      (await fetch(`${at}/99`, { headers: { cookie } })).status,
+      404,
+    );
+  });
+
+  void test("only an administrator sees the removal pages", async () => {
+    // builder-1 reads atlas, and no more.
+    const cookie = `githost_session=${AGENT_SESSION}`;
+    for (const path of [
+      "/acceptance/atlas/log/removals",
+      "/acceptance/atlas/log/removals/3",
+    ])
+      assert.equal(
+        (await fetch(`${base}${path}`, { headers: { cookie } })).status,
+        404,
+        path,
+      );
+    assert.equal(
+      (await fetch(`${base}/acceptance/atlas/log/removals`)).status,
+      404,
+    );
+  });
+
   void test("a kept tip restores from the ref log, and a taken name is refused beside the field", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/log`, {
@@ -3025,6 +3222,66 @@ void describe("server rendering", () => {
       before,
       /pushed before githost kept a record of who pushed it\.$/,
       before,
+    );
+  });
+
+  void test("Tell someone else passes an answer on from its page, only to work the viewer can read", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/decisions/launch.md`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /Who this was sent to/);
+    assert.match(page, /<summary[^>]*>Tell someone else<\/summary>/);
+    assert.match(page, /name="action" value="tell"/);
+    // Whoever writes is told first who reads their sentence elsewhere.
+    assert.match(page, /everyone who reads that repository reads it/);
+    const tell = (fields: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/decisions/launch.md`, {
+        method: "POST",
+        body: new URLSearchParams({ action: "tell", ...fields }),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    const why = "The widget counts any outage with no end as still down.";
+    // In another repository the viewer reads: sent, and the address names the work, never the sentence.
+    const there = await tell({
+      work: "https://githost.ai/ada/notes/pull/3",
+      why,
+    });
+    assert.equal(there.status, 303, await there.clone().text());
+    const to = there.headers.get("location") ?? "";
+    assert.match(to, /told=ada%2Fnotes%233/);
+    assert.match(to, /how=told/);
+    assert.doesNotMatch(to, /widget/i);
+    const done = await (
+      await fetch(new URL(to, base), {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(done, /Sent to whoever has ada\/notes#3\./);
+    // Here, by number, already told: said so, nothing more sent.
+    const again = await tell({ work: "#9", why });
+    assert.match(again.headers.get("location") ?? "", /how=already/);
+    // A repository they can't read reads as one that isn't there, and the form keeps what they wrote.
+    const hidden = await (await tell({ work: "someone/secret#2", why })).text();
+    assert.match(
+      hidden,
+      /someone\/secret isn(?:'|&#39;)t there, or you can(?:'|&#39;)t read it\./,
+    );
+    assert.match(hidden, /The widget counts any outage/);
+    // Without the sentence, or naming nothing, it says what's missing.
+    assert.match(
+      await (await tell({ work: "#3", why: "" })).text(),
+      /Say in a sentence what in their work rests on this\./,
+    );
+    assert.match(
+      await (await tell({ work: "not work", why })).text(),
+      /Name a pull request or issue/,
     );
   });
 

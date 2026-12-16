@@ -51,7 +51,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   labels: {},
   issue_labels: {},
   milestones: { creator_id: "account", creator_owner_id: "account" },
-  issue_assignees: { account_id: "account" },
+  issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
   issue_comments: {
     author_id: "account",
@@ -129,6 +129,8 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   ci_workflows: {},
   // The repository's log retention, in days: a setting.
   ci_retention: {},
+  // Whether an admin allowed pull_request_target: a setting.
+  ci_pull_target: {},
   // Actions variables: settings, in plain text, with no account ids.
   ci_variables: {},
   // The repository's cache cap (its usage policy): a setting.
@@ -212,6 +214,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "which hooks have acted on which of the source's events: delivery bookkeeping for events the target never saw",
   push_hook_spent:
     "what each hook has done about one cause lately: a limit's count, started afresh on the target",
+  push_hook_schedules:
+    "when each schedule hook runs next, and its last run: planned again from the registration on the target",
   push_hook_starts:
     "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
 
@@ -267,6 +271,14 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   pack_job_roots: "the running rewrite's roots: pack jobs in flight",
   pack_work: "the pack aspect's marks and cursors: restore arms its own",
   pack_garbage: "packs awaiting deletion",
+  pack_covers:
+    "clones' covers, derived from the packs and refs: a restored repository builds its own when a clone asks",
+  pack_cover_heads:
+    "the oids a cover was built from: derived, with pack_covers",
+  pack_reach:
+    "the last scan's reachable set, an R2 object under the source's prefix: derived; a restore has none until its first scan, and until then reads every listed pack whole",
+  commit_removals:
+    "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
   pack_live:
     "the reclaim scan's findings: the next scan records them again from the restored packs",
 
@@ -368,6 +380,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "hooks send events outside: a restore must not start them, and each secret is sealed to this instance and repository",
   webhook_deliveries:
     "the source's delivery log: what it sent, from it, past 30 days not kept anyway",
+
+  // Mirror: not carried. It pushes to an outside host with a key saved on this instance and given to
+  // the mirror by the person who set it up; a restore must not start pushing anywhere on its own, and
+  // the key isn't there. The target's admins set it up again.
+  mirror:
+    "a mirror pushes outside with a key saved here and given by its setter: a restore must not start it",
 
   // Record: a derived index of the Markdown record, rebuilt from git, and its feed.
   record_meta:
