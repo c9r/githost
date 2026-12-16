@@ -197,7 +197,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
             }
         };
         // Triggering.
-        let fires = if d.rerun.is_some() || d.payload.is_some() {
+        let fires = if judged_here(d) {
             true
         } else {
             let pr_action = d.pr.as_ref().and_then(|p| p.action.clone());
@@ -362,6 +362,14 @@ fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: 
 }
 
 /// `github.event` for an event githost judged: its payload, over what every event has.
+/// Whether githost judged the dispatch's workflows already, so their `on:` isn't read again: a
+/// re-run, or an event it judged against the default branch's files (schedule, issues, ...). A
+/// pull's body is GitHub's event and nothing more: its workflows are the head's, judged here by
+/// `pr.action` against their `types`.
+fn judged_here(d: &Dispatch) -> bool {
+    d.rerun.is_some() || (d.payload.is_some() && d.pr.is_none())
+}
+
 fn judged_event(payload: &Map<String, Value>, wf: &Workflow, repository: Value, sender: Value) -> Value {
     let mut event = Map::from_iter([("workflow".into(), json!(wf.path)), ("repository".into(), repository), ("sender".into(), sender)]);
     event.extend(payload.clone());
@@ -888,6 +896,24 @@ mod tests {
     }
 
     /// An event githost judged, as it sends one: its payload is `github.event`, over what every event has.
+    #[test]
+    fn a_pull_body_is_still_judged() {
+        let d = |v: Value| -> Dispatch { serde_json::from_value(v).unwrap() };
+        let base = json!({"dispatchId": "d", "repo": "acme/app", "actor": "ann", "sha": "a", "ref": "refs/pull/1/head"});
+        let with = |extra: Value| {
+            let mut b = base.clone();
+            b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            d(b)
+        };
+        assert!(judged_here(&with(json!({"event": "issues", "payload": {"action": "opened"}}))));
+        assert!(!judged_here(&with(json!({
+            "event": "pull_request",
+            "payload": {"action": "labeled"},
+            "pr": {"number": 1, "baseRef": "main", "baseSha": "b", "headRef": "x", "action": "labeled"},
+        }))));
+        assert!(!judged_here(&with(json!({"event": "push"}))));
+    }
+
     #[test]
     fn judged_events() {
         let wf = workflow::parse("w.yml", "on: {schedule: [{cron: '0 0 * * *'}], issues: }\njobs: {j: {runs-on: x, steps: [{run: x}]}}\n").unwrap();
