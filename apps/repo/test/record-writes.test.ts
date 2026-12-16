@@ -1851,6 +1851,13 @@ describe("record: writes", () => {
       const written = ViewsFile.writeViews(null, add);
       if ("refused" in written) throw new Error(written.refused);
       await keep(fake, added.path, written.text);
+      // Beside the issues, and not Markdown: a push like any other, so checks start over.
+      const { sql } = access.context;
+      const pushed = ProvenanceSql.selectCommitPushes(sql, [added.commit]).get(
+        added.commit,
+      );
+      expect(pushed).toMatchObject({ as: null });
+      expect(ProvenanceSql.standsFor(sql, added.commit)).toBeNull();
       const read = await RecordViews.readViews(access, owner(), "");
       // Someone saved it meanwhile: a save from the older read is refused.
       const stale = await refused(

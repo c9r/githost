@@ -472,7 +472,29 @@ describe("a push to a pull's head", () => {
         )
         .one().n;
       const passed = look();
-      move(access, H3, H4, false, T0 + 6);
+      // Pushed with git: a push, though it changes only an issue's Markdown.
+      access.context.storage.transactionSync(() => {
+        RefsOps.apply(
+          access,
+          [
+            {
+              name: "refs/heads/topic",
+              old: H3,
+              new: H4,
+              forced: false,
+              changed: {
+                paths: ["issues/ship-it.md"],
+                reverted: [],
+                oids: null,
+                truncated: false,
+              },
+            },
+          ],
+          push,
+          T0 + 6,
+          true,
+        );
+      });
       return { before, tried, passed, pushed: look() };
     });
     const same = {

@@ -37,8 +37,6 @@ import {
 const A = "a".repeat(40);
 const G1 = "1".repeat(40);
 const G2 = "2".repeat(40);
-const M1 = "8".repeat(40);
-const M2 = "9".repeat(40);
 
 const config: Protection.QueueConfig = {
   timeout: 60,
@@ -847,17 +845,22 @@ describe("merge queue: what moves under it", () => {
     });
   });
 
-  it("a comment on a queued pull's branch keeps its place: its group is built again on the new head", async () => {
+  it("a comment on a queued pull's branch keeps its place: its group and those behind are built again", async () => {
     const out = await withCollab(async (access) => {
       world(access);
-      protect(access, config);
+      protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
+      passing(access, G1, G2);
       const calls: FakeCalls = { groups: [], lands: [], refs: [] };
-      const path = fakePath([{ ok: true, oid: M1 }], LANDS, calls);
+      const path = fakePath(
+        ["6", "7", "8", "9"].map((c) => ({ ok: true, oid: c.repeat(40) })),
+        LANDS,
+        calls,
+      );
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
-      await drain(access, path, 1);
+      await drain(access, path);
       const said = "5".repeat(40);
       MergeQueueOps.pushedHead(
         access,
@@ -866,25 +869,29 @@ describe("merge queue: what moves under it", () => {
         { branch: "a", before: G1, after: said, forced: false, quiet: true },
         T0 + 1,
       );
-      await drain(access, fakePath([{ ok: true, oid: M2 }], LANDS, calls), 1);
+      await drain(access, path);
       return {
         a,
         b,
         said,
         entries: MergeQueueSql.selectBase(access.context.sql, "main").map(
-          (e) => [e.number, e.head],
+          (e) => [e.number, e.head, e.state],
         ),
         groups: calls.groups.map((g) => [g.number, g.head]),
+        lands: calls.lands.length,
       };
     });
     expect(out.entries).toEqual([
-      [out.a, out.said],
-      [out.b, G2],
+      [out.a, out.said, "awaiting_checks"],
+      [out.b, G2, "awaiting_checks"],
     ]);
     expect(out.groups).toEqual([
       [out.a, G1],
+      [out.b, G2],
       [out.a, out.said],
+      [out.b, G2],
     ]);
+    expect(out.lands).toBe(0);
   });
 
   it("only the tick due now runs: a superseded one is a no-op", async () => {
