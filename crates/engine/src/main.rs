@@ -980,6 +980,128 @@ fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::wr
     index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, resp.into_body().into_reader()))
 }
 
+/// The ranges of a pack fetched at once, and the most bytes each asks for (`fetch_stored`).
+const FILL_PARTS: usize = 4;
+/// 16 MiB; a test makes it small, so that its pack is many ranges.
+static FILL_PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(16 << 20);
+
+/// Most ranges streamed into the cache at once, by every fill of the process together: each holds
+/// a 1 MiB buffer (never its whole range) and a connection to the gateway, so a wave of cold
+/// requests across repositories holds at most this many of each, whatever the packs and keys.
+const FILL_STREAMS: usize = 16;
+
+/// A place among FILL_STREAMS, held while one range streams.
+struct FillStream;
+
+fn fill_streams() -> &'static (Mutex<usize>, std::sync::Condvar) {
+    static S: std::sync::OnceLock<(Mutex<usize>, std::sync::Condvar)> = std::sync::OnceLock::new();
+    S.get_or_init(|| (Mutex::new(0), std::sync::Condvar::new()))
+}
+
+fn fill_stream() -> FillStream {
+    let (n, freed) = fill_streams();
+    let mut n = n.lock().unwrap_or_else(|e| e.into_inner());
+    while *n >= FILL_STREAMS {
+        n = freed.wait(n).unwrap_or_else(|e| e.into_inner());
+    }
+    *n += 1;
+    FillStream
+}
+
+impl Drop for FillStream {
+    fn drop(&mut self) {
+        let (n, freed) = fill_streams();
+        *n.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        freed.notify_one();
+    }
+}
+
+/// Take the pack under `key` into the cache with the index stored beside it in R2 (`<id>.idx`,
+/// ranged.rs `store_index`): both are plain downloads, the pack in FILL_PART ranges FILL_PARTS at
+/// once (and FILL_STREAMS in the process), each streamed to its place in the file through a 1 MiB
+/// buffer, and nothing is indexed here. Re-indexing every object of every pack, on all cores, was
+/// most of a cold fill's work and its memory. None: R2 has no index for it.
+///
+/// What's checked: the index's own checksum, the pack's length against every range's, and the
+/// pack's header (its object count) and trailer (its checksum) against the index. A range cut short
+/// fails the fill.
+fn fetch_stored(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::bundle::write::Outcome>> {
+    use std::os::unix::fs::FileExt;
+    let Some(idx_key) = ranged::index_key(key) else { return Ok(None) };
+    let pack_dir = objects_dir(cfg, repo).join("pack");
+    std::fs::create_dir_all(&pack_dir)?;
+    let tmp = |ext: &str| RemoveOnDrop(pack_dir.join(format!("tmp-fill-{}.{ext}", unique_id())));
+    let (tmp_pack, tmp_idx) = (tmp("pack"), tmp("idx"));
+    let resp = match internal_get(cfg, &format!("{}/internal/packs/{idx_key}", cfg.gateway), &idx_key).call() {
+        Ok(r) => r,
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&tmp_idx.0)?)?;
+    let idx = gix_pack::index::File::at(&tmp_idx.0, gix::hash::Kind::Sha1)?;
+    idx.verify_checksum(&mut gix::progress::Discard, &AtomicBool::new(false)).map_err(|e| format!("index {idx_key}: {e}"))?;
+    let data_hash = idx.pack_checksum().to_owned();
+    // One range, at `start`, written where it goes → the pack's length, from its content-range.
+    let file = std::fs::File::options().read(true).write(true).create_new(true).open(&tmp_pack.0)?;
+    let size = FILL_PART.load(std::sync::atomic::Ordering::Relaxed);
+    let part = |start: u64| -> Res<u64> {
+        let _stream = fill_stream();
+        let end = start + size;
+        let get = || internal_get(cfg, &format!("{}/internal/packs/{key}", cfg.gateway), key).header("range", format!("bytes={start}-{}", end - 1)).call();
+        let resp = match get() {
+            Err(ureq::Error::StatusCode(s)) if s < 500 => return Err(ureq::Error::StatusCode(s).into()),
+            Err(_) => get()?,
+            Ok(r) => r,
+        };
+        let range = resp.headers().get("content-range").and_then(|v| v.to_str().ok()).ok_or("a ranged get without a content-range")?.to_owned();
+        let len: u64 = range.rsplit_once('/').and_then(|(_, l)| l.parse().ok()).ok_or_else(|| format!("content-range {range}"))?;
+        let want = end.min(len).saturating_sub(start);
+        let (mut reader, mut at, mut buf) = (resp.into_body().into_reader(), start, vec![0u8; 1 << 20]);
+        while at < start + want {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            let n = n.min(usize::try_from(start + want - at)?);
+            file.write_all_at(&buf[..n], at)?;
+            at += n as u64;
+        }
+        if at != start + want {
+            return Err(format!("{key}: {} of {want} bytes at {start}", at - start).into());
+        }
+        Ok(len)
+    };
+    let len = part(0)?;
+    let rest: Vec<u64> = (1..len.div_ceil(size)).map(|i| i * size).collect();
+    for r in ranged::each(&rest.iter().collect::<Vec<_>>(), FILL_PARTS, |s| part(*s)) {
+        r?;
+    }
+    let mut head = [0u8; 12];
+    let mut tail = [0u8; 20];
+    file.read_exact_at(&mut head, 0)?;
+    file.read_exact_at(&mut tail, len.checked_sub(20).ok_or("a pack shorter than its checksum")?)?;
+    let objects = u32::from_be_bytes(head[8..12].try_into()?);
+    if &head[..4] != b"PACK" || objects != idx.num_objects() || tail != data_hash.as_slice() {
+        return Err(format!("{key}: the pack doesn't match its stored index ({objects} objects against {})", idx.num_objects()).into());
+    }
+    drop(file);
+    let name = data_hash.to_string();
+    let (data_path, index_path) = (pack_dir.join(format!("pack-{name}.pack")), pack_dir.join(format!("pack-{name}.idx")));
+    let o = gix_pack::bundle::write::Outcome {
+        index: gix_pack::index::write::Outcome { index_version: gix_pack::index::Version::V2, index_hash: idx.index_checksum().to_owned(), data_hash, num_objects: idx.num_objects() },
+        pack_version: gix_pack::data::Version::V2,
+        object_hash: gix::hash::Kind::Sha1,
+        index_path: Some(index_path.clone()),
+        data_path: Some(data_path.clone()),
+        keep_path: None,
+    };
+    // The data first, as everywhere: no reader sees an index without it.
+    let _files = pack_files();
+    std::fs::rename(&tmp_pack.0, &data_path)?;
+    std::fs::rename(&tmp_idx.0, &index_path)?;
+    Ok(Some(o))
+}
+
 /// Most bytes one request to the gateway carries (a single put, or one multipart part). Must
 /// match the gateway's packstore PART.
 const PART: usize = 64 << 20;
@@ -1487,12 +1609,15 @@ fn cached(cfg: &Cfg, repo: &str, k: &str) -> bool {
 pub(crate) struct Filled {
     pub(crate) waited: std::time::Duration,
     pub(crate) fetched: usize,
+    /// Summed over the packs, which are fetched FILLS at once.
     pub(crate) fetching: std::time::Duration,
+    /// Of those fetched, the ones R2 had no index for, indexed here.
+    pub(crate) indexed: usize,
 }
 
 impl std::fmt::Display for Filled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "fill: {:?} waiting, {} packs fetched in {:?}", self.waited, self.fetched, self.fetching)
+        write!(f, "fill: {:?} waiting, {} packs fetched in {:?} summed ({} without a stored index)", self.waited, self.fetched, self.fetching, self.indexed)
     }
 }
 
@@ -1518,16 +1643,32 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     if keys.iter().all(|k| cached(cfg, repo, k)) {
         return Ok(using);
     }
-    for k in keys {
-        if cached(cfg, repo, k) || reclaim::tombstone(cfg, repo, k).exists() {
-            continue;
-        }
+    // The keys a few at a time (FILLS), each under its own fill lock: one after another, a cold
+    // engine's fill of githost/program was its packs' downloads end to end.
+    let missing: Vec<&String> = keys.iter().filter(|k| !cached(cfg, repo, k) && !reclaim::tombstone(cfg, repo, k).exists()).collect();
+    for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k)) {
+        let one = one?;
+        filled.waited += one.waited;
+        filled.fetched += one.fetched;
+        filled.fetching += one.fetching;
+        filled.indexed += one.indexed;
+    }
+    Ok(using)
+}
+
+/// Packs filled at once (`ensure_packs_counted`); each in FILL_PARTS ranges at once (`fetch_stored`).
+const FILLS: usize = 4;
+
+/// Fill key `k` into the cache, under its fill lock → what it cost, as a `Filled` of its own.
+fn fill_one(cfg: &Cfg, repo: &str, k: &str) -> Res<Filled> {
+    let mut filled = Filled::default();
+    {
         let lock = fill_lock(cfg, repo, k);
         let wait = std::time::Instant::now();
         let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
         filled.waited += wait.elapsed();
         if cached(cfg, repo, k) || reclaim::tombstone(cfg, repo, k).exists() {
-            continue;
+            return Ok(filled);
         }
         // A marker whose files are gone names nothing: filled again, as if it weren't there, so a
         // key never stays unreadable (the marker is the only thing that would keep it from a fill).
@@ -1537,12 +1678,26 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
             std::fs::remove_file(&m).ok();
         }
         if valid_key(k, repo) && adopt_staged(cfg, repo, k)? {
-            continue;
+            return Ok(filled);
         }
         if !forks::link_from_owner(cfg, repo, k)? {
             let at = std::time::Instant::now();
             let mut tries = 0;
-            while !record(cfg, repo, k, &fetch_and_index(cfg, repo, k)?)? {
+            loop {
+                // The index stored beside the pack, else (a pack stored before indexes were) the
+                // pack indexed here as it arrives.
+                let o = match fetch_stored(cfg, repo, k)? {
+                    Some(o) => o,
+                    None => {
+                        // Logged: which repositories still need their indexes backfilled.
+                        eprintln!("fill {repo}: {k} has no stored index: indexed as it arrives");
+                        filled.indexed += 1;
+                        fetch_and_index(cfg, repo, k)?
+                    }
+                };
+                if record(cfg, repo, k, &o)? {
+                    break;
+                }
                 tries += 1;
                 if tries == 3 {
                     return Err(format!("{k} was dropped from the cache each time it was fetched").into());
@@ -1562,7 +1717,7 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
             }
         }
     }
-    Ok(using)
+    Ok(filled)
 }
 
 #[derive(Default)]
@@ -4833,5 +4988,78 @@ mod subject_tests {
         let long = "\u{e9}".repeat(SUBJECT_CHARS + 5);
         let cut = subject_of(long.as_bytes()).unwrap_or_default();
         assert_eq!(cut.chars().count(), SUBJECT_CHARS);
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+    use crate::upload_bench::{Net, gateway};
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@t.invalid"]).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// A repository of a few commits whose files don't compress, in one pack → its pack's path
+    /// (without the extension) and its tip.
+    fn packed(dir: &Path, n: usize) -> (PathBuf, String) {
+        git(dir, &["init", "-q"]);
+        let mut x = n as u64 + 1;
+        for i in 0..n {
+            let noise: Vec<u8> = (0..20_000).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1); (x >> 33) as u8 }).collect();
+            std::fs::write(dir.join(format!("f{i}.bin")), noise).unwrap();
+            git(dir, &["add", "."]);
+            git(dir, &["commit", "-qm", &format!("c{i}")]);
+        }
+        git(dir, &["repack", "-adq"]);
+        let pack = std::fs::read_dir(dir.join(".git/objects/pack")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "pack")).unwrap();
+        (pack.with_extension(""), git(dir, &["rev-parse", "HEAD"]))
+    }
+
+    /// The packs come into the cache with the indexes stored beside them, in many ranges and
+    /// several at once; one with no stored index is indexed as it arrives, and one whose stored
+    /// index isn't its own fails the fill.
+    #[test]
+    fn a_fill_takes_the_stored_index_and_indexes_only_a_pack_without_one() {
+        let root = std::env::temp_dir().join(format!("fill-stored-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let remote = root.join("remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let mut tips = Vec::new();
+        for (i, n) in [(0, 3), (1, 2), (2, 4)] {
+            let src = root.join(format!("src{i}"));
+            std::fs::create_dir_all(&src).unwrap();
+            let (pack, tip) = packed(&src, n);
+            std::fs::copy(pack.with_extension("pack"), remote.join(format!("r_p{i}.pack"))).unwrap();
+            // p1 was stored before indexes were.
+            if i != 1 {
+                std::fs::copy(pack.with_extension("idx"), remote.join(format!("r_p{i}.idx"))).unwrap();
+            }
+            tips.push(ObjectId::from_hex(tip.as_bytes()).unwrap());
+        }
+        // p3: p0's bytes beside p2's index.
+        std::fs::copy(remote.join("r_p0.pack"), remote.join("r_p3.pack")).unwrap();
+        std::fs::copy(remote.join("r_p2.idx"), remote.join("r_p3.idx")).unwrap();
+        FILL_PART.store(4 << 10, std::sync::atomic::Ordering::Relaxed);
+        let gets = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, gets.clone());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys: Vec<String> = (0..3).map(|i| format!("r/p{i}.pack")).collect();
+        let mut filled = Filled::default();
+        drop(ensure_packs_counted(&cfg, "r", &keys, &mut filled).unwrap());
+        assert_eq!((filled.fetched, filled.indexed), (3, 1), "{filled}");
+        assert!(gets.load(std::sync::atomic::Ordering::Relaxed) > 20, "each pack in many ranges");
+        let view = View::of(&cfg, "r", &keys).unwrap();
+        let db = view.odb().unwrap();
+        for t in &tips {
+            assert!(db.exists(t), "{t}");
+        }
+        drop(view);
+        let e = ensure_packs_counted(&cfg, "r", &["r/p3.pack".to_owned()], &mut Filled::default()).err().unwrap().to_string();
+        assert!(e.contains("doesn't match its stored index"), "{e}");
+        assert!(!cached(&cfg, "r", "r/p3.pack"));
+        std::fs::remove_dir_all(&root).ok();
     }
 }

@@ -20,9 +20,9 @@ use crate::{Built, Cfg, FetchSpec, ObjectId, View, filter, write_pack};
 
 /// The cost of a get: before its first byte, and per byte after.
 #[derive(Clone, Copy)]
-struct Net {
-    rtt: Duration,
-    mbps: Option<f64>,
+pub(crate) struct Net {
+    pub(crate) rtt: Duration,
+    pub(crate) mbps: Option<f64>,
 }
 
 impl Net {
@@ -33,7 +33,7 @@ impl Net {
 }
 
 /// A gateway serving the files in `dir` (key `a/b` as file `a_b`), each get on its own thread.
-fn gateway(dir: PathBuf, net: Net, gets: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
+pub(crate) fn gateway(dir: PathBuf, net: Net, gets: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
     let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
     let url = format!("http://{}", server.server_addr().to_ip().unwrap());
     std::thread::spawn(move || {

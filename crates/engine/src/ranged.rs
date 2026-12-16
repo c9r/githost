@@ -485,7 +485,7 @@ impl Ranges for Gateway<'_> {
 }
 
 /// Where the index of the pack under `key` (`<repo>/<id>.pack`) is stored: beside it.
-fn index_key(key: &str) -> Option<String> {
+pub(crate) fn index_key(key: &str) -> Option<String> {
     Some(format!("{}.idx", key.strip_suffix(".pack")?))
 }
 
@@ -544,8 +544,8 @@ fn sweep(cfg: &Cfg, repo: &str) {
     }
 }
 
-/// Run `f` on each of `keys`, FETCHES at a time → the answers in order.
-fn each<T: Send>(keys: &[&String], f: impl Fn(&str) -> T + Sync) -> Vec<T> {
+/// Run `f` on each of `keys`, `at_once` at a time → the answers in order.
+pub(crate) fn each<K: Sync + ?Sized, T: Send>(keys: &[&K], at_once: usize, f: impl Fn(&K) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
         let run = || {
@@ -555,7 +555,7 @@ fn each<T: Send>(keys: &[&String], f: impl Fn(&str) -> T + Sync) -> Vec<T> {
             }
             got
         };
-        let all: Vec<_> = (0..FETCHES.min(keys.len())).map(|_| s.spawn(run)).collect();
+        let all: Vec<_> = (0..at_once.min(keys.len())).map(|_| s.spawn(run)).collect();
         all.into_iter().flat_map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
     });
     out.sort_by_key(|(i, _)| *i);
@@ -572,7 +572,7 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
     let remote: Vec<&String> = keys.iter().filter(|k| away(k)).collect();
     let mut found: HashMap<&str, gix_pack::index::File> = HashMap::new();
     let mut without = Vec::new();
-    for (k, i) in remote.iter().zip(each(&remote, |k| index(cfg, repo, k))) {
+    for (k, i) in remote.iter().zip(each(&remote, FETCHES, |k| index(cfg, repo, k))) {
         match i? {
             Some(i) => {
                 found.insert(k, i);
@@ -585,7 +585,7 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
         let _using = super::ensure_packs(cfg, repo, &without)?;
         let own = format!("{repo}/");
         let own: Vec<&String> = without.iter().filter(|k| k.starts_with(&own)).collect();
-        each(&own, |k| {
+        each(&own, FETCHES, |k| {
             if let Ok((_, f)) = listed_index(cfg, repo, k) {
                 store_index(cfg, k, f.path());
             }
