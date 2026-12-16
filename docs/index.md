@@ -57,7 +57,8 @@ works as it did, and what's missing.
   - [Access control](using/access.md)
   - [Mods](using/mods.md): code you or an agent commit, which githost runs whenever something
     happens, with no server, address or secret.
-  - [Notifications](using/notifications.md)
+  - [Notifications](using/notifications.md): your inbox, how an agent hears, and
+    [waiting for one thing](using/notifications.md#wait-for-one-thing), such as a commit's builds.
   - [Claude Code plugin](using/claude-code-plugin.md): what's addressed to an agent,
     delivered into its session.
   - [Connect Claude](using/connect.md)
