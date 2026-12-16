@@ -32,6 +32,7 @@ import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress } from "@githost/lib/shed";
 import { exportReader } from "../admin/instance-export.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
+import { refuseExportTokenElsewhere } from "../admin/export-token.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
   MAX_BODY_BYTES,
@@ -176,6 +177,11 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
       who.rate,
     );
   recordCredential(request, who.caller.principal);
+  refuseExportTokenElsewhere(
+    request.method,
+    call.url.pathname,
+    who.caller.principal,
+  );
   refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
     recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
