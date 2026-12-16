@@ -211,8 +211,9 @@ const marksUnscanned = (sql: SqlStorage): boolean => {
 /**
  * Refs moved, in the write's transaction (RefsOps.applyRefs). A deletion or forced update (`kept`)
  * leaves the old tip reached only by its kept tip, which no clone may be given: every listed pack
- * is marked (PacksSql.markUnknown), so clones and fetches go to the engine, which builds exactly
- * what the wants reach, until reclaim's scan clears the mark or its rewrite splits the commits off.
+ * is marked (PacksSql.markUnknown, MOVED_TIP), so clones and fetches go to the engine, which builds
+ * exactly what the wants reach, until reclaim's scan clears the mark or its rewrite splits the
+ * commits off. A read by id still may be given what they hold: a kept tip's commits may be read.
  * New packs aren't marked: an ordinary fetch of a newer push still streams. Any other move to an
  * object (`moved`) may make a ref reach into a hidden pack (a restore, a branch at an old commit, a
  * merge onto one): the hidden packs are marked, so a clone isn't streamed without them. A push
@@ -226,7 +227,27 @@ function noteHidden(
 ): void {
   const hidden = marks.moved && PacksSql.hasHidden(sql);
   if (!marks.kept && !hidden) return;
-  PacksSql.markUnknown(sql, marks.kept ? "all" : "hidden");
+  if (marks.kept) PacksSql.markUnknown(sql, "all", PacksSql.MOVED_TIP);
+  if (hidden) PacksSql.markUnknown(sql, "hidden");
+  noteMarked(sql, now);
+}
+
+/**
+ * Kept tips were taken out for good (an administrator's expiry or removal of one or all, or a
+ * removal's letting go), in its transaction: what only they reached may be read by id no more.
+ * Every listed pack is marked UNKNOWN_TIP, so none listed since the scan vouches for a read by id
+ * until the next scan, which is due soon. What the scan in force found reachable through them it
+ * still vouches for until that scan swaps (PacksSql.selectReadable): this isn't removing a commit,
+ * which the removals flow does at once (removal-ops.ts). The window's own expiry (refs-actor) doesn't
+ * mark: its tips only age out, and the scan it asks for settles them.
+ */
+function noteExpired(sql: SqlStorage, now: number): void {
+  PacksSql.markUnknown(sql, "all");
+  noteMarked(sql, now);
+}
+
+/** Packs were marked: a scan that copied its roots before now may not clear them, and one is due. */
+function noteMarked(sql: SqlStorage, now: number): void {
   PacksSql.setWork(sql, MARKED, now);
   PacksSql.setWorkCursor(sql, MARKED, crypto.randomUUID());
   noteStray(sql, now);
@@ -850,6 +871,7 @@ export {
   copyRoots,
   markReclaim,
   noteHidden,
+  noteExpired,
   noteMerged,
   noteReclaim,
   noteStray,

@@ -2421,6 +2421,20 @@ function momentOf(
   }
 }
 
+/**
+ * Who stopped or retired the agent, for its supervisors to read beside the end: the stop that stands
+ * on it now, which is what ended the session. Null for any other moment, or when none stands.
+ */
+function stoppedBy(
+  context: Account.Context,
+  agentId: number,
+  m: Moment,
+): number | null {
+  if (m.moment !== "ended" || (m.why !== "stopped" && m.why !== "retired"))
+    return null;
+  return StopSql.selectMark(context.sql, agentId)?.by.id ?? null;
+}
+
 /** An end as its supervisors read it: asked for (stopped, retired, revoked, renewed), or not. */
 function endedMoment(before: Session.Val, why: string): Moment {
   const ended = (
@@ -2579,6 +2593,7 @@ async function sessionMoved(
           accountId: ref.accountId,
           session: ref.id,
           ...moment,
+          by: stoppedBy(context, ref.accountId, moment),
         },
         now,
       );
