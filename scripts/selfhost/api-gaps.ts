@@ -252,6 +252,8 @@ export async function startApiGaps({
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  // It serves cf's calls only while the deploy waits on them: it never keeps the deploy running.
+  server.unref();
   const { port } = server.address() as AddressInfo;
   return {
     base: `http://127.0.0.1:${port}/client/v4`,
