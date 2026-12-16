@@ -481,11 +481,10 @@ export type RepoSettingsKey =
   | "actions"
   | "keys";
 /** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
- * `keysOpen`: whether this instance serves the Keys pages (lib/repo/keys.ts). */
+ */
 export function repoSettingsNav(
   repo: string,
   detail: RepoDetail | undefined,
-  keysOpen: boolean,
 ): (SettingsLink & { key: RepoSettingsKey })[] {
   const settings = detail === undefined || viewerCan(detail, "settings:write");
   const all: (SettingsLink & { key: RepoSettingsKey })[] = [
@@ -523,7 +522,7 @@ export function repoSettingsNav(
       icon: "key",
       href: repoSettingsPath(repo, "keys"),
       enabled:
-        keysOpen && detail !== undefined && viewerCan(detail, "secrets:write"),
+        detail !== undefined && viewerCan(detail, "secrets:write"),
     },
   ];
   return all.filter((l) => l.enabled);
