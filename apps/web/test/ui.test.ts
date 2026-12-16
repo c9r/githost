@@ -3273,7 +3273,7 @@ void describe("server rendering", () => {
       new URL(done.headers.get("location") ?? "", base).searchParams.get(
         "done",
       ) ?? "",
-      /^2 agents go on until \w+ \d+\. They keep the tokens they have\.$/,
+      /^2 agents go on until \w+ \d+, with the tokens they have\.$/,
     );
     const none = await post("/settings/tokens/ending", [["ends", last]]);
     assert.match(none.headers.get("location") ?? "", /failed=Tick/);

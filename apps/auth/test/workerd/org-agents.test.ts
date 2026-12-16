@@ -663,7 +663,10 @@ describe("the warning before agents' tokens run out", () => {
   it("comes a week before and the day before, once for all whose tokens end together", async () => {
     const at = Date.now() + 8 * DAY;
     const { seal } = await makeToken("person", { expires: { kind: "at", at } });
-    const a = await makeAgent(seal, "one");
+    const a = await makeAgent(seal, "one", {
+      ...GRANT,
+      scopes: { ...GRANT.scopes, agents: "write" },
+    });
     const b = await makeAgent(seal, "two");
     const kid = await makeAgent(await sealFor(a.id, a.token), "kid");
     const ids = [a.id, b.id, kid.id];
@@ -809,7 +812,10 @@ describe("carrying an agent on", () => {
     const kept = await makeToken("person", ends);
     const stolen = await makeToken("person", ends);
     const mine = await makeAgent(kept.seal, "a-mine");
-    const theirs = await makeAgent(stolen.seal, "theirs");
+    const theirs = await makeAgent(stolen.seal, "theirs", {
+      ...GRANT,
+      scopes: { ...GRANT.scopes, agents: "write" },
+    });
     const child = await makeAgent(
       await sealFor(theirs.id, theirs.token),
       "theirs-too",

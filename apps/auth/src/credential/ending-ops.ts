@@ -254,7 +254,7 @@ function tell(
             " agents end on " +
             on +
             ". They pause then, with their work where it is.",
-      "/agents",
+      "/settings/tokens/ending",
       now,
     );
   });
