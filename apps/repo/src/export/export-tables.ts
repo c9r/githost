@@ -208,6 +208,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   stored:
     "stored-bytes accounting with the payer: the restore reserves and counts its own",
 
+  // Objects made through the API that no ref reaches yet.
+  made_objects:
+    "objects nothing points at, which go after 7 days: an export carries what its refs reach",
+  made_expiry: "when those go: the target has none to expire",
+
   // Refs: derived and in flight.
   ref_facts:
     "derived: kept by triggers on refs and ref_log as the rows are restored",
