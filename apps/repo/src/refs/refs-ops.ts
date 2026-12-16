@@ -37,6 +37,53 @@ const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
 
 /**
+ * The first branches of a repository with none choose its default branch, so someone bringing one whose
+ * branch is `master` gets a working front page at once: the name it was made with when that came, else
+ * main, then master, then the first the write names. Only then: a default branch can't be deleted, so a
+ * repository that has one never comes back here. Inside the write's transaction, so of two first
+ * pushes only one chooses.
+ */
+function chooseDefault(
+  access: Repo.ContextAccess,
+  results: readonly Refs.Result[],
+  write: Refs.Write,
+  now: number,
+): void {
+  const { context } = access;
+  const made = results
+    .filter(
+      (r) => r.ok && r.name.startsWith(HEADS) && !r.name.startsWith(QUEUE_REFS),
+    )
+    .map((r) => r.name.slice(HEADS.length));
+  const was = context.entity.defaultBranch;
+  const name = [was, "main", "master"].find((n) => made.includes(n)) ?? made[0];
+  if (name === undefined || name === was) return;
+  const after = RepoSql.update(
+    context.sql,
+    context.entity,
+    { defaultBranch: name },
+    now,
+  );
+  context.entity = after;
+  RecordEvent.event(
+    context,
+    {
+      type: "repo.edited",
+      actor: write.by,
+      subject: { kind: "repo", id: String(after.repoId) },
+      payload: {
+        name: after.name,
+        visibility: after.visibility,
+        defaultBranch: after.defaultBranch,
+        renamedFrom: null,
+        visibilityFrom: null,
+      },
+    },
+    now,
+  );
+}
+
+/**
  * Every ref write's one door, inside the caller's transaction (synchronous, no await): RefsSql.apply,
  * then what follows a moved ref in this Domain. The push (/git/receive/commit), a restore, a merge
  * and the merge queue's group refs all write through here, so what a moved branch sets off (the
@@ -49,6 +96,7 @@ function applyRefs(
   now: number,
   atomic: boolean,
 ): Refs.Result[] {
+  const first = !RefsSql.hasBranches(access.context.sql);
   const results = RefsSql.apply(
     access.context.sql,
     commands,
@@ -56,6 +104,7 @@ function applyRefs(
     now,
     atomic,
   );
+  if (first) chooseDefault(access, results, write, now);
   // The repository's row at the payer's Tenant follows every write that moved a ref: pushed_at
   // first (a push's, which GitHub's `pushed` order reads), then its facts.
   if (results.some((r) => r.ok)) {

@@ -56,6 +56,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import type { Role } from "../src/repo/actions.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as GitSql from "../src/git/git-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -1391,6 +1392,49 @@ describe("RepoService POST /git/receive", () => {
         ) as unknown,
       })),
     ).toMatchObject({ log: null, pushed: { session: null } });
+  });
+
+  it("makes the first push's branch the default: main, then master, then the first named; and only the first push's", async () => {
+    const pushed = async (
+      names: readonly string[],
+      then: readonly string[] = [],
+    ) => {
+      const r = await repository("private");
+      const { engine } = fakeEngine((h) => stored(h));
+      const claim = await pushClaim(OWNER);
+      for (const refs of [names, then])
+        if (refs.length > 0)
+          await push(
+            claim,
+            r.name,
+            refs.map((ref) => ({ ref, old: ZERO_OID, new: A })),
+            engine,
+          );
+      return sql(r.repoId, (s) => ({
+        is: RepoSql.select(s)?.defaultBranch,
+        edits: s
+          .exec("SELECT 1 FROM repo_events WHERE type = 'repo.edited'")
+          .toArray().length,
+      }));
+    };
+    const heads = (...names: string[]) => names.map((n) => "refs/heads/" + n);
+    expect(await pushed(heads("master"))).toEqual({ is: "master", edits: 1 });
+    expect(await pushed(heads("dev", "master", "main"))).toEqual({
+      is: "main",
+      edits: 0,
+    });
+    expect((await pushed(heads("dev", "master"))).is).toBe("master");
+    expect((await pushed(heads("trunk", "dev"))).is).toBe("trunk");
+    // Tags alone choose nothing, so the branch pushed next still does.
+    expect(await pushed(["refs/tags/v1"], heads("trunk"))).toEqual({
+      is: "trunk",
+      edits: 1,
+    });
+    // A later push never changes it.
+    expect(await pushed(heads("trunk"), heads("main"))).toEqual({
+      is: "trunk",
+      edits: 1,
+    });
   });
 
   it("applies each ref of a push that isn't atomic, and reports a stale one alone", async () => {

@@ -33,6 +33,10 @@ they may name only agents the creator or the owner owns (a site admin: also agen
 anyone else is 422, to be invited once the repository exists (see "Repository invitations"). A
 site admin's repository in `acceptance` is the acceptance endpoint's, and its grants are direct.
 
+**The default branch** is `main` until the first push. If the first branches to arrive don't include it,
+the default becomes `master` if that's among them, otherwise the first one named. Later pushes never
+change it. A protection rule names a branch, so one made for `main` before the first push stays on `main`.
+
 ### `GET /api/repos/:repo`
 `{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
 "defaultBranch", "createdAt", "protected": [pattern], "description": string|null, "grants": [{"name", "kind", "role",
