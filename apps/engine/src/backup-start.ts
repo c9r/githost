@@ -4,8 +4,8 @@ import type { ContainerStartupOptions } from "@cloudflare/workers-types";
 import { codeVersionOf, type VersionMetadata } from "@githost/lib/code-version";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
 
-/** Disk for a whole copy of the instance, with room to grow: 16 GB (Cloudflare's instance types). */
-const INSTANCE = "standard-3";
+/** Disk for a whole copy of the instance: 20 GB, the most Cloudflare offers (backup-scheduled.ts, "The known limit"). */
+const INSTANCE = "standard-4";
 /** The bucket settings the script reads (scripts/backup-upload.ts targetFromEnv). */
 const BUCKET_ENV = [
   "BACKUP_R2_ENDPOINT",

@@ -15,7 +15,7 @@
 //   BACKUP_MIN_FREE_BYTES  free disk below which the run stops (default 1 GiB)
 //
 // The known limit: the whole instance is exported to the Container's disk before any of it is
-// uploaded, so the disk (16 GB on standard-3, image included; 20 GB is the largest Cloudflare
+// uploaded, so the disk (20 GB on standard-4, image included, the largest Cloudflare
 // offers) bounds the instance this can back up. githost.ai is about 3 GB today. Rather than fail at
 // the end, after hours of export, the run watches its disk and stops as soon as free space falls
 // below BACKUP_MIN_FREE_BYTES, saying how much it had exported: that number is the instance's size
