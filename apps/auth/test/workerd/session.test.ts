@@ -626,12 +626,31 @@ describe("stopping", () => {
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "stop", session: id, by: "mona" },
     });
-    // Stopping again changes nothing.
+    // Asked again, the runner is asked again (its queue keeps one), and nothing else changes.
+    await nextEnqueue("down");
+    expect(
+      (await call(AGENT, await seal("person"), "DELETE", "/session", null))
+        .status,
+    ).toBe(503);
+    expect(await newest()).toMatchObject({ id, state: "stopping" });
     expect(
       (await call(AGENT, await seal("person"), "DELETE", "/session", null))
         .status,
     ).toBe(204);
-    expect(await jobs()).toHaveLength(2);
+    expect((await jobs()).slice(1)).toMatchObject([
+      { spec: { kind: "stop", session: id } },
+      { spec: { kind: "stop", session: id } },
+      { spec: { kind: "stop", session: id } },
+    ]);
+    expect(await version()).toBe((before ?? 0) + 1);
+    // A refusal that doesn't say it's gone leaves it stopping.
+    await nextEnqueue({ refuse: "jobs-full" });
+    expect(
+      (await call(AGENT, await seal("person"), "DELETE", "/session", null))
+        .status,
+    ).toBe(409);
+    expect(await newest()).toMatchObject({ id, state: "stopping" });
+    await move(moveOf(id, 2, "ended"));
 
     const next = await started({ runner: "r1" });
     await move(moveOf(next, 1, "asleep"));
@@ -1013,6 +1032,23 @@ describe("moves", () => {
         },
       ],
     });
+  });
+});
+
+describe("a wake its runner refused", () => {
+  it("isn't the session going to sleep: the Inbox isn't told, so its wakes keep their backoff", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    await move(moveOf(id, 2, "running"));
+    await move(
+      moveOf(id, 3, "asleep", { why: "failed: the disk is nearly full" }),
+    );
+    expect(await newest()).toMatchObject({ state: "asleep" });
+    const told = (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter(
+      (s) => s.path === "/asleep",
+    );
+    expect(told).toHaveLength(1);
   });
 });
 
