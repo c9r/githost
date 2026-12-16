@@ -2676,8 +2676,8 @@ export const area: Area = {
       system: "apps/auth/src/budget/budget-ops.ts:347",
       anchor:
         "async function requireFunder(access: Account.ContextAccess): Promise<number> {",
-      status: "different",
-      how: "POST /users/:agent/budget reaches it through apps/api (rest/sessions-ops.ts fundBudget), as web and MCP do. requireFunder: person owner, chain member (membership checked), site admin, or auth's own allotment for the creator; never itself; an agent only through its allotment (PUT /budget/children/:id). Stricter: org owners outside the chain no longer fund.",
+      status: "same",
+      how: "POST /users/:agent/budget reaches it through apps/api (rest/sessions-ops.ts fundBudget), as web and MCP do. Its creator by auth's own allotment; an agent only through its allotment (PUT /budget/children/:id).",
       owner: "plat-retire",
     },
     {

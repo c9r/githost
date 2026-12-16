@@ -925,6 +925,30 @@ describe("the runners a token registered", () => {
   });
 });
 
+describe("an organization's agent's budget", () => {
+  it("is its owners' to read and fund, in its chain or not, and nobody's who left", async () => {
+    const maker = await signedIn("person");
+    const { id } = await makeAgent(maker, "deployer");
+    const other = await signedIn("stranger");
+    const fund = async (seal: string) =>
+      (await call(id, seal, "POST", "/budget/fund", { amount: 1000 })).status;
+    const read = async (seal: string) =>
+      (await call(id, seal, "GET", "/budget")).status;
+    // Another of its owners, who made nothing here.
+    await setMembers("org", ["person", "stranger"], []);
+    expect([await fund(other), await read(other)]).toEqual([200, 200]);
+    // A member who owns nothing and made nothing.
+    await setMembers("org", ["person"], ["stranger"]);
+    expect([await fund(other), await read(other)]).toEqual([403, 403]);
+    // A fine-grained token of an owner's spends nobody's money.
+    const { seal } = await makeToken("person");
+    expect(await fund(seal)).toBe(403);
+    // Its maker left.
+    await setMembers("org", ["stranger"], []);
+    expect([await fund(maker), await read(maker)]).toEqual([403, 403]);
+  });
+});
+
 describe("setting an organization's agent's grant", () => {
   const WIDER = { ...GRANT, scopes: { contents: "write", issues: "write" } };
   const READS = { ...GRANT, scopes: { contents: "read" } };
