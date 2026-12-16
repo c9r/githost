@@ -223,24 +223,24 @@ The issue's events: `{"id", "actor", "event", "created_at", "commit_id", …}` w
 pull request shows a `merged` event (with the merge `commit_id`) immediately before its `closed`.
 
 **References.** `#n` or `owner/repo#n` in an issue's or pull request's body (when opened or
-edited) or in a comment adds a `cross-referenced` event to issue `n`, once per referring issue:
-`{"event": "cross-referenced", "actor", "source": {"type": "issue", "issue": {…}}}`. A source in
-the same repository is GitHub's whole issue object as it is now (`state`, `state_reason`,
-`closed_at`, `user`, `labels`…, and for a pull request `pull_request.merged_at`), plus
-`repository: {full_name, url}`, so a reader can tell the referring pull request has since
-merged or closed. Another repository's source is what was recorded when it referred:
-`{"number", "title", "url", "html_url", "repository": {"full_name"}, "pull_request"?}`, without
-its state (reading it live would cost a call per source). Its participants are notified as for
-a mention. Code spans and fenced blocks don't count. References to another
-repository's issues are recorded there only when this repository is public. They go
-through platform's events router to collab's consumer, at most 3 per write.
+edited) or in a comment on its conversation adds a `cross-referenced` event to issue or pull request
+`n`, once per referring issue:
+`{"event": "cross-referenced", "actor", "source": {"type": "issue", "issue": {…}}}`. The source's
+`issue` is `{"number", "title", "state", "url", "html_url", "pull_request"?: {"url", "merged_at"}}`
+as it is now, so a reader can tell the referring pull request has since merged or closed. In a private
+repository, `title` and `state` are null and `pull_request` is left out for a token that can't read
+the source: `pull_requests` for a pull request, `issues` for an issue. A reference notifies
+nobody, as on GitHub: name someone to have them look. Code spans and fenced blocks don't count.
+References to another repository's issues are recorded there only when this repository is public, a
+moment after the write, and have no `actor`. The API leaves `source` out of those; the issue's page
+shows it to whoever can read the repository it's in.
 
 **Closing.** In a commit message, "close", "closes", "closed", "fix", "fixes", "fixed",
 "resolve", "resolves" or "resolved", followed by `#n` (optionally after a colon), closes issue
 `n` when the commit reaches the default branch, whether pushed or merged. The issue gets a
 `closed` event with the commit's `commit_id`, attributed to whoever pushed or merged it, and
 `state_reason` `completed`. Any other `#n` in the message adds a `referenced` event with the
-`commit_id`. The same keywords in a pull request's description close the issues when the pull
+`commit_id`, to an issue or a pull request, except on the pull request the commit merged. The same keywords in a pull request's description close the issues when the pull
 request merges into the default branch, and so do they in the pull request's own commits, even
 when it's squashed or rebased so those commits never reach the branch themselves. Either way
 the `closed` event carries the merge `commit_id` and `"pull_request": {"number", "url"}`, and
@@ -250,10 +250,10 @@ brings (a page takes about a second). A message is read to 65,536 characters, as
 
 Every closing keyword closes its issue: there's no cap on how many one text or commit names.
 The other references have caps, which keep one write from fanning out into hundreds of timeline
-events and notifications. A text names at most 20 issues as cross-references and links (one
+events. A text or a commit message names at most 20 issues as references and links (one
 naming more is a list, not a reference). It also names at most 3 issues in other repositories,
 since each costs an access check there, and expands at most 10 `@org/team` mentions (each one
-notifies its members). A page of a push's commits leaves at most 50 `referenced` events.
+notifies its members).
 
 ### Labels and milestones
 

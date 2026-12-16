@@ -362,6 +362,7 @@ function ours(
         state: str(p["state"]),
       },
     };
+  // Never its note: an event doesn't keep what someone wrote, and the decision has it.
   if (area === "decisions")
     return {
       type,
@@ -370,7 +371,6 @@ function ours(
         kind: str(p["kind"]),
         subject: e.subject,
         outcome: str(p["outcome"]),
-        note: str(p["note"]),
       },
     };
   if (type === "overlap.found")
