@@ -1,5 +1,6 @@
 // The keys routes' bodies, checked: people's at Repo's edge, and again in the object they're passed to. A
 // refusal never repeats a key's value.
+import type * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { contract, isInt, isObject, isStr } from "../tenant/tenant-parse.ts";
@@ -63,9 +64,17 @@ const parseOwner = (body: Body): Keys.Owner => ({
       : contract("generation must be a count"),
 });
 
-type Saved = Omit<Keys.SaveBody, keyof Keys.Owner>;
-type Changed = Omit<Keys.ChangeBody, keyof Keys.Owner>;
-type Given = Omit<Keys.GiveBody, keyof Keys.Owner>;
+/** What every write from Repo carries: only its claim reaches these routes, so who is as it said. */
+function parseWrite(body: Body): Keys.Write {
+  const { actor } = body;
+  if (!isObject(actor) || !isObject(actor.by) || !isInt(actor.by.id))
+    return contract("actor must say who is acting");
+  return { ...parseOwner(body), actor: actor as unknown as Audit.Actor };
+}
+
+type Saved = Omit<Keys.SaveBody, keyof Keys.Write>;
+type Changed = Omit<Keys.ChangeBody, keyof Keys.Write>;
+type Given = Omit<Keys.GiveBody, keyof Keys.Write | "admin">;
 
 const readSave = (body: Body): Saved => ({
   name: nameOf(body.name),
@@ -109,15 +118,15 @@ const adminOf = (body: Body): boolean =>
 
 const parseSave = (body: Body): Keys.SaveBody => ({
   ...readSave(body),
-  ...parseOwner(body),
+  ...parseWrite(body),
 });
 const parseChange = (body: Body): Keys.ChangeBody => ({
   ...readChange(body),
-  ...parseOwner(body),
+  ...parseWrite(body),
 });
 const parseGive = (body: Body): Keys.GiveBody => ({
   ...readGive(body),
-  ...parseOwner(body),
+  ...parseWrite(body),
   admin: adminOf(body),
 });
 
@@ -148,6 +157,7 @@ export {
   parseOwner,
   parseSave,
   parseUse,
+  parseWrite,
   readChange,
   readGive,
   readSave,

@@ -8,6 +8,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type * as KeyPlace from "@githost/lib/key-place";
 import type * as KnownKeys from "@githost/lib/known-keys";
+import type * as Audit from "@githost/lib/audit";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type { Env } from "../cloudflare.ts";
 
@@ -128,8 +129,16 @@ interface KeysOwner {
   readonly generation: number;
 }
 
+/**
+ * Every write from Repo says who makes it, as their seal had it, for the entry written with it
+ * (migrations/keys/0003-audit.sql): the claim it comes on names them by id alone.
+ */
+interface KeysWrite extends KeysOwner {
+  readonly actor: Audit.Actor;
+}
+
 /** POST /keys, from Repo. */
-interface SaveBody extends KeysOwner {
+interface SaveBody extends KeysWrite {
   readonly name: string;
   readonly about: string;
   readonly value: string;
@@ -137,7 +146,7 @@ interface SaveBody extends KeysOwner {
 }
 
 /** PUT /keys/:number, from Repo: what's to be different; null for what isn't. */
-interface ChangeBody extends KeysOwner {
+interface ChangeBody extends KeysWrite {
   /**
    * The key's version that whoever asks was looking at. Required: a change made from an older one could
    * put back what someone narrowed meanwhile, with neither of them knowing.
@@ -149,7 +158,7 @@ interface ChangeBody extends KeysOwner {
 }
 
 /** PUT /keys/:number/users/:agentId, from Repo. */
-interface GiveBody extends KeysOwner {
+interface GiveBody extends KeysWrite {
   readonly ownerId: number;
   readonly until: number | null;
   /** As a change's: a person who administers the repository gives a key whose agent has retired. */
@@ -220,6 +229,7 @@ export type {
   KeysContext as Context,
   KeysContextAccess as ContextAccess,
   KeysOwner as Owner,
+  KeysWrite as Write,
   KeysRef as Home,
   SaveBody,
   UseAnswer,

@@ -5,6 +5,7 @@
 // allowed for its own repository, and the engine asks only about a key this object gave it.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
@@ -73,7 +74,10 @@ class KeysDomain extends DurableObject<Env> {
       await this.ctx.storage.deleteAll();
       return noContent();
     }
-    applyAspectMigrations(this.ctx.storage, KeysSql.migrations);
+    applyAspectMigrations(this.ctx.storage, [
+      ...AuditSql.migrations,
+      ...KeysSql.migrations,
+    ]);
     const access: Keys.ContextAccess = {
       context: {
         env: this.env,
@@ -87,7 +91,11 @@ class KeysDomain extends DurableObject<Env> {
     const agentId = Number(params["agentId"]);
     switch (route.method + " " + route.path) {
       case "PUT /owner":
-        KeysOps.moved(access, KeysParse.parseOwner(await readObject(request)));
+        KeysOps.moved(
+          access,
+          KeysParse.parseOwner(await readObject(request)),
+          Date.now(),
+        );
         return noContent();
       case "GET /keys":
         return json(KeysOps.list(access));
@@ -102,14 +110,25 @@ class KeysDomain extends DurableObject<Env> {
         return json(await KeysOps.change(access, ref, body, Date.now()));
       }
       case "DELETE /keys/:number(\\d+)":
-        KeysOps.remove(access, ref);
+        KeysOps.remove(
+          access,
+          ref,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
         return noContent();
       case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
         const body = KeysParse.parseGive(await readObject(request));
         return json(await KeysOps.give(access, ref, agentId, body, Date.now()));
       }
       case "DELETE /keys/:number(\\d+)/users/:agentId(\\d+)":
-        KeysOps.takeAway(access, ref, agentId);
+        KeysOps.takeAway(
+          access,
+          ref,
+          agentId,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
         return noContent();
       case "GET /held":
         return json(await KeysOps.held(access));
