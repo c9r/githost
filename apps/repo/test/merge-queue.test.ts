@@ -8,6 +8,8 @@ import { actOf } from "./fixtures/acts.ts";
 import { describe, expect, it } from "vitest";
 import * as AgentWorkOps from "../src/agent-work/agent-work-ops.ts";
 import * as CiOps from "../src/ci/ci-ops.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as MergeQueueActor from "../src/merge-queue/merge-queue-actor.ts";
 import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
@@ -20,6 +22,7 @@ import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import {
@@ -29,6 +32,7 @@ import {
   acting,
   eventTypes,
   queued,
+  OTHER,
   PERSON,
   thrown,
   withAct,
