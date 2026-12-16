@@ -929,10 +929,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                     pack: job.pack,
                     key: job.key,
                     extra: job.extra,
-                    ...(job.kind === "rewrite" && job.kept !== undefined
-                      ? { kept: job.kept }
-                      : {}),
-                    ...(job.kind === "rewrite" ? splitBody(job) : {}),
+                    ...(job.kept === undefined ? {} : { kept: job.kept }),
+                    ...splitBody(job),
                     wait: true,
                   },
                   rootsKey: job.rootsKey,
