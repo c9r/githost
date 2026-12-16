@@ -253,7 +253,8 @@ organization, and nothing else that manages an account:
 work and place in the organization. A token it gave an agent ends when it does, and so does every
 token that agent makes or gives with it, its own agents' included. The answer says when, in
 `token_expires_at` (`null`: never). An agent without another token stops there, until its owner, signed
-in, replaces its token. An agent githost runs needs no token of its own, so it carries on, and
+in, replaces its token. The person it answers to hears in their notifications a week before and again
+the day before, once for all the agents whose tokens end together. An agent githost runs needs no token of its own, so it carries on, and
 an agent it makes can hold a token that doesn't end. If a token leaks, look through the agents it made
 ([If a token leaks](../using/access.md#if-a-token-leaks)): its end doesn't stop them all. The same
 holds for an agent made, restored or given a token with a full-access token.

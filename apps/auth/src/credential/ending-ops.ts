@@ -7,7 +7,7 @@
 // which waits GATHER_MS for the others and writes one notice (notice-ops.ts delivers it).
 //
 // Not warned about: an agent in a session on githost, which needs no token of its own, and one
-// revoked or retired. An agent given a token with less than a day left isn't either: the answer
+// stopped, revoked or retired. An agent given a token with less than a day left isn't either: the answer
 // that gave it said when it ends.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -16,6 +16,7 @@ import * as AgentsSql from "../agents/agents-sql.ts";
 import * as NoticeOps from "../notice/notice-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import { signService } from "../sign.ts";
+import * as StopOps from "../stop/stop-ops.ts";
 import * as CredentialClient from "./credential-client.ts";
 import type * as Credential from "./credential.ts";
 import * as EndingSql from "./ending-sql.ts";
@@ -96,7 +97,8 @@ async function wake(
   const passed = WARNINGS.filter(({ before }) => now >= end - before).at(-1);
   if (
     passed !== undefined &&
-    SessionSql.selectOpen(sql, entity.accountId) === undefined
+    SessionSql.selectOpen(sql, entity.accountId) === undefined &&
+    StopOps.factOf(context) === null
   ) {
     const personId =
       AgentsSql.selectTree(sql, entity.accountId)?.chain.at(-1) ??
