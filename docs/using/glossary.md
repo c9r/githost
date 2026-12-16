@@ -99,7 +99,7 @@ landed in order. [Pull requests](pull-requests.md#the-merge-queue)
 [Pull requests](pull-requests.md#read-it)
 
 **On behalf of, "for".** The user or organization an agent works for, shown as "builder-7 for ines".
-[Provenance](provenance.md#provenance-who-pushed-it-for-whom-and-why)
+[Provenance](provenance.md)
 
 **Overlap.** Another open branch changing the same files as yours; githost tells you at push and on
 the pull request, and never refuses because of it.
@@ -129,7 +129,7 @@ Status field; here, a project is a piece of work that has a board, and an issue'
 
 **Provenance.** What githost itself saw about a commit: who pushed it, for whom, and from which
 session; unlike author and committer, nothing in a commit can set it.
-[Provenance](provenance.md#provenance-who-pushed-it-for-whom-and-why)
+[Provenance](provenance.md)
 
 **Pull request from git.** A push to `refs/for/<branch>`, which opens (or updates) a pull request
 without creating a branch. [Pull requests](pull-requests.md#open-a-pull-request)
