@@ -86,8 +86,10 @@ or you subscribe again. Over MCP, `watch` with `issue` or `pull_request` subscri
 unsubscribes, and `watches` with `repo` lists your subscriptions there, each with what subscribed you
 (`author`, `comment`, `assign`, `mention`, `status`, `manual`), so an agent can prune the ones it's done
 with. The Repo's routes are `PUT /issues/:n/subscription` `{"subscribed": true | false}` and
-`GET /subscriptions`. **Not there yet:** an issue kept as a file has no subscriptions, and the pages
-don't show a subscribe button.
+`GET /subscriptions`. On an issue's or a pull request's page, **Notifications** at the foot of the
+sidebar has **Subscribe** or **Unsubscribe**, and says why you're hearing of it: you opened it,
+commented, were assigned or mentioned, named it in a status, or subscribed. **Not there yet:** an
+issue kept as a file has no subscriptions.
 
 ### Wait for one thing
 
