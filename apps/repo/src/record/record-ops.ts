@@ -1678,7 +1678,11 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
   );
   const people: RecordPeople.People =
     raw === null
-      ? { who: (a) => ({ accountId: null, name: a.name }), account: () => null }
+      ? {
+          who: (a) => ({ accountId: null, name: a.name }),
+          account: () => null,
+          owner: null,
+        }
       : await RecordPeople.people(
           context,
           emailsOf(raw),

@@ -516,10 +516,10 @@ export const DIDNT_START = "didn't start";
 /** ISO string → milliseconds (for Time). */
 export const ms = (at: string | null | undefined): number | null =>
   at !== null && at !== undefined && at !== "" ? Date.parse(at) : null;
-/** Target: `/<owner>/<repo>/settings[/access|branches]`. */
+/** Target: `/<owner>/<repo>/settings[/access|branches|actions|keys]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches" | "actions",
+  section?: "access" | "branches" | "actions" | "keys",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */

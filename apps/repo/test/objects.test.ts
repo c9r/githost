@@ -104,7 +104,11 @@ function world(base: Repo.ContextAccess): World {
       const value: CodeActions["make"]["answer"] = {
         ...made[kind],
         kind,
-        pack: { key: String(params["key"]), objects: 1, bytes: 100 },
+        pack: {
+          key: String(params["key"]),
+          objects: 1,
+          bytes: 100,
+        },
         value: null,
       };
       return { ok: true, value };
@@ -491,5 +495,15 @@ describe("POST /objects/ref", () => {
       ];
     });
     expect(said).toEqual(["422 branch must point to a commit", "blob"]);
+  });
+
+  it("says which refusal it is, as git is told", async () => {
+    await withCollab(async (base) => {
+      const w = world(base);
+      await expect(point(w, "refs/archive/x", MAIN)).rejects.toMatchObject({
+        status: 403,
+        code: "ref_reserved",
+      });
+    });
   });
 });

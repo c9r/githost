@@ -25,8 +25,10 @@ RUN userdel -r node && useradd -m -u 1000 -s /bin/bash agent \
  && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent && chmod 0440 /etc/sudoers.d/agent
 COPY --from=build /src/target/release/githostd /usr/local/bin/githostd
 COPY plugins/githost /opt/githost/plugin
+# Trusts the certificate of githost's key door when the container has one (trust-intercept.sh).
+COPY --chmod=0755 crates/githostd/trust-intercept.sh /usr/local/bin/githost-trust-intercept
 USER agent
 ENV HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash LANG=C.UTF-8 GITHOSTD_PLUGIN_DIR=/opt/githost/plugin
 WORKDIR /home/agent
 # tini: githostd isn't written to be process 1, which must reap every orphan the agent leaves.
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githostd", "container"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githostd", "container"]
