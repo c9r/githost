@@ -180,13 +180,15 @@ type DueRow = {
   readonly actor: string | null;
   readonly admin: number;
   readonly attempts: number;
+  readonly reason: string;
+  readonly firstAt: number | null;
 };
 
 /** The slots due by `t`, earliest first, at most `limit`. */
 function dueSlots(sql: SqlStorage, t: number, limit: number): DueRow[] {
   return sql
     .exec<DueRow>(
-      "SELECT key, repo, actor, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
+      "SELECT key, repo, actor, admin, attempts, reason, first_at AS firstAt FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
       t,
       limit,
     )
@@ -245,6 +247,23 @@ function retrySlot(sql: SqlStorage, key: string, due: number): void {
       key,
     )
     .toArray();
+}
+
+/** The account can't read it yet: asked again at `due`. */
+function holdSlot(sql: SqlStorage, key: string, due: number): void {
+  sql
+    .exec("UPDATE slots SET due = ? WHERE key = ? RETURNING key", due, key)
+    .toArray();
+}
+
+/** How many slots wait for anything, counting at most `limit`. */
+function countDue(sql: SqlStorage, limit: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM slots WHERE due IS NOT NULL LIMIT ?)",
+      limit,
+    )
+    .one().n;
 }
 
 const SETTLED =
@@ -557,12 +576,14 @@ export {
   pruneSlots as prune,
   SETTLE_MARK,
   ackSlots as ack,
+  countDue,
   countReady,
   dropRepoSlots as dropRepo,
   dropAskers,
   dropSlot as drop,
   dueSlots as due,
   heardSlot as heard,
+  holdSlot as hold,
   heardSoFar,
   heldOf,
   leaseSlot as lease,

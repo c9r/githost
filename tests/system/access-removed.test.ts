@@ -255,6 +255,24 @@ void describe("access taken away holds on the next request", () => {
     strictEqual(await write("Taken out"), 404);
   });
 
+  void it("an agent mentioned before it's let in hears of it once it is, and not before", async () => {
+    const title = "Who sweeps the den?";
+    const inbox = async (): Promise<string> =>
+      JSON.stringify(await did(scout, "GET", "/api/v3/notifications?all=true"));
+    await did(ada, "DELETE", scoutAt);
+    await did(ada, "POST", `/api/v3/repos/${DEN}/issues`, {
+      title,
+      body: `@${AGENT} could you?`,
+    });
+    await new Promise((r) => setTimeout(r, 10_000));
+    ok(!(await inbox()).includes(title));
+    await did(ada, "PUT", scoutAt, { permission: "pull" });
+    const until = Date.now() + 90_000;
+    while (!(await inbox()).includes(title) && Date.now() < until)
+      await new Promise((r) => setTimeout(r, 1000));
+    ok((await inbox()).includes(title), await inbox());
+  });
+
   void it("a member removed from an organization", async () => {
     deepStrictEqual(await reads(cal, VAULT), NOTHING);
     await joinOrg();

@@ -1492,7 +1492,8 @@ describe("threads: settling, counts and reads", () => {
     expect(await unread(name, "stranger")).toBe(0);
     fake.readableThrows = false;
     await settle(name);
-    expect(await unread(name, "stranger")).toBe(1);
+    // The one it was mentioned in before it could read it, too.
+    expect(await unread(name, "stranger")).toBe(2);
   });
 
   it("tells a team's member nothing of a private repository they can't read", async () => {
@@ -1509,6 +1510,94 @@ describe("threads: settling, counts and reads", () => {
     );
     await settle(name);
     expect(await unread(name, "stranger")).toBe(0);
+  });
+
+  it("keeps a line addressed to someone who can't read it yet, and tells them once they can", async () => {
+    const name = await fresh("agent");
+    const secret: Inbox.RepoRef = {
+      ...personRepo,
+      repoId: 778,
+      visibility: "private",
+    };
+    fake.readable.set(778, false);
+    const said = (n: number, over: Partial<Inbox.Delivery>) =>
+      deliver(
+        name,
+        delivery(n, { event: "late" + String(n), repo: secret, ...over }),
+      );
+    await said(1, {
+      reason: "assign",
+      state: { v: 1, now: { assigned: "1" }, was: { assigned: "0" } },
+    });
+    await said(2, { reason: "comment" });
+    await settle(name);
+    // Nothing is listed, counted, offered or waking, and what it only followed is gone.
+    expect(await unread(name, "agent")).toBe(0);
+    expect((await threadsOf(name, "agent")).threads).toEqual([]);
+    expect(
+      await ok(name, "POST", "/deliveries/take", as("agent")),
+    ).toMatchObject({ delivery: null });
+    expect(fake.wakes).toEqual([]);
+    const held = (): Promise<string[]> =>
+      runInDurableObject(
+        env.InboxDomain.getByName(name),
+        (_: InboxDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ key: string }>("SELECT key FROM slots")
+            .toArray()
+            .map((r) => r.key),
+      );
+    expect(await held()).toHaveLength(1);
+    // An hour on, it's given the repository; it hears within as long again.
+    await settle(name, 3_600_000);
+    expect(await unread(name, "agent")).toBe(0);
+    fake.readable.set(778, true);
+    await settle(name, 4_500_000);
+    expect((await threadsOf(name, "agent")).threads).toMatchObject([
+      { reason: "assign" },
+    ]);
+  });
+
+  it("gives up after a week on what someone never comes to read, and keeps no more than its bound", async () => {
+    const name = await fresh("agent");
+    const secret: Inbox.RepoRef = {
+      ...personRepo,
+      repoId: 778,
+      visibility: "private",
+    };
+    fake.readable.set(778, false);
+    const count = (): Promise<number> =>
+      runInDurableObject(
+        env.InboxDomain.getByName(name),
+        (_: InboxDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ n: number }>("SELECT COUNT(*) AS n FROM slots")
+            .one().n,
+      );
+    await deliver(
+      name,
+      delivery(1, { event: "w1", repo: secret, reason: "assign" }),
+    );
+    let asked = 0;
+    for (let day = 0; day < 8; day++) {
+      fake.calls = [];
+      await settle(name, 86_400_000);
+      asked += fake.calls.filter((c) => c.startsWith("roles")).length;
+    }
+    expect(await count()).toBe(0);
+    expect(asked).toBeLessThan(10);
+    for (let n = 0; n < 230; n++)
+      await deliver(
+        name,
+        delivery(100 + n, {
+          event: "m" + String(n),
+          repo: secret,
+          reason: "mention",
+        }),
+      );
+    await settle(name);
+    await settle(name, 60_000);
+    expect(await count()).toBeLessThan(201);
   });
 
   it("delivers an account notice at once, as its own thread", async () => {

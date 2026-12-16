@@ -6,13 +6,14 @@
 // A line goes as the deliveries it was made of, each change at its own version, and settles at the
 // heir by the heir's own role. A message goes by itself, by the way one to a retired agent does: its
 // sender may message the heir, or it stays. What stays behind: what only concerned the agent
-// (heir-ops.ts, ADDRESSED), what it had muted, and what its heir did themselves.
+// (inbox-addressed.ts), what it had muted, and what its heir did themselves.
 import type * as Queue from "@githost/lib/queue";
 import { PRIORITY_BACKGROUND } from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { parseText, reachOf, repoRefOf, stored } from "../inbox-json.ts";
 import { actorOf, isIdList, isReason, subjectOf } from "../inbox-json.ts";
 import type * as Ctx from "../inbox-context.ts";
+import { ADDRESSED } from "../inbox-addressed.ts";
 import type * as Inbox from "../inbox.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as SlotsOps from "../slots/slots-ops.ts";
@@ -94,7 +95,7 @@ function deliveriesOf(
     const held = now[k];
     if (held === undefined) continue;
     const [value, v, reason] = held;
-    if (!isReason(reason) || !HeirOps.ADDRESSED[reason]) continue;
+    if (!isReason(reason) || !ADDRESSED[reason]) continue;
     const id = String(v) + "|" + reason;
     const part = parts.get(id) ?? { reason, v, now: {}, was: {} };
     part.now[k] = value;

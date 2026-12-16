@@ -26,11 +26,13 @@
 // Interleaving (settle): the one await is that call, between reading the due slots and firing them;
 // each slot is fired from its row as re-read in the second transaction.
 import type * as Queue from "@githost/lib/queue";
+import { ADDRESSED } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as Ctx from "../inbox-context.ts";
 import {
   actorOf,
   isIdList,
+  isReason,
   parseText,
   reachOf,
   repoRefOf,
@@ -102,6 +104,9 @@ const ASK_CEILING_MS = 10_000;
 const SETTLE_TURN = 50;
 /** A failed readability check waits this long, doubling per attempt, up to the ceiling. */
 const RETRY_MS = 30_000;
+/** How long a line addressed to someone who can't read it yet is kept for them, and how many are. */
+const HOLD_MS = 7 * 86_400_000;
+const MAX_HELD = 200;
 
 function kindOf(reason: string): SettleKind {
   if (
@@ -761,6 +766,22 @@ interface Turn {
   roles: Map<string, Role> | "failed";
 }
 
+/**
+ * When to ask again about a line the account can't read, or null to give it up. Someone may be
+ * assigned an issue, or mentioned, before they're given the repository, and nothing tells an Inbox
+ * when they are: a grant, a team, a membership, the repository opening up. So a line addressed to
+ * them waits as long again as it has waited, for HOLD_MS, and is heard at most that late. Until then
+ * it's no thread: nothing lists or counts it. What they only followed is dropped, as ever.
+ */
+function heldUntil(r: SlotsSql.DueRow, t: number): number | null {
+  const { reason } = r;
+  const firstAt = r.firstAt ?? 0;
+  const last = firstAt + HOLD_MS;
+  return isReason(reason) && ADDRESSED[reason] && t < last
+    ? Math.min(t + Math.max(RETRY_MS, t - firstAt), last)
+    : null;
+}
+
 const pairKey = (repoId: number, accountId: number): string =>
   String(repoId) + ":" + String(accountId);
 
@@ -902,7 +923,10 @@ async function settle(
           checked(r) !== undefined &&
           !roles.has(pairKey(repo.repoId, self))
         ) {
-          SlotsSql.drop(sql, r.key);
+          const again = heldUntil(r, t);
+          if (again === null || SlotsSql.countDue(sql, MAX_HELD) >= MAX_HELD)
+            SlotsSql.drop(sql, r.key);
+          else SlotsSql.hold(sql, r.key, again);
           continue;
         }
       }

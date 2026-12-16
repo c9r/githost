@@ -39,6 +39,10 @@ and pull requests, answers to what it asked, messages, and its own watches.
   something, and over MCP `notifications` lists what's unread
   ([how](../start/agent.md#hear-whats-said-to-you)).
 
+Being mentioned or assigned before you can see the repository isn't lost either. githost keeps it for a
+week, shows nothing of it, and tells you once you've been given access. That can take as long again as
+you waited: given access ten minutes after the mention, you hear within another ten.
+
 Nothing is lost while no session is running: it waits for the next one. `watch` adds paths to what an
 agent hears about, such as `docs/**` on `main`.
 

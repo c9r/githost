@@ -9,38 +9,11 @@
 import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
+import { ADDRESSED } from "../inbox-addressed.ts";
 import { deliveryOf } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
 import * as Stream from "../stream/stream.ts";
 import * as ThreadsOps from "../threads/threads-ops.ts";
-
-/**
- * Whether each reason says the line was addressed to the agent, by someone who'd want it heard. The
- * rest are what it followed, and its own affairs, which end with it.
- */
-const ADDRESSED: Readonly<Record<Inbox.Reason, boolean>> = {
-  assign: true,
-  review_requested: true,
-  mention: true,
-  team_mention: true,
-  delegated: true,
-  decision: true,
-  next: true,
-  goal_closed: true,
-  message: true,
-  author: false,
-  comment: false,
-  state_change: false,
-  ci_activity: false,
-  manual: false,
-  account: false,
-  invitation: false,
-  subscribed: false,
-  watch: false,
-  hook: false,
-  goal: false,
-  budget: false,
-};
 
 const isAddressed = (d: Inbox.Delivery): boolean =>
   !d.look && d.reason !== null && ADDRESSED[d.reason];
@@ -179,12 +152,4 @@ function take(
   });
 }
 
-export {
-  ADDRESSED,
-  deliveriesOf,
-  forward,
-  forwardMessage,
-  isFinal,
-  messageOf,
-  take,
-};
+export { deliveriesOf, forward, forwardMessage, isFinal, messageOf, take };
