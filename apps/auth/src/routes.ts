@@ -824,9 +824,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/usage/claude",
     whileStopped: true,
     accepts: [service(["engine"], "container")],
-    subrequests: 6,
-    summary:
-      "What one call to Claude used, as the engine read Claude's answer at its door, on its claim for this agent's container: the spend of an agent in githost's own container, on its newest such session, once per call, priced and written to the budget that let it go (`budgetId`, POST /claude/spend; or the one it spends from now), its own or one above it (POST /budget/below/spend, 1, and 1 for each it's passed on to). When that can't be reached, from the agent's queue until it has it.",
+    subrequests: 8,
   },
   {
     aspect: "usage",

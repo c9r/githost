@@ -4512,6 +4512,15 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/api/runner/claude/used",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine's count of what one call of a container's agent to Claude used, read from Claude's answer, on its claim for that container alone: auth's POST /usage/claude at the agent (1), its spend (or the limiter, 1, for a claim that doesn't verify).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/api/runner/jobs/take",
     accepts: [raw],
     subrequests: 7,

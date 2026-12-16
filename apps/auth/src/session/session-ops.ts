@@ -955,6 +955,7 @@ async function startAs(
       now,
     );
     TranscriptOps.begin(context, ref.id, keepDays);
+    // In githost's own container, the engine counts its calls to Claude: that's its spend.
     if (guide !== null) writeGuide(context, ref, guide, by.id, now);
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
