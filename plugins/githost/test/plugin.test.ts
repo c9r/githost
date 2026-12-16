@@ -2147,7 +2147,7 @@ void describe("asking again about the status", () => {
     assert.match(quiet.said[0] ?? "", /haven't said what you're on/);
   });
 
-  void test("a review and a comment name the pull request they're on, never their own ids", () => {
+  void test("a review and a comment name the pull request they're on, never their own ids; a push to a ref that isn't a branch or tag isn't work", () => {
     const since = parseSince({
       agent: true,
       status: SAID,
@@ -2170,6 +2170,13 @@ void describe("asking again about the status", () => {
           repo: "mona/kiosk",
           kind: "issues.comment_created",
           number: 9,
+        },
+        {
+          at: new Date(T0 + 30_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "refs.pushed",
+          ref: "refs/land/lock",
+          head: "c0df33c",
         },
       ],
       more: false,

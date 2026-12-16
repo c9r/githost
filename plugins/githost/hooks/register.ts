@@ -1316,6 +1316,12 @@ export function parseSince(x: unknown): Since | undefined {
       typeof d.kind !== "string"
     )
       continue;
+    // A push to a branch or a tag is work; one to another ref (land.ts's refs/land/lock) is plumbing.
+    if (
+      d.kind === "refs.pushed" &&
+      !(typeof d.ref === "string" && /^refs\/(heads|tags)\//.test(d.ref))
+    )
+      continue;
     since.push({
       at: d.at,
       repo: d.repo,
