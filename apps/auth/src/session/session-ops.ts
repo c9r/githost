@@ -1759,6 +1759,9 @@ function enqueueLine(context: Account.Context, line: Session.Line): void {
  * The line as the agent's Inbox takes it: the gateway's goal and role deliveries (events/goal.ts,
  * sessions-routes.ts setRole), reason `goal`, its subject the session, settled on facet `goal` or
  * `role`. The goal's event is per goal version, the role's per its setAt, so a repeat lands once.
+ * The goal's subject carries the session's id, which keys its slot: its version counts from 0 in
+ * each session, and a slot shared by the agent's sessions would take a later session's version 1
+ * for news already heard, and drop it unsaid. The role's setAt only grows, so its slot is the agent's.
  */
 function lineDelivery(
   agent: Account.BotDef,
@@ -1788,6 +1791,7 @@ function lineDelivery(
       event: "goal:" + line.session + ":" + String(line.version),
       subject: {
         type: "Session",
+        id: line.session,
         title: line.now === "" ? "Goal cleared" : "Goal: " + line.now,
         url: page,
       },
