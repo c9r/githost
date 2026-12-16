@@ -234,6 +234,7 @@ void describe("pulls: list, read, edit, merge", () => {
         sha: "f".repeat(40),
         merged: true,
         message: "Pull Request successfully merged",
+        bypass: null,
       },
     });
     assert.deepEqual(collabCalls.at(-1)?.body, { method: "rebase" });
