@@ -111,22 +111,25 @@ describe("decisions: the rules", () => {
     ...over,
   });
 
-  it("the author's side never approves: the author, an agent it owns, an agent its chain holds; the author's owner may", () => {
+  it("the author never approves; an agent acting for them reviews as itself without counting, and never merges; the author's owner's counts", () => {
     const f = (holder: number): Decisions.Facts => facts({ holder });
     expect(
       DecisionsRules.canDecide(f(AGENT), who(AGENT), "approve"),
     ).toMatchObject({ ok: false, status: 403 });
+    const owned = who(FIFTH, { actor: { accountId: FIFTH, ownerId: AGENT } });
+    const chained = who(AUTHORS_AGENT, { chain: [AGENT, OWNER] });
+    expect(DecisionsRules.canDecide(f(FIFTH), owned, "approve")).toMatchObject({
+      ok: true,
+      counts: false,
+    });
+    expect(
+      DecisionsRules.canDecide(f(AUTHORS_AGENT), chained, "approve"),
+    ).toMatchObject({ ok: true, counts: false });
+    // A merge is githost's own: the author's whole side stays refused.
     expect(
       DecisionsRules.canDecide(
-        f(FIFTH),
-        who(FIFTH, { actor: { accountId: FIFTH, ownerId: AGENT } }),
-        "approve",
-      ).ok,
-    ).toBe(false);
-    expect(
-      DecisionsRules.canDecide(
-        f(AUTHORS_AGENT),
-        who(AUTHORS_AGENT, { chain: [AGENT, OWNER] }),
+        facts({ kind: "merge", holder: AUTHORS_AGENT }),
+        chained,
         "approve",
       ),
     ).toMatchObject({ ok: false, status: 403 });
@@ -340,7 +343,7 @@ describe("decisions: a review", () => {
     ]);
   });
 
-  it("refuses the author's side even when handed to it, or when it reviews directly, and nothing of theirs counts at the gate", async () => {
+  it("keeps an author's agent's review as its own, handed to it or given directly, and nothing of theirs counts at the gate", async () => {
     const out = await withCollab((access) => {
       const n = openPull(access);
       DecisionsOps.askReview(access, writer(OWNER), n, PERSON, T0);
@@ -362,38 +365,33 @@ describe("decisions: a review", () => {
         { action: "delegate", to: AUTHORS_AGENT },
         T0 + 1,
       );
-      const refused = thrown(() =>
-        DecisionsOps.act(
-          access,
-          { ...acting(AUTHORS_AGENT, "write", OWNER), chain: [AGENT, OWNER] },
-          d.id,
-          { action: "approve" },
-          T0 + 2,
-        ),
+      const decided = DecisionsOps.act(
+        access,
+        AS_AGENT,
+        d.id,
+        { action: "approve" },
+        T0 + 2,
       );
-      // A review given directly by an agent the author created: refused too (main's isAuthorish).
-      const direct = thrown(() =>
-        PullsOps.submitReview(
-          access,
-          { ...acting(AUTHORS_AGENT, "write", OWNER), chain: [AGENT, OWNER] },
-          n,
-          { event: "APPROVE" },
-          T0 + 3,
-        ),
+      // A review given directly by an agent the author created: kept as its own too.
+      const direct = PullsOps.submitReview(
+        access,
+        AS_AGENT,
+        n,
+        { event: "APPROVE" },
+        T0 + 3,
       );
       return {
         toAuthor,
-        refused,
-        direct: direct.status,
+        decided: decided.state,
+        direct: direct.state,
         approvals: MergeOps.gate(access, { acting: null, bypass: false }, n)
           .approvals,
       };
     });
     expect(out.toAuthor).toMatchObject({ status: 422 });
     expect(out.toAuthor.message).toMatch(/author can't decide/);
-    expect(out.refused.status).toBe(403);
-    expect(out.refused.message).toMatch(/even when delegated/);
-    expect(out.direct).toBe(422);
+    expect(out.decided).toBe("approved");
+    expect(out.direct).toBe("APPROVED");
     expect(out.approvals).toEqual([]);
   });
 
