@@ -547,7 +547,8 @@ function replacing(
     throw new HttpError({
       status: 403,
       type: "not-saver",
-      message: "A key inherited from an agent is changed only by whoever inherited it",
+      message:
+        "A key inherited from an agent is changed only by whoever inherited it",
     });
   if (writer.kind === "person" && admin) return "yes";
   return "ask";
@@ -637,24 +638,28 @@ async function change(
     if (current === undefined) throw notFound();
     // A new value is a version too: who saved it is as it was asked about.
     if (current.version !== body.version) throw changedMeanwhile();
-    const key = KeysSql.updateKey(sql, {
-      ...current,
-      about: body.about ?? current.about,
-      box,
-      place,
-      ...(body.value === null
-        ? {}
-        : {
-            shape: keyShapeOf(body.value, place.hosts),
-            savedBy: by,
-            savedAt: now,
-            saverHome: writer.kind === "agent" ? writer.home : null,
-          }),
-      // Only what decides where the key goes: its page says who to ask about that.
-      ...(body.value === null && body.where === null
-        ? {}
-        : { changedBy: by, changedAt: now }),
-    }, despite?.service ?? null);
+    const key = KeysSql.updateKey(
+      sql,
+      {
+        ...current,
+        about: body.about ?? current.about,
+        box,
+        place,
+        ...(body.value === null
+          ? {}
+          : {
+              shape: keyShapeOf(body.value, place.hosts),
+              savedBy: by,
+              savedAt: now,
+              saverHome: writer.kind === "agent" ? writer.home : null,
+            }),
+        // Only what decides where the key goes: its page says who to ask about that.
+        ...(body.value === null && body.where === null
+          ? {}
+          : { changedBy: by, changedAt: now }),
+      },
+      despite?.service ?? null,
+    );
     return viewOf(context, key, KeysSql.selectUsers(sql, ref));
   });
 }
@@ -765,7 +770,8 @@ async function requireGiver(
     throw new HttpError({
       status: 403,
       type: "not-saver",
-      message: "A key an agent saved is given only by that agent, or whoever inherited it",
+      message:
+        "A key an agent saved is given only by that agent, or whoever inherited it",
     });
   if (agentId === giver.id) throw notBelow();
   return giver.id;
