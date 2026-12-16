@@ -6,6 +6,7 @@
 //
 // Values cross the object's edge as JSON, so absence there is GitHub's `null`.
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type * as Issues from "../issues/issues.ts";
 
 /** The object's name for Project `id`. */
 const projectName = (id: number): string => "p" + String(id);
@@ -292,6 +293,17 @@ interface ItemAdd {
   readonly number: number;
 }
 
+/**
+ * PUT /items/facts: an item's issue or pull request as its Repo tells it changed (project-items-ops.ts),
+ * on repo's own claim S(repo, project-facts).
+ */
+interface FactsTold {
+  readonly repoId: number;
+  /** The repository's name now: the item keeps its owner's login as it had it. */
+  readonly repo: string;
+  readonly issue: Issues.Val;
+}
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -403,6 +415,7 @@ interface ProjectAccess {
 export type {
   Archived,
   ContentFacts,
+  FactsTold,
   CustomFieldType,
   DraftAdd,
   DraftFacts,
