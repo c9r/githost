@@ -1049,6 +1049,7 @@ export const down = (n: number): string =>
 /** What a refused request answers in the model's place. */
 export const UNKNOWN =
   "githost hasn't said what this agent may still spend, so nothing was sent to the model. The session and its files stay as they are. It goes on once githost answers.";
+// githostd knows a session held at its budget by this answer's first words (runner.rs BUDGET_SPENT).
 export const SPENT =
   "This agent's budget is spent, or what's left wouldn't cover another step, so nothing more was sent to the model. The session and its files stay as they are, and it goes on from here when its budget is raised.";
 export const HELPER_STOPPED =
