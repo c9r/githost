@@ -532,7 +532,10 @@ interface PullEdit {
   readonly mentions: readonly Repo.AccountId[];
 }
 
-/** Whether a verdict by `acting` is inside the branches they're held to; never when that's unknown. */
+/**
+ * Whether `acting` may act on branch `base`, by the branches they're held to: a verdict there, or a
+ * push whose auto-merge lands there. Never when that's unknown.
+ */
 function mayJudge(acting: Issues.Acting, base: string): boolean {
   return acting.act.credential.refs.every((list) =>
     matchesAny("refs/heads/" + base, list),

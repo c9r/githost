@@ -87,7 +87,7 @@ const agentClaims = (
     owner,
     chain: [],
     token: null,
-    credential: { kind: "token", id: "t-agent" },
+    credential: { kind: "token", id: "t-agent", expiresAt: null },
     session: null,
     grantVersion,
   },

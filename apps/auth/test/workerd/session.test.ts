@@ -376,6 +376,179 @@ describe("a session's principal", () => {
   });
 });
 
+/** The agent's budget, $20, with nothing left: `allotted` handed to agents it made, the rest spent. */
+function spendAll(context: Account.Context, allotted = 0): void {
+  Money.given(context, 20_000_000);
+  Money.spent(context, 20_000_000 - allotted);
+  if (allotted === 0) return;
+  const other = AGENT + 900;
+  LedgerSql.append(
+    context,
+    Ledger.moneyEntry({
+      id: "fund:" + crypto.randomUUID(),
+      kind: "open",
+      at: Date.now(),
+      microUsd: -allotted,
+      agentId: other,
+      otherId: other,
+      byId: AGENT,
+    }),
+  );
+}
+
+/** The person funds the agent with a dollar more. */
+async function fund(): Promise<void> {
+  const answer = await call(
+    AGENT,
+    await seal("person"),
+    "POST",
+    "/budget/fund",
+    { amount: 1_000_000 },
+  );
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+}
+
+const SPENT = {
+  status: 422,
+  body: {
+    type: "budget",
+    message: "mona/scout has nothing left of its $20.00 budget: fund it first",
+  },
+};
+
+/**
+ * The person starts the agent, and `meanwhile` happens to it while the owner picks its runner, where
+ * the start awaits: what the start threw. Nothing may be left live.
+ */
+async function startDuringPick(
+  meanwhile: (context: Account.Context) => void,
+): Promise<unknown> {
+  return await inAccount(AGENT, async (context) => {
+    const AccountDomain: DurableObjectNamespace = new Proxy(
+      context.env.AccountDomain,
+      {
+        get(target, prop): unknown {
+          if (prop !== "getByName") {
+            const value: unknown = Reflect.get(target, prop);
+            return value;
+          }
+          return (name: string) => {
+            meanwhile(context);
+            return target.getByName(name);
+          };
+        },
+      },
+    );
+    const access: Account.ContextAccess = {
+      context: { ...context, env: { ...context.env, AccountDomain } },
+      caller: { kind: "claims", opened: await open(await seal("person")) },
+      rid: "test",
+    };
+    try {
+      await SessionOps.startSession(access, startBody(), Date.now());
+      return undefined;
+    } catch (error) {
+      return error;
+    } finally {
+      expect(SessionSql.selectLive(context.sql, AGENT)).toBeUndefined();
+      expect(SessionSql.list(context.sql, AGENT, null, 10)).toEqual([]);
+    }
+  });
+}
+
+describe("an agent with nothing left of its budget", () => {
+  it("isn't started, by anyone who may start it, until it's funded", async () => {
+    await world();
+    await inAccount(AGENT, (c) => {
+      spendAll(c);
+    });
+    expect(await start()).toMatchObject(SPENT);
+    // Naming the runner skips the owner's pick, not the check.
+    expect(await start({ runner: "r1" })).toMatchObject(SPENT);
+    expect(
+      await call(AGENT, await seal("admin"), "POST", "/session", startBody()),
+    ).toMatchObject(SPENT);
+    expect(await jobs()).toEqual([]);
+    expect(
+      (await call(AGENT, await seal("person"), "GET", "/session", null)).status,
+    ).toBe(404);
+    await fund();
+    await started();
+    expect(await jobs()).toHaveLength(1);
+  });
+
+  it("is told apart when it handed its budget on rather than spent it", async () => {
+    await world();
+    await inAccount(AGENT, (context) => {
+      spendAll(context, 18_000_000);
+    });
+    expect(await start()).toMatchObject({
+      status: 422,
+      body: {
+        type: "budget",
+        message:
+          "mona/scout has nothing left of its $20.00 budget (it handed $18.00 to agents it made): fund it first",
+      },
+    });
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("isn't resumed, renewed or woken; its live session stays as it was", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    await inAccount(AGENT, (c) => {
+      spendAll(c);
+    });
+    const count = (await jobs()).length;
+    expect(await start({ fresh: true })).toMatchObject(SPENT);
+    const wake = async (): Promise<{ status: number; body: unknown }> =>
+      await call(AGENT, await seal("person"), "POST", "/session/wake", null);
+    expect(await wake()).toMatchObject(SPENT);
+    expect(await jobs()).toHaveLength(count);
+    expect(await newest()).toMatchObject({ id, state: "asleep" });
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    expect(await start({ resume: true })).toMatchObject(SPENT);
+    expect(await jobs()).toHaveLength(count);
+  });
+
+  it("keeps a goal or role set meanwhile, and isn't woken for it", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    await inAccount(AGENT, (c) => {
+      spendAll(c);
+    });
+    const count = (await jobs()).length;
+    const set = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/goal",
+      { goal: { repo: "mona/site", number: 8 }, message: null },
+    );
+    expect(set).toMatchObject({
+      status: 200,
+      body: { goal: { repo: "mona/site", number: 8 }, goalVersion: 1 },
+    });
+    expect(await jobs()).toHaveLength(count);
+    // With headroom again, the same change wakes it.
+    await fund();
+    await call(AGENT, await seal("person"), "PUT", "/session/goal", {
+      goal: { repo: "mona/site", number: 9 },
+      message: null,
+    });
+    expect(await jobs()).toHaveLength(count + 1);
+  });
+
+  it("is refused when the spend lands during the owner's pick", async () => {
+    await world();
+    const refused = await startDuringPick(spendAll);
+    expect(refused).toMatchObject({ status: 422, type: "budget" });
+    expect(await jobs()).toEqual([]);
+  });
+});
+
 describe("starting", () => {
   it("starts on the owner's pick, records it starting, and queues the start on that runner", async () => {
     await world();
@@ -452,44 +625,14 @@ describe("starting", () => {
   it("refuses a start whose agent is revoked or retired during the owner's pick, leaving nothing live", async () => {
     await world();
     for (const column of ["revokedAt", "retiredAt"] as const) {
-      const refused = await inAccount(AGENT, async (context) => {
-        // The pick's call is where the start awaits: the agent goes meanwhile.
-        const meanwhile: DurableObjectNamespace = new Proxy(
-          context.env.AccountDomain,
-          {
-            get(target, prop): unknown {
-              if (prop !== "getByName") {
-                const value: unknown = Reflect.get(target, prop);
-                return value;
-              }
-              return (name: string) => {
-                AccountSql.update(context.sql, {
-                  accountId: AGENT,
-                  [column]: Date.now(),
-                });
-                return target.getByName(name);
-              };
-            },
-          },
-        );
-        const access: Account.ContextAccess = {
-          context: {
-            ...context,
-            env: { ...context.env, AccountDomain: meanwhile },
-          },
-          caller: { kind: "claims", opened: await open(await seal("person")) },
-          rid: "test",
-        };
-        try {
-          await SessionOps.startSession(access, startBody(), Date.now());
-          return undefined;
-        } catch (error) {
-          return error;
-        } finally {
-          expect(SessionSql.selectLive(context.sql, AGENT)).toBeUndefined();
-          expect(SessionSql.list(context.sql, AGENT, null, 10)).toEqual([]);
-          AccountSql.update(context.sql, { accountId: AGENT, [column]: null });
-        }
+      const refused = await startDuringPick((context) => {
+        AccountSql.update(context.sql, {
+          accountId: AGENT,
+          [column]: Date.now(),
+        });
+      });
+      await inAccount(AGENT, (context) => {
+        AccountSql.update(context.sql, { accountId: AGENT, [column]: null });
       });
       expect(refused, column).toMatchObject({ status: 422, type: "revoked" });
     }
@@ -1433,6 +1576,7 @@ describe("the wake check", () => {
       why: "budget",
     });
     await inAccount(AGENT, (c) => {
+      spendAll(c);
     });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
   });

@@ -631,13 +631,15 @@ async function enqueueWake(
   });
 }
 
-/** An asleep session gets a wake (its goal or role set anew); a refusal leaves the change standing. */
+/**
+ * An asleep session gets a wake (its goal or role set anew); a refusal leaves the change standing.
+ * One with nothing left of its budget isn't woken: funding it wakes it, and it hears the change then.
+ */
 async function wakeIfAsleep(
   access: Account.ContextAccess,
   session: Session.Val,
   by: Principal,
 ): Promise<void> {
-  if (session.state !== "asleep") return;
   try {
     await enqueueWake(access, session, by);
   } catch (error) {
@@ -704,7 +706,7 @@ async function startSession(
   const by = await StopOps.standingOf(access);
   if (held !== undefined) StopOps.requireMayLift(context, by, held);
   const asked = body.goal === null ? null : await keptDays(access, body.goal);
-  let agent = requireRunnable(refreshAgent(context));
+  let agent = requireRunnable(context);
   const { sql } = context;
   const accountId = agent.accountId;
   let live = SessionSql.selectLive(sql, accountId);
@@ -739,7 +741,7 @@ async function startSession(
     runner = await pickRunner(access, agent);
     // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
     // and nothing has been recorded yet, so nothing is left live.
-    agent = requireRunnable(refreshAgent(context));
+    agent = requireRunnable(context);
     live = SessionSql.selectLive(sql, accountId);
     if (live !== undefined) throw busy();
   }
@@ -835,15 +837,40 @@ async function startSession(
   return Session.viewOf(started);
 }
 
-/** The agent, if it may start a session: not revoked or retired (422 otherwise). */
-function requireRunnable<A extends Account.Val>(agent: A): A {
+/** The agent, if it may start a session: not revoked or retired, with something left of its budget (422). */
+function requireRunnable(
+  context: Account.Context,
+): Account.BotDef & Account.Val {
+  const agent = refreshAgent(context);
   if (agent.revokedAt !== null || agent.retiredAt !== null)
     throw new HttpError({
       status: 422,
       type: "revoked",
       message: "This agent is revoked or retired",
     });
+  requireUnspent(context, agent);
   return agent;
+}
+
+/**
+ * Refuse (422) to have an agent with nothing left of its budget run, whoever asks: funding it comes
+ * first. It says how much the agent handed to the agents it made, which it didn't spend.
+ */
+function requireUnspent(context: Account.Context, agent: Account.BotDef): void {
+  if (spent === undefined) return;
+  throw new HttpError({
+    status: 422,
+    type: "budget",
+    message:
+      agent.login +
+      " has nothing left of its " +
+      (spent.budget === null ? "" : Budget.usd(spent.budget) + " ") +
+      "budget" +
+      (spent.allotted === 0
+        ? ""
+        : " (it handed " + Budget.usd(spent.allotted) + " to agents it made)") +
+      ": fund it first",
+  });
 }
 
 const busy = (): HttpError =>
@@ -1169,13 +1196,14 @@ function lineDelivery(
   };
 }
 
-/** POST /session/wake: wake its asleep (or running) session now (1). */
+/** POST /session/wake: wake its asleep (or running) session now (1), unless nothing is left of its budget. */
 async function wakeSession(access: Account.ContextAccess): Promise<void> {
   const by = await requireMayRun(access);
   const { context } = access;
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined || live.state === "starting") throw noSession();
+  requireUnspent(context, agent);
   try {
     await enqueueWake(access, live, by);
   } catch (error) {
