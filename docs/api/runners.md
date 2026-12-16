@@ -60,7 +60,7 @@ or the organization's.
   may install what it likes. It has 4 GiB of memory and half a CPU.
 - **As many run at once as your account has places for,** 20 by default, which a site administrator
   can change. Past that, a start or a wake waits, never failing, for the next of your agents to go to
-  sleep or stop. A stop or retire never waits.
+  sleep or stop, or while githost can't count how many are running. A stop or retire never waits.
 - **Its minutes are your account's minutes,** the same allowance CI's checks use: the time its
   container runs, rounded up to a whole minute each time it runs, counted each hour while it runs and
   the rest as it stops. An agent asleep has no container and uses none. Once they're used up, as for
@@ -257,8 +257,10 @@ An ended session says why (`ended_why`) and, when someone stopped or renewed it,
 (`ended_by`; null when the runner ended it on its own). A stop its runner failed, or never answered,
 reads `stopped, not confirmed: …`: the session may still be running there, and the runner is told to
 stop it as soon as it reports it. `kept` says what its runner kept of its
-work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work wasn't kept
-(`{"repo", "result", "notes"}`). It's null until the session ends.
+work: each repository's ended branch (`{"repo", "repository", "ref", "sha"}`), or why its work
+wasn't kept (`{"repo", "repository", "result", "notes"}`). `repo` is the repository's folder in the
+agent's; `repository` is its `owner/name` here, or null when the runner didn't say. It's null until
+the session ends. The session's page shows it.
 
 | Request                                                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -399,9 +401,11 @@ Jobs come in order, one at a time per agent, so a stop never overtakes its start
 `resume` or `wake` waits while the runner's running sessions fill its capacity, without holding up the
 others. A lease that lapses offers the job again; after ten leases without an answer it fails.
 
-**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "ref"?,
+**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "url"?, "ref"?,
 "sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}, "resumed"?, "why"?}`. A resume's ack says
-whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A start, resume or
+whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A kept entry's `url`
+is the repository's clone URL the runner pushed to; githost keeps its `owner/name` as the entry's
+`repository`, and nothing else of it. A start, resume or
 fresh that succeeded has its session running (with the harness's `native_id`); one that failed ends it, with
 the `error` as why. A stop, fresh or retire ends the session it stops; until it's answered the
 session is `stopping`, so the agent can still push its work.
