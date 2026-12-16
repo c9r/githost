@@ -1156,11 +1156,13 @@ async function retirePage(
   if (state.retirePhase === "children") {
     const tree = AgentsSql.selectTree(sql, entity.accountId);
     if (tree === undefined) return false;
-    const children = TreeSql.pageChildren(sql, state.retireAfter, MOVE_PAGE);
+    // Read again after that await: a child may have joined and rewound the cursor meanwhile.
+    const page = TreeSql.selectState(sql);
+    const children = TreeSql.pageChildren(sql, page.retireAfter, MOVE_PAGE);
     const done = await Promise.all(
       children.map((id) => moveChild(context, tree, id, rid)),
     );
-    let after = state.retireAfter;
+    let after = page.retireAfter;
     let moved = 0;
     let failed = false;
     for (const [i, id] of children.entries()) {
@@ -1172,8 +1174,8 @@ async function retirePage(
       moved++;
     }
     TreeSql.advanceRetireChildren(sql, {
-      from: state.retireAfter,
       after,
+      gen: page.retireGen,
       moved,
     });
     return failed;
