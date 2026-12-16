@@ -819,6 +819,65 @@ function repoAnswer(s: Sent): Answer {
           },
         ],
         outside: [],
+        query: null,
+      },
+    };
+  if (s.path.startsWith("/record/board?layout=list"))
+    return {
+      status: 200,
+      body: {
+        project: "",
+        layout: "list",
+        schema: null,
+        pending: false,
+        builtFrom: null,
+        cards: [
+          {
+            path: "issues/ship.md",
+            project: "",
+            number: 4,
+            title: "Ship it",
+            state: "doing",
+            column: "doing",
+            start: "2026-12-01",
+            due: "2026-12-10",
+            pastDue: true,
+            rank: null,
+            parent: { path: "issues/epic.md", title: "The epic" },
+            children: { total: 0, closed: 0, late: 0 },
+            assignees: ["mona"],
+            labels: [],
+            movable: true,
+            held: null,
+          },
+          {
+            path: "#12",
+            project: "",
+            number: 12,
+            title: "Reported by someone",
+            state: "open",
+            column: null,
+            start: null,
+            due: null,
+            pastDue: false,
+            rank: null,
+            parent: null,
+            children: { total: 0, closed: 0, late: 0 },
+            assignees: ["mona"],
+            labels: ["bug"],
+            movable: false,
+            held: null,
+          },
+        ],
+        next: '[1,"","","#12"]',
+        query: {
+          text: "assignee:mona",
+          errors: [],
+          strange: [],
+          matched: 2,
+          read: 30,
+        },
+        truncated: false,
       },
     };
   if (s.path.startsWith("/record/board"))
@@ -828,6 +887,22 @@ function repoAnswer(s: Sent): Answer {
         project: "projects/web",
         schema: null,
         pending: true,
+        query: s.path.includes("q=")
+          ? {
+              text: "is:open bogus:",
+              errors: [
+                {
+                  start: 8,
+                  end: 14,
+                  token: "bogus:",
+                  message: "bogus: takes a value",
+                },
+              ],
+              strange: [],
+              matched: 9,
+              read: 9,
+            }
+          : null,
         columns: [
           {
             value: "todo",
@@ -1097,7 +1172,10 @@ function repoAnswer(s: Sent): Answer {
       : { status: 200, body: COMMENT };
   if (s.path === "/issues/7/comments") return { status: 201, body: COMMENT };
   if (s.path === "/issues")
-    return { status: 201, body: { ...ISSUE, number: 8 } };
+    return {
+      status: 201,
+      body: { ...ISSUE, number: 8, kept: "no-files", refused: null },
+    };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
   if (s.path === "/watches/fix/once")
     return at(s.body, "thing") === "issue/7"
@@ -2343,6 +2421,13 @@ describe("the issue tools", () => {
     expect(at(sent[0]?.body, "assignees")).toEqual([102, SCOUT]);
     expect(at(sent[0]?.body, "mentions")).toEqual([102, SCOUT]);
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
+    // Which kind it made and why, so an agent expecting a file isn't surprised by a number.
+    expect(at(r.body, "result", "structuredContent", "kept")).toMatch(
+      /keeps no issue files \(no \.githost\/ folder\), so it's a numbered issue/,
+    );
+    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
+      "opened #8: this repository keeps no issue files",
+    );
   });
 
   it("a write naming more people than one text tells says who wasn't told", async () => {
@@ -4632,6 +4717,82 @@ describe("board, schema, promote, overlaps, session", () => {
       offset: 3,
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
+    // A view's query, as the web's filter box takes it: the repo applies it, the answer says how
+    // many it matched and what didn't parse, and the table link carries it.
+    const viewed = await callTool(w, w.accounts.person.token, "board", {
+      repo: "mona/kiosk",
+      path: "projects/web",
+      q: "is:open bogus:",
+    });
+    expect(repoSent(w).at(-1)?.path).toBe(
+      "/record/board?project=projects%2Fweb&q=is%3Aopen+bogus%3A",
+    );
+    const v = at(viewed.body, "result", "structuredContent");
+    expect([at(v, "matched"), at(v, "query_errors")]).toEqual([
+      9,
+      ["bogus: takes a value"],
+    ]);
+    expect(at(v, "columns", 0, "rest")).toMatch(
+      /\?layout=table&q=is%3Aopen%20bogus%3A#todo$/,
+    );
+    // The roadmap: one list by date, then the undated open cards (a numbered issue has no dates),
+    // a page at a time from `after`.
+    const road = await callTool(w, w.accounts.person.token, "board", {
+      repo: "mona/kiosk",
+      layout: "roadmap",
+      q: "assignee:mona",
+      after: '[0,"2026-11-01","","issues/a.md"]',
+    });
+    expect(repoSent(w).at(-1)?.path).toBe(
+      "/record/board?layout=list&project=&q=assignee%3Amona&include=undated&after=%5B0%2C%222026-11-01%22%2C%22%22%2C%22issues%2Fa.md%22%5D",
+    );
+    const r = at(road.body, "result", "structuredContent");
+    expect(at(r, "cards")).toEqual([
+      {
+        path: "issues/ship.md",
+        number: 4,
+        title: "Ship it",
+        column: "doing",
+        start: "2026-12-01",
+        due: "2026-12-10",
+        past_due: true,
+        assignees: ["mona"],
+        labels: [],
+        parent: "The epic",
+      },
+      {
+        number: 12,
+        title: "Reported by someone",
+        column: null,
+        start: null,
+        due: null,
+        assignees: ["mona"],
+        labels: ["bug"],
+      },
+    ]);
+    expect([at(r, "next"), at(r, "matched")]).toEqual(['[1,"","","#12"]', 2]);
+    expect(at(r, "page")).toMatch(
+      /\/mona\/kiosk\/board\?layout=roadmap&q=assignee%3Amona$/,
+    );
+    // A roadmap has no columns to page, and `after` pages only a roadmap.
+    for (const wrong of [
+      { layout: "roadmap", column: "todo" },
+      { after: "x" },
+      { layout: "table" },
+    ])
+      expect(
+        at(
+          (
+            await callTool(w, w.accounts.person.token, "board", {
+              repo: "mona/kiosk",
+              ...wrong,
+            })
+          ).body,
+          "result",
+          "isError",
+        ),
+        JSON.stringify(wrong),
+      ).toBe(true);
     const s = await callTool(w, w.accounts.person.token, "schema", {
       repo: "mona/kiosk",
     });

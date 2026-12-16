@@ -22,6 +22,7 @@ import { errorResponse } from "../error-response.ts";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Env } from "../cloudflare.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
@@ -70,6 +71,8 @@ import * as AccountSql from "./account-sql.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  // Before any aspect whose triggers write to it.
+  ...AuditSql.migrations,
   ...AccountSql.migrations,
   ...CredentialSql.migrations,
   ...RateLimitSql.migrations,
