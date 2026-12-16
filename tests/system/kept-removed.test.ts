@@ -208,9 +208,11 @@ void describe("a kept tip removed for good", () => {
       });
     });
     ok(up, "serve exited before ready:\n" + tail);
-    ada = (await claimFirstAdminSession(base, CODE, OWNER)).token;
+    const admin = await claimFirstAdminSession(base, CODE, OWNER);
+    ada = admin.token;
     await did(ada, "POST", "/api/v3/admin/users", { login: WRITER });
-    const link = await did(ada, "POST", "/api/admin/signin/links", {
+    // A sign-in link is made in a session the administrator signed in to, never with a token.
+    const link = await did(admin.session, "POST", "/api/admin/signin/links", {
       login: WRITER,
     });
     bob = (await signInByLink(base, String(field(link, "url")), WRITER, WRITER))
