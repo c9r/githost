@@ -46,8 +46,16 @@ pub(crate) fn gateway(dir: PathBuf, net: Net, gets: std::sync::Arc<std::sync::at
     url
 }
 
-fn serve(req: tiny_http::Request, dir: &Path, net: Net) {
+fn serve(mut req: tiny_http::Request, dir: &Path, net: Net) {
     let key = req.url().split_once("/internal/packs/").map(|(_, k)| k.replace('/', "_")).unwrap_or_default();
+    // A single put (an index stored, `ranged::store_index`): kept as the key's file.
+    if *req.method() == tiny_http::Method::Put {
+        let mut body = Vec::new();
+        req.as_reader().read_to_end(&mut body).ok();
+        std::fs::write(dir.join(&key), body).ok();
+        req.respond(tiny_http::Response::from_string("{}")).ok();
+        return;
+    }
     let Ok(mut f) = std::fs::File::open(dir.join(&key)) else {
         req.respond(tiny_http::Response::empty(404)).ok();
         return;

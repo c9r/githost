@@ -1747,7 +1747,16 @@ fn fill_one(cfg: &Cfg, repo: &str, k: &str) -> Res<Filled> {
                         // Logged: which repositories still need their indexes backfilled.
                         eprintln!("fill {repo}: {k} has no stored index: indexed as it arrives");
                         filled.indexed += 1;
-                        fetch_and_index(cfg, repo, k)?
+                        let o = fetch_and_index(cfg, repo, k)?;
+                        // Healed as it's filled: the index just made is stored beside the pack, so the
+                        // next cold fill reads it. Only the repository's own packs: a fork's base's
+                        // aren't this engine's to write. Best effort, as store_index is.
+                        if k.starts_with(&format!("{repo}/"))
+                            && let Some(idx) = &o.index_path
+                        {
+                            ranged::store_index(cfg, k, idx);
+                        }
+                        o
                     }
                 };
                 if record(cfg, repo, k, &o)? {
@@ -5106,6 +5115,7 @@ mod fill_tests {
         let mut filled = Filled::default();
         drop(ensure_packs_counted(&cfg, "r", &keys, &mut filled).unwrap());
         assert_eq!((filled.fetched, filled.indexed), (3, 1), "{filled}");
+        assert!(root.join("remote/r_p1.idx").exists(), "the index made for p1 is stored beside it");
         assert!(gets.load(std::sync::atomic::Ordering::Relaxed) > 20, "each pack in many ranges");
         let view = View::of(&cfg, "r", &keys).unwrap();
         let db = view.odb().unwrap();
