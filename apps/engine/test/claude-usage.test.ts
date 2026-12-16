@@ -110,6 +110,32 @@ void describe("what a call to Claude used", () => {
     assert.deepEqual(await r.used, { ...USED, output: 1 });
   });
 
+  void it("reckons a stream cut off before its end from the text it streamed, and says it didn't end", async () => {
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const open = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    const r = reading(open, "text/event-stream");
+    const reader = r.body.getReader();
+    for (const piece of [START, TEXT, TEXT]) {
+      controller?.enqueue(encoder.encode(piece));
+      await reader.read();
+    }
+    await reader.cancel();
+    // Two deltas of 29 characters: 58, at three a token.
+    assert.deepEqual(await r.used, { ...USED, output: 20 });
+    assert.equal(await r.ended, false);
+  });
+
+  void it("says a stream read to its message_stop ended, its counts Claude's own", async () => {
+    const r = reading(body([START, TEXT, DELTA, STOP]), "text/event-stream");
+    await new Response(r.body).text();
+    assert.deepEqual(await r.used, USED);
+    assert.equal(await r.ended, true);
+  });
+
   void it("is nothing for an answer that says nothing of a model", async () => {
     for (const [text, type] of [
       ["not json", "application/json"],

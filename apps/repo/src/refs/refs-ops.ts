@@ -14,6 +14,7 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
+import * as CoverOps from "../packs/cover-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -154,6 +155,9 @@ function applyRefs(
     },
     now,
   );
+  // A clone's cover a ref moved away from goes, and the next is asked for now (cover-ops.ts).
+  if (results.some((r) => r.ok === true))
+    CoverOps.refsMoved(access.context, now);
   if (first) chooseDefault(access, results, write, now);
   // An update let past its branch's rule is in the audit log with it.
   AuditBypass.recordSkips(

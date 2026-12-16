@@ -12,6 +12,9 @@ import {
 /** The owner's Tenant making the Project it just numbered. */
 const CONSTRUCT = service(["repo"], "projects");
 
+/** An item's Repo telling it its issue changed (project-items-ops.ts). */
+const FACTS = service(["repo"], "project-facts");
+
 const READ = [anonymous, principal];
 const WRITE = [principal];
 
@@ -130,7 +133,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 4,
     summary:
-      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's GET /issues/:n (1), the directory's logins (1), its counts (1).",
+      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's POST /project-items/:n, which reads the issue and records the membership (1), the directory's logins (1), its counts (1). One it already is: the Tenant (1), the Repo's GET /issues/:n (1).",
   },
   {
     aspect: "projects",
@@ -172,9 +175,18 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/items/:itemId(\\d+)",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The item goes, with its values (a writer's). 204. The Tenant (1), the directory's counts (1).",
+      "The item goes, with its values (a writer's). 204. The Tenant (1), the directory's counts (1), an issue's Repo forgetting the membership (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/items/facts",
+    accepts: [FACTS],
+    subrequests: 1,
+    summary:
+      "Projects.FactsTold, from an item's Repo (S(repo, project-facts)): the item's copy of its issue or pull request told again, and GitHub's default workflows (closed or merged → Status Done, from open). → {itemId}; 404 when the Project or its item for the issue is gone. The directory's logins (1).",
   },
 ];
 
