@@ -5,7 +5,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as AccountOps from "../account/account-ops.ts";
 import type { Env } from "../cloudflare.ts";
-import type { Caller } from "../route-guard.ts";
+import { bearerOf, type Caller } from "../route-guard.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialClient from "./credential-client.ts";
 import * as CredentialOps from "./credential-ops.ts";
@@ -55,4 +55,45 @@ async function postServiceVerify(
   }
 }
 
-export { postServiceVerify };
+/**
+ * `POST /service/credential/leaked {hashes, where}`: repo's claim (S(repo, leaked) for the account
+ * the credentials belong to) passed on as it came to that Account's POST /credential/leaked (1):
+ * auth adds no authority of its own.
+ */
+async function postServiceLeaked(
+  env: Env,
+  request: Request,
+  caller: Caller,
+): Promise<Response> {
+  const accountId =
+    caller.kind === "claims" &&
+    caller.opened.claims.kind === "service" &&
+    caller.opened.claims.acting.kind === "for"
+      ? caller.opened.claims.acting.id
+      : undefined;
+  const token = bearerOf(request);
+  if (accountId === undefined || token === undefined)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Leaked credentials are ended for the account they belong to",
+    });
+  const body = await AccountOps.readJson(request);
+  const result = await CredentialClient.postLeaked(
+    { AccountDomain: env.AccountDomain, token },
+    { accountId },
+    {
+      hashes:
+        AccountOps.isRecord(body) && Array.isArray(body["hashes"])
+          ? body["hashes"].filter((h): h is string => typeof h === "string")
+          : [],
+      where:
+        AccountOps.isRecord(body) && typeof body["where"] === "string"
+          ? body["where"]
+          : "",
+    },
+  );
+  return AccountOps.json(result);
+}
+
+export { postServiceLeaked, postServiceVerify };

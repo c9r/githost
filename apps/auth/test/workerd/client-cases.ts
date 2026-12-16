@@ -129,6 +129,22 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
         sent,
       ),
   },
+  aLeakedHashThatNamesNothingIsCounted: {
+    f: CredentialF.aLeakedHashThatNamesNothingIsCounted,
+    call: (sent) =>
+      CALLS["POST /credential/leaked"](
+        CredentialF.aLeakedHashThatNamesNothingIsCounted,
+        sent,
+      ),
+  },
+  repoEndsLeakedCredentialsThroughAuthService: {
+    f: CredentialF.repoEndsLeakedCredentialsThroughAuthService,
+    call: (sent) =>
+      CALLS["POST /service/credential/leaked"](
+        CredentialF.repoEndsLeakedCredentialsThroughAuthService,
+        sent,
+      ),
+  },
   gitVerifiesAPersonalTokenThroughAuthService: {
     f: CredentialF.gitVerifiesAPersonalTokenThroughAuthService,
     call: (sent) =>

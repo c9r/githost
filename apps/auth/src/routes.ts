@@ -1150,6 +1150,17 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "POST",
+    path: "/credential/leaked",
+    // A leaked credential ends even while its agent is stopped.
+    whileStopped: true,
+    accepts: [service(["auth", "repo"], "leaked")],
+    subrequests: 1,
+    summary:
+      "{hashes: [≤32 SHA-256 hex], where}: end each live credential of this account they name (a personal token, a web session, an agent's session token), found leaked (a transcript, a write a repository would publish), and tell its people by notice. S(auth|repo, leaked) for this account. Credential.LeakedResult {revoked, unknown}; an agent's grant change reaches its home Tenant (1).",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
     path: "/tokens/made-by",
     accepts: [service(["auth"], "member-left")],
     subrequests: 1,
@@ -1392,6 +1403,15 @@ const SERVICE_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "{meter, credential}: charge a request git serves on a seal it cached to that seal's account, as api and mcp charge theirs at the Account (git holds no Account binding): the claim, S(git, rate) on the seal, passed on to the Account's POST /rate/charge (1). The rate state, refused or not; 401 once the credential no longer stands.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/service/credential/leaked",
+    accepts: [service(["repo"], "leaked")],
+    subrequests: 1,
+    summary:
+      "{accountId, hashes, where}: repo's leaked credentials, passed on with its claim to that account's POST /credential/leaked (1), for a front that holds no Account binding.",
   },
   {
     aspect: "credential",
