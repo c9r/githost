@@ -1243,6 +1243,11 @@ export interface CodeActions {
       author?: { name: string; email: string };
       now?: number;
       /**
+       * Squash only: the pull's stored sessions (push option, API), ≤20. The squash commit's
+       * message gains an `Agent-Session:` trailer for each, beside its commits' trailer sessions.
+       */
+      sessions?: readonly string[] | undefined;
+      /**
        * Push hooks (api.rs merge_hooks): the answer's `hooks` is push-hooks' for `ref` moving to
        * the merge's tip, from the objects it just wrote. `spec`: the matchers, percent-encoded
        * JSON; `head`: the default branch and its tip. Never on a dry run.

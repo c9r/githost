@@ -589,6 +589,7 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     commits: a.commits,
     carriedBy: a.carried_by ?? null,
     sessions: a.sessions ?? [],
+    sessionsTruncated: a.sessions_truncated ?? false,
     sessionsIgnored: a.sessions_ignored ?? 0,
     githost: a.hooks?.githost?.ref ?? null,
   };

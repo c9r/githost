@@ -597,6 +597,14 @@ describe("MergePath", () => {
         },
       }));
       const n = openPull(w.access);
+      // The pull's stored session (a push option's): the engine writes it as a trailer.
+      ProvenanceSql.addPullSessions(
+        w.access.context.sql,
+        [n],
+        ["https://claude.ai/code/session_01Stored"],
+        AGENT,
+        T0,
+      );
       await MergePath.merge(w.access, asOwner, n, {
         method: "squash",
         commitMessage: "Fixes the overlap.",
@@ -606,6 +614,27 @@ describe("MergePath", () => {
     expect(calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
     );
+    expect(calls[1]?.params["sessions"]).toEqual([
+      "https://claude.ai/code/session_01Stored",
+    ]);
+  });
+
+  it("gives a merge commit no sessions: its originals keep theirs", async () => {
+    const calls = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      ProvenanceSql.addPullSessions(
+        w.access.context.sql,
+        [n],
+        ["https://claude.ai/code/session_01Stored"],
+        AGENT,
+        T0,
+      );
+      await MergePath.merge(w.access, asOwner, n, { method: "merge" });
+      return w.calls;
+    });
+    expect(calls[1]?.action).toBe("merge");
+    expect(calls[1]?.params).not.toHaveProperty("sessions");
   });
 
   it("keeps a pull's newest sessions, each URL once, and counts every one it was given", async () => {
