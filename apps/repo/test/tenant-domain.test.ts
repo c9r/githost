@@ -6181,14 +6181,14 @@ describe("the feed and reviews, as a reader sees them", () => {
     ]);
     expect((await say(issue)).dropped).toEqual([]);
 
-    // It's answered in the agent's next status: there's no other place to settle it.
+    // It's answered in the agent's next status: there's no route to settle it with.
     expect(
       (
         await call(home, "POST", "/statuses/settled", as("agent"), {
           settle: [{ status: first.id, n: 2, as: "wrong" }],
         })
       ).status,
-    ).toBe(404);
+    ).toBe(405);
   });
 
   it("marks a guess someone answered, on the words said again too, until the agent has moved on", async () => {
