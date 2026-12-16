@@ -1188,6 +1188,10 @@ impl Runner {
             self.token_for(&session)?;
             self.clone_repos(&s, &job.repos)?;
             let l = self.launch(&s, self.telling(&session, self.prompt(job)))?;
+            record(
+                &self.home,
+                json!({ "session": session, "launching": "claude --bg" }),
+            );
             self.claude.start(&l)
         })();
         match r {
@@ -1261,11 +1265,22 @@ impl Runner {
                 r.url.clone(),
                 dest.display().to_string(),
             ];
+            // Each step of a start says so: a start that never ends otherwise leaves no trace but
+            // its session, "starting" (githost.ai, a 300 MB clone).
+            record(
+                &self.home,
+                json!({ "session": s.session, "cloning": r.url }),
+            );
+            let began = Instant::now();
             let (code, _, err) = crate::harness::run("git", &args, None, &env, CLONE_TIMEOUT)
                 .map_err(|e| format!("cloning {}: {e}", r.url))?;
             if code != 0 {
                 return Err(format!("cloning {}: {}", r.url, err.trim()));
             }
+            record(
+                &self.home,
+                json!({ "session": s.session, "cloned": r.url, "secs": began.elapsed().as_secs() }),
+            );
         }
         Ok(())
     }
