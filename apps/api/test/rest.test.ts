@@ -1,11 +1,12 @@
 // REST v3 through api: the caller, the seal on the Domain call, and what only api adds (paging
 // parameters, Link, ETag and 304, 301). What each read answers is @githost/rest's, tested there.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   notModified,
   pageQueryOf,
   pageResponse,
 } from "../src/rest/rest-http.ts";
+import { expirationOf } from "../src/rest/credential-http.ts";
 import { forStranger } from "../src/rest/strangers.ts";
 import {
   REPO_VIEW,
@@ -394,10 +395,50 @@ describe("rate limits", () => {
     ).toEqual(["/rate/charge", "/service/credentials/verify"]);
   });
 
-  it("refuses past the primary limit 403 and the secondary 429, in GitHub's words", async () => {
+  it("logs one line a request: who made it, and its owner, never its credential", async () => {
+    const w = fakeWorld();
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await call(w, "GET", PIN + "?per_page=5", {
+        auth: "Bearer " + w.accounts.agent.token,
+      });
+      await call(w, "GET", PIN);
+    } finally {
+      log.mockRestore();
+    }
+    const parsed: unknown[] = lines.map((l): unknown => JSON.parse(l));
+    expect(parsed).toEqual([
+      expect.objectContaining({
+        front: "api",
+        method: "GET",
+        path: PIN,
+        status: 200,
+        caller: "account",
+        login: "mona/scout",
+        owner: 101,
+        resource: "core",
+      }),
+      expect.objectContaining({
+        caller: "anonymous",
+        login: null,
+        owner: null,
+      }),
+    ]);
+    expect(lines.join("\n")).not.toContain(w.accounts.agent.token);
+  });
+
+  it("refuses past the primary limit 403, the owner's shared one 403 and the secondary 429, in GitHub's words", async () => {
     for (const [refused, status, message] of [
       ["primary", 403, /^API rate limit exceeded for user ID \d+\./],
       ["secondary", 429, /^You have exceeded a secondary rate limit\./],
+      [
+        "owner",
+        403,
+        /^API rate limit exceeded for the owner of user ID \d+: .*share one bucket.*A site administrator can raise/,
+      ],
     ] as const) {
       const w = fakeWorld({ rateRefused: refused });
       const auth = "Bearer " + w.accounts.person.token;
@@ -411,7 +452,7 @@ describe("rate limits", () => {
       );
       expect(field(r.body, "status")).toBe(String(status));
       expect(r.headers.get("retry-after")).toBe("30");
-      if (refused === "primary")
+      if (refused !== "secondary")
         expect(r.headers.get("x-ratelimit-remaining")).toBe("0");
       expect(w.sent.slice(before).some((s) => s.to === "repo")).toBe(false);
     }
@@ -529,6 +570,20 @@ describe("a fine-grained token's account and org writes", () => {
       body: { title: "t" },
     });
     expect(issue.status).not.toBe(403);
+    // So are a repository's keys: its Repo decides, by the token's secrets permission.
+    const key = await call(
+      w,
+      "PUT",
+      "/api/repos/acceptance/pin/keys/SITE_TOKEN",
+      {
+        auth: narrow,
+        body: {
+          value: "made-up",
+          where: { hosts: ["api.example.com"], headers: [], calls: null },
+        },
+      },
+    );
+    expect(JSON.stringify(key.body)).not.toContain("fine-grained tokens can't");
     // Nothing reached a Domain for the refused ones.
     expect(
       w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
@@ -1018,5 +1073,74 @@ describe("a pull request's files and commits", () => {
       pull: 5,
       params: { files: false },
     });
+  });
+});
+
+describe("what the caller's credential may do", () => {
+  const PIN = "/api/v3/repos/acceptance/pin";
+  const told = (h: Headers) => ({
+    scopes: h.get("x-oauth-scopes"),
+    asked: h.get("x-accepted-oauth-scopes"),
+    permissions: h.get("x-githost-token-permissions"),
+    accepted: h.get("x-accepted-github-permissions"),
+  });
+
+  it("tells a person's full credential its classic scopes, a fine-grained token its permissions, and an agent neither", async () => {
+    const w = fakeWorld();
+    const as = async (token: string) =>
+      told((await call(w, "GET", PIN, { auth: "Bearer " + token })).headers);
+    expect(await as(w.accounts.person.token)).toEqual({
+      scopes:
+        "admin:org, admin:repo_hook, delete_repo, notifications, repo, user, workflow",
+      asked: "",
+      permissions: null,
+      accepted: null,
+    });
+    expect(await as(w.accounts.narrow.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read",
+      accepted: null,
+    });
+    expect(await as(w.accounts.manager.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read,agents=write",
+      accepted: null,
+    });
+    expect(await as(w.accounts.agent.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: null,
+      accepted: null,
+    });
+    // A stranger is told nothing of a credential.
+    expect(told((await call(w, "GET", PIN)).headers)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: null,
+      accepted: null,
+    });
+  });
+
+  it("names what a refused request takes, beside what the token has", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/user/repos", {
+      auth: "Bearer " + w.accounts.narrow.token,
+      body: { name: "kiosk" },
+    });
+    expect(r.status).toBe(403);
+    expect(told(r.headers)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read",
+      accepted: "administration=write",
+    });
+  });
+
+  it("writes a token's end as GitHub does", () => {
+    expect(expirationOf(Date.UTC(2026, 11, 31, 23, 59, 59, 250))).toBe(
+      "2026-12-31 23:59:59 UTC",
+    );
   });
 });

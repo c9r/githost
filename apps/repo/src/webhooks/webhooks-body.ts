@@ -70,6 +70,7 @@ import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import * as RecordNumbers from "../record/record-numbers.ts";
+import type * as RecordSql from "../record/record-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import type * as Releases from "../releases/releases.ts";
@@ -436,7 +437,13 @@ async function issues(
   action: string,
 ): Promise<Shaped> {
   const { context } = access;
-  const row = await issueNumbered(context, Number(ev.subject.id));
+  const was = ev.payload["was"];
+  const row =
+    action === "deleted" && typeof was === "object" && was !== null
+      ? (
+          await RecordNumbers.issuesOf(context, [was as RecordSql.NumberedRow])
+        )[0]
+      : await issueNumbered(context, Number(ev.subject.id));
   if (row === undefined) return () => null;
   const issue = issueAsOf(row, action, ev.at);
   const more = detail(context, action, ev.payload);

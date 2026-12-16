@@ -225,12 +225,7 @@ async function role(
   const home =
     q.homeId === null
       ? null
-      : await TenantAuth.homeGrant(
-          context,
-          q.accountId,
-          q.homeId,
-          q.writes ? q.repoId : null,
-        );
+      : await TenantAuth.homeGrant(context, q.accountId, q.homeId);
   if (home !== null && q.homeId !== context.entity.tenantId)
     MadeOps.visited(context, q.repoId, q.accountId, q.chain, home, Date.now());
   return {
@@ -256,13 +251,8 @@ async function role(
 /**
  * `GET /reach/grants/:accountId`: an agent homed here, its grant and version. 404 for any other
  * account, and for an agent whose grant hasn't arrived: the caller refuses it (fail closed).
- * `writes`: the repository it's asked for a write in; null for a read.
  */
-function grantOf(
-  context: Tenant.Context,
-  accountId: number,
-  writes: number | null,
-): GrantAnswer {
+function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
   const a = DirectorySql.selectAccount(context.sql, accountId);
   const row =
     a === undefined || a.kind !== "Bot"
@@ -280,6 +270,7 @@ function grantOf(
     version: row.version,
     grant,
     stopped: row.stopped,
+    stoppedBy: row.stoppedBy,
     resumedAt: row.resumedAt,
     retiredAt: row.retiredAt,
   };
@@ -329,6 +320,7 @@ function putGrant(
     limits,
     given: limits === given ? null : given,
     stopped,
+    stoppedBy: isNow ? (stopped?.by ?? null) : (old?.stoppedBy ?? null),
     resumedAt: began ? now : (old?.resumedAt ?? null),
     // Revoked or retired: what it was given until now isn't its again if it's restored.
     endedAt: ended ? now : null,
@@ -672,26 +664,115 @@ function requireOrg(context: Tenant.Context): void {
     refuse(404, "not-found", "Only an organization has members");
 }
 
+const NOT_A_MEMBER =
+  "Only a person or an agent can be an organization's member";
+
+/**
+ * An agent made a member, at once, as main did for one the organization or the inviter owns: its
+ * owner is the one asking, so there's no one to invite. It holds what a member holds (the base role,
+ * and its teams'), capped as ever by its chain and its own grant. Never an owner: an organization
+ * comes back to a person, and an agent that could remove its people or be its last owner wouldn't.
+ * Another account's agent is refused: its owner isn't here to agree.
+ */
+async function putAgentMember(
+  access: Tenant.ContextAccess,
+  caller: Principal,
+  accountId: number,
+  memberRole: MemberRole,
+  now: number,
+): Promise<{ readonly member: Member; readonly home: number | null }> {
+  const { context } = access;
+  requireMemberRole(memberRole);
+  const home = await agentHomeToLearn(context, accountId);
+  // Asked again after the read: an owner removed meanwhile adds no one.
+  TenantAuth.requireOwner(access, "write");
+  const owner = agentOwner(context, accountId, home);
+  if (owner === null) return refuse(404, "not-found", "No such user or agent");
+  if (owner !== context.entity.tenantId && owner !== caller.id)
+    refuse(
+      422,
+      "not-yours",
+      "An organization takes its own agents and yours as members, not another person's",
+    );
+  return writeAgentMember(access, accountId, home, now);
+}
+
+/** 422 for an agent as an owner: only a person owns an organization. */
+function requireMemberRole(memberRole: MemberRole): void {
+  if (memberRole !== "member")
+    refuse(
+      422,
+      "not-a-user",
+      "Only a person can own an organization: add the agent as a member",
+    );
+}
+
+/** Who owns an agent: this Tenant's row, the home recorded for it, or the one just learned. */
+function agentOwner(
+  context: Tenant.Context,
+  accountId: number,
+  home: number | null,
+): number | null {
+  return (
+    DirectorySql.selectAccount(context.sql, accountId)?.ownerId ??
+    ReachSql.selectAgentHome(context.sql, accountId) ??
+    home
+  );
+}
+
+/** An agent's member row written, and its home told, in one transaction; a member already is as it was. */
+function writeAgentMember(
+  access: Tenant.ContextAccess,
+  accountId: number,
+  learned: number | null,
+  now: number,
+  why?: Audit.Why,
+): { readonly member: Member; readonly home: number | null } {
+  const { context } = access;
+  return AuditActs.byCaller(
+    access,
+    now,
+    () => {
+      const member: Member = { accountId, role: "member", state: "active" };
+      if (ReachSql.selectMember(context.sql, accountId) !== undefined)
+        return { member, home: null };
+      if (learned !== null)
+        ReachSql.putAgentHome(context.sql, accountId, learned);
+      ReachSql.putMember(context.sql, accountId, "member");
+      ReachAskersOps.changed(context);
+      ReachLoginsOps.joined(context, now);
+      return {
+        member,
+        home: ViewsOps.standingChanged(context, accountId, now),
+      };
+    },
+    why,
+  );
+}
+
 /**
  * `PUT /reach/members/:accountId`: a member's role, or an invitation for an account that isn't
- * one (pending until it accepts). Refuses the last owner's demotion, and an account known here
- * that isn't a person. With the member, the home a role change goes to (null: none), which the
+ * one (pending until it accepts); an agent the organization or the caller owns joins at once
+ * (putAgentMember). Refuses the last owner's demotion, and an account known here that is neither a
+ * person nor an agent. With the member, the home a role change goes to (null: none), which the
  * route delivers to before it answers.
  */
-function putMember(
+async function putMember(
   access: Tenant.ContextAccess,
   accountId: number,
   memberRole: MemberRole,
   now: number,
-): { readonly member: Member; readonly home: number | null } {
+): Promise<{ readonly member: Member; readonly home: number | null }> {
   const context = access.context;
   requireOrg(context);
   const p = TenantAuth.requireOwner(access, "write");
-  // An account this Tenant holds is known by kind (the org's own agents live here). Any other is
-  // invited, and only a person's seal can accept, so every member is a person either way.
+  if (isAgentId(accountId))
+    return await putAgentMember(access, p, accountId, memberRole, now);
+  // An account this Tenant holds is known by kind. Any other is invited, and only a person's seal can
+  // accept, so whoever joins this way is a person.
   const known = DirectorySql.selectAccount(context.sql, accountId);
-  if (isAgentId(accountId) || (known !== undefined && known.kind !== "User"))
-    refuse(422, "not-a-user", "Only a person can be an organization's member");
+  if (known !== undefined && known.kind !== "User")
+    refuse(422, "not-a-user", NOT_A_MEMBER);
   return AuditActs.byCaller(access, now, () => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) {
@@ -745,21 +826,38 @@ function putMember(
 /**
  * `PUT /reach/members/:accountId/restore` (S(api, admin), a site administrator's restore from a
  * backup): the member written with its role as it was, with no invitation (main's restored add).
- * An open invitation to the org for them goes. Only a person is a member, as putMember has it, and
+ * An open invitation to the org for them goes. An agent comes back as a member once its owner has, and
  * the last owner isn't demoted. The home a change goes to (null: none), which the route delivers to
  * before it answers.
  */
-function restoreMember(
+async function restoreMember(
   access: Tenant.ContextAccess,
   accountId: number,
   memberRole: MemberRole,
   now: number,
-): { readonly member: Member; readonly home: number | null } {
+): Promise<{ readonly member: Member; readonly home: number | null }> {
   const { context } = access;
   requireOrg(context);
+  if (isAgentId(accountId)) {
+    requireMemberRole(memberRole);
+    const learned = await agentHomeToLearn(context, accountId);
+    const owner = agentOwner(context, accountId, learned);
+    // As removeMember keeps it: a person's agent is a member only while they are.
+    if (
+      owner === null ||
+      (owner !== context.entity.tenantId &&
+        ReachSql.selectMember(context.sql, owner) === undefined)
+    )
+      refuse(
+        422,
+        "not-a-member",
+        "The agent's owner isn't a member here: restore them first",
+      );
+    return writeAgentMember(access, accountId, learned, now, "restored");
+  }
   const known = DirectorySql.selectAccount(context.sql, accountId);
-  if (isAgentId(accountId) || (known !== undefined && known.kind !== "User"))
-    refuse(422, "not-a-user", "Only a person can be an organization's member");
+  if (known !== undefined && known.kind !== "User")
+    refuse(422, "not-a-user", NOT_A_MEMBER);
   return AuditActs.byCaller(
     access,
     now,
@@ -809,6 +907,12 @@ function removeMember(
     if (current.role === "owner" && ReachSql.countOwners(context.sql) <= 1)
       refuse(409, "last-owner", "An organization needs an owner");
     ReachSql.removeMember(context.sql, accountId);
+    // Their agents joined as theirs, so they leave with them. Their home is this person's, which the
+    // route delivers to before it answers.
+    for (const agentId of ReachSql.memberAgentsOf(context.sql, accountId)) {
+      ReachSql.removeMember(context.sql, agentId);
+      ViewsOps.standingChanged(context, agentId, now);
+    }
     // auth hears it: the tokens this person made for the organization's agents end (A2b).
     QueueSql.enqueue(
       context.sql,
@@ -1086,10 +1190,7 @@ async function putAccess(
   // After the await: the repository and the caller's standing are read again, with the write.
   requireGiver();
   if (isAgentId(accountId)) {
-    const owner =
-      DirectorySql.selectAccount(sql, accountId)?.ownerId ??
-      ReachSql.selectAgentHome(sql, accountId) ??
-      home;
+    const owner = agentOwner(context, accountId, home);
     const caller = TenantAuth.principalOf(access);
     if (
       owner === null ||
@@ -1974,7 +2075,11 @@ async function invite(
   inviter();
   // Only a person's seal accepts an org invitation: an agent's could never be accepted.
   if (ask.kind === "org" && isAgentId(ask.inviteeId))
-    refuse(422, "not-a-user", "Only a person can be an organization's member");
+    refuse(
+      422,
+      "not-a-user",
+      "An agent isn't invited to an organization: an owner adds it as a member",
+    );
   const home = await agentHomeToLearn(context, ask.inviteeId);
   return AuditActs.byCaller(access, now, () => {
     // After the await: the inviter's standing is read again, with the write.
@@ -2148,9 +2253,9 @@ async function removeInvitation(
 type AgentOwner = { readonly ownerId: number; readonly org: boolean };
 
 /**
- * The owners of `ids` (agents, at most MAX_LOOKUP), from the directory in one read: this Tenant's
- * own rows don't record a retirement (account/retired applies as a no-op here), and a retired
- * agent has no one to answer for it. An agent's home is noted while it's at hand, so an accepted
+ * The owners of `ids` (agents, at most MAX_LOOKUP), from the directory in one read: an agent
+ * can be another Tenant's, whose retirement isn't recorded here, and a retired agent has no one to
+ * answer for it. An agent's home is noted while it's at hand, so an accepted
  * grant reaches its views.
  */
 async function agentOwners(
@@ -2295,7 +2400,7 @@ async function accept(
       return refuse(
         422,
         "not-a-user",
-        "Only a person can be an organization's member",
+        "Only a person accepts an invitation to an organization",
       );
     if (row.expiresAt <= now) {
       ReachSql.removeInvitation(context.sql, inviteId);

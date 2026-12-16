@@ -82,6 +82,22 @@ function countOpen(sql: SqlStorage): number {
     .one().n;
 }
 
+/** The agent the session's newest job was for, as a runner is told it. */
+function selectAgent(
+  sql: SqlStorage,
+  session: string,
+): RunnerQueue.JobAgent | undefined {
+  const row = sql
+    .exec<JobRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM jobs WHERE session = ? ORDER BY seq DESC LIMIT 1",
+      session,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : readSpec(row.spec).agent;
+}
+
 /** A job of that kind for the session not yet answered: many ask for one, and it's done once. */
 function selectWaiting(
   sql: SqlStorage,
@@ -290,8 +306,21 @@ function countQueued(sql: SqlStorage, now: number): number {
     .one().n;
 }
 
+/** Jobs waiting to be taken that end a session (stop, retire): a container is started for those always. */
+function countQueuedEnds(sql: SqlStorage, now: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM jobs WHERE kind IN ('stop', 'retire') AND " +
+        "(state = 'queued' OR (state = 'leased' AND lease_until <= ?))",
+      now,
+    )
+    .one().n;
+}
+
 export type { JobRow };
 export {
+  countQueuedEnds,
+  selectAgent,
   KEEP_DONE,
   LEASE_MS,
   MAX_OPEN_JOBS,

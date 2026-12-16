@@ -1,4 +1,4 @@
-// register.ts's hooks on what happens in the repository (docs/using/hooks.md, "React to what happens";
+// register.ts's hooks on what happens in the repository (docs/using/mods.md, "React to what happens";
 // program projects/hooks notebooks/mods.md): each of the events a webhook could be sent sets off
 // the registration's hooks that react to it, off the write that made it, from this Domain's actor
 // queue. A hook sees the body the webhook would have (webhooks-body.ts), so whatever githost can tell
@@ -43,6 +43,7 @@ import type * as PushHooksEffects from "./pushhooks-effects.ts";
 import * as PushHooksJudge from "./pushhooks-judge.ts";
 import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
+import * as PushHooksStart from "./pushhooks-start.ts";
 
 /** Tries of one message when a call it makes doesn't answer. */
 const TRIES = 11;
@@ -297,7 +298,7 @@ async function receiveEvent(
       .map((i) => nothing(hookOf(i), "skipped", `${why} (said once)`));
   const standing = EventsSql.standingOf(sql, m);
   const hooks =
-    m.standing === "writer"
+    standing === "writer" || standing === "limited"
       ? matched
       : matched.filter((i) => reg.hooks[i]?.from === "anyone");
   const deaf = matched.filter((i) => !hooks.includes(i));
@@ -403,15 +404,41 @@ async function receiveEvent(
     );
     for (const [i, r] of taken.entries()) {
       const run = seqs[i];
-      if (run === undefined || about === null || r.effects.length === 0)
-        continue;
+      if (run === undefined || about === null) continue;
+      const effects = r.effects.flatMap((x) => (x.kind === "start" ? [] : [x]));
+      for (const x of r.effects)
+        if (x.kind === "start")
+          PushHooksStart.planStart(
+            context,
+            {
+              run,
+              hook: r.hook,
+              agent: reg.hooks.find((h) => h.name === r.hook)?.start,
+              goal: x.goal,
+              message: x.message,
+            },
+            {
+              standing,
+              sender,
+              cause: of.cause ?? {
+                event: name,
+                subject: { type: "ref", id: of.ref },
+                by: { accountId: e.by.accountId, login: sender },
+              },
+              // A push, or an issue file's event: it came in a commit, whose author line names anyone.
+              brought: moved !== null || "file" in e.ev.payload,
+            },
+            landing,
+            now,
+          );
+      if (effects.length === 0) continue;
       QueueSql.enqueue<PushHooksEffects.EffectsMessage>(
         sql,
         {
           type: "pushhooks/effects",
           run,
           hook: r.hook,
-          effects: r.effects,
+          effects,
           cause: causeOf(e.ev, about, key),
           url: `/repos/${String(context.entity.repoId)}${about.path}`,
           credit: about.credit,

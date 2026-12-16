@@ -11,6 +11,7 @@ import migration0005 from "../../migrations/credential/0005-token-runner.sql";
 import migration0006 from "../../migrations/credential/0006-ending.sql";
 import migration0007 from "../../migrations/credential/0007-made-with.sql";
 import type { Migration } from "@githost/lib/migrate";
+import * as Caps from "../caps/caps.ts";
 import * as Credential from "./credential.ts";
 
 /** The credential aspect's migrations, spread into the Domain's list. Append only. */
@@ -47,8 +48,11 @@ const TOKEN_COLUMNS =
 const ENDED =
   "min(coalesce(revokedAt, expiresAt), coalesce(expiresAt, revokedAt))";
 
-/** Most personal access tokens an account holds live; the list shows this many and says if ended ones were cut. */
-const MAX_LIVE_TOKENS = 500;
+/**
+ * Most personal access tokens any account can hold live, at the highest an administrator raises its
+ * cap to (its own is CapsOps.capOf "tokens"); the list shows this many and says if ended ones were cut.
+ */
+const MAX_LIVE_TOKENS = Caps.CEILINGS.tokens;
 /** Ended personal tokens are kept this long (docs/RETENTION.md). */
 const ENDED_TOKEN_KEEP_MS = 90 * 86_400_000;
 /** Most ended tokens one retention page deletes. */

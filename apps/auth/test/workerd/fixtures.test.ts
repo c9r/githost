@@ -7,6 +7,7 @@ import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { CLAUDE_FIXTURES } from "../fixtures/claude.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
+import { CAPS_FIXTURES } from "../fixtures/caps.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { RUNNER_FIXTURES } from "../fixtures/runner.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
@@ -39,8 +40,11 @@ const PORTED = new Set([
   "PUT /site-admin",
   "GET /whoami",
   "POST /rate/late",
+  "POST /rate/lease",
   "GET /rate",
   "PUT /rate",
+  "GET /caps",
+  "PUT /caps",
   "POST /verify",
   "POST /sessions",
   "POST /sessions/oidc",
@@ -110,6 +114,7 @@ const PORTED = new Set([
   "GET /session/token",
   "POST /session/moved",
   "POST /session/wake-check",
+  "POST /session/mod",
   "POST /session/heard",
   "PUT /session/listed",
   "POST /session/usage",
@@ -337,6 +342,7 @@ const FIXTURES: readonly AnyFixture[] = [
   ...Object.values(CREDENTIAL_FIXTURES),
   ...Object.values(CLAUDE_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
+  ...Object.values(CAPS_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),
   ...Object.values(RUNNER_FIXTURES),
   ...Object.values(SERVICE_FIXTURES),

@@ -67,7 +67,7 @@ import {
   viewSaid,
   type Change,
 } from "./views-page";
-import { repoParam } from "./format";
+import { pullPath, repoParam } from "./format";
 import {
   defaultFields,
   fieldsOf,
@@ -495,9 +495,8 @@ export function picks(
     name:
       p.path === ""
         ? rootName
-        : p.name !== ""
-          ? p.name
-          : (p.path.split("/").at(-1) ?? p.path),
+        : (p.title ??
+          (p.name !== "" ? p.name : (p.path.split("/").at(-1) ?? p.path))),
     depth: depthOf(p),
     line: p.branch?.status_line ?? p.status_line,
     open: counted ? under(p.path) : null,
@@ -976,6 +975,12 @@ export async function boardPage(
               parent: values.parent,
             }),
           );
+          // A default branch that takes only pull requests: the project's pull request, opened.
+          if (made.pull !== null)
+            return Astro.redirect(
+              `${pullPath(name, made.pull)}?${new URLSearchParams({ proposed: `${repo.defaultBranch !== null ? shortRef(repo.defaultBranch) : "The default branch"} takes changes by pull request, so ${values.name} starts here. Merge it to start the project.` })}`,
+              303,
+            );
           return Astro.redirect(
             `${here}?${new URLSearchParams({ made: made.path, as: values.name })}`,
             303,

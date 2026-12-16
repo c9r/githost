@@ -503,5 +503,15 @@ describe("connecting an OAuth client to mcp", () => {
       (await authorize({ resource: "https://elsewhere.example/mcp" })).location,
     );
     expect(otherResource.searchParams.get("error")).toBe("invalid_target");
+    // mcp.<host>/mcp, mcp's first address, which still answers and names itself: the same resource.
+    const first = new URL(
+      (
+        await authorize({
+          resource: "http://mcp." + new URL(ORIGIN).host + "/mcp",
+        })
+      ).location,
+      ORIGIN,
+    );
+    expect(first.searchParams.get("error")).toBeNull();
   });
 });

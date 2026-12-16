@@ -196,6 +196,19 @@ const KNOWN_KEYS: readonly KnownKey[] = [
 const knownKeyFor = (host: string): KnownKey | undefined =>
   KNOWN_KEYS.find((known) => known.where.hosts.includes(host));
 
+/**
+ * The service whose keys begin as `value` does, by its longest matching prefix; undefined for none. A guess
+ * from the value alone, so it only ever warns: a key of an unknown service can share a known one's prefix.
+ */
+function knownKeyByValue(value: string): KnownKey | undefined {
+  let found: { known: KnownKey; length: number } | undefined;
+  for (const known of KNOWN_KEYS)
+    for (const prefix of known.prefixes)
+      if (value.startsWith(prefix) && prefix.length > (found?.length ?? 0))
+        found = { known, length: prefix.length };
+  return found?.known;
+}
+
 /** A key githost knows nothing of: its stand-in says nothing about it, its length included. */
 const UNKNOWN_SHAPE: KeyShape = { prefix: "", length: 40, alphabet: "base62" };
 /** Characters after the prefix, fewest and most, that a stand-in can have (the engine's stand-in.ts). */
@@ -224,4 +237,4 @@ function keyShapeOf(value: string, hosts: readonly string[]): KeyShape {
 }
 
 export type { KeyShape as Shape, KnownKey };
-export { KNOWN_KEYS, UNKNOWN_SHAPE, keyShapeOf, knownKeyFor };
+export { KNOWN_KEYS, UNKNOWN_SHAPE, keyShapeOf, knownKeyByValue, knownKeyFor };

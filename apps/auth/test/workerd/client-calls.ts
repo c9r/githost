@@ -19,6 +19,8 @@ import * as PlanClient from "../../src/plan/plan-client.ts";
 import type { PitrTarget } from "@githost/lib/pitr";
 import type * as Rate from "@githost/lib/ratelimit";
 import * as RateClient from "../../src/ratelimit/ratelimit-client.ts";
+import * as CapsClient from "../../src/caps/caps-client.ts";
+import type * as Caps from "../../src/caps/caps.ts";
 import type * as Runner from "../../src/runner/runner.ts";
 import type * as Claude from "../../src/claude/claude.ts";
 import * as ClaudeClient from "../../src/claude/claude-client.ts";
@@ -290,6 +292,14 @@ const CALLS = {
     const ref = refOf(f);
     return RateClient.chargeLate(access, ref, f.body);
   },
+  "POST /rate/lease": (
+    f: Fixture<{ resource: "core" | "graphql"; want: number }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RateClient.leaseRate(access, ref, f.body);
+  },
   "GET /rate": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -299,6 +309,16 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return RateClient.setRateCaps(access, ref, f.body);
+  },
+  "GET /caps": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CapsClient.getCaps(access, ref);
+  },
+  "PUT /caps": (f: Fixture<Caps.Set, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CapsClient.setCaps(access, ref, f.body);
   },
   "GET /agents/:name": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -575,6 +595,8 @@ const CALLS = {
       session: str1(params, "session"),
     });
   },
+  "GET /session/ends": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getEnds(account(f, sent), refOf(f)),
   "POST /session/moved": (
     f: Fixture<Session.MovedBody, unknown>,
     sent: Sent[],
@@ -590,6 +612,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.wakeCheck(access, ref, f.body);
+  },
+  "POST /session/mod": (
+    f: Fixture<Inbound.ModStartMessage, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.startByMod(access, ref, f.body);
   },
   "POST /session/heard": (
     f: Fixture<Session.HeardBody, unknown>,
@@ -615,6 +645,10 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.reportUsage(access, ref, f.body);
   },
+  "POST /usage/claude": (
+    f: Fixture<Readonly<Record<string, unknown>>, unknown>,
+    sent: Sent[],
+  ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -692,6 +726,19 @@ const CALLS = {
       since: params.get("since"),
       sessions: params.get("sessions"),
     });
+  },
+  "PUT /budget": (
+    f: Fixture<Budget.SetBody, Budget.SetAnswer>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.setBudget(access, ref, f.body);
+  },
+  "POST /budget/above": (f: Fixture<Budget.AboveBody, null>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.raisedAbove(access, ref, f.body);
   },
   "GET /plan/usage": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);

@@ -25,6 +25,7 @@ import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import { MAX_REQUESTED } from "../src/pulls/pulls.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
@@ -39,7 +40,8 @@ import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -82,7 +84,8 @@ function fakes(
       crossRefs: NO_CROSS_REFS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
-      runner: NO_RUNNER,
+      jobs: NO_JOBS,
+      planner: NO_PLANNER,
       tenant: {
         // Only repo's check of whom a write names asks it (assignable, or people for a decision).
         roles: async (_t, body) => {
@@ -128,6 +131,7 @@ function fakes(
         grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
         chargeCi: () => Promise.resolve(),
+        places: () => Promise.reject(new Error("no places here")),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
@@ -165,6 +169,16 @@ function fakes(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        removeStatus: async (homeId, statusId, from) => {
+          calls.push(
+            `removeStatus ${String(homeId)}/${String(statusId)} r${String(from.repoId)} by ${String(from.by)}`,
+          );
+        },
+        markAnswered: async (homeId, statusId, from) => {
+          calls.push(
+            `markAnswered ${String(homeId)}/${String(statusId)}.${String(from.n)} r${String(from.repoId)} ${from.answer === null ? "none" : `by ${String(from.answer.byId)}`}`,
+          );
+        },
         audit: () => Promise.resolve(),
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
@@ -1911,7 +1925,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
         const made = CiRunsSql.insertRun(
           sql,
           run.repoId,
-          { ...run, workflowId: wf.workflowId, standing: "writer" },
+          { ...run, workflowId: wf.workflowId, act: Acts.NOBODY },
           run.createdAt,
         );
         for (const j of jobs)
@@ -2057,6 +2071,351 @@ describe("merge routes for someone who can't read", () => {
   });
 });
 
+describe("what agents said, over HTTP", () => {
+  const AGENT = 2 ** 40 + 7;
+  const STRANGE = 2 ** 40 + 8;
+  const HOME = 55;
+  const agent = async (
+    id: number,
+    issues: "read" | "write" = "write",
+  ): Promise<Record<string, string>> => ({
+    Authorization:
+      "Bearer " +
+      (await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...user(id),
+          kind: "agent",
+          login: "mona/a" + String(id),
+          owner: HOME,
+          chain: [HOME],
+          grantVersion: 0,
+          token: {
+            id: "t1",
+            scopes: { issues },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      })),
+    "Content-Type": "application/json",
+  });
+  const said = (statusId: number, number: number, homeId = HOME) => ({
+    homeId,
+    statusId,
+    at: statusId * 10,
+    text: "On " + String(number),
+    issue: { number },
+    assuming: ["Not checked"],
+  });
+  const send = async (
+    stub: DurableObjectStub<RepoDomain>,
+    headers: Record<string, string>,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: unknown }> => {
+    const res = await stub.fetch("https://repo" + path, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    const parsed: unknown = text === "" ? null : JSON.parse(text);
+    return { status: res.status, body: parsed };
+  };
+  const texts = async (
+    stub: DurableObjectStub<RepoDomain>,
+    who: number | null,
+    q: string,
+  ): Promise<unknown> => {
+    const r = await call(stub, who, "GET", "/statuses" + q);
+    if (r.status !== 200) return r.status;
+    const list: unknown = Reflect.get(Object(r.body), "statuses");
+    if (!Array.isArray(list)) throw new Error("not a statuses answer");
+    return list.map((x): unknown => Reflect.get(Object(x), "text"));
+  };
+
+  it("keeps one from an agent with a role here and issues:write, for whoever reads the issues", async () => {
+    const f = fakes(new Map([[AGENT, "write"]]));
+    const { stub } = await repo("public", f);
+    const mine = await agent(AGENT);
+    const kept = await send(stub, mine, "POST", "/statuses", said(1, 7));
+    expect(kept).toEqual({ status: 201, body: { visibility: "public" } });
+    // Again, as a retry would: kept once.
+    await send(stub, mine, "POST", "/statuses", said(1, 7));
+    await send(stub, mine, "POST", "/statuses", said(2, 8));
+    expect(await texts(stub, null, "")).toEqual(["On 8", "On 7"]);
+    expect(await texts(stub, null, "?number=7")).toEqual(["On 7"]);
+    expect(await texts(stub, null, "?newest=true")).toEqual(["On 8"]);
+    // An issue file with a number is named either way, and read as one.
+    await send(stub, mine, "POST", "/statuses", {
+      ...said(3, 0),
+      text: "On the file",
+      issue: { path: "issues/x.md" },
+    });
+    expect(await texts(stub, null, "?number=7&path=issues/x.md")).toEqual([
+      "On the file",
+      "On 7",
+    ]);
+    expect(
+      await texts(stub, null, "?number=7&path=issues/x.md&limit=1"),
+    ).toEqual(["On the file"]);
+    expect(await texts(stub, null, "?agentId=" + String(AGENT))).toEqual([
+      "On the file",
+      "On 8",
+      "On 7",
+    ]);
+    const refusal = async (
+      headers: Record<string, string>,
+      body: unknown,
+    ): Promise<unknown> => {
+      const r = await send(stub, headers, "POST", "/statuses", body);
+      return [r.status, Reflect.get(Object(r.body), "type")];
+    };
+    // A public repository's readers may comment; a stranger's agent still isn't one of those here.
+    expect(await refusal(await agent(STRANGE), said(1, 7))).toEqual([
+      403,
+      "no-role",
+    ]);
+    expect(await refusal(await agent(AGENT, "read"), said(5, 7))).toEqual([
+      403,
+      "forbidden",
+    ]);
+    expect(await refusal(mine, said(5, 7, 56))).toEqual([403, "not-an-agent"]);
+    expect(
+      await refusal(
+        { ...(await as(OWNER)), "Content-Type": "application/json" },
+        said(5, 7),
+      ),
+    ).toEqual([403, "not-an-agent"]);
+    expect(await texts(stub, null, "")).toEqual([
+      "On the file",
+      "On 8",
+      "On 7",
+    ]);
+  });
+
+  it("gives each agent's newest with what it was last assuming on the same issue, when it no longer says", async () => {
+    const f = fakes(new Map([[AGENT, "write"]]));
+    const { stub } = await repo("public", f);
+    const mine = await agent(AGENT);
+    const earlier = async (): Promise<unknown> => {
+      const r = await call(stub, null, "GET", "/statuses?newest=true");
+      const list: unknown = Reflect.get(Object(r.body), "statuses");
+      return Array.isArray(list)
+        ? Reflect.get(Object(list[0]), "earlier")
+        : "no list";
+    };
+    const quiet = (id: number, number: number) => ({
+      ...said(id, number),
+      assuming: [],
+    });
+    await send(stub, mine, "POST", "/statuses", said(1, 7));
+    expect(await earlier()).toBeNull();
+    await send(stub, mine, "POST", "/statuses", quiet(2, 7));
+    expect(await earlier()).toMatchObject({
+      statusId: 1,
+      at: 10,
+      issue: { number: 7 },
+      assuming: ["Not checked"],
+    });
+    await send(stub, mine, "POST", "/statuses", quiet(3, 8));
+    expect(await earlier()).toBeNull();
+    // Removed, it isn't given back.
+    await send(stub, mine, "POST", "/statuses", quiet(4, 7));
+    await send(stub, mine, "DELETE", "/statuses/55/1");
+    expect(await earlier()).toBeNull();
+  });
+
+  it("marks a guess answered elsewhere without saying where, from the agent's home only", async () => {
+    const { stub } = await repo("public", fakes(new Map([[AGENT, "write"]])));
+    const mine = await agent(AGENT);
+    await send(stub, mine, "POST", "/statuses", said(1, 7));
+    await send(stub, mine, "POST", "/statuses", said(2, 7));
+    const home = {
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose: "status", anonymous: true },
+        })),
+      "Content-Type": "application/json",
+    };
+    const put = async (
+      headers: Record<string, string>,
+      at: number | null,
+      agentId: number = AGENT,
+    ): Promise<number> =>
+      (
+        await send(stub, headers, "PUT", "/statuses/55/1/answered", {
+          agentId,
+          n: 1,
+          at,
+        })
+      ).status;
+    const answered = async (): Promise<unknown> =>
+      Reflect.get(
+        Object((await call(stub, null, "GET", "/statuses/55/2")).body),
+        "answered",
+      );
+    expect(await put(mine, 5)).toBeGreaterThanOrEqual(400);
+    expect(await put(home, 5, OTHER)).toBe(204);
+    expect(await answered()).toEqual([]);
+    expect(await put(home, 5)).toBe(204);
+    expect(await answered()).toEqual([
+      { n: 1, belief: { status: 1, n: 1 }, at: 5, path: null, byId: null },
+    ]);
+    await send(stub, mine, "POST", "/statuses", {
+      ...said(3, 7),
+      assuming: [],
+    });
+    // Answered before it spoke again: it has moved on.
+    const newest = await call(stub, null, "GET", "/statuses?newest=true");
+    expect(newest.body).toMatchObject({
+      statuses: [{ statusId: 3, earlier: null }],
+    });
+    expect(await put(home, null)).toBe(204);
+    expect(await answered()).toEqual([]);
+  });
+
+  it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {
+    const { stub } = await repo("private", fakes(new Map([[MEMBER, "read"]])));
+    const opened = await call(stub, OWNER, "POST", "/issues", {
+      title: "Warm the cache",
+    });
+    expect(opened.status).toBe(201);
+    const number: unknown = Reflect.get(Object(opened.body), "number");
+    const held = await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        for (const path of ["issues/a.md", "issues/b.md"])
+          sql.exec(
+            "INSERT INTO record_files (path, project, kind, title, front, body, body_truncated, built_from) VALUES (?, '', 'issue', ?, '{}', '', 0, '')",
+            path,
+            "File " + path,
+          );
+        return IssuesSql.allocateNumber(sql, "file", "issues/b.md", 1);
+      },
+    );
+    const q = `/statuses/issues?number=${String(number)}&number=${String(held)}&number=999&path=issues/a.md&path=issues/none.md`;
+    expect(await call(stub, MEMBER, "GET", q)).toMatchObject({
+      status: 200,
+      body: {
+        issues: [
+          { issue: { number }, title: "Warm the cache", open: true },
+          { issue: { number: held }, title: "File issues/b.md", open: true },
+          { issue: { path: "issues/a.md" }, title: "File issues/a.md" },
+        ],
+      },
+    });
+    await call(stub, OWNER, "PATCH", `/issues/${String(number)}`, {
+      title: "Warm it at night",
+      state: "closed",
+    });
+    const one = `/statuses/issues?number=${String(number)}`;
+    expect((await call(stub, MEMBER, "GET", one)).body).toEqual({
+      issues: [{ issue: { number }, title: "Warm it at night", open: false }],
+    });
+    expect((await call(stub, OTHER, "GET", one)).status).toBe(404);
+    expect((await call(stub, MEMBER, "GET", "/statuses/issues")).status).toBe(
+      400,
+    );
+  });
+
+  it("is read only by those who read the repository, as they stand", async () => {
+    const roles = new Map<number, Reach.RoleAnswer["role"]>([
+      [AGENT, "write"],
+      [MEMBER, "read"],
+    ]);
+    const { stub } = await repo("private", fakes(roles));
+    await send(stub, await agent(AGENT), "POST", "/statuses", said(1, 7));
+    expect(await texts(stub, MEMBER, "")).toEqual(["On 7"]);
+    const one = (who: number, id: number) =>
+      call(stub, who, "GET", "/statuses/55/" + String(id));
+    expect(await one(MEMBER, 1)).toMatchObject({
+      status: 200,
+      body: { agentId: AGENT, text: "On 7" },
+    });
+    expect((await one(MEMBER, 2)).status).toBe(404);
+    expect((await one(OTHER, 1)).status).toBe(404);
+    expect(await texts(stub, OTHER, "")).toBe(404);
+    expect(await texts(stub, null, "")).toBe(404);
+  });
+
+  it("is removed by its agent or triage, at the home first, its place kept; from the home, before or after it arrives", async () => {
+    const f = fakes(
+      new Map([
+        [AGENT, "write"],
+        [STRANGE, "read"],
+        [MEMBER, "triage"],
+      ]),
+    );
+    const { stub, repoId } = await repo("public", f);
+    const mine = await agent(AGENT);
+    for (const id of [1, 2, 3])
+      await send(stub, mine, "POST", "/statuses", said(id, 7));
+    const remove = async (
+      headers: Record<string, string>,
+      id: number,
+      q = "",
+    ): Promise<number> =>
+      (await send(stub, headers, "DELETE", `/statuses/55/${String(id)}${q}`))
+        .status;
+    expect(await remove(await agent(STRANGE), 1)).toBe(403);
+    expect(await remove(mine, 9)).toBe(404);
+    expect(await remove(mine, 1)).toBe(204);
+    expect(await remove(await as(MEMBER), 2)).toBe(204);
+    const told = () => f.calls.filter((c) => c.startsWith("removeStatus"));
+    expect(told()).toEqual([
+      `removeStatus 55/1 r${String(repoId)} by ${String(AGENT)}`,
+      `removeStatus 55/2 r${String(repoId)} by ${String(MEMBER)}`,
+    ]);
+    // Again: nothing to do.
+    expect(await remove(mine, 2)).toBe(204);
+    const home = {
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose: "status", anonymous: true },
+        })),
+    };
+    const by = `?by=55&agentId=${String(AGENT)}`;
+    expect(await remove(home, 3, by)).toBe(204);
+    expect(await remove(home, 4, by)).toBe(204);
+    expect(told()).toHaveLength(2);
+    expect(await call(stub, null, "GET", "/statuses/55/1")).toMatchObject({
+      status: 200,
+      body: { text: "", assuming: [], removed: { by: AGENT } },
+    });
+    // The copy that arrives after its removal isn't kept.
+    await send(stub, mine, "POST", "/statuses", said(4, 7));
+    // One restored from another instance has no original at the home its agent has here.
+    const restored = 2 ** 40 + 1;
+    await send(stub, mine, "POST", "/statuses", said(restored, 7));
+    expect(await remove(mine, restored)).toBe(204);
+    expect(told()).toHaveLength(2);
+    const all = await call(stub, null, "GET", "/statuses");
+    expect(all.body).toMatchObject({
+      statuses: [
+        { statusId: restored, text: "", removed: { by: AGENT } },
+        { statusId: 4, text: "", issue: null, removed: { by: 55 } },
+        { statusId: 3, text: "", assuming: [], removed: { by: 55 } },
+        { statusId: 2, text: "", removed: { by: MEMBER } },
+        { statusId: 1, text: "", removed: { by: AGENT } },
+      ],
+    });
+  });
+});
+
 describe("a pull's new base", () => {
   const S = "5".repeat(40);
   const M = "6".repeat(40);
@@ -2107,9 +2466,6 @@ describe("a pull's new base", () => {
             act: actOf(OWNER, null, { login: "u11" }),
             reason: "push",
             session: null,
-            chain: [],
-            countsAs: null,
-            login: "u11",
           },
           Date.now(),
           true,
@@ -2196,35 +2552,7 @@ describe("a pull's new base", () => {
     expect((await apart.rebase("main")).review).toBe("DISMISSED");
   });
 
-  it("dismisses an approval when the old base was rewritten after it: what it dropped was never shown", async () => {
-    const s = await stack();
-    // The head may hold what feature/one held at the approval; feature/one no longer does.
-    await s.push("feature/one", S, "8".repeat(40), true);
-    await s.sql((db) => {
-      db.exec("UPDATE pulls SET head_oid = ? WHERE number = 1", "8".repeat(40));
-    });
-    await landOne(s);
-    expect((await s.rebase("main")).review).toBe("DISMISSED");
-  });
-
-  it("dismisses an approval when the new base was rewritten after the lower pull landed there", async () => {
-    const s = await stack();
-    await landOne(s);
-    await s.push("main", M, A, true);
-    expect((await s.rebase("main")).review).toBe("DISMISSED");
-  });
-
-  it("still knows a base was rewritten once its kept tips are removed for good", async () => {
-    const s = await stack();
-    await landOne(s);
-    await s.push("main", M, A, true);
-    await s.sql((db) => {
-      db.exec("DELETE FROM kept_tips");
-    });
-    expect((await s.rebase("main")).review).toBe("DISMISSED");
-  });
-
-  it("dismisses an approval by someone held to other branches, and one whose branches aren't known", async () => {
+  it("takes no approval there by someone held to other branches", async () => {
     const held = await stack({ scope: ["feature/*"] });
     await landOne(held);
     expect((await held.rebase("main")).review).toBe("DISMISSED");

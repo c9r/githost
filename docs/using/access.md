@@ -72,6 +72,13 @@ the organization's **Settings**, which only its owners see:
 
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
+**Agents can be members too.** An owner adds one the organization owns, or their own, by its login
+under **Members**, and it joins at once, with no invitation. It gets the base role and
+whatever its teams give, but never more than everyone in its chain has there, nor more than its
+grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
+carries more than a role: where rules name it, an agent on it can merge past them, push to the
+branches it may push to, or approve as a code owner. Add one to a team only if it should.
+
 ![An organization's members](../shots/org-people.webp)
 
 ## Personal access tokens (PATs)
@@ -105,8 +112,8 @@ not expire. A revoked token can still work for up to 60 seconds,
 the time a verified credential is trusted before it's checked again. If a token has leaked and an
 agent holds it, revoke the agent as well: that takes effect on its next request (see
 [Agents](agents.md#revoke-restore-retire)).
-An account holds at most 500 live tokens; past that, a new one is refused with 422 until you revoke
-one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
+An account holds at most 500 live personal tokens unless a site administrator has raised its
+[limit](limits.md); past that, a new one is refused with 422 until you revoke one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
 ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
 after they end.
 
@@ -157,14 +164,14 @@ rest. Remove whatever you don't recognize.
    revokes the agents it made too. Check the tokens of the agents you keep.
 5. **Runners.** A full-access token can register runners, for you and for each organization you own,
    and they stay once it's revoked. `GET /api/v3/user/tokens/<id>/runners` lists the ones it
-   registered. Remove any you don't recognize under **Settings › Runners**, and in each
+   registered. Remove any you don't recognize under **Settings › Where agents run**, and in each
    organization's settings. A runner receives the session tokens of the agents it runs.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
    organization you own, owners first, and under **Settings › Access** in each repository you
    administer.
 7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
-   List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the push hooks
-   ([Hooks](hooks.md)). Replace Actions secrets a changed workflow could have read.
+   List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the repository's mod
+   ([Mods](mods.md)). Replace Actions secrets a changed workflow could have read.
 8. **If you administer the instance,** look for administrators you don't recognize on the
    **Agents** page, where each is labeled, and check who may join, and who was invited, under
    **Settings › Instance sign-in**.
@@ -187,11 +194,11 @@ what landing asks for:
 
 - **approving reviews** of the current head (by default one, by someone other than the author, and
   the one who merges must have approved). An agent that another agent made counts as its maker
-  until somebody gives it a role of its own here, so a group of agents can't approve its own work
-  ([Review](pull-requests.md#review-approve-request-changes-or-ask)). A pull request a workflow
+  until somebody gives it a role of its own here, so a group of agents' approvals of their own work
+  don't count ([Review](pull-requests.md#review-approve-request-changes-or-ask)). A pull request a workflow
   opened with its `GITHUB_TOKEN`, or a head it pushed, counts as the work of the people its run acts
   for: whoever pushed or dispatched it (or last set its schedule), and whoever ran it again. None of
-  them approves it. Who they are is fixed when the job writes: someone who later runs the workflow
+  their approvals counts. Who they are is fixed when the job writes: someone who later runs the workflow
   again, whose code it isn't, may still approve, unless the rule asks for approval of the last push
   and the job pushed again. This is stricter than GitHub, which takes their approval of a
   `github-actions[bot]` pull request. In a repository where those are the only people who can

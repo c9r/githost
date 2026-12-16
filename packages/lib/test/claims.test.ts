@@ -17,7 +17,6 @@ import {
   importIssuerKeys,
   ISSUER_NAMES,
   type IssuerKeys,
-  type Dispatch,
   type IssuerName,
   type Job,
   JOB_PERMISSIONS,
@@ -25,7 +24,6 @@ import {
   MAX_CLAIMS_CHAIN,
   MAX_CLAIMS_NAME,
   MAX_CLAIMS_QUEUES,
-  MAX_DISPATCH_CLAIMS_MS,
   MAX_JOB_CLAIMS_MS,
   MAX_LOGIN,
   MAX_PACKS_CLAIMS_MS,
@@ -42,8 +40,8 @@ import {
   type Packs,
   type Principal,
   PRINCIPAL_CLAIM_KEYS,
-  requireDispatchFor,
   requireJobFor,
+  requireReportFor,
   requireService,
   type Runner,
   SEAL_PREFIX,
@@ -154,11 +152,7 @@ const job: Job = {
   attempt: 1,
   perms: { contents: "read", issues: "write" },
 };
-const dispatch: Dispatch = {
-  kind: "dispatch",
-  repoId: 7,
-  dispatch: "d-0123456789abcdef",
-};
+const report: Sub = { kind: "report", repoId: 7, job: 12 };
 const runner: Runner = {
   kind: "runner",
   runner: RUNNER,
@@ -192,7 +186,11 @@ async function refusalOf(promise: Promise<unknown>): Promise<Refusal> {
 }
 
 const invalid: Refusal = { status: 401, type: "claims-invalid" };
+/** A verified seal whose shape this Worker doesn't know: a changeover's, retried (claims.ts). */
+const unknownShape: Refusal = { status: 503, type: "claims-invalid" };
 const wrongIssuer: Refusal = { status: 401, type: "claims-issuer" };
+/** A key this Worker doesn't list (yet): a changeover's, retried (claims.ts). */
+const unlistedKey: Refusal = { status: 503, type: "claims-issuer" };
 const badClaims: Refusal = { status: 500, type: "bad-claims" };
 const badConfig: Refusal = { status: 500, type: "claims-config" };
 
@@ -217,13 +215,11 @@ const serviceKey = (role: IssuerName): Promise<SigningKey> =>
 
 /** The lifetime signers give `sub`'s kind. */
 function lifeOf(sub: Sub): number {
-  return sub.kind === "job"
+  return sub.kind === "job" || sub.kind === "report"
     ? MAX_JOB_CLAIMS_MS
-    : sub.kind === "dispatch"
-      ? MAX_DISPATCH_CLAIMS_MS
-      : sub.kind === "packs"
-        ? MAX_PACKS_CLAIMS_MS
-        : CLAIMS_MS;
+    : sub.kind === "packs"
+      ? MAX_PACKS_CLAIMS_MS
+      : CLAIMS_MS;
 }
 
 /** Where `sub` goes unless a test says otherwise: a pack grant the engine, the rest repo. */
@@ -498,7 +494,7 @@ void describe("the claims seal", () => {
         principal: 60_000,
         runner: 60_000,
         job: 24 * 3600_000,
-        dispatch: 24 * 3600_000,
+        report: 24 * 3600_000,
         packs: 6 * 3600_000,
         service: 60_000,
       },
@@ -517,12 +513,6 @@ void describe("the claims seal", () => {
     for (const [key, sub, exp, self] of [
       [repo, job, T0 + MAX_JOB_CLAIMS_MS + CLAIMS_SKEW_MS + 1, "repo"],
       [repo, packs, T0 + MAX_PACKS_CLAIMS_MS + CLAIMS_SKEW_MS + 1, "engine"],
-      [
-        repo,
-        dispatch,
-        T0 + MAX_DISPATCH_CLAIMS_MS + CLAIMS_SKEW_MS + 1,
-        "repo",
-      ],
       [auth, user, T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1, "repo"],
       [api, anonymous, T0 + 3_600_000, "repo"],
     ] as const) {
@@ -596,7 +586,7 @@ void describe("the claims seal", () => {
 });
 
 void describe("which ring and issuer may state which claims", () => {
-  void it("is one table: principal and runner auth's principal ring, job, dispatch and packs repo's service ring, service any Worker's", () => {
+  void it("is one table: principal and runner auth's principal ring, job and packs repo's service ring, report the engine's, service any Worker's", () => {
     assert.deepEqual(
       Object.fromEntries(
         Object.entries(KIND_KEYS).map(([row, k]) => [row, [k.ring, k.iss]]),
@@ -605,7 +595,7 @@ void describe("which ring and issuer may state which claims", () => {
         principal: ["principal", ["auth"]],
         runner: ["principal", ["auth"]],
         job: ["service", ["repo"]],
-        dispatch: ["service", ["repo"]],
+        report: ["service", ["engine"]],
         packs: ["service", ["repo"]],
         service: [
           "service",
@@ -638,12 +628,14 @@ void describe("which ring and issuer may state which claims", () => {
       [authService, job, wrongIssuer],
       [api, job, wrongIssuer],
       [api, packs, wrongIssuer],
-      [api, dispatch, wrongIssuer],
-      [authService, dispatch, wrongIssuer],
       [authService, packs, wrongIssuer],
+      // A job's report from anyone but the engine, repo included.
+      [repo, report, wrongIssuer],
+      [api, report, wrongIssuer],
+      [authService, report, wrongIssuer],
       // A service claim from the principal ring: its kid k2 is looked for in auth's service ring,
-      // which doesn't list it.
-      [auth, anonymous, wrongIssuer],
+      // which doesn't list it: as a key a rotation hasn't reached this Worker with yet.
+      [auth, anonymous, unlistedKey],
       // A job from the principal ring.
       [auth, job, wrongIssuer],
     ];
@@ -680,8 +672,16 @@ void describe("which ring and issuer may state which claims", () => {
     });
     assert.deepEqual(
       await refusalOf(open(await sign(unlisted, user))),
-      wrongIssuer,
+      unlistedKey,
     );
+    // A key dropped after a rotation: the seals it made are expired by then, and say so.
+    const dropped = await sign(unlisted, user);
+    at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
+    assert.deepEqual(await refusalOf(open(dropped)), {
+      status: 401,
+      type: "claims-expired",
+    });
+    at(T0);
     // An issuer whose service ring this Worker doesn't list verifies nothing.
     const few = await importIssuerKeys(
       TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -855,7 +855,8 @@ void describe("service claims nest the principal", () => {
     for (const sub of subs) {
       assert.deepEqual(
         await refusalOf(open(await signRaw(git, payloadOf(git, sub)))),
-        invalid,
+        // A key no shape takes could be a later release's: a changeover's 503, not a 401.
+        "from" in sub ? unknownShape : invalid,
         JSON.stringify(sub),
       );
     }
@@ -1081,20 +1082,14 @@ void describe("a job's claims ride in on", () => {
     }
   });
 
-  void it("requireDispatchFor takes its own dispatch of the repository resolved, bare or on, and nothing else", async () => {
+  void it("requireReportFor takes a job's own report claims bare, and no other claims, no other job, nor any of them in a service claim", async () => {
     at(T0);
-    const repo = await serviceKey("repo");
+    const engine = await serviceKey("engine");
     const api = await serviceKey("api");
+    const repo = await serviceKey("repo");
     const k = await keys();
-    const token = await sign(repo, dispatch, { aud: ["api", "repo"] });
-    const bare = await getAuthClaims(requestWith(token), {
-      keys: k,
-      self: "repo",
-    });
-    const nested = await getAuthClaims(
-      requestWith(await sign(api, on(token))),
-      { keys: k, self: "repo" },
-    );
+    const claimsOf = async (token: string) =>
+      getAuthClaims(requestWith(token), { keys: k, self: "repo" });
     const refusal = (f: () => unknown): Refusal => {
       try {
         f();
@@ -1105,70 +1100,49 @@ void describe("a job's claims ride in on", () => {
       }
       throw new Error("expected a refusal");
     };
-    for (const opened of [bare, nested]) {
+    const token = await sign(engine, report, { aud: ["api", "repo"] });
+    const opened = await claimsOf(token);
+    assert.deepEqual(requireReportFor(opened, 7, 12), report);
+    for (const [repoId, id] of [
+      [9, 12],
+      [7, 13],
+    ] as const)
       assert.deepEqual(
-        requireDispatchFor(opened, 7, dispatch.dispatch),
-        dispatch,
+        refusal(() => requireReportFor(opened, repoId, id)),
+        { status: 403, type: "report-other" },
       );
-      // Another repository's, or another dispatch of this one.
-      for (const [repoId, id] of [
-        [9, dispatch.dispatch],
-        [7, "d-another"],
-      ] as const)
-        assert.deepEqual(
-          refusal(() => requireDispatchFor(opened, repoId, id)),
-          { status: 403, type: "dispatch-other" },
-        );
-      // Not a job's: a job's routes refuse it.
-      assert.deepEqual(
-        refusal(() => requireJobFor(opened, 7)),
-        { status: 403, type: "job-required" },
-      );
-    }
     assert.deepEqual(
-      refusal(() => requireDispatchFor(undefined, 7, dispatch.dispatch)),
+      refusal(() => requireReportFor(undefined, 7, 12)),
       { status: 401, type: "claims-missing" },
     );
-    // A job, a principal, a service claim on one: known callers, not this dispatch.
-    const auth = await principalKey();
-    const seal = await sign(auth, user);
-    for (const sealed of [
-      await sign(repo, job),
-      seal,
-      await sign(api, on(seal)),
-      await sign(api, { kind: "service", purpose: "fetch", for: 7 }),
-    ]) {
-      const opened = await getAuthClaims(requestWith(sealed), {
-        keys: k,
-        self: "repo",
-      });
-      assert.deepEqual(
-        refusal(() => requireDispatchFor(opened, 7, dispatch.dispatch)),
-        { status: 403, type: "dispatch-required" },
-      );
-    }
-    // repo's alone to state: another Worker's ring may not sign one, nor pass one off as repo's.
-    assert.deepEqual(await refusalOf(sign(api, dispatch)), badClaims);
+    // What a job's report isn't: the job's token, or a caller a front acts for.
     assert.deepEqual(
-      await refusalOf(
-        open(
-          await signRaw(api, {
-            ...payloadOf(api, dispatch, { exp: T0 + MAX_DISPATCH_CLAIMS_MS }),
-            iss: "repo",
-          }),
-        ),
-      ),
-      invalid,
+      refusal(() => requireJobFor(opened, 7)),
+      { status: 403, type: "job-required" },
     );
-    // Its fields only, each of its shape.
+    for (const other of [job])
+      assert.deepEqual(
+        await refusalOf(
+          claimsOf(await sign(repo, other, { aud: ["repo"] })).then((o) =>
+            requireReportFor(o, 7, 12),
+          ),
+        ),
+        { status: 403, type: "report-required" },
+      );
+    assert.deepEqual(
+      await refusalOf(claimsOf(await sign(api, on(token)))),
+      wrongIssuer,
+    );
     for (const sub of [
-      { ...dispatch, run: 1 },
-      { ...dispatch, dispatch: "" },
-      { ...dispatch, repoId: 0 },
+      { ...report, run: 1 },
+      { ...report, job: 0 },
+      { kind: "report", job: 12 },
     ])
       assert.deepEqual(
         await refusalOf(
-          open(await signRaw(repo, payloadOf(repo, sub, { exp: T0 + 60_000 }))),
+          open(
+            await signRaw(engine, payloadOf(engine, sub, { exp: T0 + 60_000 })),
+          ),
         ),
         invalid,
       );
@@ -1268,7 +1242,8 @@ void describe("a principal seal carries no authority", () => {
       ])
         assert.deepEqual(
           await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-          invalid,
+          // Refused either way; as a key no shape here takes, it's a changeover's 503.
+          unknownShape,
           JSON.stringify(extra),
         );
     }
@@ -1279,7 +1254,7 @@ void describe("a principal seal carries no authority", () => {
           await signRaw(auth, { ...payloadOf(auth, user), siteAdmin: true }),
         ),
       ),
-      invalid,
+      unknownShape,
     );
   });
 
@@ -1482,7 +1457,8 @@ void describe("pack grants", () => {
             "engine",
           ),
         ),
-        invalid,
+        // `read` is no key of a pack grant's: a changeover's 503.
+        "read" in sub ? unknownShape : invalid,
         JSON.stringify(sub),
       );
     for (const sub of [
@@ -1548,7 +1524,8 @@ void describe("caps", () => {
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        invalid,
+        // A scope no release here knows is a later one's: 503. Past a cap is refused.
+        "everything" in token.scopes ? unknownShape : invalid,
       );
     }
   });
@@ -1593,6 +1570,7 @@ void describe("caps", () => {
         kind: "token",
         id: wide.repeat(MAX_CLAIMS_NAME),
         expiresAt: null,
+        madeSignedIn: true,
       },
       session: wide.repeat(MAX_CLAIMS_NAME),
       grantVersion: Number.MAX_SAFE_INTEGER,
@@ -1767,7 +1745,7 @@ void describe("refusals", () => {
     at(T0);
     const auth = await principalKey();
     const seal = await sign(auth, user);
-    const version: Refusal = { status: 401, type: "claims-version" };
+    const version: Refusal = { status: 503, type: "claims-version" };
     assert.deepEqual(await refusalOf(open("v1" + seal.slice(2))), version);
     assert.deepEqual(await refusalOf(open("v3" + seal.slice(2))), version);
     assert.deepEqual(
@@ -1776,6 +1754,15 @@ void describe("refusals", () => {
       ),
       version,
     );
+    // Once past its expiry, a seal of another version is expired: its holder renews it rather than
+    // retry a seal no Worker will open.
+    const v3 = await signRaw(auth, { ...payloadOf(auth, user), v: 3 });
+    at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
+    for (const old of ["v1" + seal.slice(2), "v3" + seal.slice(2), v3])
+      assert.deepEqual(await refusalOf(open(old)), {
+        status: 401,
+        type: "claims-expired",
+      });
   });
 
   void it("is no claims with no Authorization, and refuses a raw token or another scheme", async () => {

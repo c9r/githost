@@ -3,6 +3,7 @@
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
+import type * as Answers from "../answers/answers.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as ViewsFile from "./record-views-file.ts";
@@ -67,6 +68,11 @@ interface ProjectBranch {
 interface Project {
   readonly path: string;
   readonly name: string;
+  /**
+   * The name it was started with ("Coast path" for `coast-path`): its status file's heading, when
+   * that's what the folder is named for; otherwise null, and it goes by `name`.
+   */
+  readonly title: string | null;
   readonly parent: string | null;
   readonly statusPath: string | null;
   readonly statusLine: string | null;
@@ -250,10 +256,16 @@ interface NewProject {
   readonly parent: string;
 }
 
-/** A project made: its status file's path and the commit that added it. */
+/**
+ * A project made: its status file's path and the commit that added it. Where the default branch
+ * takes only pull requests, the commit is on a branch of its own (`project/<slug>`) and `pull` is
+ * the pull request that proposes it; otherwise both are null.
+ */
 interface ProjectMade {
   readonly path: string;
   readonly commit: string;
+  readonly branch: string | null;
+  readonly pull: number | null;
 }
 
 /**
@@ -319,7 +331,7 @@ interface Decided extends Signed {
   readonly app: string | null;
 }
 
-/** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */
+/** A decision file's own facts: who decided (the commit that gave the answer), asked, gave feedback. */
 interface DecisionFacts {
   readonly oid: string | null;
   readonly decided: Decided | null;
@@ -433,6 +445,8 @@ interface IssueKeys {
 interface Conversation {
   readonly file: RecordFileFull;
   readonly decision: DecisionFacts | null;
+  /** Who has been told a decision's answer, and what they said back; null while it's open. */
+  readonly after: Answers.After | null;
   readonly comments: readonly RecordFileFull[];
   readonly commentsMore: boolean;
   /** Every comment the index holds on the issue, not only the page's; 0 for other files. */
@@ -545,7 +559,10 @@ interface Description {
 interface Column {
   readonly value: string | null;
   readonly count: number;
-  /** The first PAGE_CARDS cards, by rank as a number (lower first), then path. */
+  /**
+   * The first PAGE_CARDS cards: ranked ones by rank as a number (lower first), then path; then the
+   * rest, newest added first (record-board BOARD_CARDS).
+   */
   readonly cards: readonly Card[];
   /** A state set that the schema doesn't list. */
   readonly unlisted: boolean;

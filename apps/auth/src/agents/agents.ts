@@ -15,9 +15,6 @@ import type * as Budget from "../budget/budget.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Session from "../session/session.ts";
 
-/** Most agents one owner may have: a guard against a runaway, kept as a count, never counted. */
-const MAX_AGENTS = 10_000;
-
 /** GET /agents/:name's answer: the live agent `owner/name` names. */
 interface AgentsKey {
   readonly accountId: number;
@@ -260,10 +257,7 @@ interface TreeChildBody {
   readonly childId: number;
   /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
   readonly tokenId: string | null;
-  /** One moving up from the agent that made it, which retired: that agent, and what it allotted it. */
-  readonly moved?:
-    | { readonly from: number; readonly allotted: number }
-    | undefined;
+        readonly from: number;
   /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
   readonly grantVersion?: number | undefined;
   /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
@@ -524,7 +518,6 @@ export type {
 };
 export {
   EMPTY_GRANT,
-  MAX_AGENTS,
   isEmptyGrant,
   MAX_NARROWED_SHOWN,
   decodeGrant,

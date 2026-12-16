@@ -27,6 +27,7 @@ import * as AgentsOps from "../agents/agents-ops.ts";
 import * as Agents from "../agents/agents.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as CapsOps from "../caps/caps-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as ConnectorOps from "../connector/connector-ops.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
@@ -104,6 +105,18 @@ function limitsOf(token: Credential.Val): Credential.Limits | null {
 }
 
 /**
+ * Whether its own person made it in a session they signed in to: not with another token, a connector, or an
+ * agent's session, and not for them by an agent or a service. What Repo's keys ask of a token that gives
+ * keys: a person chose to make a token that may, and an agent can't make one.
+ */
+const madeSignedIn = (
+  token: Credential.Val,
+): { readonly madeSignedIn?: true } =>
+  token.madeBy === token.accountId && token.madeWith === "signed-in"
+    ? { madeSignedIn: true }
+    : {};
+
+/**
  * What a stored token's seal says was presented: a session a token opened counts as that token, and
  * ends no later than it (openSession), so its own end stands for a token whose row is gone.
  */
@@ -112,7 +125,12 @@ function credentialOf(
   token: Credential.Val,
 ): ClaimsCredential {
   if (token.kind !== "s")
-    return { kind: "token", id: token.tokenId, expiresAt: token.expiresAt };
+    return {
+      kind: "token",
+      id: token.tokenId,
+      expiresAt: token.expiresAt,
+      ...madeSignedIn(token),
+    };
   if (token.openedBy === null) return { kind: "signed-in" };
   const opener = CredentialSql.select(context.sql, {
     accountId: token.accountId,
@@ -122,6 +140,7 @@ function credentialOf(
     kind: "token",
     id: token.openedBy,
     expiresAt: opener === undefined ? token.expiresAt : opener.expiresAt,
+    ...(opener === undefined ? {} : madeSignedIn(opener)),
   };
 }
 
@@ -269,7 +288,7 @@ async function verify(
   const rate =
     params.meter === null
       ? null
-      : RateLimitOps.charge(context.sql, {
+      : await RateLimitOps.chargeShared(context, params.rid, {
           accountId: entity.accountId,
           meter: params.meter,
           tokenId: token.kind === "s" ? null : token.tokenId,
@@ -373,7 +392,7 @@ async function verifySessionToken(
   const rate =
     params.meter === null
       ? null
-      : RateLimitOps.charge(context.sql, {
+      : await RateLimitOps.chargeShared(context, params.rid, {
           accountId: entity.accountId,
           meter: params.meter,
           tokenId: null,
@@ -480,7 +499,7 @@ async function verifyConnector(
   const rate =
     params.meter === null
       ? null
-      : RateLimitOps.charge(context.sql, {
+      : await RateLimitOps.chargeShared(context, params.rid, {
           accountId: entity.accountId,
           meter: params.meter,
           tokenId: "connector:" + stands.grant.id,
@@ -830,18 +849,19 @@ function store(
   const { sql } = context;
   if (params.kind === "s")
     CredentialSql.deleteExpiredSessions(sql, entity.accountId, now);
-  else if (
-    CredentialSql.countLive(sql, entity.accountId, now) >=
-    CredentialSql.MAX_LIVE_TOKENS
-  )
-    throw new HttpError({
-      status: 422,
-      type: "too_many_tokens",
-      message:
-        "The account holds " +
-        CredentialSql.MAX_LIVE_TOKENS +
-        " live tokens; revoke one first",
-    });
+  else {
+    const most = CapsOps.capOf(context, "tokens");
+    if (CredentialSql.countLive(sql, entity.accountId, now) >= most)
+      throw new HttpError({
+        status: 422,
+        type: "too_many_tokens",
+        message:
+          "The account holds " +
+          String(most) +
+          " live personal tokens, as many as one account may on this githost: revoke one first, " +
+          "or ask a site administrator to raise the limit",
+      });
+  }
   const val = CredentialSql.insert(sql, {
     accountId: entity.accountId,
     tokenId: crypto.randomUUID(),

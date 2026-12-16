@@ -25,8 +25,8 @@ async function deleteKey(access: Account.ContextAccess): Promise<Response> {
 }
 
 /** POST /claude/spend: may this agent call Claude, and with what key. */
-function postSpend(access: Account.ContextAccess): Response {
-  return AccountOps.json(ClaudeOps.spend(access));
+async function postSpend(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await ClaudeOps.spend(access));
 }
 
 export { deleteKey, getKey, postSpend, putKey };

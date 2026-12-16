@@ -6,6 +6,7 @@
 import type { Push } from "../inbox-context.ts";
 import type * as Inbox from "../inbox.ts";
 import type { Settled } from "../slots/slots-ops.ts";
+import { repliesSummary } from "@githost/github-shapes/notifications";
 
 const TITLE_MAX = 40;
 const BODY_MAX = 140;
@@ -62,11 +63,13 @@ function whyOf(s: Settled): string {
     }
     case "decision": {
       // Told of their own act because an app made it as them: what it recorded, first.
-      const mine = s.change.items.find((c) => c.kind === "answered");
-      return mine?.kind === "answered"
+      const mine = s.change.items.find((c) => c.kind === "recorded");
+      return mine?.kind === "recorded"
         ? "Recorded as your answer: " + mine.to
         : "Decision needed";
     }
+    case "answer":
+      return "An answer for you";
     case "next":
       return "You're next";
     case "goal_closed":
@@ -77,6 +80,8 @@ function whyOf(s: Settled): string {
       return "Message";
     case "watch_done":
       return "You asked to be told";
+    case "reply":
+      return "Replies to your answer";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -129,6 +134,20 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
         ? "auto-merge turned off"
         : "out of the merge queue";
     case "answered":
+      return c.choice === null
+        ? "the answer was taken back"
+        : "answered: " + c.choice;
+    case "told":
+      return (
+        "may reach " +
+        (c.number === null ? "your work" : "#" + String(c.number)) +
+        ": " +
+        c.choice
+      );
+    case "replied":
+      // Said for them all together, in bodyOf.
+      return undefined;
+    case "recorded":
       return undefined;
     case "through":
       return "through " + c.app;
@@ -168,17 +187,21 @@ function globWords(glob: string): string {
 
 /** "You were mentioned · 3 new comments". */
 function bodyOf(s: Settled): string {
+  const replies = repliesSummary(s.change.items);
   const said = s.change.items
     .filter(
       (c) =>
         c.kind === "through" ||
-        !s.change.items.some((x) => x.kind === "answered"),
+        // An answer says that it's decided, or open again.
+        (!(c.kind === "state" && s.reason === "answer") &&
+          !s.change.items.some((x) => x.kind === "recorded")),
     )
     .map((c) => phraseOf(c, s.reason))
     .filter((p): p is string => p !== undefined)
     .slice(0, 2);
+  const all = replies === undefined ? said : [replies, ...said].slice(0, 2);
   return cut(
-    [whyOf(s), ...(said.length > 0 ? [said.join(", ")] : [])].join(" · "),
+    [whyOf(s), ...(all.length > 0 ? [all.join(", ")] : [])].join(" · "),
     BODY_MAX,
   );
 }

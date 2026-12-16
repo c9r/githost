@@ -70,5 +70,129 @@ async function takeAway(
   await callRepo(access, repoId, "DELETE", userPath(ref, agentId));
 }
 
+/** The same, by a key's name, for programs (api's /api/repos/:owner/:repo/keys). */
+const namedPath = (name: string): string =>
+  "/keys/named/" + encodeURIComponent(name);
+const namedUserPath = (name: string, agentId: number): string =>
+  namedPath(name) + "/users/" + String(agentId);
+
+const viewNamed = async (
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<Keys.View> =>
+  (await callRepo(access, repoId, "GET", namedPath(name))).json<Keys.View>();
+
+/**
+ * Save the key `name`, or change the one of that name. `body`: {value, or encrypted_value and key_id;
+ * where; about?}, passed on as sent. `created`: it's new.
+ */
+async function putNamed(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+  body: unknown,
+): Promise<{ readonly view: Keys.View; readonly created: boolean }> {
+  const res = await callRepo(access, repoId, "PUT", namedPath(name), body);
+  return { view: await res.json<Keys.View>(), created: res.status === 201 };
+}
+
+/** Who used a key and when, latest first: a page, and `after` for the next (by number or by name). */
+const used = async (
+  access: CollabAccess,
+  repoId: number,
+  key: Keys.Ref | string,
+  after: string | null = null,
+): Promise<Keys.UsedAnswer> =>
+  (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      (typeof key === "string" ? namedPath(key) : keyPath(key)) +
+        "/uses" +
+        (after === null ? "" : "?after=" + encodeURIComponent(after)),
+    )
+  ).json<Keys.UsedAnswer>();
+
+/** An agent asks for a key it lacks: {name, where, why}. */
+const ask = async (
+  access: CollabAccess,
+  repoId: number,
+  body: unknown,
+): Promise<Keys.Ask> =>
+  (await callRepo(access, repoId, "POST", "/keys/asks", body)).json<Keys.Ask>();
+
+const asks = async (
+  access: CollabAccess,
+  repoId: number,
+): Promise<Keys.AsksAnswer> =>
+  (await callRepo(access, repoId, "GET", "/keys/asks")).json<Keys.AsksAnswer>();
+
+/** A person gives the agent what it asked for: {value? (or encrypted_value and key_id), where?, until?}. */
+const answer = async (
+  access: CollabAccess,
+  repoId: number,
+  id: number,
+  body: unknown,
+): Promise<Keys.View> =>
+  (
+    await callRepo(access, repoId, "PUT", "/keys/asks/" + String(id), body)
+  ).json<Keys.View>();
+
+async function decline(
+  access: CollabAccess,
+  repoId: number,
+  id: number,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", "/keys/asks/" + String(id));
+}
+
+async function removeNamed(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", namedPath(name));
+}
+
+const giveNamed = async (
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+  agentId: number,
+  body: Give,
+): Promise<Keys.View> =>
+  (
+    await callRepo(access, repoId, "PUT", namedUserPath(name, agentId), body)
+  ).json<Keys.View>();
+
+async function takeNamed(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+  agentId: number,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", namedUserPath(name, agentId));
+}
+
 export type { Change, Give, Save };
-export { change, give, list, remove, save, takeAway, view };
+export {
+  answer,
+  ask,
+  asks,
+  decline,
+  change,
+  give,
+  giveNamed,
+  list,
+  putNamed,
+  remove,
+  removeNamed,
+  save,
+  takeAway,
+  takeNamed,
+  used,
+  view,
+  viewNamed,
+};

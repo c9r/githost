@@ -4,6 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import type { ReachMark } from "./reach";
+import { decisionSlug } from "@githost/lib/decision-page";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -33,7 +34,10 @@ export type RecordPlan = { path: string; heading: string };
 /** A project: any directory holding a `status:` or `plan:` file. The root's path and name are "". */
 export type RecordProject = {
   path: string;
+  /** Its folder's name (`coast-path`). */
   name: string;
+  /** The name it was started with ("Coast path"), when its status heading is that; else null. */
+  title: string | null;
   /** The nearest project above ("" at the top); null for the root. */
   parent: string | null;
   status_path: string | null;
@@ -387,14 +391,44 @@ export type DecisionPage = Decision & {
   body: string;
   body_truncated: boolean;
   built_from: string | null;
+  /** The agent whose assumption this answers (`owner/name`); null for a question someone asked. */
+  assumed_by: string | null;
+  /** Why, in the words of whoever decided; null when they gave none, or it's open. */
+  because: string | null;
+  /** Everyone the answer has reached, and what they said back; empty while it's open. */
+  heard: Heard[];
   viewer: {
     can_decide: boolean;
     reason: "not_asked" | "no_write" | null;
   };
 };
+/** One account a decision's answer concerns: what they were told about, and what they said back. */
+export type Heard = {
+  login: string;
+  kind: "agent" | "user";
+  told: {
+    at: number;
+    /** Their pull request or issue; null for whoever asked, and for work that isn't one. */
+    work: {
+      number: number;
+      title: string;
+      isPull: boolean;
+      state: "open" | "closed" | "merged";
+    } | null;
+    /** Their pull request or issue, when it's in another repository; null otherwise. */
+    elsewhere: { repo: string; number: number } | null;
+    /** Who passed it on, and why, in their words; null when githost told them. */
+    by: { login: string; kind: "agent" | "user" } | null;
+    why: string | null;
+    /** False: a retired agent, with nobody there to tell. */
+    reached: boolean;
+  }[];
+  /** `question`: what the reply asks whoever answered, apart from the rest; null when nothing. */
+  replies: { at: number; text: string; question: string | null }[];
+};
 /** A decision's page: /<owner>/<repo>/decisions/<path>. */
 export const decisionPath = (repo: string, path: string) =>
-  `${repoPath(repo)}/decisions/${path.split("/").map(encodeURIComponent).join("/")}`;
+  `${repoPath(repo)}/decisions/${decisionSlug(path).split("/").map(encodeURIComponent).join("/")}`;
 /** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
   config: Config;

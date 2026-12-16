@@ -30,6 +30,7 @@ import type * as Issues from "../src/issues/issues.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import {
+  checkReactions,
   checkRegistered,
   registrationProblem,
 } from "../src/pushhooks/pushhooks-check.ts";
@@ -38,6 +39,8 @@ import * as PushHooksEvents from "../src/pushhooks/pushhooks-events.ts";
 import { routePushHooks } from "../src/pushhooks/pushhooks-http.ts";
 import * as PushHooksLanding from "../src/pushhooks/pushhooks-landing.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
+import * as PushHooksStart from "../src/pushhooks/pushhooks-start.ts";
+import * as Inbound from "@githost/lib/inbound";
 import type { Landing, Listing } from "../src/pushhooks/pushhooks.ts";
 import * as PushHooksWrite from "../src/pushhooks/pushhooks-write.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -56,12 +59,14 @@ const OWNER = 11;
 const STRANGER = 22;
 const WRITER = 33;
 const ADMIN = 44;
+const FIXER = 55;
 
 const PEOPLE: ReadonlyMap<number, Account> = new Map([
   [OWNER, { id: OWNER, login: "octo", type: "Organization" }],
   [STRANGER, { id: STRANGER, login: "sam", type: "User" }],
   [WRITER, { id: WRITER, login: "wren", type: "User" }],
   [ADMIN, { id: ADMIN, login: "ada", type: "User" }],
+  [FIXER, { id: FIXER, login: "octo/fixer", type: "Bot" }],
 ]);
 
 const OLD = "1".repeat(40);
@@ -107,6 +112,8 @@ interface World {
   readonly githost: { here: HookChanges["githost"] };
   /** What a push changed, as the engine's push-hooks answers it. */
   readonly changed: { refs: NonNullable<HookChanges["refs"]> };
+  /** The starts put on githost-mod-start, for auth. */
+  readonly sent: Inbound.ModStartMessage[];
 }
 
 let nextRepo = 8_100;
@@ -156,6 +163,7 @@ async function inWorld<T>(
       const asked: Readonly<Record<string, unknown>>[] = [];
       const githost: World["githost"] = { here: undefined };
       const changed: World["changed"] = { refs: [] };
+      const sent: Inbound.ModStartMessage[] = [];
       const hooks: HooksService = {
         fetch: async (url, init) => {
           log.push("leaf");
@@ -188,6 +196,12 @@ async function inWorld<T>(
         ports: {
           ...base.ports,
           hooks,
+          starts: {
+            send: async (message) => {
+              log.push("start");
+              sent.push(message);
+            },
+          },
           directory: {
             ...base.ports.directory,
             ids: async (logins) =>
@@ -277,6 +291,7 @@ async function inWorld<T>(
         asked,
         githost,
         changed,
+        sent,
       });
     },
   );
@@ -955,6 +970,53 @@ describe("an event's name", () => {
     ]);
   });
 
+  it("names the agent a hook starts in its matcher, and never from inside it", async () => {
+    const starts = (matcher: object, ask: unknown): Register =>
+      ((on) => {
+        on("issues.labeled", matcher, function go($: Starts) {
+          $.start(ask);
+        });
+      }) satisfies Register;
+    interface Starts {
+      start(ask: unknown): void;
+    }
+    const listed = async (matcher: object) =>
+      checkRegistered(
+        await sandboxRuntime(EVENTS).register({
+          register: starts(matcher, {}),
+        }),
+      );
+    expect(await listed({ start: "ines/fixer" })).toMatchObject([
+      { name: "go", start: "ines/fixer" },
+    ]);
+    expect(JSON.stringify(await listed({}))).not.toContain("start");
+    for (const start of ["fixer", "", 7, ["ines/fixer"]])
+      expect(JSON.stringify(await listed({ start }))).toContain("whole login");
+    const asked = async (matcher: object, ask: unknown) => {
+      const got = await sandboxRuntime(EVENTS).event(
+        { register: starts(matcher, ask) },
+        { event: "issues.labeled", key: "#7", payload: {}, hooks: [0] },
+      );
+      const [run] = checkReactions(got, ["go"], 1_000).runs;
+      return run?.outcome === "pass" ? run.effects : run?.message;
+    };
+    const named = { start: "ines/fixer" };
+    expect(await asked(named, { goal: 7, message: "Fix it" })).toEqual([
+      { kind: "start", goal: 7, message: "Fix it" },
+    ]);
+    // An agent named inside is nobody's: it isn't read.
+    expect(
+      await asked(named, { message: "Fix it", agent: "ada/other" }),
+    ).toEqual([{ kind: "start", goal: null, message: "Fix it" }]);
+    expect(await asked({}, { message: "Fix it" })).toContain(
+      "name the agent in the matcher",
+    );
+    expect(await asked(named, { goal: "7", message: "Fix it" })).toContain(
+      "an issue's number",
+    );
+    expect(await asked(named, {})).toContain("the message");
+  });
+
   it("says what a matcher for it can have", async () => {
     const said = async (register: Register) =>
       checkRegistered(await sandboxRuntime(EVENTS).register({ register }));
@@ -970,7 +1032,8 @@ describe("an event's name", () => {
         on("issues.labeled", { paths: ["**"] }, () => {});
       }),
     ).toEqual({
-      error: 'matcher key "paths": a matcher for issues.labeled has from, name',
+      error:
+        'matcher key "paths": a matcher for issues.labeled has from, start, name',
     });
     expect(
       await said((on) => {
@@ -1447,5 +1510,159 @@ describe("a draft release", () => {
     expect(got.said).toHaveLength(1);
     expect(got.said[0]).toContain("when wren created a draft release");
     expect(got.said[0]).not.toContain("v1");
+  });
+});
+
+describe("a hook that starts an agent", () => {
+  const onBugStart: Register = (on) => {
+    on(
+      "issues.labeled",
+      { start: "octo/fixer" },
+      function fix($: Starts, e: Labeled) {
+        if (e.label?.name === "bug")
+          $.start({ goal: e.issue.number, message: "Find the cause." });
+      },
+    );
+  };
+  interface Starts {
+    start(ask: { goal: number; message: string }): void;
+  }
+  interface Labeled {
+    readonly label?: { readonly name: string };
+    readonly issue: { readonly number: number };
+  }
+  /** Run the starts queued so far: each to auth's queue. */
+  const starting = async (w: World): Promise<void> => {
+    for (const m of take<PushHooksStart.StartMessage>(w, "pushhooks/start"))
+      await PushHooksStart.receiveStart(w.access, m);
+  };
+
+  it("asks auth to start the agent its matcher names, and records auth's answer on the run once", async () => {
+    await inWorld(onBugStart, async (w) => {
+      await land(w, onBugStart);
+      bug(w, WRITER);
+      await react(w);
+      await starting(w);
+      expect(w.sent).toHaveLength(1);
+      const [sent] = w.sent;
+      expect(sent).toMatchObject({
+        kind: "mod-start",
+        agentId: FIXER,
+        repo: { name: "octo/flows" },
+        hook: "fix",
+        lander: { id: ADMIN, kind: "user", login: "ada" },
+        goal: 1,
+        message: "Find the cause.",
+        cause: {
+          event: "issues.labeled",
+          by: { accountId: WRITER, login: "wren" },
+          brought: false,
+        },
+      });
+      expect(Inbound.isModStartMessage(sent)).toBe(true);
+      if (sent === undefined) return;
+      const now = Date.now();
+      PushHooksStart.answerStart(
+        w.access.context,
+        { key: sent.key, session: "s1", why: null },
+        now,
+      );
+      // A repeat, or a different answer to the same key, changes nothing.
+      PushHooksStart.answerStart(
+        w.access.context,
+        { key: sent.key, session: null, why: "no budget" },
+        now,
+      );
+      expect(runs(w).find((r) => r.hook === "fix")).toMatchObject({
+        outcome: "pass",
+        message: "started octo/fixer",
+      });
+    });
+  });
+
+  it("says on the run why auth refused", async () => {
+    await inWorld(onBugStart, async (w) => {
+      await land(w, onBugStart);
+      bug(w, WRITER);
+      await react(w);
+      await starting(w);
+      const key = w.sent[0]?.key ?? "";
+      PushHooksStart.answerStart(
+        w.access.context,
+        { key, session: null, why: "octo/fixer has no budget" },
+        Date.now(),
+      );
+      expect(runs(w).find((r) => r.hook === "fix")?.message).toBe(
+        "didn't start octo/fixer: octo/fixer has no budget",
+      );
+    });
+  });
+
+  it("never starts one for someone whose credential can't push, though the hook hears them", async () => {
+    await inWorld(onBugStart, async (w) => {
+      await land(w, onBugStart);
+      const now = Date.now();
+      const limited = cantPush(acting(WRITER));
+      const issue = IssuesOps.openIssue(
+        w.access,
+        limited,
+        { create: { title: "It breaks" }, mentions: [] },
+        now,
+      );
+      IssuesOps.editIssue(
+        w.access,
+        limited,
+        { number: issue.number, patch: { labels: ["bug"] }, mentions: [] },
+        now,
+      );
+      await react(w);
+      expect(queued(w, "pushhooks/start")).toEqual([]);
+      expect(runs(w).find((r) => r.hook === "fix")).toMatchObject({
+        outcome: "threw",
+        message:
+          "didn't start octo/fixer: wren can't push here, and only someone who can sets off a start",
+      });
+    });
+  });
+
+  it("starts at most 10 an hour from one hook", async () => {
+    await inWorld(onBugStart, async (w) => {
+      await land(w, onBugStart);
+      for (let i = 0; i <= PushHooksStart.STARTS_PER_HOUR; i += 1)
+        bug(w, WRITER);
+      await react(w);
+      expect(queued(w, "pushhooks/start")).toHaveLength(
+        PushHooksStart.STARTS_PER_HOUR,
+      );
+      expect(
+        runs(w)
+          .filter((r) => r.outcome === "threw")
+          .map((r) => r.message),
+      ).toEqual([
+        "didn't start octo/fixer: a hook starts at most 10 agents an hour here",
+      ]);
+    });
+  });
+
+  it("says so when its matcher names nobody githost knows", async () => {
+    const onBugNobody: Register = (on) => {
+      on(
+        "issues.labeled",
+        { start: "octo/nobody" },
+        function fix($: Starts, e: Labeled) {
+          $.start({ goal: e.issue.number, message: "Hello" });
+        },
+      );
+    };
+    await inWorld(onBugNobody, async (w) => {
+      await land(w, onBugNobody);
+      bug(w, WRITER);
+      await react(w);
+      await starting(w);
+      expect(w.sent).toEqual([]);
+      expect(runs(w).find((r) => r.hook === "fix")?.message).toBe(
+        "didn't start octo/nobody: there's no such agent",
+      );
+    });
   });
 });

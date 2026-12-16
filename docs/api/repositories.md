@@ -11,13 +11,13 @@ order: 9
 These are GitHub's routes, in GitHub's shapes ([Creating repositories](v3.md#creating-repositories),
 [Repositories](v3.md#repositories)):
 
-| Route | Who, and what githost adds |
-|---|---|
-| `GET /api/v3/user/repos`, `GET /api/v3/orgs/:org/repos` | The repositories you read. Every one on the instance is `GET /api/admin/repos` |
-| `POST /api/v3/user/repos`, `POST /api/v3/orgs/:org/repos` | Yourself; an organization's owners. `{name, private?, visibility?, description?}` |
-| `GET /api/v3/repos/:owner/:repo` | Readers; anyone for a public one, with or without credentials |
-| `PATCH /api/v3/repos/:owner/:repo` | Repository administrators: name, visibility, default branch and the merge settings |
-| `DELETE /api/v3/repos/:owner/:repo` | Repository administrators. The repository answers 404 at once, and can be [restored for 90 days](#deleted-repositories). Until then it counts toward the plan's storage |
+| Route                                                     | Who, and what githost adds                                                                                                                                              |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v3/user/repos`, `GET /api/v3/orgs/:org/repos`   | The repositories you read. Every one on the instance is `GET /api/admin/repos`                                                                                          |
+| `POST /api/v3/user/repos`, `POST /api/v3/orgs/:org/repos` | Yourself; an organization's owners. `{name, private?, visibility?, description?}`                                                                                       |
+| `GET /api/v3/repos/:owner/:repo`                          | Readers; anyone for a public one, with or without credentials                                                                                                           |
+| `PATCH /api/v3/repos/:owner/:repo`                        | Repository administrators: name, visibility, default branch and the merge settings                                                                                      |
+| `DELETE /api/v3/repos/:owner/:repo`                       | Repository administrators. The repository answers 404 at once, and can be [restored for 90 days](#deleted-repositories). Until then it counts toward the plan's storage |
 
 Acceptance repositories stay private.
 
@@ -35,18 +35,19 @@ change it. Setting it is an administrator's, so it stays `main` when:
 A deleted repository is kept for 90 days. Until then it can be restored, its name stays held, and its
 storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's deleted for good. These routes are githost's own:
 
-| Route | Who, and what it does |
-|---|---|
-| `GET /api/v3/user/deleted-repos`, `GET /api/v3/orgs/:org/deleted-repos` | You; an organization's owners. Newest deletion first: `{id, name, full_name, created_at, deleted_at, restorable_until}`. Not a fine-grained token |
-| `POST /api/v3/deleted-repos/:id/restore` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner). A collaborator, even an administrator, can't, as on GitHub. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
-| `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner), **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
+| Route                                                                   | Who, and what it does                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v3/user/deleted-repos`, `GET /api/v3/orgs/:org/deleted-repos` | You; an organization's owners. Newest deletion first: `{id, name, full_name, created_at, deleted_at, restorable_until}`. Not a fine-grained token                                                                                                                                                        |
+| `POST /api/v3/deleted-repos/:id/restore`                                | Its owner, or an owner of its organization (for an agent's repository, the agent's owner). A collaborator, even an administrator, can't, as on GitHub. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
+| `DELETE /api/v3/deleted-repos/:id`                                      | Its owner, or an owner of its organization (for an agent's repository, the agent's owner), **signed in**: 403 for an agent and for any token. 202, and nothing brings it back                                                                                                                            |
 
-Settings › Repositories restores them. No page deletes one for good yet.
+Settings › Repositories, yours or an organization's, restores them and deletes them for good: Delete for good… asks for the name typed, and only its owner, or an owner of its organization, signed in, may.
 
 They go by `id`, from the list, because a deleted repository answers to no name. After it's deleted for
 good, its storage stops counting and its name is free within moments.
 
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
+
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
 such team.
 
@@ -56,16 +57,20 @@ are `reader`, write and maintain `writer`). `permissions` is the same as GitHub'
 `{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
 ### Who has access
+
 A role, with limits on the branches (`refs`) and folders (`paths`) its pushes may change, is given
 and taken with `PUT` and `DELETE /api/v3/repos/:owner/:repo/collaborators/:username`
 ([GitHub's API](v3.md)).
 
 ### Protected branches
+
 Each protected pattern has a branch protection rule (below), written with
 `PUT /api/v3/repos/:owner/:repo/branches/:branch/protection`, where `:branch` may be a pattern.
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
+
 A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backups](../selfhost/backup.md) describes the format and what a restore keeps.
+
 - `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
 - `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
@@ -79,10 +84,12 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
 
 ### Imports: `/api/repos/:repo/imports` (writers)
+
 A repository's history can arrive as an import: a git bundle (v2 or v3) or a pack of any size,
 uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
 [Imports](../using/repositories.md#imports) shows it end to end with `curl`.
+
 - `POST …/imports` `{size}` → `201 {id, size, partSize, parts, direct}`. `size` is the upload's
   bytes, and counts against the owner's storage from now until the import is applied or goes: past
   the storage limit, `403`. `partSize` is 64 MiB, and the upload is `parts` parts: each exactly
@@ -105,18 +112,70 @@ Each request makes a fixed number of subrequests, whatever the size; completing 
 An upload never completed is aborted a day after its start, and its size stops counting then. An
 applied import's object is deleted ([Deploying](../selfhost/deploy.md)).
 
+### Keys: `/api/repos/:owner/:repo/keys/:name`
+
+A key is a credential for a service outside githost: a Cloudflare token or a package registry's, say.
+You save it with the address it may go to, and you let agents use it. An agent never holds the key
+itself. Its container holds a stand-in, and githost puts the real key in each request bound for that
+address. These routes do by name what the repository's Keys page does, so a program can do it too.
+
+- `GET …/keys/:name`: the key. It never shows the value.
+- `PUT …/keys/:name`: saves the key, or changes the one with that name. The body is
+  `{value, where: {hosts, headers, calls}, about?}`. `calls` is required: name the calls it may go with, or
+  send `null` for any call. Since any call is the widest choice, it has to be said, not left out. Instead of `value`, you can send `encrypted_value` and
+  `key_id`, sealed to `GET /api/v3/repos/:owner/:repo/actions/secrets/public-key` the way `gh secret set`
+  seals a secret. The answer is 201 for a new key and 200 for a change. A value that doesn't open with that key
+  is a 422 and isn't kept. To send a key to a new host or header, include the value again.
+- `DELETE …/keys/:name`: removes the key, and with it every agent's use.
+- `PUT …/keys/:name/agents/:login`, `{until?}`: lets an agent use the key, until a time (in ms) or until
+  you take it away.
+- `DELETE …/keys/:name/agents/:login`: takes that use away. The agent's next request with the key fails.
+- `GET …/keys/:name/uses?after=`: who used the key and when, latest first, 100 rows a page. Each row covers
+  one hour for one agent or CI job (`by`), one host and one call: the place's name for the call, or only the
+  method. The path is never kept, since a path can carry a credential of its own. It counts what was `sent`
+  and what was `refused`, with the last refusal's reason. Refused tries are in it too, including those by an
+  agent nobody gave the key to. Rows are kept 90 days, and they go when the
+  key is removed. The key itself, and each agent on it, also say when they were last used (`lastUsedAt`).
+
+An agent that needs a key it hasn't been given asks for it:
+
+- `POST …/keys/asks`, `{name, where, why}`: any agent with a role in the repository can ask. An agent has one
+  open ask per name, and asking again replaces it. An agent may have 3 asks waiting in a repository, and a
+  repository at most 20.
+- `GET …/keys/asks`: the asks waiting, for anyone with `secrets: write`.
+- `PUT …/keys/asks/:id`, `{value?, where?, until?}`: gives the agent what it asked for. With `value` (or
+  `encrypted_value` and `key_id`), the key is saved at `where` and the agent is given it in the same write.
+  `where` is required with a value. The ask's own place is only the agent's suggestion, and the person giving
+  their key says where it goes. If a key with that name is already saved, leave `value` out, and it's given as it
+  is. Either way the ask goes. If the value looks like a key for a service githost knows, going by how it
+  begins, and none of `where`'s hosts are that service's, the answer is 422 `looks-elsewhere`, saying whose it
+  looks like and where it would go. Send it again with `sure: true` if that's what you mean.
+- `DELETE …/keys/asks/:id`: declines the ask.
+
+When the repository changes hands, its asks end along with every use.
+
+Every route needs `secrets: write` on the repository. Saving, changing and giving a key also need a person
+who chose to do it: signed in to githost, or using a token they made while signed in, whether that token
+names `secrets: write` or has full access. A person chose to make a token that may set secrets, and answers
+for where they put it. Tokens that only carry authority someone delegated can't do these three things: an
+agent's token, one made for you by someone else, or a connected app's. Nobody who delegates work to an
+agent has chosen to let it hand their keys to others or send them somewhere new. Taking a use away needs
+only `secrets: write`, since it only makes things safer.
+
 ### Kept tips (`…/archived-refs`)
+
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref
 lists. Anyone who can push the branch can put it back, and an administrator of the repository can
 remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](archived-refs.md).
 
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
+
 - `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be
   a branch or a pattern (`release/*`, URL-encoded or not). GET returns the rule written for
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
-  `bypass_pull_request_allowances.users|teams`, and ours, `require_merger_approval`),
+  `bypass_pull_request_allowances.users|teams`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
@@ -145,7 +204,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
   id, means githost's runner: only the check run githost's runner made for a workflow job of
   that name counts. Its `app.id` is 15368, it carries the job's run, and only the runner can
-  change it. A check run or commit status posted through the API is *reported*: it is shown,
+  change it. A check run or commit status posted through the API is _reported_: it is shown,
   with who posted it, and doesn't count. That includes a check run a workflow step posts with
   its `GITHUB_TOKEN`. `null` (or absent, or -1, or a name in the legacy `contexts` list) means
   any source, which was the only behavior before 15368, and is still the default for API
@@ -202,6 +261,7 @@ with one table of what each action needs: roles are
 ## Refs, log, history and content
 
 ### `GET /api/v3/repos/:owner/:repo/activity?ref=&direction=&per_page=`
+
 Every ref update, newest first, as GitHub's repository activities: `[{"id", "before", "after",
 "ref", "timestamp", "activity_type", "actor"}]`. `activity_type` is `push`, `force_push`,
 `branch_creation`, `branch_deletion`, `pr_merge` or `merge_queue_merge`. `actor` is the account that
@@ -213,15 +273,15 @@ first only. Follow `Link` for more.
 These are GitHub's routes, under `/api/v3/repos/:owner/:repo`, in GitHub's shapes
 ([the GitHub-shaped code API](code.md#github-shaped-code-api-apiv3)):
 
-| Route | What githost adds, and where it stops |
-|---|---|
-| `GET …/commits?sha=&path=` | Newest first, each with `pushed_by` and `provenance`. A page past 500 commits is 422: follow `Link` |
-| `GET …/commits/:ref` | One commit with its files: the first 300, with `total_files` and `files_truncated` when there are more |
-| `GET …/compare/:base...:head` | At most 250 commits a page and 300 files; `counts_capped` past 100,000 commits |
-| `GET …/branches`, `GET …/tags` | By name, at most 100 a page |
-| `GET …/contents/:path?ref=` | A file up to 1 MiB as Base64, or its bytes up to 100 MB with `Accept: application/vnd.github.raw`; a directory's first 1,000 entries |
-| `GET …/git/trees/:sha?recursive=1` | A whole tree, up to 100,000 entries |
-| `GET …/readme`, `GET …/readme/:dir` | Rendered with `Accept: application/vnd.github.html` |
-| `GET …/tarball/:ref`, `GET …/zipball/:ref` | Up to 100,000 files and 1 GiB; past that, 413 |
+| Route                                      | What githost adds, and where it stops                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET …/commits?sha=&path=`                 | Newest first, each with `pushed_by` and `provenance`. A page past 500 commits is 422: follow `Link`                                  |
+| `GET …/commits/:ref`                       | One commit with its files: the first 300, with `total_files` and `files_truncated` when there are more                               |
+| `GET …/compare/:base...:head`              | At most 250 commits a page and 300 files; `counts_capped` past 100,000 commits                                                       |
+| `GET …/branches`, `GET …/tags`             | By name, at most 100 a page                                                                                                          |
+| `GET …/contents/:path?ref=`                | A file up to 1 MiB as Base64, or its bytes up to 100 MB with `Accept: application/vnd.github.raw`; a directory's first 1,000 entries |
+| `GET …/git/trees/:sha?recursive=1`         | A whole tree, up to 100,000 entries                                                                                                  |
+| `GET …/readme`, `GET …/readme/:dir`        | Rendered with `Accept: application/vnd.github.html`                                                                                  |
+| `GET …/tarball/:ref`, `GET …/zipball/:ref` | Up to 100,000 files and 1 GiB; past that, 413                                                                                        |
 
 Blame is [`GET …/blame/{path}`](code.md). Highlighted source is on the file's pages, not in the API.

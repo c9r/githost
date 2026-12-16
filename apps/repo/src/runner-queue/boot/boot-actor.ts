@@ -13,6 +13,8 @@
 // the next ask.
 //
 // Interleaving
+// - await ports.admitMinutes, on a wait's first ask: requests run meanwhile; a refusal fails what
+//   waits then, which is what it would have started.
 // - await ports.boot: requests run meanwhile; the container may take the job, or another may be
 //   queued. After it, what waits is read afresh.
 import * as Queue from "@githost/lib/queue";
@@ -55,7 +57,12 @@ function queueAsk(context: Ctx.Context, at: number): void {
 }
 
 /** The waiting jobs fail, and the wait is over; what's still open gets an ask of its own. */
-function giveUp(context: Ctx.Context, why: string, now: number): void {
+function giveUp(
+  context: Ctx.Context,
+  why: string,
+  nothingRuns: boolean,
+  now: number,
+): void {
   console.error(
     JSON.stringify({
       event: "runner-queue/boot-failed",
@@ -64,7 +71,12 @@ function giveUp(context: Ctx.Context, why: string, now: number): void {
     }),
   );
   context.storage.transactionSync(() => {
-    JobsOps.failWaiting(context, "githost couldn't run it: " + why, now);
+    JobsOps.failWaiting(
+      context,
+      "githost couldn't run it: " + why,
+      nothingRuns,
+      now,
+    );
     BootSql.settle(context.sql);
     if (JobsSql.countOpen(context.sql) > 0) queueAsk(context, now);
   });
@@ -86,13 +98,23 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
   });
   if (asked === undefined || agentId === null) return;
   if (asked.since !== null && now - asked.since >= GIVE_UP_MS) {
-    giveUp(context, asked.lastError ?? NEVER_ASKED, now);
+    giveUp(context, asked.lastError ?? NEVER_ASKED, false, now);
     return;
+  }
+  // Its owner's minutes, asked once a wait (its first ask): spent, what would start a session is
+  // refused, saying why. A stop or a retire is never held up for them.
+  if (asked.asks === 1 && JobsSql.countQueuedEnds(sql, now) === 0) {
+    const refused = await context.ports.admitMinutes(ownerId);
+    if (refused !== null) {
+      giveUp(context, refused, true, Date.now());
+      return;
+    }
   }
   const answer = await context.ports.boot({ runnerId, ownerId, agentId });
   const after = Date.now();
   if (answer.kind === "refused") {
-    giveUp(context, answer.error, after);
+    // The engine refuses only what isn't running (container-life.ts boot).
+    giveUp(context, answer.error, true, after);
     return;
   }
   storage.transactionSync(() => {

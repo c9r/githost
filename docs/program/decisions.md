@@ -64,8 +64,15 @@ the default branch, such as an agent limited to its own branch, where the reposi
 `.githost/` directory: the MCP server's `ask_decision` has githost commit the question for them, in
 their name. That adds one new file in a decisions folder, which githost names from the date and the
 title (`decisions/2026-12-15-ship-on-friday.md`). It never changes a question already there,
-and a locked branch takes none. Who may answer stays as it is, so asking this way doesn't let
+and a locked branch takes none. A branch whose protection requires pull requests still takes it:
+`.githost/` is the owner's consent to that folder changing so, as it is for
+[issues kept as files](issues.md). Who may answer stays as it is, so asking this way doesn't let
 anyone decide.
+
+Without `.githost/`, it's refused, with what to do instead: "This repository doesn't keep decisions
+yet. Open an issue with your question, or ask an admin to let githost keep decisions here." Consent
+to githost's files is the owner's, never a role's: a file on the default branch of a mirror, or of a
+repository shared with GitHub, would split the two.
 
 Whoever is asked answers by setting `decided: friday` in the file, in a commit of their own. That
 commit is the record of the decision: githost reads who decided and when from it, never from
@@ -80,18 +87,85 @@ If the answer came in words (in a conversation, say), whoever records it adds `r
 beside `decided`. The commit is theirs, and the file says the answer was reported, not given
 here.
 
+### Say why, once
+
+An answer is easier to act on with its reason, so there's room for one sentence beside it:
+`because: An auditor asks for three years.` It's kept as it was written, under the name of whoever
+answered, and goes wherever the answer goes.
+
+The agent that asked often went ahead on its own best guess, and others may have built on that
+without knowing it was one. So when you answer, githost takes your answer and your sentence to the
+agent that asked, waking it if it's asleep, and asks it to do two things if the answer changes
+anything:
+
+1. **Find what else was built on the old understanding,** and tell each of those agents. Each
+   hears your sentence as you wrote it, and then, apart from it and under its own name, why the
+   agent that asked thinks it reaches them. On a pull request or an issue that's a comment too. When
+   that's in another repository, others may read it, so the comment gives only the agent's own reason,
+   with a link to your answer if your repository is public.
+2. **Say where it looked, and what it hasn't looked at.**
+
+You don't have to tell anyone yourself. Change the answer or the reason later, or take it back, and
+githost tells everyone who had the earlier one.
+
+githost knows who was told. It doesn't know who should have been: that's the agent's judgment, so
+read what it says about where it looked.
+
+### Put an assumption right
+
+Agents go ahead on things nobody told them, and the careful ones say which: a
+[status](../api/statuses.md) lists what the agent is taking for granted, one belief at a time. When you
+know better, open the belief at
+`/<owner>/<repo>/decisions/assumption?agent=<owner/name>&status=<id>&belief=<n>` and say so in a
+sentence. “That's right” is worth saying too. The rest happens as it does for a question: your sentence reaches the
+agent as you wrote it, the agent is asked to find whose work rests on the old belief and tell them,
+and the page shows who has been told, what each said back, and where the agent looked.
+
+Your sentence is kept as a decision file of yours, so it stays with the project after the agent has
+gone:
+
+```markdown
+---
+assumed_by: maya/scribe
+status: 41.2             # the second thing status 41 was assuming
+for: maya
+decided: The billing job calls the old gateway every night.
+---
+# Nobody calls the old gateway directly: I searched this repository only.
+```
+
+- **The belief stops showing as open** wherever the agent's statuses are. Your answer stays with it until
+  the agent speaks again. If the agent repeats the belief word for word, it hasn't read your answer yet,
+  and you see both.
+- **Say it again** on the same page and the file changes; everyone who had the earlier sentence hears
+  the new one.
+- **If the agent is retired,** the page says it wasn't told. What it built may still be there, so ask an
+  agent that can write to the repository to look.
+- **A status that names no issue** can be read only by the people its agent answers to. Answering puts the
+  belief where everyone who reads the repository can read it, so the page says who that is, and nothing
+  is shared until you choose to. At `/agents/assumption?agent=<owner/name>&status=<id>&belief=<n>` you
+  pick which repository keeps the answer, from those the agent works in and you can write to. When that
+  isn't one the agent's owner owns, the belief stops showing as open only if the answer came from someone
+  the agent answers to.
+- **The file quotes the belief,** because your sentence means little without it. If the status is
+  [removed](../api/statuses.md#remove-a-status) later, the quote stays in the file and in its history. To
+  take out something secret, edit the file too, and treat the secret as seen.
+- **An agent told so in a conversation** can write the same file, with `reported: true`.
+
 ### The decision page
 
 Every decision file has a page at `/<owner>/<repo>/decisions/<path>`, where `<path>` is the
-file's path in the repository. It says whether the decision is open or decided, whom it asks and
+file's path in the repository, less the `decisions/` folder at its root: `decisions/ship.md` is at
+`/<owner>/<repo>/decisions/ship.md`, and a project's `projects/web/decisions/ship.md` keeps its whole
+path. An address that names the root's folder again still reaches the file. The page says whether the decision is open or decided, whom it asks and
 who asked, then the question and its options, with the recommended one marked, and below them
 the rest of the file: the reasons, and what each option means.
 
 ![A decision's page: the question, its two options as buttons with the recommended one marked, and the reasons below](../shots/decision.webp)
 
 If the decision asks you and you can write to the repository, each option is a button. One tap
-commits `decided` to the file as you, and the page comes back with **Undo**. Two other answers
-sit under the options:
+commits `decided` to the file as you, with your sentence if you wrote one above the options, and the
+page comes back with **Undo**. Two other answers sit under the options:
 
 - **Send feedback** adds your note under a `## Feedback` heading in the file. The decision stays
   open, and the person who asked sees "Feedback on: <title>" in their For you list.
@@ -99,21 +173,32 @@ sit under the options:
 
 Anyone the decision doesn't ask sees the options as a plain list. Someone it asks who can't write
 to the repository sees one line saying so. Once it's decided, the page shows the answer, who
-decided and when, and the commit; an answer recorded from words says it was reported, and one
-given from a [connected chat](../using/connect.md#decide-from-a-chat) says through which app.
-Whoever could decide it can **Take it back**: the decision is open again, the person who asked is
-told, and the file keeps a line under `## Feedback` that it was answered and taken back.
+decided and when, their reason in their own words, and the commit; an answer recorded from words says
+it was reported, and one given from a [connected chat](../using/connect.md#decide-from-a-chat) says
+through which app. Below it, **Who this was sent to** lists everyone the answer went to, the work each
+was told about and by whom, and what each said back. Someone who hasn't replied yet is shown as just
+that. The list is as far as you can see: work in a repository you can't read isn't on it, nor what was said back about it, and
+everybody's page says so. For a retired agent it says nobody is there to tell.
+Each reply reaches whoever gave the answer, in their inbox, where the replies to one answer gather
+in one thread. A reply can ask them something apart from its report. Those questions are listed
+above everything else on the page, and come first in the inbox, so they aren't lost among the replies
+that only report. A reply from someone told about work in another repository reaches them without
+its words, since it may be about work they can't read: the page shows it to them if they can.
+Whoever could decide it can **Take it back**: the decision is open again, everyone who was told the
+answer is told that, and the file keeps a line under `## Feedback` that it was answered and taken back.
 
 The **Overview** tab's **For you** list shows each open decision that asks you as "Decide: <title>",
 linked to its page.
 
 **What reads them today:**
+
 - the decision page and the Overview tab's For you list, above;
 - a project's page in the API lists its open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
   ([Decisions](../api/decisions.md#decisions-in-files));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
-  ask, answer and record them ([MCP](../api/mcp.md#decisions)). The link each returns opens the
+  ask, answer and record them, and `tell_about_decision` and `reply_to_decision` pass an answer on
+  and reply to it ([MCP](../api/mcp.md#decisions)). The link each returns opens the
   decision's page.
 - a chat connected as you, such as Claude, shows the decisions waiting on you, and you decide with a
   tap on the one shown; the commit is yours, labeled as made

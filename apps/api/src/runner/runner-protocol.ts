@@ -6,18 +6,22 @@
 //   GET  /api/runner                         → the runner, as githost has it
 //   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
-//   POST /api/runner/sessions/:id/state {state: running|asleep}
+//   POST /api/runner/sessions/:id/state {state: running|asleep, why?}   why: its last turn failed
 //   POST /api/runner/report {sessions, folders, disk_free, budgets} → {stop, unknown}
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
 //   POST /api/runner/claude                  → may this container's agent call Claude, and with what key
+//   POST /api/runner/claude/used {agent, call, at, usage} → what one of its calls used: its spend
+//   POST /api/runner/ended {cut?, ran_start?, ran_from?, ran_to?} → {}: this container is gone, and the rest of its run (ms)
+//   POST /api/runner/ran {ran_start, ran_from, ran_to} → {}: a running container's minutes so far
 //
 // A container githost runs an agent in has no credential. The engine Worker stands between it and here
 // (apps/engine/src/agent-egress.ts) and signs a claim for each call it passes on, naming the agent, with
 // the owner's id in OWNER_HEADER: auth's POST /runner/container at that owner turns it into the same
-// seal. The header grants nothing: another account has no container for that agent. `claude` is the
-// engine's alone, and its answer holds the key sealed to the engine.
+// seal. The header grants nothing: another account has no container for that agent. `claude`,
+// `claude/used` and `ended` are the engine's alone: the first's answer holds the key sealed to the
+// engine, the second is the agent's spend, and the last starts the container again.
 //
 // Every request first turns the credential into the runner's seal at its owner's Account (auth's
 // POST /runner/verify, 1): the credential's tail names the owner, its hash a runner there not
@@ -29,7 +33,7 @@
 // which checks the session is on this runner.
 //
 // Subrequests, each bounded by construction: verify 1 (and the limiter 1 on a failure); view 1 + the
-// directory's names 1; ack, state and report 1; token and transcript 1 + the agent's Account 1. A
+// directory's names 1, and for a container its agent's Account 1; ack, state, report and ended 1; token and transcript 1 + the agent's Account 1. A
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
@@ -131,6 +135,31 @@ async function claude(call: ProtocolCall): Promise<Response> {
   if (container === undefined) throw refuse(404, "Not Found");
   try {
     return answer(await ClaudeClient.spend(container.access, container.ref));
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/**
+ * POST /api/runner/claude/used: the engine's count of what one call of a container's agent to Claude
+ * used, read from Claude's answer: that agent's spend, at its own Account (auth's POST /usage/claude),
+ * on the engine's claim for that container alone.
+ */
+async function claudeUsed(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  const { agent, ...used } = await bodyOf(call.request);
+  if (typeof agent !== "number" || !Number.isSafeInteger(agent) || agent < 1)
+    throw refuse(400, "agent: the container's agent's id");
+  try {
+    return answer(
+      await SessionClient.claudeUsed(
+        container.access,
+        { accountId: agent },
+        used,
+      ),
+    );
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;
@@ -323,6 +352,14 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     ...v.sessions.map((s) => s.agentId),
   ]);
   const owner = named.accounts.get(v.runner.ownerId);
+  const { agentId } = v.runner;
+  const ends =
+    agentId === null
+      ? undefined
+      : await SessionClient.getEnds(
+          { AccountDomain: call.env.AccountDomain, token: who.seal },
+          { accountId: agentId },
+        );
   return answer({
     id: v.runner.runnerId,
     name: v.runner.name,
@@ -337,6 +374,17 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
       native_id: s.nativeId,
     })),
     open_jobs: v.openJobs,
+    // A container's one agent, for the engine, which ends the container (its container-life.ts).
+    ...(ends === undefined
+      ? {}
+      : {
+          ends: {
+            revoked_at: ends.revokedAt,
+            retired_at: ends.retiredAt,
+            stopped_at: ends.stoppedAt,
+            spent_at: ends.spentAt,
+          },
+        }),
   });
 }
 
@@ -433,7 +481,7 @@ async function ack(
   }
 }
 
-/** POST /api/runner/sessions/:id/state {state}. */
+/** POST /api/runner/sessions/:id/state {state, why?}. */
 async function state(
   call: ProtocolCall,
   who: Verified,
@@ -448,7 +496,7 @@ async function state(
       queueAccess(call, who),
       { runnerId: who.runnerId },
       session,
-      { state: to },
+      { state: to, why: to === "asleep" ? str(b["why"], 500) : undefined },
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 404)
@@ -467,6 +515,45 @@ async function report(call: ProtocolCall, who: Verified): Promise<Response> {
     body,
   );
   return answer({ stop: out.stop, unknown: out.unknown });
+}
+
+/** POST /api/runner/ended: the engine's word that a container is gone, on its claim and nothing else. */
+async function ended(call: ProtocolCall, who: Verified): Promise<Response> {
+  const b = await bodyOf(call.request);
+  const ran = ranOf(b);
+  await RunnerQueueClient.ended(
+    queueAccess(call, who),
+    { runnerId: who.runnerId },
+    { cut: str(b["cut"], 500), ...(ran === undefined ? {} : { ran }) },
+  );
+  return answer({});
+}
+
+/** When a container ran, for its minutes: passed on as said, and checked where they're charged. */
+function ranOf(
+  b: Record<string, unknown>,
+): { start: number; from: number; to: number } | undefined {
+  const from = b["ran_from"];
+  const to = b["ran_to"];
+  const start = b["ran_start"] ?? from;
+  return typeof start === "number" &&
+    typeof from === "number" &&
+    typeof to === "number"
+    ? { start, from, to }
+    : undefined;
+}
+
+/** POST /api/runner/ran: a running container's minutes so far, on the engine's claim alone. */
+async function ran(call: ProtocolCall, who: Verified): Promise<Response> {
+  const r = ranOf(await bodyOf(call.request));
+  if (r === undefined)
+    throw refuse(400, "ran_start, ran_from and ran_to: times in ms");
+  await RunnerQueueClient.ran(
+    queueAccess(call, who),
+    { runnerId: who.runnerId },
+    r,
+  );
+  return answer({});
 }
 
 /** The agent whose session it is on this runner; 404 when it isn't one of this runner's. */
@@ -580,7 +667,20 @@ async function dispatch(
   const m = call.request.method;
   if (parts.length === 1 && parts[0] === "claude" && m === "POST")
     return await claude(call);
+  if (
+    parts.length === 2 &&
+    parts[0] === "claude" &&
+    parts[1] === "used" &&
+    m === "POST"
+  )
+    return await claudeUsed(call);
+  const isEnded = parts.length === 1 && parts[0] === "ended" && m === "POST";
+  const isRan = parts.length === 1 && parts[0] === "ran" && m === "POST";
+  if ((isEnded || isRan) && containerOf(call, credentialOf(call)) === undefined)
+    throw refuse(404, "Not Found");
   const who = await verify(call);
+  if (isEnded) return await ended(call, who);
+  if (isRan) return await ran(call, who);
   const [p0, p1, p2] = parts;
   if (parts.length === 0) {
     if (m === "GET") return await view(call, who);

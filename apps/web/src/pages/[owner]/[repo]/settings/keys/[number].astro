@@ -17,7 +17,9 @@ import { viewerCan } from "../../../../../lib/can";
 import { accountPath, iso, longDate, repoParam, repoSettingsPath } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { PASTE_AGAIN, callText, firstProblem, headerText, readKey, readTyped, readUntil, readWhere, refusal, samePlace, typedOf, type KeyProblems } from "../../../../../lib/keys-form";
-import { changeKey, giveKey, keyAgents, keyPage, removeKey, takeKey, type KeyAct, type KeyUser } from "../../../../../lib/repo/keys";
+import { changeKey, giveKey, keyAgents, keyPage, keyUses, removeKey, takeKey, type KeyAct, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
+import Icon from "../../../../../components/Icon.astro";
+import Time from "../../../../../components/Time.astro";
 import { repoPage } from "../../../../../lib/repo/page";
 
 const { services } = Astro.locals;
@@ -29,7 +31,8 @@ const repo = found.detail.name;
 const list = repoSettingsPath(repo, "keys");
 const here = `${list}/${String(number)}`;
 if (!viewerCan(found.detail, "secrets:write")) return Astro.rewrite(list);
-const signedIn = Astro.locals.me?.signedIn === true;
+// Giving and changing: a person signed in, or on a token they made signed in. Repo decides, and a
+// token it doesn't take (made by an agent, or from another token) is told so beside the form.
 
 const posted = Astro.request.method === "POST" ? await Astro.request.formData() : undefined;
 let key = await keyPage(services, found, number);
@@ -41,7 +44,7 @@ if (key === undefined) {
 const q = Astro.url.searchParams;
 type Open = "where" | "key" | "about" | "give" | undefined;
 const asked = q.get("give") === "1" ? "give" : q.get("edit");
-let open: Open = signedIn && (asked === "where" || asked === "key" || asked === "about" || asked === "give") ? asked : undefined;
+let open: Open = (asked === "where" || asked === "key" || asked === "about" || asked === "give") ? asked : undefined;
 let typed = typedOf(key.where);
 let about = key.about;
 let agent = "";
@@ -137,14 +140,22 @@ const choices = may.logins.filter((l) => !has.has(l));
 const who = (a: KeyAct) => (a.byViewer ? "You" : (a.by ?? "Someone who’s gone"));
 const from = (u: KeyUser) => `From ${u.fromViewer ? "you" : (u.from ?? "someone who’s gone")}`;
 const now = Date.now();
+// Who used it: loaded on press (`?uses=1`), never with a form open, so the page stays at its ceiling (+2:
+// the record and its agents' names). A key nothing has used has no record to load.
+const showUses = q.get("uses") === "1" && open === undefined && key.lastUsedAt !== null;
+const uses = showUses ? await keyUses(services, found, number, q.get("after")) : null;
+const usesPath = (after: string | null) => `${here}?${new URLSearchParams({ uses: "1", ...(after === null ? {} : { after }) })}#uses`;
+const DAY = 24 * 3_600_000;
+const refusedToday = uses === null ? 0 : uses.uses.filter((u) => u.lastAt > now - DAY).reduce((n, u) => n + u.refused, 0);
+const usedBy = (u: KeyUse) => (u.by.kind === "job" ? `CI job ${String(u.by.id)}` : (u.by.login ?? "an agent that’s gone"));
+const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n)} times`);
 ---
 <KeysFrame title={key.name} found={found}>
   <p class="key-meta key-up"><a href={list}>Keys</a></p>
   <PageHeader title={key.name} mono>
-    <Fragment slot="description">{key.about === "" ? <span class="muted">Nobody has said what it’s for.</span> : key.about}{signedIn && open !== "about" && <> <a href={`${here}?edit=about#about`}>Change<span class="sr-only"> what it’s for</span></a></>}</Fragment>
+    <Fragment slot="description">{key.about === "" ? <span class="muted">Nobody has said what it’s for.</span> : key.about}{open !== "about" && <> <a href={`${here}?edit=about#about`}>Change<span class="sr-only"> what it’s for</span></a></>}</Fragment>
   </PageHeader>
   <div class="stack-lg">
-    {!signedIn && <Flash>You’re signed in with a token. Letting an agent use a key, or changing one, takes signing in yourself.</Flash>}
     {did !== undefined && <Flash variant="success" title={did.title} focus>{did.text}</Flash>}
     {stale && <Flash variant="attention" focus>{key.changed.byViewer ? "You changed this key somewhere else while you had it open here." : `${key.changed.by ?? "Someone"} changed this key while you had it open.`} Nothing of yours was saved. This is how it is now.</Flash>}
 
@@ -187,7 +198,7 @@ const now = Date.now();
               </details>
           )}
           <p class="key-meta">Sent as {where.headers.map(headerText).join(" or ")}.</p>
-          {signedIn && <div class="key-acts"><Button href={`${here}?edit=where#where`} aria-label="Change where it may go">Change</Button></div>}
+          <div class="key-acts"><Button href={`${here}?edit=where#where`} aria-label="Change where it may go">Change</Button></div>
         </div></div>
       )}
     </section>
@@ -205,7 +216,7 @@ const now = Date.now();
                     <IdentityMark name={u.login ?? "?"} kind={u.login === undefined ? "unknown" : "Bot"} size={32} />
                     <div class="set-row-main">
                       <p class="set-row-h">{u.login === undefined ? "An agent that’s gone" : <a class="set-name" href={accountPath(u.login, "Bot")}>{u.login}</a>}</p>
-                      <p class="set-row-d">{from(u)}{u.until !== null && <>, {u.until <= now ? "ended" : "until"} <time datetime={iso(u.until)}>{longDate(u.until)}</time></>}{u.mayPassOn && ", and may pass it on"}</p>
+                      <p class="set-row-d">{from(u)}{u.until !== null && <>, {u.until <= now ? "ended" : "until"} <time datetime={iso(u.until)}>{longDate(u.until)}</time></>}{u.mayPassOn && ", and may pass it on"}. {u.lastUsedAt === null ? "Not used yet" : <>Used <Time at={u.lastUsedAt} /></>}</p>
                     </div>
                   </div>
                   {taking !== u && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take&agent=${String(u.agentId)}#take`} aria-label={`Take away from ${shown(u)}`}>Take away…</Button></div>}
@@ -249,9 +260,36 @@ const now = Date.now();
             </div>
             <div class="set-foot"><Button href={`${here}#who`}>Cancel</Button><Button type="submit" variant="primary" name="action" value="give">Let it use the key</Button></div>
           </form>
-        )) : signedIn && <div class="set-foot key-foot"><Button href={`${here}?give=1#give`}>Let an agent use it</Button></div>}
+        )) : <div class="set-foot key-foot"><Button href={`${here}?give=1#give`}>Let an agent use it</Button></div>}
       </div>
       <p class="key-meta">Agents can use keys only while they run on githost.</p>
+    </section>
+
+    <section class="set-sec" aria-labelledby="uses-h" id="uses">
+      <h2 id="uses-h">Who used it</h2>
+      {key.lastUsedAt === null ? (
+        <p class="set-sub key-never">Nothing has used it yet. A key nothing uses is one to think about removing.</p>
+      ) : uses === null ? (
+        <p class="set-sub">Last used <Time at={key.lastUsedAt} />. <a href={usesPath(null)}>Show who used it</a></p>
+      ) : (
+        <>
+          <p class="set-sub">{refusedToday > 0 ? <>Refused {times(refusedToday)} in the last day: an agent asked for something the key isn’t for, and it wasn’t sent.</> : <>Last used <Time at={key.lastUsedAt} />. An hour to a row, latest first.</>}</p>
+          <div class="set-sheet">
+            {uses.uses.length === 0 ? <p class="set-empty">Nothing in the last 90 days.</p> : (
+              <ul class="set-rows key-uses" aria-labelledby="uses-h">
+                {uses.uses.map((u) => (
+                  <li class="key-use">
+                    <p class="key-use-h"><Time at={u.lastAt} /> · {u.by.kind === "agent" && u.by.login !== undefined ? <a href={accountPath(u.by.login, "Bot")}>{u.by.login}</a> : usedBy(u)}</p>
+                    <p class="key-use-d"><span class="mono">{u.host}</span> · {u.call}{u.sent > 0 && <> · sent {times(u.sent)}</>}</p>
+                    {u.refused > 0 && <p class="key-use-no"><Icon name="shield-lock" /> Refused {times(u.refused)}{u.why !== null && <>: {u.why}</>}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {uses.after !== null && <div class="set-foot key-foot"><Button href={usesPath(uses.after)}>Older</Button></div>}
+          </div>
+        </>
+      )}
     </section>
 
     <section class="set-sec" aria-labelledby="key-h" id="key">
@@ -269,12 +307,12 @@ const now = Date.now();
         <div class="set-sheet">
           <div class="set-body">
             <p class="key-plain">{who(key.saved)} saved it on <time datetime={iso(key.saved.at)}>{longDate(key.saved.at)}</time>. Nobody can read it back here, you included.{key.changed.at > key.saved.at && <> {who(key.changed)} last changed where it may go on <time datetime={iso(key.changed.at)}>{longDate(key.changed.at)}</time>.</>}</p>
-            {!removing && <div class="key-acts">{signedIn && <Button href={`${here}?edit=key#key`}>Replace it</Button>}<Button href={`${here}?confirm=remove#remove`}>Remove it…</Button></div>}
+            {!removing && <div class="key-acts"><Button href={`${here}?edit=key#key`}>Replace it</Button><Button href={`${here}?confirm=remove#remove`}>Remove it…</Button></div>}
             {!removing && <p class="key-meta">Remove it, and the next use fails.</p>}
           </div>
           {removing && (
             <Confirm id="remove" title={`Remove ${key.name}?`} action={here} value="remove" confirm="Remove it" cancel={`${here}#key`}>
-              {users.length === 0 ? "No agent may use it." : `${users.length === 1 ? shown(users[0]!) : `${String(users.length)} agents`} can use it now, and the next use fails.`} githost forgets the key. It still works at {hosts} until you end it there.
+              {users.length === 0 ? "No agent may use it." : `${users.length === 1 ? `${shown(users[0]!)} uses it now. Its` : `${String(users.length)} agents use it now. Their`} next use will fail.`} githost forgets the key. It still works at {hosts} until you end it there.
               <input slot="fields" type="hidden" name="was" value={key.name} />
             </Confirm>
           )}
@@ -284,6 +322,12 @@ const now = Date.now();
   </div>
 </KeysFrame>
 <style>
+  .key-uses > .key-use { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); }
+  .key-use p { margin: 0; }
+  .key-use-h { font-weight: 600; }
+  .key-use-d { color: var(--fg-muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .key-use-no { display: flex; gap: var(--space-2); align-items: baseline; font-size: var(--text-sm); }
+  .key-never { color: var(--fg-default); }
   .key-up { margin-bottom: var(--space-2); }
   .key-foot { justify-content: flex-start; }
   .key-give { border-top: 1px solid var(--border-default); }

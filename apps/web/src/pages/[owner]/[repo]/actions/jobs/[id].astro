@@ -10,6 +10,10 @@
 // ranges go from the start, not the tail: the steps are found by their group lines, which a tail
 // range would cut off. "Go to the end" (`?log=<byte>&log_end=1`) opens the last LOG_END_BYTES as
 // lines, numbered from where that part starts, since nobody has counted the lines before it.
+// A writer re-runs the job, and the jobs that need it, as the run's next attempt (one more call,
+// after the repository's read): "Re-run this job", on a finished run's latest attempt.
+import Button from "../../../../../components/Button.astro";
+import Flash from "../../../../../components/Flash.astro";
 import Oid from "../../../../../components/Oid.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import Ref from "../../../../../components/Ref.astro";
@@ -21,14 +25,35 @@ import MoreRow from "../../../../../components/MoreRow.astro";
 import { lines as logLines, LOG_CUT, LOG_END_BYTES, logProgress, tailText } from "../../../../../lib/joblog";
 import Layout from "../../../../../layouts/Layout.astro";
 import { bytes, ciState, ciWord, commitPath, jobPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
-import { load } from "../../../../../lib/page";
-import { jobLiveLog, jobLogRange, jobPage, jobSummary, type JobLogRange } from "../../../../../lib/ci/read";
+import { viewerCan } from "../../../../../lib/can";
+import { flash, load } from "../../../../../lib/page";
+import { jobLiveLog, jobLogRange, jobPage, jobSummary, rerunJob, type JobLogRange } from "../../../../../lib/ci/read";
+import { readRepo } from "../../../../../lib/repo/read";
 import { repoPage } from "../../../../../lib/repo/page";
+import { HttpError } from "@githost/lib/http-error";
+import { waitWhy } from "../../../../../lib/ci";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
 const jobId = /^\d+$/.test(id) ? Number(id) : null;
 if (jobId === null) return Astro.rewrite("/404");
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const back = (key: "done" | "failed", text: string, to: string = Astro.url.pathname) => Astro.redirect(`${to}?${new URLSearchParams({ [key]: text })}`, 303);
+  if (form.get("action") !== "rerun") return back("failed", "Unknown action.");
+  const runN = Number(form.get("run"));
+  try {
+    const repo = await readRepo(Astro.locals.services, name);
+    if (repo.moved) return back("failed", "This repository moved: try again from its new name.");
+    await rerunJob(Astro.locals.services, repo.repoId, jobId);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return back("failed", e.status === 403 ? `You aren't allowed to do that here (${e.message}).` : e.message);
+  }
+  // The new attempt is the run's: its page shows it starting.
+  const said = "Re-running this job and the jobs that need it. A new attempt has started.";
+  return Number.isSafeInteger(runN) && runN > 0 ? back("done", said, runPath(name, runN)) : back("done", said);
+}
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 // The range "Show more of the log" asked for (its first byte), and the line it starts at.
@@ -78,19 +103,34 @@ const steps = settledSteps(job);
 // The whole log as text, streamed by web with the viewer's seal (./[id]/logs.ts).
 const raw = `${Astro.url.pathname.replace(/\/$/, "")}/logs`;
 const summaryRaw = `${Astro.url.pathname.replace(/\/$/, "")}/summary`;
+const note = flash(Astro.url);
+// A finished run's latest attempt, not held for approval, with no re-run already waiting, and one
+// that can still be re-run (its workflow on, the run within 30 days).
+const canRerun = Astro.locals.me !== null && viewerCan(found.detail, "actions:write") && run.status === "completed"
+  && job.run_attempt === run.run_attempt && run.conclusion !== "action_required" && run.rerun_waiting?.state !== "pending"
+  && run.rerun_closed === null;
 ---
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <div class="stack">
       <nav aria-label="Run" class="small back"><a href={runPath(name, run.id, job.run_attempt !== run.run_attempt ? job.run_attempt : undefined)}>← {run.name} #{run.run_number}{job.run_attempt > 1 ? `, attempt ${job.run_attempt}` : ""}</a></nav>
+      {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
       <PageHeader title={job.name}>
         <StateLabel kind="run" slot="status" state={st} label={ciWord(st)} />
+        {canRerun && (
+          <form method="post" action={Astro.url.pathname} slot="actions">
+            <input type="hidden" name="action" value="rerun" />
+            <input type="hidden" name="run" value={String(run.id)} />
+            <Button type="submit" icon="history">Re-run this job</Button>
+          </form>
+        )}
       </PageHeader>
       <dl class="summary sum panel">
         {jobTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {jobTook}</dd></div>
           : <div><dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{jobTook || "not started"}</dd></div>}
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
+        {job.waits_for && <div><dt>Waiting for</dt><dd>{waitWhy(job.waits_for)}</dd></div>}
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
         <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">{done ? "being stored" : "still being written"}</span> : cut ? <span class="muted">ends early</span> : range !== null ? <Fragment><a class="link" href={raw}>View the raw log</a>{endAt !== null && <Fragment> · <a class="link" href={`${Astro.url.pathname}?log=${endAt}&log_end=1#log-chunk`}>Go to the end</a></Fragment>}</Fragment> : <span class="muted">{read.state === "expired" ? "expired" : done ? "none stored" : "stored when it ends"}</span>}</dd></div>
       </dl>
