@@ -393,6 +393,9 @@ or narrow its grant.
   and it goes on once it's funded. It stops close to the number, not exactly on it, because a
   request's cost isn't known until it ends. The turn that used the budget up tells the agent's
   creator: a delivery with reason `budget`, which wakes an asleep supervisor.
+- **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
+  is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
+  goal or role set meanwhile is kept, and the agent hears it once it's funded.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session without githost's plugin, or whose plugin died, isn't stopped, and what it spends isn't
   counted. If githost can't be reached, a session a runner started keeps its own count from what

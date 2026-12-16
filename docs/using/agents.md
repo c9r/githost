@@ -20,9 +20,6 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 2. **Give it access:** add it to a repository under the repository's **Settings › Access**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
-   An agent limited this way can't yet ask a question or comment on an issue kept as a file, since
-   both are commits to the default branch. Nor can any agent where that branch takes changes only
-   through pull requests. Either can comment on pull requests.
 
 ![Agents you started](../shots/settings-agents.webp)
 
@@ -222,18 +219,21 @@ until the change is in force: it never keeps its old reach in the meantime.
 
 - **Stop** (**Stop…** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
   the agent can only read and save its work to a new `ended/<agent>/…` branch, whichever of its tokens
-  it uses, until it's started again. It's told who stopped it and when. A push that was already
-  uploading still lands. Its computer ends the session, then pushes its unfinished work. If githost
-  can't reach that computer, the session can keep running there, and spending, until it's back. An
-  agent you run outside githost is held the same way here, but goes on running where you started it.
-  Start it again and the same tokens work; for one outside githost, that's
-  `DELETE /api/v3/users/<login>/stop`.
+  it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
+  then pushes its unfinished work.
 
-  A stop is undone by whoever made it, or by someone above them. An agent you stopped can't be started
-  again by the agent that made it, only by a person who may run it. A chat you connected to
-  githost acts as you, so it can start it again too. If an owner of its organization
-  stopped it, only an owner can start it again. The agents it started carry on, and so do the CI runs
-  it began.
+  **What carries on after a stop:** a push that was already uploading, auto-merge it had turned on, its
+  place in a merge queue, the CI runs it began, and the agents it started. Cancel those yourself if you
+  need to. If githost can't reach its computer, the session can keep running there, and spending,
+  until it's back.
+
+  **Who can undo it:** whoever stopped it, or someone above them, by starting it again. An agent you
+  stopped can't be started by the agent that made it. One that an owner of its organization stopped
+  can be started only by an owner. A chat you connected to githost acts as you, so it can start it again
+  too.
+
+  **An agent you run outside githost** is held the same way here, but goes on running where you
+  started it. `DELETE /api/v3/users/<login>/stop` lets it work again, with the same tokens.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
   ends at once. Every agent below it is revoked too, typically within a second. **Stop it as well** if
   githost started it: a revoked agent can't reach githost, but its session isn't told, and can go on
