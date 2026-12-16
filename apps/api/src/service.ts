@@ -33,6 +33,7 @@ import * as GitObjectsOps from "./rest/git-objects-ops.ts";
 import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
+import * as RepoKeysOps from "./rest/repo-keys-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
@@ -1896,6 +1897,15 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     );
   if (owner !== undefined && name !== undefined && area === "imports")
     return await importsRoute(call, owner, name, s.slice(3));
+  // A repository's keys, by name: /api/repos/:owner/:repo/keys/:name, and /agents/:login below it.
+  if (owner !== undefined && name !== undefined && area === "keys")
+    return await RepoKeysOps.routeRepoKeys(
+      call,
+      routing.request.method,
+      owner,
+      name,
+      s.slice(3),
+    );
   // Export and restore: /api/repos/:owner%2Fname/export/…, as backup.ts names a repository, or the
   // owner form.
   const full = owner?.split("/") ?? [];

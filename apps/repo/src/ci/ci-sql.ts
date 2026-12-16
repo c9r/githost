@@ -1216,15 +1216,21 @@ function appendAnnotations(
   list: readonly Ci.AnnotationWrite[],
   now: number,
 ): AnnotationCounts {
-  // Its earlier ones expired: these begin again, counted from what's still stored.
-  if (list.length > 0)
+  // Its earlier ones expired: these begin again, alone. A prune that stopped partway through the
+  // check run leaves some of the expired ones stored, and they go now rather than read again.
+  if (list.length > 0) {
     sql.exec(
-      "UPDATE ci_checks SET annotations_gone_at = NULL, annotations_dropped = 0, " +
-        "annotations = (SELECT COUNT(*) FROM ci_annotations WHERE check_id = ?) " +
-        "WHERE check_id = ? AND annotations_gone_at IS NOT NULL",
+      "DELETE FROM ci_annotations WHERE check_id = ? AND EXISTS " +
+        "(SELECT 1 FROM ci_checks WHERE check_id = ? AND annotations_gone_at IS NOT NULL)",
       checkId,
       checkId,
     );
+    sql.exec(
+      "UPDATE ci_checks SET annotations_gone_at = NULL, annotations_dropped = 0, annotations = 0 " +
+        "WHERE check_id = ? AND annotations_gone_at IS NOT NULL",
+      checkId,
+    );
+  }
   const before = sql
     .exec<AnnotationCounts>(
       "SELECT annotations, annotations_dropped AS annotationsDropped FROM ci_checks WHERE check_id = ?",

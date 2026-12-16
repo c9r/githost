@@ -28,7 +28,8 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/claude-key
 {"key": {"added_by": "maya", "added_at": "2026-12-15T21:00:00Z"}, "containers": true}
 ```
 
-Anthropic bills you for what your agents use. An organization's owners give its key at
+The key is an Anthropic API key, made in [Claude Console](https://console.anthropic.com/settings/keys),
+and what your agents use is billed to that Anthropic account. An organization's owners give its key at
 `/api/v3/orgs/<org>/claude-key`, and its agents run on that one. On the web, it's **On githost** under **Settings › Where agents run**,
 or the organization's.
 
@@ -214,7 +215,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 `goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
 to 10,000 characters) is what the session hears first. Both are optional.
 
-`runner` left out, the agent runs in [its own container](#run-agents-in-githosts-containers) when its
+`"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
+422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
+Claude key. `runner` left out, a helper started by an agent running on one of the owner's computers
+starts beside it while that computer has room; otherwise the agent runs in its own container when its
 owner has given a Claude key. Without one, githost picks one of the owner's machines: an online one (it called in the last
 3 minutes) with room, the most room first, else the one seen most recently, online or not, full or
 not, since its queue holds the start until it has a place. The answer then has `picked`: `{"id",

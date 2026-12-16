@@ -135,8 +135,9 @@ async function putKey(
     });
   // A token isn't checked with Anthropic: what its API takes a token for isn't what a key's check
   // asks, so an agent's first call says whether it works. A test instance still takes only made-up ones.
+  const tokens = await AccountOps.isSiteAdmin(access);
   if (body.kind === "token") {
-    if (!(await AccountOps.isSiteAdmin(access))) throw subscriptionToken();
+    if (!tokens) throw subscriptionToken();
     if (
       context.env.CLAUDE_API.trim().replace(/\/+$/, "") !== Claude.ANTHROPIC &&
       !Claude.MADE_UP.test(body.key)
@@ -150,6 +151,7 @@ async function putKey(
   RunnerOps.requireLiveOwner(context);
   return {
     containers: true,
+    tokens,
     key: viewOf(
       ClaudeSql.upsertKey(context.sql, {
         accountId,
@@ -169,9 +171,11 @@ async function getKey(
   await RunnerOps.requireRole(access, "member");
   const { context } = access;
   const row = ClaudeSql.selectKey(context.sql, context.entity.accountId);
+  const containers = keepsKeys(context.env);
   return {
     key: row === undefined ? null : viewOf(row),
-    containers: keepsKeys(context.env),
+    containers,
+    tokens: containers && (await AccountOps.isSiteAdmin(access)),
   };
 }
 

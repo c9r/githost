@@ -15,6 +15,7 @@ const give = {
   answer: {
     key: { kind: "key", addedBy: ACCOUNTS.person, addedAt: 0 },
     containers: true,
+    tokens: false,
   },
   match: [],
 } satisfies Fixture<Claude.KeyBody, Claude.KeyAnswer>;
@@ -41,7 +42,7 @@ const none = {
   caller: { kind: "seal", as: "person", token: "session" },
   body: null,
   status: 200,
-  answer: { key: null, containers: true },
+  answer: { key: null, containers: true, tokens: false },
   match: ["key", "containers"],
 } satisfies Fixture<null, Claude.KeyAnswer>;
 

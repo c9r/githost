@@ -1868,6 +1868,35 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  ...(
+    [
+      ["GET", "", undefined],
+      ["PUT", "", { value: "made-up", where: { hosts: ["api.example.com"] } }],
+      ["DELETE", "", undefined],
+      ["PUT", "/agents/deployer", { until: null }],
+      ["DELETE", "/agents/deployer", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/keys/:name" +
+      (below === "" ? "" : "/agents/:login"),
+    name: "a signed-in caller's key, by name: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        method,
+        "/api/repos/acceptance/pin/keys/SITE_TOKEN" + below,
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        },
+      );
+      return w;
+    },
+  })),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
@@ -3358,6 +3387,8 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "/api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "/api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -3793,6 +3824,11 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "DELETE /api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "GET /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
+      "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
