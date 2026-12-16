@@ -551,7 +551,7 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     CoverSql.setCoverReady(sql, cover.id, result.objects, result.bytes);
     CoverSql.pruneCovers(sql, COVERS_KEPT);
     console.info(
-      `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms`,
+      `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms${result.ms === undefined ? "" : ` (${result.ms})`}`,
     );
     // The default branch has moved on past the base by this much: a new base, beside the one serving.
     if (
@@ -565,10 +565,27 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
   if (ended) wake(message.jobId);
 }
 
+/** A cover's answer: what it holds, and the engine's account of its time, when it gave one. */
+interface Reported {
+  readonly key: string;
+  readonly objects: number;
+  readonly bytes: number;
+  /** Filling packs, waiting for the gate, building: the engine's stderr isn't kept, so said here. */
+  readonly ms: string | undefined;
+}
+
+/** The engine's `ms` as a log's words, if it's the `{fill, wait, build}` it sends. */
+function timingsOf(ms: unknown): string | undefined {
+  if (typeof ms !== "object" || ms === null) return undefined;
+  const parts = ["fill", "wait", "build"].map((k) => {
+    const v: unknown = Reflect.get(ms, k);
+    return typeof v === "number" ? `${k} ${String(v)} ms` : undefined;
+  });
+  return parts.every((p) => p !== undefined) ? parts.join(", ") : undefined;
+}
+
 /** A cover's report as kept: its answer, or why it failed. */
-function resultOf(
-  kept: string | null,
-): { key: string; objects: number; bytes: number } | string {
+function resultOf(kept: string | null): Reported | string {
   let r: unknown;
   try {
     r = JSON.parse(kept ?? "null");
@@ -596,7 +613,7 @@ function resultOf(
     Number.isSafeInteger(objects) &&
     typeof bytes === "number" &&
     Number.isSafeInteger(bytes)
-    ? { key, objects, bytes }
+    ? { key, objects, bytes, ms: timingsOf(Reflect.get(value, "ms")) }
     : "its report doesn't count its objects and bytes";
 }
 
