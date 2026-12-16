@@ -164,10 +164,11 @@ fn entries(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Optio
 fn ancestors(db: &gix::odb::Handle, commit: ObjectId) -> Res<HashSet<ObjectId>> {
     let (mut seen, mut stack, mut buf) = (HashSet::new(), vec![commit], Vec::new());
     while let Some(id) = stack.pop() {
-        if seen.insert(id) {
-            if let Some(o) = db.try_find(&id, &mut buf)? {
-                stack.extend(o.decode()?.into_commit().ok_or("bad commit")?.parents());
-            }
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(o) = db.try_find(&id, &mut buf)? {
+            stack.extend(o.decode()?.into_commit().ok_or("bad commit")?.parents());
         }
     }
     Ok(seen)
