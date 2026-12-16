@@ -563,8 +563,9 @@ What's missing, and meant to come:
   one the event's assignment or review request names, so the agent whose push failed a build isn't
   woken: name a fixer instead, and notify the pusher.
 - **A picked start reads the assignees when it's planned, not as the event saw them.** An agent
-  unassigned in the moment between isn't started. A team asked to review picks no one: only an agent
-  asked by name counts.
+  unassigned in the moment between isn't started.
+- **A team asked to review picks no one.** Only an agent asked by name counts for
+  `start: {reviewer}`.
 - **What a mod writes sets off no mod.**
 - **`register.ts` is one file and imports nothing.**
 - **Only the default branch's copy counts,** and tags aren't judged.
