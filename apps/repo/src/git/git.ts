@@ -64,6 +64,8 @@ type FetchPlan =
 interface CoverFollow {
   readonly prefix: string;
   readonly plan: FlightPlan;
+  /** The read grant the follow opens with: EngineDomain's /flight/follow checks it, as a plan's. */
+  readonly head: UploadPackHead;
 }
 
 /**

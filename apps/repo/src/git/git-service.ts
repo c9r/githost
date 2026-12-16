@@ -34,6 +34,7 @@ import type {
   RepoName,
 } from "../packs/packs.ts";
 import {
+  type CoverFollow,
   type FetchPlan,
   GIT_FETCH,
   GIT_PUSH,
@@ -178,11 +179,22 @@ async function postFetch(
   const first =
     lines === null ? await planned.json<FetchPlan>() : await lines.next();
   const service = { EngineService: env.EngineService };
-  if (lines !== null && isWait(first))
+  if (lines !== null && isWait(first)) {
+    const cover = first.wait.follow;
+    if (cover === undefined)
+      return answer([
+        line({ stream: first.wait.stream }),
+        waited(lines, (c) => engine.service.concat(service, c)),
+      ]);
+    // The cover is written as a flight (cover-flight.md): followed as the engine writes it, as a
+    // clone's flight is, so the clone's first byte comes after one count, not after the whole build.
+    // RepoDomain's lines say nothing the follow doesn't.
+    await lines.cancel("followed").catch(() => undefined);
     return answer([
       line({ stream: first.wait.stream }),
-      waited(lines, (c) => engine.service.concat(service, c)),
+      coverFollowed(env, engine.domain, storageKey(repoId), cover),
     ]);
+  }
   if (!isPlan(first)) throw new Error("repo's fetch answer has no plan");
   const plan = first;
   if ("refused" in plan || "error" in plan) return answer([line(plan)]);
@@ -381,7 +393,13 @@ function packLine(bytes: number | undefined): Uint8Array {
 }
 
 /** RepoDomain's first line when a full clone waits for its cover: the negotiation, sent now. */
-type WaitLine = { wait: { stream: StreamLine["stream"] } };
+/** RepoDomain's own wait line (git.ts FetchWait); its `follow`'s prefix is checked where it's read. */
+type WaitLine = {
+  wait: {
+    stream: StreamLine["stream"];
+    follow?: CoverFollow | undefined;
+  };
+};
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null;
@@ -395,6 +413,36 @@ function isPlan(v: unknown): v is FetchPlan {
   return (
     isObject(v) &&
     ("refused" in v || "error" in v || "stream" in v || "engine" in v)
+  );
+}
+
+/**
+ * A waiting clone's cover, followed from its parts (follow.ts): the engine's count while it counts,
+ * then the pack line and the pack. The parts' prefix is checked as this repository's own before any
+ * read, so a wait line can't point the follow elsewhere.
+ */
+export function coverFollowed(
+  env: Pick<Env, "packs" | "EngineDomain">,
+  domain: Pick<EnginePort["domain"], "follow">,
+  repo: string,
+  cover: CoverFollow,
+): ReadableStream<Uint8Array> {
+  return followAnswer(
+    {
+      bucket: env.packs,
+      repo,
+      prefix: cover.prefix,
+      plan: cover.plan,
+      open: (from) =>
+        domain.follow({ EngineDomain: env.EngineDomain }, cover.head, {
+          hash: cover.plan.hash,
+          from,
+        }),
+    },
+    {
+      progress: (text) => line({ progress: text }),
+      pack: line({ pack: true }),
+    },
   );
 }
 

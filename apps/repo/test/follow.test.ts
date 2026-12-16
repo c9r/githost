@@ -6,6 +6,8 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import type { FlightPlan } from "@githost/engine/contract";
 import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
 import { followAnswer, followPack, ownPrefix } from "../src/git/follow.ts";
+import { coverFollowed } from "../src/git/git-service.ts";
+import type { UploadPackHead } from "@githost/engine/contract";
 
 const encoder = new TextEncoder();
 
@@ -474,5 +476,98 @@ describe("ownPrefix", () => {
     );
     expect(failed).toContain("aren't this repository's");
     expect(opened).toBe(false);
+  });
+});
+
+describe("coverFollowed", () => {
+  const head: UploadPackHead = {
+    grant: "v2.test.grant",
+    scope: { read: ["r4242"], keys: [], forget: [] },
+    tags: [],
+    deepenNot: [],
+    protocol: 2,
+  };
+  const name = "cover-1797465600000-0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b";
+
+  /** A cover's 34 bytes in parts at `<repo>/<name>/<n>`, as the engine writes a cover flight. */
+  async function cover(
+    repo: string,
+  ): Promise<{ pack: Uint8Array; trailer: string; parts: number }> {
+    const pack = Uint8Array.from({ length: 34 }, (_, i) => (i * 11 + 5) % 251);
+    const trailer = [...pack.slice(14)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const cuts = [0, 8, 24, 34];
+    const keys: string[] = [];
+    for (let p = 0; p < 3; p++) {
+      const key = `${repo}/${name}/${String(p)}`;
+      keys.push(key);
+      await env.packs.put(key, pack.slice(cuts[p], cuts[p + 1]));
+    }
+    onTestFinished(async () => {
+      await env.packs.delete(keys);
+    });
+    return { pack, trailer, parts: 3 };
+  }
+
+  it("follows a waiting clone's cover from its own parts, through EngineDomain under the cover's grant", async () => {
+    const c = await cover("r4242");
+    const asked: { grant: string; hash: string; from: number }[] = [];
+    const plan = { hash: "c".repeat(64), ...PLAN };
+    const out = await read(
+      coverFollowed(
+        env,
+        {
+          follow: async (_access, h, req) => {
+            asked.push({ grant: h.grant, ...req });
+            return events([
+              { progress: { counted: 50, written: 0 } },
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: c.trailer, parts: c.parts },
+            ]);
+          },
+        },
+        "r4242",
+        { prefix: `r4242/${name}`, plan, head },
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const at = text.indexOf('{"pack":true}\n') + '{"pack":true}\n'.length;
+    expect(text.slice(0, at)).toBe(
+      '{"progress":"Counting objects: 50\\r"}\n' +
+        '{"progress":"Counting objects: 50, done.\\n"}\n' +
+        '{"pack":true}\n',
+    );
+    expect(out.slice(at)).toEqual(c.pack);
+    expect(asked).toEqual([{ grant: head.grant, hash: plan.hash, from: 0 }]);
+  });
+
+  it("reads nothing, and asks the engine nothing, when the wait line names another repository's cover", async () => {
+    await cover("r4243");
+    let asked = false;
+    const failed = await read(
+      coverFollowed(
+        env,
+        {
+          follow: async () => {
+            asked = true;
+            return events([]);
+          },
+        },
+        "r4242",
+        {
+          prefix: `r4243/${name}`,
+          plan: { hash: "c".repeat(64), ...PLAN },
+          head,
+        },
+      ),
+    ).then(
+      () => "read",
+      (e: unknown) => String(e),
+    );
+    expect(failed).toContain("aren't this repository's");
+    expect(asked).toBe(false);
   });
 });
