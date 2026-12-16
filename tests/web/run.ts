@@ -1047,6 +1047,10 @@ try {
       "/acceptance/atlas/settings/branches",
       ["Branch protection", "refs/heads/main"],
     ],
+    [
+      "/acceptance/atlas/settings/actions",
+      ["Secrets and variables", "Variables"],
+    ],
     // ada is neither builder nor an owner of its home, so its repositories aren't listed to her (A-721).
     [
       "/agents/acceptance-agents/builder?tab=repositories",
@@ -7132,11 +7136,17 @@ try {
         saved.status === 303 && saved.location!.includes("done="),
         `policy: ${saved.status} ${saved.location}`,
       );
-      const link = await b.post("/settings/instance/sign-in", {
-        action: "link",
-        login: "ada",
-        hours: "1",
-      });
+      // A session opened with a token makes no link; one ada signed in to does.
+      const ask = { action: "link", login: "ada", hours: "1" };
+      const byToken = await b.post("/settings/instance/sign-in", ask);
+      expect(
+        byToken.status === 303 && byToken.location!.includes("failed="),
+        `a sign-in link in a token's session: ${byToken.status} ${byToken.location ?? ""}`,
+      );
+      const link = await browser(adaClaimed.session).post(
+        "/settings/instance/sign-in",
+        ask,
+      );
       expect(
         link.status === 200 && /\/signin\/link\?code=/.test(link.html),
         `a sign-in link: ${link.status} ${link.location ?? ""}`,
@@ -9153,6 +9163,13 @@ try {
       await asked(`${atlas}/archive/main.zip`, 200);
       await asked(`${atlas}/compare/main...main`, 301);
       await asked(`${atlas}/raw?path=README.md`, 200);
+      // A variable repo refuses: the page's reads, the write, and the page again.
+      await b.post(`${atlas}/settings/actions`, {
+        action: "save",
+        kind: "variable",
+        name: "1BAD",
+        value: "x",
+      });
       await asked(`${atlas}/similar?similar=retry`, 200);
       await asked(`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200);
       await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
