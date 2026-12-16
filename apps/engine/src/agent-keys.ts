@@ -13,6 +13,7 @@
 // Subrequests: one at a start; one for each key a request uses (key-egress.ts), at most MAX_KEYS.
 import { CLAIMS_MS } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import { isKeyName } from "@githost/lib/key-name";
 import * as KeyPlace from "@githost/lib/key-place";
 import type * as AgentGithost from "./agent-githost.ts";
 import type * as KeyEgress from "./key-egress.ts";
@@ -46,34 +47,6 @@ const TRUST_ENV: Readonly<Record<string, string>> = {
   DENO_TLS_CA_STORE: "system,mozilla",
 };
 
-/** A variable a program may read a key from. */
-const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-/**
- * Variables a key's name may not take, because the container, githostd or a program relies on them for
- * something else: a key named PATH would break every command, and one named GITHOST_URL would send githost's
- * own calls elsewhere.
- */
-const NOT_A_NAME = new Set([
-  "PATH",
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "SHELL",
-  "LANG",
-  "LC_ALL",
-  "TMPDIR",
-  "TMPPREFIX",
-  "TERM",
-  "PWD",
-  "SUDO_ASKPASS",
-  "LD_PRELOAD",
-  "LD_LIBRARY_PATH",
-  "NODE_OPTIONS",
-  "BASH_ENV",
-  "ENV",
-  ...Object.keys(TRUST_ENV),
-]);
-const NOT_A_PREFIX = /^(?:GITHOST|CLAUDE|ANTHROPIC|GIT_|XDG_|LC_|DYLD_)/;
 /** A host name a certificate can be made for: no port, no wildcard, at least one dot. */
 const HOST =
   /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -248,12 +221,8 @@ async function keysFor(
   const hosts = new Map<string, KeySwap.StandIn[]>();
   for (const key of held) {
     const name = key.name;
-    if (
-      !NAME.test(name) ||
-      NOT_A_NAME.has(name.toUpperCase()) ||
-      NOT_A_PREFIX.test(name.toUpperCase()) ||
-      Object.hasOwn(env, name)
-    ) {
+    // One rule with the keys object's, which refuses such a name as the key is saved.
+    if (!isKeyName(name) || Object.hasOwn(env, name)) {
       console.error(
         "agent-keys: a key's name can't be a variable here, left out",
       );

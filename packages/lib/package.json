@@ -29,6 +29,7 @@
     "./claims": "./src/claims.ts",
     "./grant": "./src/grant.ts",
     "./known-keys": "./src/known-keys.ts",
+    "./key-name": "./src/key-name.ts",
     "./key-place": "./src/key-place.ts",
     "./sealed-box": "./src/sealed-box.ts",
     "./claims-sign": "./src/claims-sign.ts",

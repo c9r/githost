@@ -7,6 +7,7 @@ import {
   importIssuerKeys,
   requireService,
 } from "@githost/lib/claims";
+import { isKeyName } from "@githost/lib/key-name";
 import * as KeyPlace from "@githost/lib/key-place";
 import { sealBox } from "@githost/lib/sealed-box";
 import { makeKeys, x25519Ring } from "../../../config/keys.ts";
@@ -169,6 +170,8 @@ void describe("keysFor", () => {
         { ...NPM, name: "PATH" },
         { ...NPM, name: "GITHOST_URL" },
         { ...NPM, name: "node_options" },
+        { ...NPM, name: "LD_AUDIT" },
+        { ...NPM, name: "https_proxy" },
         { ...NPM, name: "NOT A NAME" },
         { ...NPM, key: "r12.k2", name: "CLAUDE_CODE_OAUTH_TOKEN" },
         { ...NPM, key: "r12.k3", hosts: ["githost.example"] },
@@ -188,6 +191,11 @@ void describe("keysFor", () => {
     );
     assert.deepEqual([...got.hosts.keys()], ["registry.npmjs.org"]);
     assert.equal(got.hosts.get("registry.npmjs.org")?.[0]?.key, "r12.k1");
+  });
+
+  void it("refuses every variable it sets itself as a key's name", () => {
+    for (const name of Object.keys(AgentKeys.TRUST_ENV))
+      assert.equal(isKeyName(name), false, name);
   });
 
   void it("intercepts MAX_HOSTS hosts at most, leaving out a key whole rather than in part", async () => {
