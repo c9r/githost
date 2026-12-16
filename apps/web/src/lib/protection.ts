@@ -100,12 +100,17 @@ export const QUEUE_FIELDS: {
 
 /** The form's queue settings, or what's wrong with the first field that isn't one of its choices or a whole number in its range. */
 export function queueOf(form: FormData): QueueForm | string {
-  const method = String(form.get("q-method") ?? "");
+  /** A field's text; a file where text belongs is none. */
+  const text = (name: string): string => {
+    const v = form.get(name);
+    return typeof v === "string" ? v : "";
+  };
+  const method = text("q-method");
   if (!QUEUE_METHODS.some((m) => m.key === method))
     return "Choose how the queue lands a group.";
   const out: QueueForm = { ...QUEUE_DEFAULTS, method: method as QueueMethod };
   for (const f of QUEUE_FIELDS) {
-    const raw = String(form.get(`q-${f.key}`) ?? "").trim();
+    const raw = text(`q-${f.key}`).trim();
     const n = Number(raw);
     if (raw === "" || !Number.isInteger(n) || n < f.min || n > f.max)
       return `${f.label}: a whole number from ${String(f.min)} to ${String(f.max)}.`;
