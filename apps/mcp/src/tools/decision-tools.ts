@@ -9,6 +9,7 @@
 // write. `decision` says it as `viewer.can_decide`; `decide` refuses whoever it says can't, before
 // anything is written. Deciding reads the file's text (S(mcp, code)) and commits against the blob
 // it read, so a concurrent change is refused (409), never overwritten.
+import { decisionSlug } from "@githost/lib/decision-page";
 import { namedByIds, type Named } from "@githost/directory/read";
 import {
   BECAUSE_MAX,
@@ -79,7 +80,7 @@ const decisionPage = (
   "/" +
   names.repo.name +
   "/decisions/" +
-  segments(path);
+  segments(decisionSlug(path));
 
 /** An option, a recommendation or an answer: one line, as front matter keeps it. */
 function choiceError(v: unknown, what: string): string | null {
@@ -167,6 +168,39 @@ async function readDecision(
         " isn't a decision file (the record reads decisions in the folder its `decisions:` names)",
     );
   return c;
+}
+
+/** The record read back after an answer is committed, at most, and the waits before each. */
+const RECORD_READS = 3;
+const RECORD_WAITS_MS: readonly number[] = [1_500, 2_000, 3_000];
+const NOT_RECORDED =
+  "The record hasn't read it yet. For a few seconds more, `decision` reads it as open and it can't be passed on.";
+
+/**
+ * Wait for the record to read an answer just committed, so whoever gave it finds it when they read
+ * it back, and can pass it on straight away. The record reads a commit on its next pass, a second
+ * or two after it (RecordOps.refsMoved), and then knows who was told: the answer's `after`. At most
+ * RECORD_READS reads; true once the record holds the committed blob and its answer.
+ */
+async function untilRecorded(
+  ctx: ToolContext,
+  names: Resolved,
+  path: string,
+  blob: string | undefined,
+): Promise<boolean> {
+  if (blob === undefined) return false;
+  for (const ms of RECORD_WAITS_MS.slice(0, RECORD_READS)) {
+    await new Promise<void>((done) => setTimeout(done, ms));
+    try {
+      const c = await ctx.call("repo", (token) =>
+        RecordClient.readRecordFile(collab(ctx, token), names.repo.id, path),
+      );
+      if (c.file.oid === blob && c.after !== null) return true;
+    } catch {
+      // A read that fails is one try: the answer is committed either way.
+    }
+  }
+  return false;
 }
 
 const READS_PURPOSE = "reads";
@@ -534,8 +568,9 @@ function decidingTool(t: Deciding): Tool {
     },
     purpose: COLLAB_PURPOSE,
     otherPurposes: [CODE_PURPOSE],
-    // The directory batch, the decision (deciding only), the file's text, the commit.
-    bound: 4,
+    // The directory batch, the decision (deciding only), the file's text, the commit, and the record
+    // read back at most RECORD_READS times.
+    bound: 4 + RECORD_READS,
     write: true,
     async handler(a, ctx) {
       const r = repoName(a);
@@ -638,6 +673,7 @@ function decidingTool(t: Deciding): Tool {
         }),
       );
       const page = decisionPage(ctx, names, path);
+      const recorded = await untilRecorded(ctx, names, path, done.blobs[path]);
       return toolResult(
         false,
         {
@@ -646,10 +682,16 @@ function decidingTool(t: Deciding): Tool {
           ...(because === undefined ? {} : { because }),
           commit: done.commit,
           page,
+          /** False: the record hasn't read it yet, so `decision` still reads it open for a few seconds. */
+          recorded,
           // Whoever asked hears an answer from githost, but not their own commit of one.
           ...(t.reported ? { request: ANSWER_REQUEST } : {}),
         },
-        t.done + ": " + page + (t.reported ? "\n\n" + ANSWER_REQUEST : ""),
+        t.done +
+          ": " +
+          page +
+          (recorded ? "" : "\n\n" + NOT_RECORDED) +
+          (t.reported ? "\n\n" + ANSWER_REQUEST : ""),
       );
     },
   };
