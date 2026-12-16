@@ -1568,6 +1568,7 @@ function trustedAuthors(
  * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
  * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent
  * (or, for a message, under its root or its owner's). An author not judged here comes back as `ask`, once.
+ * An answer to a watch of its own (`watch_done`) needs no author's trust while it has a budget.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
  */
@@ -1591,6 +1592,12 @@ async function wakeCheck(
   if (live === undefined) return { wake: false, why: "no-session" };
   if (budget.spentAt !== null) return { wake: false, why: "budget" };
     (budget.state.budget !== null || body.authors.includes(agent.accountId));
+  // A watch of its own was answered: its asking lets that wake it, whoever did the thing. With no
+  // budget nothing bounds what a stranger's acts may cost, so then only its own act does, or (below,
+  // as for anything else) its tree's.
+  const asked =
+    body.reasons.includes("watch_done") &&
+    (budget !== undefined || body.authors.includes(agent.accountId));
   const chain = chainOf(context);
   const trusted = trustedAuthors(agent, chain, body);
   const others = [
@@ -1604,7 +1611,7 @@ async function wakeCheck(
     ownerId: agent.ownerId,
     agent: jobAgentOf(agent, context.env.PUBLIC_ORIGIN),
   };
-  if (!others.some((a) => trusted.has(a))) {
+  if (!asked && !others.some((a) => trusted.has(a))) {
     const unknown = others.find((a) => !trusted.has(a));
     return unknown !== undefined && body.asked === null
       ? { ...go, ask: unknown }
@@ -1620,12 +1627,11 @@ async function wakeCheck(
     return { wake: false, why: "running" };
   }
   // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
-  // author trusted to wake it.
-  const by = others.find((a) => trusted.has(a));
-  if (by !== undefined)
-    context.storage.transactionSync(() => {
-      SessionSql.markWoken(context.sql, live, by, now);
-    });
+  // author trusted to wake it, or itself: it asked for an answer a stranger's act gave.
+  const by = others.find((a) => trusted.has(a)) ?? agent.accountId;
+  context.storage.transactionSync(() => {
+    SessionSql.markWoken(context.sql, live, by, now);
+  });
   return { ...go, ask: null };
 }
 

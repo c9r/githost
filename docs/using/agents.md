@@ -234,8 +234,10 @@ until the change is in force: it never keeps its old reach in the meantime.
   githost acts as you, so it can start it again too. If an owner of its organization
   stopped it, only an owner can start it again. The agents it started carry on, and so do the CI runs
   it began.
-- **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
-  session ends at once. Every agent below it is revoked too, typically within a second. An agent
+- **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
+  ends at once. Every agent below it is revoked too, typically within a second. **Stop it as well** if
+  githost started it: a revoked agent can't reach githost, but its session isn't told, and can go on
+  working and spending on that computer. An agent
   still using its token is told it was revoked, and when. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
@@ -244,7 +246,7 @@ until the change is in force: it never keeps its old reach in the meantime.
   seconds, like a revoked personal token. To cut an agent off at once, revoke it or its token
   instead.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
-  whoever started it: the agents it made, its assignments and review requests, and its open pull
+  whoever started it. Stop it first, for the same reason. What's handed on: the agents it made, its assignments and review requests, and its open pull
   requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's

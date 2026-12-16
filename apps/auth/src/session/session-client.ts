@@ -252,6 +252,22 @@ async function claudeUsed(
   });
 }
 
+/** `GET /usage/days`: what the agent used and spent by day. */
+async function getUsageDays(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: { readonly days: number | null },
+): Promise<Session.Days> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/usage/days" + query(q),
+    null,
+  );
+  return response.json<Session.Days>();
+}
+
 /** `GET /transcripts/:session`: a page of a session's transcript. */
 async function getTranscript(
   access: Client.AccountAccess,
@@ -329,6 +345,7 @@ export {
   sessionHeard,
   putSessionListed,
   reportUsage,
+  getUsageDays,
   getTranscript,
   checkTranscript,
   appendTranscript,

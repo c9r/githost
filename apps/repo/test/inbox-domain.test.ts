@@ -2095,6 +2095,72 @@ describe("taking without the channel, and a narrowed token", () => {
     expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 
+  it("wakes an agent with the answer to a watch of its own, whole and by itself, muted or not", async () => {
+    const name = await fresh("agent");
+    await (await call(name, "POST", "/deliveries/take", as("agent"))).text();
+    await ok(
+      name,
+      "PUT",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("agent"),
+      { label: "mona/kiosk", until: null },
+    );
+    const done = { what: "closed", how: "", askedAt: 0, why: "then merge #3" };
+    await deliver(name, delivery(1, { event: "o1" }));
+    await deliver(
+      name,
+      delivery(1, {
+        event: "o2",
+        reason: "watch_done",
+        state: { v: 5, now: { done: JSON.stringify(done) }, was: { done: "" } },
+      }),
+    );
+    await settle(name, 10_000);
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toMatchObject([
+      { kind: "wake", agentId: A.agent, reasons: ["watch_done"] },
+    ]);
+    const { threads } = await threadsOf(name, "agent");
+    expect(threads).toMatchObject([
+      { reason: "watch_done", change: { items: [{ kind: "done", ...done }] } },
+    ]);
+  });
+
+  it("keeps a waiting answer when its repository is muted, and lets nothing else named like one through", async () => {
+    const name = await fresh("agent");
+    const done = { what: "closed", how: "", askedAt: 0, why: "then merge #3" };
+    await deliver(
+      name,
+      delivery(1, {
+        event: "n1",
+        reason: "watch_done",
+        state: { v: 5, now: { done: JSON.stringify(done) }, was: { done: "" } },
+      }),
+    );
+    await ok(
+      name,
+      "PUT",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("agent"),
+      { label: "mona/kiosk", until: null },
+    );
+    await deliver(
+      name,
+      delivery(1, {
+        event: "n2",
+        subject: {
+          type: "File",
+          id: "answer:notes.md",
+          title: "answer:notes.md",
+          url: "/mona/kiosk/blob?path=answer%3Anotes.md",
+        },
+      }),
+    );
+    await settle(name, 10_000);
+    const { threads } = await threadsOf(name, "agent");
+    expect(threads.map((t) => t.reason)).toEqual(["watch_done"]);
+  });
+
   it("shows a token narrowed to some repositories only their notifications", async () => {
     const name = await fresh("person");
     await deliver(name, delivery(1, { event: "s1" }));
@@ -2679,6 +2745,59 @@ describe("who's asking", () => {
     await settle(name);
     expect(await reachOf(name)).toBe(null);
     expect(wakes()).toEqual([[[A.stranger, A.member], []]]);
+  });
+
+  it("doesn't wake an agent for a register.ts's notice, though the agent's own person set the hook off", async () => {
+    // Sent with no actor and to wait (pushhooks-effects.ts). Either keeps an agent asleep: with its
+    // own person as the actor and no `reach`, it woke on their say-so, with another's words.
+    const said = (
+      event: string,
+      sent: Partial<Inbox.Delivery>,
+    ): Inbox.Delivery => ({
+      ...delivery(1, {
+        event,
+        ...sent,
+      }),
+      subject: {
+        type: "Hook",
+        path: `triage|${event}`,
+        title: "look at this",
+        url: "/repos/1/issues/7",
+      },
+      reason: "hook",
+      state: {
+        v: 1,
+        now: { "said:triage": "when ana labeled #7\nlook at this" },
+        was: { "said:triage": "" },
+      },
+    });
+    const person = {
+      accountId: A.person,
+      kind: "User",
+      ownerId: null,
+    } as const;
+    const name = await gone();
+    await deliver(name, said("h1", { actor: null, reach: "send" }));
+    await settle(name);
+    await settle(name, 5 * 60_000);
+    expect(wakes()).toEqual([]);
+    expect((await threadsOf(name, "agent")).threads[0]).toMatchObject({
+      reach: "send",
+      change: {
+        items: [
+          {
+            kind: "said",
+            hook: "triage",
+            on: "when ana labeled #7",
+            text: "look at this",
+          },
+        ],
+      },
+    });
+    const without = await gone();
+    await deliver(without, said("h2", { actor: person }));
+    await settle(without);
+    expect(wakes()).toEqual([[[A.person], []]]);
   });
 
   it("forgets how a change asked to be heard once it has been", async () => {

@@ -1542,6 +1542,50 @@ describe("the wake check", () => {
     expect(await compact()).toMatchObject({ state: "running", session: id });
 
     await move(moveOf(id, 2, "asleep"));
+    // A watch of its own was answered by a stranger: with no budget, only its own act wakes it.
+    const answered = (by: number): Promise<unknown> =>
+      wakeCheck({
+        authors: [by],
+        reasons: ["watch_done"],
+        asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
+      });
+    expect(await answered(ACCOUNTS.stranger)).toEqual({
+      wake: false,
+      why: "not-trusted",
+    });
+    expect(await answered(AGENT)).toMatchObject({ wake: true, ask: null });
+    expect(await newest()).toMatchObject({ wokenBy: AGENT });
+    // With no limit, what it has spent changes nothing.
+    await inAccount(AGENT, (c) => {
+      Money.spent(c, 5);
+    });
+    expect(await answered(ACCOUNTS.stranger)).toEqual({
+      wake: false,
+      why: "not-trusted",
+    });
+    // With one, whoever did it; and nothing else a stranger does.
+    await inAccount(AGENT, (c) => {
+      Money.given(c, 1);
+    });
+    expect(await answered(ACCOUNTS.stranger)).toMatchObject({
+      wake: true,
+      ask: null,
+    });
+    // It asked, so the wake is its own, not the stranger's.
+    expect(await newest()).toMatchObject({ wokenBy: AGENT });
+    expect(
+      await wakeCheck({
+        authors: [ACCOUNTS.stranger],
+        asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
+      }),
+    ).toEqual({ wake: false, why: "not-trusted" });
+    await inAccount(AGENT, (c) => {
+      Money.spent(c, 1);
+    });
+    expect(await answered(ACCOUNTS.stranger)).toEqual({
+      wake: false,
+      why: "budget",
+    });
     await inAccount(AGENT, (c) => {
     });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
