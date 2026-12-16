@@ -2247,7 +2247,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1590",
       check:
         "PATCH /user/agents/:login and /orgs/:org/agents/:login (rate_limit): only the agent's owner (the person, or an org owner via ownerOf) sets its caps; 404 for another owner's agent.",
-      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:121",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:126",
       anchor:
         "async function getRate(access: Account.ContextAccess): Promise<Response> {",
       status: "same",
@@ -2260,7 +2260,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:384",
       check:
         "An owner's rate_limit caps may set only core and graphql (ratelimit.ts:378) and none above the defaults (422); only a site administrator sets other fields or raises a cap.",
-      system: "apps/auth/src/ratelimit/ratelimit-ops.ts:228",
+      system: "apps/auth/src/ratelimit/ratelimit-ops.ts:366",
       anchor:
         "function parseCapsChange(body: unknown, admin: boolean): Rate.CapsChange {",
       status: "same",
@@ -2273,7 +2273,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403).",
-      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:127",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:131",
       anchor: 'message: "Must be a site administrator",',
       status: "same",
       how: "",
@@ -7649,7 +7649,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:858",
       check:
         "PATCH /api/v3/user/agents/:login and PATCH /admin/users/:login/rate_limit (agents.ts:864), which set an agent's rate caps, refuse a fine-grained token.",
-      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:126",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:131",
       anchor: 'message: "Must be a site administrator",',
       status: "same",
       how: "",
