@@ -27,7 +27,8 @@ import migration0020 from "../../migrations/ci/0020-group-dispatches.sql";
 import migration0021 from "../../migrations/ci/0021-dispatch-commit.sql";
 import migration0022 from "../../migrations/ci/0022-job-rates.sql";
 import migration0023 from "../../migrations/ci/0023-default-events.sql";
-import migration0024 from "../../migrations/ci/0024-jobs-apart.sql";
+import migration0024 from "../../migrations/ci/0024-workflow-asks.sql";
+import migration0025 from "../../migrations/ci/0025-jobs-apart.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -63,7 +64,8 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 21, name: "dispatch-commit", sql: migration0021 },
   { aspect: "ci", version: 22, name: "job-rates", sql: migration0022 },
   { aspect: "ci", version: 23, name: "default-events", sql: migration0023 },
-  { aspect: "ci", version: 24, name: "jobs-apart", sql: migration0024 },
+  { aspect: "ci", version: 24, name: "workflow-asks", sql: migration0024 },
+  { aspect: "ci", version: 25, name: "jobs-apart", sql: migration0025 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */

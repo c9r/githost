@@ -768,6 +768,10 @@ export interface CiWorkflow {
   id: number;
   name: string;
   path: string;
+  /** Whether anything in its file on the default branch starts it. */
+  can_start: boolean;
+  /** The events there that start nothing here: `release`, `pull_request: labeled`. */
+  unsupported_events: readonly string[];
 }
 export interface CiRun {
   id: number;

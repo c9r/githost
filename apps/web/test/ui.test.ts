@@ -3300,8 +3300,8 @@ void describe("server rendering", () => {
       });
     const page = await get("/settings/tokens/ending");
     // One group for each day they end on: yesterday's, paused, then the rest.
-    assert.match(page, /The token of 1 agent ended on/);
-    assert.match(page, /The tokens of 5 agents end on/);
+    assert.match(page, /x-sync(?:'|&#39;)s token ended on/);
+    assert.match(page, /The tokens of 10 agents end on/);
     const row = (login: string): string => {
       const of = page.split("<li").find((x) => x.includes(login));
       assert.ok(of !== undefined, login);
@@ -3317,11 +3317,15 @@ void describe("server rendering", () => {
       row("ada/y-sync"),
       /Made with a token you(&#39;|')ve since replaced or revoked\. Tick it only if you know it/,
     );
-    assert.doesNotMatch(box("ada/z-sync"), /checked|disabled/);
-    assert.match(
-      row("ada/z-sync"),
-      /never used\.[\s\S]*Tick it only if you know it/,
+    // Those to think about, and three of the seven that start ticked; the rest folded, still sent.
+    const fold = page.slice(page.indexOf("4 more, all ticked"));
+    assert.equal(
+      (fold.match(/<input type="checkbox"[^>]*checked/g) ?? []).length,
+      4,
     );
+    assert.ok(page.indexOf("ada/y-sync") < page.indexOf("ada/builder-1"));
+    assert.doesNotMatch(box("ada/z-sync"), /checked|disabled/);
+    assert.match(row("ada/z-sync"), /Never used\. Tick it only if you know it/);
     // Another organization's: only its owner can, said before she presses.
     assert.match(box("elsewhere/bot"), /disabled/);
     assert.match(row("elsewhere/bot"), /An owner of elsewhere can keep it/);
@@ -4839,8 +4843,21 @@ void describe("server rendering", () => {
       offsite.headers.get("location")!,
       /^\/acceptance\/atlas\/pull\/4\?/,
     );
-    const page = await fetch(`${base}${ok.headers.get("location")!}`, {
+    // The page after shows the outcome its redirect stamped (lib/flash.ts), and only that one.
+    const stampOf = /githost_flash=([^;]*)/.exec(
+      ok.headers.get("set-cookie") ?? "",
+    )?.[1];
+    assert.ok(stampOf !== undefined, "the redirect stamps its outcome");
+    const unstamped = await fetch(`${base}${ok.headers.get("location")!}`, {
       headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(unstamped.status, 303);
+    assert.equal(unstamped.headers.get("location"), "/acceptance/atlas/pull/2");
+    const page = await fetch(`${base}${ok.headers.get("location")!}`, {
+      headers: {
+        cookie: `githost_session=${SESSION}; githost_flash=${stampOf}`,
+      },
     });
     const html = await page.text();
     assert.match(html, /role="status"/);

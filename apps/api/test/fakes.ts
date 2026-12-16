@@ -1547,7 +1547,10 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     if (isAnswer(importing)) return importing;
     const id = "00000000-0000-4000-8000-000000000001";
     if (s.method === "POST" && /^\/imports\/[^/]+\/[^/]+$/.test(s.path))
-      return { status: 201, body: { id, partSize: 64 << 20, direct: false } };
+      return {
+        status: 201,
+        body: { id, size: 4, partSize: 64 << 20, parts: 1, direct: false },
+      };
     if (s.method === "GET" && s.path.endsWith("/parts/1"))
       return {
         status: 404,
@@ -3470,6 +3473,12 @@ function directoryRows(
 ): unknown[] {
   const repos: readonly FakeRepoRow[] = [...DIRECTORY.repos, ...extra];
   const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
+  // Every agent's block is the acceptance owner's (501).
+  if (sql.includes("FROM id_blocks WHERE b IN"))
+    return (JSON.parse(String(params[0])) as number[]).map((b) => ({
+      b,
+      owner_id: 501,
+    }));
   if (sql.includes("FROM repo_tenants WHERE id = ?"))
     return repos
       .filter((r) => r.id === params[0])
@@ -3677,6 +3686,8 @@ interface FakeOptions {
   readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
   /** A repository's keys object's answers (undefined: 404). */
   readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A test's own Tenant answers, asked before the shared ones (undefined: not this test's). */
+  readonly tenant?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -3870,15 +3881,20 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       TenantDomain: {
         getByName: (name: string) =>
-          fakeStub("tenant", name, sent, async (s) =>
-            s.path === "/places"
-              ? { status: 200, body: PLACES_STATE }
-              : s.path === "/reach/roles"
-                ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-                : ((options.orgReads === true
-                    ? await fakeOrgReach(s)
-                    : undefined) ??
-                  (await fakeTenant(s, grantFailures, options.granted))),
+          fakeStub(
+            "tenant",
+            name,
+            sent,
+            async (s) =>
+              options.tenant?.(s) ??
+              (s.path === "/places"
+                ? { status: 200, body: PLACES_STATE }
+                : s.path === "/reach/roles"
+                  ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
+                  : ((options.orgReads === true
+                      ? await fakeOrgReach(s)
+                      : undefined) ??
+                    (await fakeTenant(s, grantFailures, options.granted)))),
           ),
       },
       RepoDomain: {

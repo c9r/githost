@@ -2560,7 +2560,7 @@ fn count(
 /// already had: on githost/program, whose main is merges of project branches, a fetch a few
 /// commits behind on every branch got 750-900 MB of history it held. Per path, as git's own
 /// walk and gix's: an object the client has elsewhere (a moved file) may still be sent.
-fn new_objects(db: &gix::odb::Handle, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
+fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
     use gix::objs::FindExt;
     let (mut buf, mut pbuf) = (Vec::new(), Vec::new());
     let mut seen: HashSet<ObjectId> = HashSet::new();
@@ -2604,7 +2604,7 @@ fn new_objects(db: &gix::odb::Handle, commits: &[ObjectId]) -> Res<Vec<ObjectId>
 
 /// The trees and blobs `new` holds that `old` doesn't hold at the same path (`new` itself
 /// included when it differs), into `out`. Submodule entries (commits) are never objects here.
-fn tree_additions(db: &gix::odb::Handle, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
+fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
     use gix::objs::FindExt;
     if old == Some(new) {
         return Ok(());
@@ -2816,7 +2816,7 @@ pub(crate) struct Written {
 /// 330 MiB of heap single-threaded and over 600 MiB on ten threads, and the process keeps its
 /// high-water mark, so thirty agents fetching at once held 7.2 GB.
 fn write_counts(
-    db: &gix::odb::Handle,
+    db: &impl gix_pack::Find,
     mut counts: Vec<gix_pack::data::output::Count>,
     out: &mut dyn Write,
     written: &mut Written,

@@ -17,6 +17,7 @@ import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
+import * as RecordSql from "../src/record/record-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -258,6 +259,44 @@ const open = (w: World, title: string, by = 77) =>
   );
 
 describe("the default branch's events", () => {
+  it("says which workflows nothing starts, as the default branch's files stand", async () => {
+    const release = ".github/workflows/release.yml";
+    const w = await withFiles([{ path: release, content: "on: release" }]);
+    const of = () =>
+      withAccess(w, (a) =>
+        CiRunsSql.workflowAt(a.context.sql, a.context.entity.repoId, release),
+      );
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({
+      canStart: false,
+      unsupportedEvents: ["release"],
+    });
+    w.files = [{ path: release, content: "on: [push, release]" }];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({
+      canStart: true,
+      unsupportedEvents: ["release"],
+    });
+    // Gone from the branch, there's nothing to say of it.
+    w.files = [];
+    await moveMain(w, A);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+    // Where issues are kept as files, an issue's change starts nothing yet, and it says so.
+    w.files = [{ path: release, content: "on: [issues, push]" }];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+    await withAccess(w, (a) =>
+      RecordSql.putSummary(a.context.sql, true, null, 1, Date.now()),
+    );
+    expect(await of()).toMatchObject({
+      canStart: true,
+      unsupportedEvents: ["issues"],
+    });
+  });
+
   it("runs a schedule at the default branch's last commit, as who last changed it, with one call a push and none to fire", async () => {
     const w = await withFiles([
       { path: NIGHTLY, content: nightly("30 2 * * *") },

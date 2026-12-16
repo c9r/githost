@@ -28,7 +28,11 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { MAX_MERGED_SKIP, skipParam } from "@githost/lib/page-skip";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  applyAspectMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as Queue from "@githost/lib/queue";
 import type * as Audit from "@githost/lib/audit";
@@ -555,6 +559,8 @@ class TenantDomain extends DurableObject<Env> {
 
   /** The Domain's context if constructed, else undefined. */
   initContext(): Tenant.Context | undefined {
+    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
+    if (!hasTable(this.ctx.storage.sql, "tenant")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = TenantSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;

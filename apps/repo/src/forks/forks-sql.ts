@@ -1,16 +1,18 @@
-// The forks aspect's tables (migrations/forks): fork_network (one row) and forks. Every read is one
+// The forks aspect's tables (migrations/forks): fork_network (one row), fork_held and forks. Every read is one
 // row, or one keyset page of forks_created.
 import { pastCounting } from "@githost/lib/page-skip";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/forks/0001-forks.sql";
 import migration0002 from "../../migrations/forks/0002-outgoing.sql";
+import migration0003 from "../../migrations/forks/0003-held.sql";
 import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 
 const forksMigrations: readonly Migration[] = [
   { aspect: "forks", version: 1, name: "forks", sql: migration0001 },
   { aspect: "forks", version: 2, name: "outgoing", sql: migration0002 },
+  { aspect: "forks", version: 3, name: "held", sql: migration0003 },
 ];
 
 /** Base `base` has pulls from branch `ref` here. */
@@ -67,6 +69,65 @@ function dropOutgoing(sql: SqlStorage, ref: string, base: number): void {
     ref,
     base,
   );
+}
+
+/**
+ * `keys` are borrowed here and listed nowhere: for the pulls of deleted head `head`, or, under this
+ * repository's own id, for a merge-upstream about to list them.
+ */
+function hold(sql: SqlStorage, head: number, keys: readonly string[]): void {
+  for (const key of keys)
+    sql.exec(
+      "INSERT OR IGNORE INTO fork_held (key, head_repo_id) VALUES (?, ?)",
+      key,
+      head,
+    );
+}
+
+/** Head `head` needs `keys` no longer: those of them no other deleted head does. */
+function letGo(
+  sql: SqlStorage,
+  head: number,
+  keys: readonly string[],
+): string[] {
+  return keys.filter((key) => {
+    sql.exec(
+      "DELETE FROM fork_held WHERE key = ? AND head_repo_id = ?",
+      key,
+      head,
+    );
+    return (
+      sql.exec("SELECT 1 FROM fork_held WHERE key = ? LIMIT 1", key).toArray()
+        .length === 0
+    );
+  });
+}
+
+const isHeld = (sql: SqlStorage, key: string): boolean =>
+  sql.exec("SELECT 1 FROM fork_held WHERE key = ? LIMIT 1", key).toArray()
+    .length > 0;
+
+/** Held keys, at most `limit`, all under the first one's owner: a delete's grant names one. */
+function selectHeld(sql: SqlStorage, limit: number): string[] {
+  const [first] = sql
+    .exec<{ key: string }>("SELECT key FROM fork_held ORDER BY key LIMIT 1")
+    .toArray();
+  if (first === undefined) return [];
+  const owner = first.key.slice(0, first.key.indexOf("/") + 1);
+  return sql
+    .exec<{ key: string }>(
+      "SELECT DISTINCT key FROM fork_held WHERE substr(key, 1, ?) = ? ORDER BY key LIMIT ?",
+      owner.length,
+      owner,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.key);
+}
+
+/** No head holds `keys` any longer: this repository's purge gave them back. */
+function dropHeld(sql: SqlStorage, keys: readonly string[]): void {
+  for (const key of keys) sql.exec("DELETE FROM fork_held WHERE key = ?", key);
 }
 
 /** The network this repository is in, or undefined before it has a parent or a fork. */
@@ -167,6 +228,7 @@ function parseCursor(raw: string): ForksCursor | undefined {
 
 export type { ForksCursor as Cursor };
 export {
+  dropHeld,
   dropOutgoing,
   hasOutgoing,
   selectOutgoing,
@@ -174,9 +236,13 @@ export {
   trackOutgoing,
   forksMigrations as migrations,
   hasFork,
+  hold,
   insertFork,
+  isHeld,
+  letGo,
   parseCursor,
   selectForks,
+  selectHeld,
   selectNetwork,
   setNetwork,
 };

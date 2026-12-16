@@ -21,10 +21,6 @@ import type { FoundRepo } from "./page";
 
 type Access = Parameters<typeof KeysClient.list>[0];
 
-/** Whether this instance serves the Keys pages (KEYS_PAGES): off, they're not found and nothing links them. */
-export const keysOpen = async (s: Services): Promise<boolean> =>
-  (await s.env()).KEYS_PAGES === "on";
-
 async function onRepo<T>(
   s: Services,
   what: string,
