@@ -212,6 +212,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // the repository's, and aren't in the export; the target's Projects add their items again.
   project_items:
     "memberships in this instance's Projects (project-items): the Projects aren't exported",
+  folder_projects:
+    "which of this instance's Projects are a folder's board here: the Projects aren't exported, and a target's Project links its folder again",
   // The export's own: a snapshot in progress.
   exports: "an export in progress: the snapshot itself",
   export_pins: "an export in progress: the packs it keeps from collection",

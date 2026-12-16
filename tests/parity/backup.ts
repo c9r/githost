@@ -93,7 +93,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:191",
       check:
         "A restore starts from a manifest body of at most 4 MiB that is a JSON object (400); its format and shape are checked before anything is staged.",
-      system: "apps/repo/src/export/restore-ops.ts:77",
+      system: "apps/repo/src/export/restore-ops.ts:80",
       anchor: "const m = RestoreSql.restorable(body, EXPORT_FORMAT);",
       status: "same",
       how: "RepoService reads at most 4 MiB (413 past it); RestoreSql.restorable checks the format first, then the shape, 400 before anything is staged. An export from a newer githost is 409, as is a repository that isn't empty. An older export is carried forward as main's was: the commit rebuilds each aspect that owns an exported table at the export's migrations, puts the rows in, then applies the migrations the export predates over them (test/export.test.ts).",

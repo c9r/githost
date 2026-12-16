@@ -822,14 +822,12 @@ async function routeIssues(
       return json({ kept: IssuesSql.insertMentionsHeard(sql, heard) });
     }
     case "GET /issues/comments": {
-      await allows(access, "issues:read");
-      const page = IssuesSql.selectRepoComments(
-        sql,
-        repoId,
-        Parse.queryAfter(url),
-        Parse.queryLimit(url, DEFAULT_LIMIT),
-        skipParam(url),
-      );
+      const page = await RecordNumbers.repoComments(access, {
+        after: Parse.queryAfter(url),
+        since: Parse.queryInt(url, "since") ?? 0,
+        limit: Parse.queryLimit(url, DEFAULT_LIMIT),
+        skip: skipParam(url),
+      });
       return json({ ...page, items: IssuesSql.withMentioned(sql, page.items) });
     }
     case "GET /issues/:number(\\d+)/events": {
