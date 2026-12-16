@@ -2399,6 +2399,8 @@ describe("record: a hook's comment on an issue file", () => {
       const agents = [await byAgent({ issues: "write" }), await byAgent(null)];
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
+        // As whoever landed it.
+        landing: ActsSql.select(sql, mine.landing).accountId,
         comments: RecordOps.conversation(
           access,
           issue.path,
@@ -2421,6 +2423,7 @@ describe("record: a hook's comment on an issue file", () => {
       ["say", expect.any(Number), out.issue, credit + "Noted."],
       ["say", expect.any(Number), out.issue, credit + "Again."],
     ]);
+    expect(out.landing).toBe(OWNER);
     expect(out.before).toBe(1);
     expect(out.agents).toEqual([0, 1]);
     expect(out.comments).toHaveLength(2);

@@ -2821,20 +2821,17 @@ function putClosing(
   sql: SqlStorage,
   by: Repo.Actor | null,
   grantVersion: number | null,
+  chain: readonly Repo.AccountId[],
   old: string,
   next: string,
 ): { readonly id: number; readonly created: boolean } {
+  const actId = ActsSql.put(sql, act);
   const newest = sql
     .exec<{ id: number; act: number; started: number }>(
       "SELECT id, act, started FROM issue_closing ORDER BY id DESC LIMIT 1",
     )
     .toArray()[0];
-  if (
-    newest !== undefined &&
-    newest.started === 0 &&
-    newest.actorId === (by?.accountId ?? null) &&
-    newest.grantVersion === grantVersion
-  ) {
+  if (newest !== undefined && newest.started === 0 && newest.act === actId) {
     sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
     return { id: newest.id, created: false };
   }
@@ -2844,7 +2841,7 @@ function putClosing(
       "INSERT INTO issue_closing (actor_id, actor_owner_id, act, old, new) VALUES (?, ?, ?, ?, ?) RETURNING id",
       by?.accountId ?? null,
       by?.ownerId ?? null,
-      grantVersion,
+      actId,
       old,
       next,
     )
