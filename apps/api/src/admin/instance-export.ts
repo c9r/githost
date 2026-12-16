@@ -100,6 +100,8 @@ interface ExportCaller {
   readonly seal: undefined;
   readonly principal: { readonly id: number; readonly login: string };
   readonly instanceExport: true;
+  /** A backup token's id (program#375, export-token.ts), whose exports are recorded; undefined for the scheduled backup. */
+  readonly token: string | undefined;
 }
 
 /** What a route needs of a scheduled backup's request: who it acts for, and the request's own. */
@@ -216,6 +218,7 @@ async function readerOf(
       seal: undefined,
       principal: { id: admin.id, login: admin.login },
       instanceExport: true,
+      token: undefined,
     },
     req,
   };

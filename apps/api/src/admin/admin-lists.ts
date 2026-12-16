@@ -20,6 +20,8 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import type { Bindings } from "../cloudflare.ts";
 import { siteAdmin, type AdminCall } from "./admin-ops.ts";
+import { recordBackupExport } from "./export-token.ts";
+import { isExportCaller } from "./instance-export.ts";
 
 /** A page's most, and what a missing or 0 `limit` asks for: main's PAGE. */
 const PAGE = 500;
@@ -86,8 +88,20 @@ async function getInstanceRepos(call: AdminCall): Promise<Response> {
  * @route GET /api/admin/export/accounts
  */
 async function getAccountsExport(call: AdminCall): Promise<Response> {
-  await siteAdmin(call);
+  const { caller, req } = await siteAdmin(call);
   const url = new URL(call.request.url);
+  // A backup token's export of the accounts (program#375), recorded once, at its first page (1).
+  if (
+    isExportCaller(caller) &&
+    caller.token !== undefined &&
+    (url.searchParams.get("after") ?? "") === ""
+  )
+    await recordBackupExport(
+      call.env,
+      { adminId: caller.principal.id, token: caller.token },
+      null,
+      req,
+    );
   const page = await exportAccounts(
     directory(call.env),
     url.searchParams.get("after") ?? "",

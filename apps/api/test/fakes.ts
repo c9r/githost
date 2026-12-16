@@ -1068,6 +1068,9 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
+  // A backup token's export, recorded (credential-domain.ts postTokenExported).
+  if (s.method === "POST" && /^\/tokens\/[^/]+\/exported$/.test(s.path))
+    return { status: 204, body: undefined };
   const token = {
     token: "ghp_agentnew",
     view: { expiresAt: 2_000_000_000_000 },
@@ -1703,7 +1706,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     const exporting = await exportClaimsOr(s);
     if (isAnswer(exporting)) return exporting;
     const id = "00000000-0000-4000-8000-000000000002";
-    if (s.method === "POST") return { status: 201, body: { id, format: 2 } };
+    if (s.method === "POST")
+      return {
+        status: 201,
+        body: { id, format: 2, repo: { id: 501, full_name: "acme/pin" } },
+      };
     if (s.method === "DELETE") return { status: 200, body: {} };
     if (s.path.includes("/tables/"))
       return {

@@ -236,6 +236,19 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
   },
+  "POST /tokens/:tokenId/exported": (
+    f: Fixture<{ readonly repository: number | null }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.recordTokenExport(
+      access,
+      ref,
+      arg(f, 0),
+      f.body.repository,
+    );
+  },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
     sent: Sent[],

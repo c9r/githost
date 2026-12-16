@@ -158,7 +158,12 @@ async function adminCaller(call: AdminCall): Promise<AdminWho> {
   // A backup's token (#375): read as the scheduled backup is, for the administrator who made it.
   if (backup !== undefined)
     return {
-      caller: { seal: undefined, principal: backup, instanceExport: true },
+      caller: {
+        seal: undefined,
+        principal: { id: backup.id, login: backup.login },
+        instanceExport: true,
+        token: backup.token,
+      },
       req,
     };
   const { principal } = who.caller;

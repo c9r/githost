@@ -36,6 +36,7 @@ import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { namedByIds, reads, repoByName } from "@githost/directory/read";
 import * as ExportClient from "@githost/repo/export-client";
 import * as TenantClient from "@githost/repo/tenant";
+import { recordBackupExport } from "../admin/export-token.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { isSiteAdmin } from "./org-people-ops.ts";
 import { json } from "./rest-http.ts";
@@ -44,6 +45,7 @@ import {
   READ_METER,
   WRITE_METER,
   type RestCall,
+  type RestCaller,
 } from "./rest-ops.ts";
 
 /** Grants on a page: the most the Tenant gives at once. */
@@ -64,21 +66,33 @@ const notAllowed = (): HttpError =>
  * Repo asks for the repository's admins (members:admin).
  */
 async function access(call: RestCall): Promise<ExportClient.ExportAccess> {
+  return (await accessOf(call)).access;
+}
+
+/** access(), and the caller it was made for: a backup token's export is recorded once it starts. */
+async function accessOf(call: RestCall): Promise<{
+  readonly access: ExportClient.ExportAccess;
+  readonly caller: RestCaller;
+}> {
+  const caller = await callerOf(
+    call,
+    call.request.method === "GET" ? READ_METER : WRITE_METER,
+  );
   return {
-    RepoService: call.env.RepoService,
-    token: await claimFor(call, "export"),
+    access: {
+      RepoService: call.env.RepoService,
+      token: await claimFor(call, caller, "export"),
+    },
+    caller,
   };
 }
 
 /** access()'s token: S(api, admin) for a site administrator, else S(api, `purpose`) on the caller's seal. */
 async function claimFor(
   call: RestCall,
+  caller: RestCaller,
   purpose: "export" | "reach",
 ): Promise<string> {
-  const caller = await callerOf(
-    call,
-    call.request.method === "GET" ? READ_METER : WRITE_METER,
-  );
   // The scheduled backup (admin/instance-export.ts): as its site administrator, confirmed already.
   if (caller.instanceExport !== undefined)
     return await serviceClaim(
@@ -140,7 +154,14 @@ async function grantsPage(
     });
   const tenant = {
     TenantDomain: call.env.TenantDomain,
-    token: await claimFor(call, "reach"),
+    token: await claimFor(
+      call,
+      await callerOf(
+        call,
+        call.request.method === "GET" ? READ_METER : WRITE_METER,
+      ),
+      "reach",
+    ),
   };
   const directory = reads(call.env.directory);
   const repo = await repoByName(directory, owner, name);
@@ -204,7 +225,18 @@ async function exportRoute(
   const [id, what, table] = rest;
   if (id === undefined) {
     if (method !== "POST") throw notAllowed();
-    return json(await ExportClient.start(await access(call), owner, name), 201);
+    const { access: started, caller } = await accessOf(call);
+    const manifest = await ExportClient.start(started, owner, name);
+    // A backup token's export (program#375), in its administrator's audit log through that token (1).
+    const backup = caller.instanceExport;
+    if (backup?.token !== undefined)
+      await recordBackupExport(
+        call.env,
+        { adminId: backup.adminId, token: backup.token },
+        manifest.repo.id,
+        caller,
+      );
+    return json(manifest, 201);
   }
   if (what === undefined) {
     if (method === "GET")

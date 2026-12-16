@@ -904,4 +904,62 @@ describe("an instance_export token (program#375)", () => {
     expect(await rotate("full")).toBe(403);
     expect(await rotate("session")).toBe(201);
   });
+
+  it("records an export it started in its administrator's log, through it: only api, acting for them", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("admin", "admin", "session", BACKUP);
+    const { view } = await made.json<Credential.TokenCreated>();
+    const record = async (
+      tokenId: string,
+      seal: string,
+      repository: number | null,
+    ): Promise<number> =>
+      await status(
+        await stubOf("admin").fetch(`https://auth/tokens/${tokenId}/exported`, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + seal,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ repository }),
+        }),
+      );
+    const forAdmin = await serviceSeal("api", "instance-export", {
+      for: ACCOUNTS.admin,
+    });
+    expect(await record(view.tokenId, forAdmin, 501)).toBe(204);
+    expect(await record(view.tokenId, forAdmin, null)).toBe(204);
+    // Acting for someone else, on another purpose, or a token that isn't a backup's: nothing.
+    expect(
+      await record(
+        view.tokenId,
+        await serviceSeal("api", "instance-export", { for: ACCOUNTS.person }),
+        501,
+      ),
+    ).toBe(403);
+    expect(
+      await record(
+        view.tokenId,
+        await serviceSeal("api", "admin", { for: ACCOUNTS.admin }),
+        501,
+      ),
+    ).toBe(403);
+    expect(await record("t-nothing", forAdmin, 501)).toBe(404);
+    const entries = await runInDurableObject(
+      stubOf("admin"),
+      (_instance, state) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 50).map((r) => r.entry),
+    );
+    const exports = entries.filter((e) => e.what === "export");
+    expect(exports.map((e) => e.after)).toEqual([
+      { token: view.tokenId, repository: 501 },
+      { token: view.tokenId, repository: null },
+    ]);
+    for (const e of exports)
+      expect(e).toMatchObject({
+        by: { kind: "user", id: ACCOUNTS.admin },
+        through: { kind: "token", id: view.tokenId },
+        admin: true,
+      });
+  });
 });

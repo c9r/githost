@@ -109,7 +109,7 @@ describe("a backup's token on api", () => {
     expect((await call(w, "DELETE", `${base}/${ID}`, { auth })).status).toBe(
       204,
     );
-    const exported = w.sent.filter((s) => s.path.includes("/export"));
+    const exported = w.sent.filter((s) => s.path.startsWith("/export/"));
     expect(exported.length).toBeGreaterThan(0);
     for (const s of exported)
       expect(await claimAt(s, "repo")).toEqual({
@@ -150,5 +150,34 @@ describe("a backup's token on api", () => {
     });
     expect(r.status).toBe(403);
     expect(JSON.stringify(r.body)).toContain("no longer a site administrator");
+  });
+
+  it("records each export it starts in her audit log, through the token, and nothing else", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.backup.token;
+    const base = "/api/repos/acme%2Fpin/export";
+    expect((await call(w, "POST", base, { auth })).status).toBe(201);
+    expect(
+      (await call(w, "GET", "/api/admin/export/accounts", { auth })).status,
+    ).toBe(200);
+    // A later page, a read of the export, and its end write nothing.
+    expect(
+      (await call(w, "GET", "/api/admin/export/accounts?after=mona", { auth }))
+        .status,
+    ).toBe(200);
+    expect((await call(w, "GET", `${base}/${ID}`, { auth })).status).toBe(200);
+    const recorded = w.sent.filter((s) => s.path.endsWith("/exported"));
+    expect(recorded.map((s) => [s.path, s.body])).toEqual([
+      ["/tokens/t-backup/exported", { repository: 501 }],
+      ["/tokens/t-backup/exported", { repository: null }],
+    ]);
+    for (const s of recorded) {
+      expect(s.to).toBe("account");
+      expect(await claimAt(s, "auth")).toEqual({
+        iss: "api",
+        purpose: "instance-export",
+        acting: "for",
+      });
+    }
   });
 });

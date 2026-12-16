@@ -114,7 +114,13 @@ interface RestCaller {
    * no principal, acting for site administrator `adminId`. Only its reads get here, and the two
    * that serve them (export-ops.ts claimFor, org-people-ops.ts standingOf) look for it first.
    */
-  readonly instanceExport?: { readonly adminId: number } | undefined;
+  readonly instanceExport?:
+    | {
+        readonly adminId: number;
+        /** A backup token's id (program#375), whose exports are recorded; undefined for the scheduled backup. */
+        readonly token: string | undefined;
+      }
+    | undefined;
   readonly rid: string;
   readonly now: number;
 }
@@ -153,7 +159,10 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
       return {
         seal: undefined,
         principal: undefined,
-        instanceExport: { adminId: reader.caller.principal.id },
+        instanceExport: {
+          adminId: reader.caller.principal.id,
+          token: undefined,
+        },
         rid: reader.req.rid,
         now: reader.req.now,
       };
@@ -201,7 +210,7 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
     return {
       seal: undefined,
       principal: undefined,
-      instanceExport: { adminId: backup.id },
+      instanceExport: { adminId: backup.id, token: backup.token },
       rid,
       now,
     };

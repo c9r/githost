@@ -4137,7 +4137,7 @@ describe("each route's subrequest bound", () => {
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
       "POST /api/admin/repos": 6,
-      "GET /api/admin/export/accounts": 5,
+      "GET /api/admin/export/accounts": 6,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "GET /api/admin/repos/:repo/reclaim": 6,
       "GET /api/admin/repos/:repo/check": 6,
@@ -4251,11 +4251,11 @@ describe("each route's subrequest bound", () => {
         ),
       ),
       // Export and restore: the caller, auth's site-admin (a site administrator's backup goes on
-      // S(api, admin)), then RepoService.
+      // S(api, admin)), then RepoService; a backup token's start is recorded at auth (1).
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/export", "/api/repos/:repo/export"].flatMap(
           (p) => [
-            ["POST " + p, 3 + 2],
+            ["POST " + p, 3 + 3],
             ["GET " + p + "/:id", 3 + 2],
             ["DELETE " + p + "/:id", 3 + 2],
             ["GET " + p + "/:id/tables/:table", 3 + 2],
