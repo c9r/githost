@@ -90,8 +90,8 @@ const QUIET_MS = 90 * 86_400_000;
         {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
         <div class="field">
           <label for="agent-login">Login</label>
-          <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />
-          <span class="hint" id="agent-login-hint">Its name everywhere: in logs, commits, reviews. Letters, digits and hyphens; it can't be changed.</span>
+          <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />
+          <span class="hint" id="agent-login-hint">Its name everywhere: in logs, commits, reviews. Letters, digits and single hyphens; it can't be changed.</span>
         </div>
         <div class="field">
           <label for="agent-name">Display name <span class="hint">(optional)</span></label>
