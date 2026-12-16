@@ -283,6 +283,11 @@ async function call(
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 
+/** Run the object's alarms: what's due, and what that queues. One for later stays set, so not until none is. */
+async function drained(stub: DurableObjectStub<RepoDomain>): Promise<void> {
+  for (let i = 0; i < 10 && (await runDurableObjectAlarm(stub)); i++);
+}
+
 describe("issues over HTTP", () => {
   it("opens, reads a page anonymously, keeps literals out of :number, and refuses a stranger's edit", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]));
@@ -427,7 +432,7 @@ describe("team mentions over HTTP", () => {
       "expandTeams core,nobody",
       "expandTeams core",
     ]);
-    while (await runDurableObjectAlarm(stub));
+    await drained(stub);
     // Each Inbox's stream drains on its own, so the order across them is the alarm's.
     expect([...f.told].sort()).toEqual(
       [
@@ -474,8 +479,8 @@ describe("team mentions over HTTP", () => {
     expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
       "expandTeams down",
     ]);
-    while (await runDurableObjectAlarm(stub));
-    while (await runDurableObjectAlarm(agents.stub));
+    await drained(stub);
+    await drained(agents.stub);
     expect(f.told.filter((t) => t.endsWith("team_mention"))).toEqual([]);
   });
 });

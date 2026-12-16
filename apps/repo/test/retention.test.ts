@@ -15,7 +15,7 @@ function events(access: Repo.ContextAccess, count: number, at: number): void {
     EventsSql.append(
       access.context.sql,
       {
-        type: "issue.opened",
+        type: "issues.opened",
         actor: null,
         subject: { kind: "issue", id: String(i) },
         payload: {},
