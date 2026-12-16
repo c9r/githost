@@ -166,6 +166,15 @@ function tenantPort(env: Env): Tenant.Port {
       );
       return answer.teams;
     },
+    async owns(orgId, accountId) {
+      const ref = { tenantId: orgId };
+      const which = await TenantClient.membersWhich(
+        await tenantAccess(env, ref, "members"),
+        ref,
+        { ids: [accountId] },
+      );
+      return which.owners.includes(accountId);
+    },
   };
 }
 

@@ -39,6 +39,7 @@ import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as UserInbox from "./rest/user-inbox-ops.ts";
+import * as DeletedRepos from "./rest/deleted-repos-ops.ts";
 import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
@@ -417,6 +418,27 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, undefined)
       : await get(() => UserAgents.getAgents(call));
+  // Deleted repositories: listed by owner, restored or deleted for good by id.
+  if (s.length === 2 && a === "user" && b === "deleted-repos")
+    return await get(() => DeletedRepos.getUserDeletedRepos(call));
+  if (
+    s.length === 3 &&
+    a === "orgs" &&
+    b !== undefined &&
+    c === "deleted-repos"
+  )
+    return await get(() => DeletedRepos.getOrgDeletedRepos(call, b));
+  if (s.length === 2 && a === "deleted-repos" && b !== undefined)
+    return routing.request.method === "DELETE"
+      ? await DeletedRepos.deleteForGood(call, b)
+      : notAllowed();
+  if (
+    s.length === 3 &&
+    a === "deleted-repos" &&
+    b !== undefined &&
+    c === "restore"
+  )
+    return await post(() => DeletedRepos.postRestore(call, b));
   // One of the caller's own agents (rest/user-agents-ops.ts), by name or `owner%2Fname`.
   if (s.length === 3 && a === "user" && b === "agents" && c !== undefined)
     return routing.request.method === "DELETE"

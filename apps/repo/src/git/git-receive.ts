@@ -274,7 +274,17 @@ async function startReceive(
     bytes: pushReservation(req.declared),
     use: "push",
   });
-  if (!held.ok) return { refused: "forbidden", message: overLimitWords(held) };
+  // Reported as a pack bigger than the storage left is: git prints a report's words, and nothing of
+  // a 403 to the push itself.
+  if (!held.ok)
+    return {
+      report: refusedAll(
+        req.commands,
+        refused,
+        STORAGE_LIMIT,
+        overLimitWords(held),
+      ),
+    };
   const reserved = pushReservation(req.declared);
 
   const now = Date.now();

@@ -201,14 +201,16 @@ function addRepoBytes(
     .one();
 }
 
-/** Forget a repository (a delete, a transfer out). */
-function deleteRepoBytes(sql: SqlStorage, repoId: number): void {
-  sql
-    .exec<{ repoId: number }>(
-      "DELETE FROM usage_repos WHERE repo_id = ? RETURNING repo_id AS repoId",
-      repoId,
-    )
-    .toArray();
+/** Forget a repository (a purge, a transfer out). → the bytes it counted. */
+function deleteRepoBytes(sql: SqlStorage, repoId: number): number {
+  return (
+    sql
+      .exec<{ bytes: number }>(
+        "DELETE FROM usage_repos WHERE repo_id = ? RETURNING bytes",
+        repoId,
+      )
+      .toArray()[0]?.bytes ?? 0
+  );
 }
 
 /** The payer's `n` largest repositories by stored bytes (their names are the directory's). */

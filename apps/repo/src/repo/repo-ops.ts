@@ -439,9 +439,35 @@ function beginPurge(
 }
 
 /**
- * POST /purge: a deleted repository gone before its window ends, by its admin or a site admin (api's
- * `purge` seal; api decides who). Recorded as `repo.purged`, who and when on the job row. 202: the
- * purge's parts drain from the queue. A repeat while purging is 202 too.
+ * Who may delete for good: the repository's owner or an owner of its organization, signed in. It
+ * can't be undone, so it isn't every admin's, as deleting and restoring are, and never an agent's, a
+ * token's or a connected app's, however wide. 403 otherwise.
+ */
+async function requireSignedInOwner(access: Repo.ContextAccess): Promise<void> {
+  const c = Can.decidingClaims(access.claims);
+  if (c?.kind !== "user" || c.credential.kind !== "signed-in")
+    throw new HttpError({
+      status: 403,
+      type: "sign-in-required",
+      message:
+        "Deleting a repository for good can't be undone, so a person does it, signed in: never an agent or a token",
+    });
+  const { entity, ports } = access.context;
+  if (c.id === entity.ownerId || c.id === entity.tenantId) return;
+  if (!(await ports.tenant.owns(entity.tenantId, c.id)))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "Only the repository's owner, or an owner of its organization, may delete it for good",
+    });
+}
+
+/**
+ * POST /purge: a deleted repository gone before its window ends, by its owner signed in
+ * (requireSignedInOwner) or a site admin (api's `purge` seal; api decides who). Recorded as
+ * `repo.purged`, who and when on the job row. 202: the purge's parts drain from the queue. A repeat
+ * while purging is 202 too. 404 for someone with no reach here, before anything else is said.
  */
 async function purgeRepo(
   access: Repo.ContextAccess,
@@ -452,6 +478,7 @@ async function purgeRepo(
   let by: Repo.Actor | null = null;
   if (!siteAdmin) {
     const { subject } = await can(access, "members:admin", { deleted: true });
+    await requireSignedInOwner(access);
     by = actorOf(subject);
   } else {
     const c = Can.decidingClaims(access.claims);

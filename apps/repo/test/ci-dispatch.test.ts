@@ -189,6 +189,7 @@ async function world(): Promise<World> {
           }),
         teamIds: () => Promise.resolve([]),
         expandTeams: () => Promise.resolve([]),
+        owns: async () => false,
       },
       directory: {
         ...unusedDirectory,

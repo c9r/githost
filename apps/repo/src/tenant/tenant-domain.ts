@@ -385,18 +385,23 @@ function makingAgentOf(v: unknown): Usage.MakingAgent {
 
 function settleOf(body: Json): Usage.SettleBody {
   if (!isInt(body.repoId) || !isStr(body.id) || !isInt(body.bytes))
-    return contract("settle takes {repoId, id, reservationId?, bytes, repos?}");
+    return contract(
+      "settle takes {repoId, id, reservationId?, bytes, repos?, gone?}",
+    );
   if (body.reservationId !== undefined && !isStr(body.reservationId))
     return contract("reservationId must be a string");
   const repos = body.repos;
   if (repos !== undefined && repos !== -1 && repos !== 0 && repos !== 1)
     return contract("repos must be -1, 0 or 1");
+  if (body.gone !== undefined && body.gone !== true)
+    return contract("gone must be true, or left out");
   return {
     repoId: body.repoId,
     id: body.id,
     reservationId: body.reservationId,
     bytes: body.bytes,
     repos,
+    gone: body.gone,
   };
 }
 
@@ -1427,11 +1432,12 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           storage.transactionSync(() => {
             UsageOps.prune(sql, now);
-            // The largest repositories, named, for an over-limit refusal's advice.
+            // The largest repositories, named, for an over-limit refusal's advice. One deleted and
+            // not yet gone has left the listing, and goes for good by its id.
             const largest = UsageOps.largestRepos(sql).map((r) => ({
               name:
                 DirectorySql.selectRepo(sql, r.repoId)?.name ??
-                "repository " + String(r.repoId),
+                "deleted repository " + String(r.repoId),
               bytes: r.bytes,
             }));
             return UsageOps.reserve(sql, body, largest, now);

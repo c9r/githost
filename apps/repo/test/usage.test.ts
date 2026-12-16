@@ -131,9 +131,10 @@ describe("usage", () => {
       expect(e.type).toBe("over-limit");
       expect(e.message).toBe(
         "This release asset upload would add 100 MB to mona's 1.05 GB of storage, past 1.1 GB, " +
-          "where the Free plan (1 GB) refuses new storage. To store it, free space by deleting repositories, " +
-          "releases, artifacts or caches you no longer need (largest: mona/kiosk 600 MB, mona/docs 300 MB, " +
-          "mona/tiny 5 kB), or upgrade. Nothing of it was kept.",
+          "where the Free plan (1 GB) refuses new storage. To store it, free space by deleting releases, " +
+          "artifacts or caches you no longer need, or repositories (largest: mona/kiosk 600 MB, mona/docs 300 MB, " +
+          "mona/tiny 5 kB; a deleted one counts until it's deleted for good, in 90 days or when you do it sooner), " +
+          "or upgrade. Nothing of it was kept.",
       );
       // The same, for a program.
       expect(e.planLimit).toEqual({
@@ -166,7 +167,9 @@ describe("usage", () => {
       expect(e.message).toContain(
         "past 1.1 GB, so pushes and uploads are refused",
       );
-      expect(e.message).toContain("(largest: mona/kiosk 1.1 GB)");
+      expect(e.message).toContain(
+        "(largest: mona/kiosk 1.1 GB; a deleted one counts until",
+      );
       // A create's slot alone takes no storage.
       expect(
         UsageOps.reserve(
@@ -265,14 +268,26 @@ describe("usage", () => {
       expect(UsageOps.largestRepos(sql)).toEqual([
         { repoId: 1, bytes: 900_000 },
       ]);
-      // An uncount (a delete) releases the slot and the repository's bytes, never below 0.
-      UsageOps.settle(
-        sql,
-        { repoId: 1, id: "delete-1", bytes: -2_000_000, repos: -1 },
-        NOW,
-      );
-      expect(UsageOps.usage(sql, NOW).usage.storageBytes).toBe(0);
-      expect(UsageOps.largestRepos(sql)).toEqual([]);
+      const settled = (b: Omit<Usage.SettleBody, "repoId">) => {
+        UsageOps.settle(sql, { repoId: 1, ...b }, NOW);
+        const { storageBytes, repoCount } = UsageOps.usage(sql, NOW).usage;
+        return [storageBytes, repoCount, UsageOps.largestRepos(sql).length];
+      };
+      expect(settled({ id: "another", bytes: 0, repos: 1 })).toEqual([
+        900_000, 1, 1,
+      ]);
+      // A delete releases the slot and nothing else: the bytes are kept for a restore.
+      expect(settled({ id: "delete-1", bytes: 0, repos: -1 })).toEqual([
+        900_000, 0, 1,
+      ]);
+      // What expires meanwhile comes off; gone for good, all that's left does, once.
+      expect(settled({ id: "expired", bytes: -100_000 })).toEqual([
+        800_000, 0, 1,
+      ]);
+      for (let i = 0; i < 2; i++)
+        expect(settled({ id: "purge-1", bytes: 0, gone: true })).toEqual([
+          0, 0, 0,
+        ]);
     });
   });
 

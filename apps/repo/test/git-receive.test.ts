@@ -204,6 +204,7 @@ async function repository(
           }),
         teamIds: async () => [],
         expandTeams: async () => [],
+        owns: async () => false,
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.
@@ -2154,9 +2155,12 @@ describe("RepoService POST /git/receive", () => {
       refused: "forbidden",
     });
     r.tenant.overLimit = true;
+    // As a report, whose words git prints: it shows only the number of a push's own 403.
     expect(await push(await pushClaim(OWNER), r.name, main, engine)).toEqual({
-      refused: "forbidden",
-      message: "acme is over its storage limit",
+      report: {
+        unpack: "acme is over its storage limit",
+        refs: [{ ref: "refs/heads/main", error: "storage limit" }],
+      },
     });
     expect(calls).toEqual([]);
   });

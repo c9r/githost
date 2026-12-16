@@ -74,8 +74,10 @@ interface SettleBody {
   readonly reservationId?: string | undefined;
   /** The repository's size change (negative: an uncount). */
   readonly bytes: number;
-  /** -1 releases the repository's slot (a delete, a transfer out). */
+  /** -1 releases the repository's slot (a delete, a transfer out). Its bytes still count. */
   readonly repos?: -1 | 0 | 1 | undefined;
+  /** The repository is gone from here (a purge, a transfer out): all it still counts goes too. */
+  readonly gone?: true | undefined;
 }
 
 /** May a new CI dispatch start? A running one is never stopped. 403 `over-limit` refuses. */

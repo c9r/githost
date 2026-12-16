@@ -142,6 +142,7 @@ function fakes(
             warnings: [],
           }),
         teamIds: async () => [],
+        owns: async () => false,
         expandTeams: async (_t, slugs) => {
           calls.push(`expandTeams ${slugs.join(",")}`);
           if (slugs.includes("down")) throw new Error("the Tenant is down");
