@@ -36,7 +36,7 @@ const restartAgent: Tool = {
   ...startAgent,
   title: "Restart an agent",
   description:
-    "Start one of their agents that isn't running: one that stopped, failed to start, or ran out of budget (`agents` says which, and why). It resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh from its record instead. `message` is their words to it as it starts; `goal` gives it a new goal; left out, a resumed agent keeps its own, and a fresh one starts with none. Only an agent they may start: their own, or an organization's in their tree. It makes no new agent.",
+    "Start one of their agents that isn't running: one that stopped, failed to start, or ran out of budget (`agents` says which, and why). It resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh from its record instead. `message` is their words to it as it starts; `goal` gives it a new goal; left out, it goes on with the goal it had. Only an agent they may start: their own, or an organization's in their tree. It makes no new agent.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -48,7 +48,7 @@ const restartAgent: Tool = {
       goal: {
         type: ["object", "null"],
         description:
-          'A new goal: an issue `{"repo": "owner/name", "number": 12}`. Left out, a resumed agent keeps its own.',
+          'A new goal: an issue `{"repo": "owner/name", "number": 12}`. Left out, the goal it had.',
         properties: {
           repo: { type: "string" },
           number: { type: "integer", minimum: 1 },

@@ -1914,7 +1914,7 @@ describe("goal and role", () => {
     expect(await guideText()).toBe("Lead it better.");
   });
 
-  it("a resumed session keeps its goal unless given one; a start afresh has none", async () => {
+  it("a start keeps its last session's goal unless given one, resumed or afresh", async () => {
     await world();
     const stopped = async (): Promise<void> => {
       const live = await inAccount(
@@ -1934,8 +1934,9 @@ describe("goal and role", () => {
     await started({ resume: true, goal: { repo: "mona/site", number: 9 } });
     expect(await goalNow()).toEqual({ repo: "mona/site", number: 9 });
     await stopped();
+    // Started again afresh, as a failed start is restarted: the goal it had.
     await started({ goal: null });
-    expect(await goalNow()).toBeNull();
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 9 });
   });
 
   it("a resumed session keeps its role, read again; a start afresh has none", async () => {
