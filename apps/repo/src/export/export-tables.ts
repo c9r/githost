@@ -17,10 +17,14 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     parent_id: "repo",
   },
 
+  // Who did each thing the rows below point at, and with what access (acts.ts).
+  acts: { account_id: "account", owner_id: "account", role_from: "account" },
+
   // Refs: the refs, their attributed log, kept tips (undo), and each commit's provenance.
   refs: {},
   ref_log: { agent_id: "account", agent_owner_id: "account" },
   kept_tips: {},
+  kept_removals: { account_id: "account", owner_id: "account" },
   commit_pushes: { agent_id: "account", owner_id: "account" },
 
   // Events: the repository's own log, read by GET /events. Nothing prunes it, so it's history, not an
@@ -171,6 +175,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   record_comment_ids: {},
   record_renames: {},
   record_assigned: { assigned_by: "account" },
+  record_workers: { account_id: "account" },
 
   // Packs: the pack index. The objects travel as R2 objects.
   // ? Exported (as main did) rather than rebuilt by listing the restored objects: its counts and cuts
@@ -202,6 +207,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   repo_transfer: "a transfer in progress",
   stored:
     "stored-bytes accounting with the payer: the restore reserves and counts its own",
+
+  // Objects made through the API that no ref reaches yet.
+  made_objects:
+    "objects nothing points at, which go after 7 days: an export carries what its refs reach",
+  made_expiry: "when those go: the target has none to expire",
 
   // Refs: derived and in flight.
   ref_facts:
@@ -294,6 +304,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "CI work in flight: a dispatch's queued runs before a runner takes it",
   ci_dispatch_watch:
     "CI work in flight: when each sent dispatch's runner was last heard from",
+  ci_job_rates:
+    "CI work in flight: what running jobs' tokens have used of the API this hour",
   ci_concurrency:
     "CI work in flight: who holds and who waits on a concurrency group",
   ci_caches:
@@ -381,7 +393,6 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   reviews: {
     teams: "array of team ids (the reviewer's teams, for code owners)",
     delegated_by: "array of account ids (who delegated it through a decision)",
-    refs: "array of ref pattern lists (the branches the reviewer was held to), or null",
     reach:
       'object keyed by account id: {"<account id>": "now" | "send"}, or null',
   },

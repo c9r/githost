@@ -18,8 +18,16 @@ const badCredentials = (): HttpError =>
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
 
-/** Agents one page of a token's lists, at most, and when none is asked. */
-const TOKEN_AGENTS_PAGE = 100;
+/** Entries one page of a token's lists holds, at most, and when none is asked. */
+const TOKEN_MADE_PAGE = 100;
+
+/** How many a page of a token's list asks for: 422 for anything but 1 to TOKEN_MADE_PAGE. */
+function pageLimit(params: URLSearchParams): number {
+  const limit = Number(params.get("limit") ?? TOKEN_MADE_PAGE);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > TOKEN_MADE_PAGE)
+    throw invalid("limit: 1 to " + TOKEN_MADE_PAGE);
+  return limit;
+}
 
 /** The raw credential an exchange route was called with (the edge let nothing else through). */
 function credentialOf(access: Account.ContextAccess): string {
@@ -185,7 +193,10 @@ async function postTokens(
   if (body.full && issued === undefined)
     throw CredentialOps.fullIsMadeInASession();
   return AccountOps.json(
-    await CredentialOps.createToken(access.context, body, now, madeBy),
+    await CredentialOps.createToken(access.context, body, now, {
+      id: madeBy,
+      end: CredentialOps.endGivenBy(access),
+    }),
     201,
   );
 }
@@ -265,11 +276,9 @@ function getTokenAgents(
   AccountOps.requireFullCredential(access);
   AccountOps.requireSelf(access);
   const after = Number(params.get("after") ?? 0);
-  const limit = Number(params.get("limit") ?? TOKEN_AGENTS_PAGE);
   if (!Number.isSafeInteger(after) || after < 0)
     throw invalid("after: an agent's id");
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > TOKEN_AGENTS_PAGE)
-    throw invalid("limit: 1 to " + TOKEN_AGENTS_PAGE);
+  const limit = pageLimit(params);
   const rows = CredentialSql.pageTokenAgents(
     access.context.sql,
     tokenId,
@@ -283,6 +292,72 @@ function getTokenAgents(
   } satisfies Credential.TokenAgents);
 }
 
+/** auth's own claim acting for this account, which records what its token makes: 403 otherwise. */
+function requireForThis({ caller, context }: Account.ContextAccess): void {
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for" ||
+    caller.opened.claims.acting.id !== context.entity.accountId
+  )
+    throw new HttpError({ status: 403, message: "Forbidden" });
+}
+
+/**
+ * GET /tokens/:tokenId/runners?after=&limit=: the runners this account's token registered, here or at
+ * an organization, by id, removed since or not. Read as getTokenAgents is.
+ */
+function getTokenRunners(
+  access: Account.ContextAccess,
+  tokenId: string,
+  params: URLSearchParams,
+): Response {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  AccountOps.requireSelf(access);
+  const limit = pageLimit(params);
+  const rows = CredentialSql.pageTokenRunners(
+    access.context.sql,
+    tokenId,
+    params.get("after") ?? "",
+    limit + 1,
+  );
+  const runners = rows.slice(0, limit);
+  return AccountOps.json({
+    runners,
+    next: rows.length > limit ? (runners.at(-1)?.runnerId ?? null) : null,
+  } satisfies Credential.TokenRunners);
+}
+
+/**
+ * POST /tokens/:tokenId/runners `{ownerId, runnerId, name}`: auth recording, for this account, a
+ * runner its token is about to register for an organization (`S(auth, runner)`).
+ */
+async function postTokenRunner(
+  access: Account.ContextAccess,
+  tokenId: string,
+  request: Request,
+): Promise<Response> {
+  requireForThis(access);
+  const body = await AccountOps.readJson(request);
+  if (
+    !AccountOps.isRecord(body) ||
+    typeof body.ownerId !== "number" ||
+    !Number.isSafeInteger(body.ownerId) ||
+    body.ownerId <= 0 ||
+    typeof body.runnerId !== "string" ||
+    typeof body.name !== "string"
+  )
+    throw invalid("Expected {ownerId, runnerId, name}");
+  CredentialSql.insertTokenRunner(
+    access.context.sql,
+    tokenId,
+    { ownerId: body.ownerId, runnerId: body.runnerId, name: body.name },
+    Date.now(),
+  );
+  return new Response(null, { status: 204 });
+}
+
 /**
  * POST /tokens/:tokenId/agents `{agentId}`: auth recording, for this account, an agent its token is
  * about to be issued a token for (`S(auth, tree)`). A repeat changes nothing.
@@ -292,14 +367,8 @@ async function postTokenAgent(
   tokenId: string,
   request: Request,
 ): Promise<Response> {
-  const { caller, context } = access;
-  if (
-    caller.kind !== "claims" ||
-    caller.opened.claims.kind !== "service" ||
-    caller.opened.claims.acting.kind !== "for" ||
-    caller.opened.claims.acting.id !== context.entity.accountId
-  )
-    throw new HttpError({ status: 403, message: "Forbidden" });
+  const { context } = access;
+  requireForThis(access);
   const body = await AccountOps.readJson(request);
   const agentId: unknown = AccountOps.isRecord(body)
     ? body["agentId"]
@@ -332,7 +401,10 @@ async function postTokenRotate(
     access.context,
     tokenId,
     Date.now(),
-    AccountOps.principalOf(access)?.id ?? null,
+    {
+      id: AccountOps.principalOf(access)?.id ?? null,
+      end: CredentialOps.endGivenBy(access),
+    },
     AccountOps.isSelf(access) || (await AccountOps.isSiteAdmin(access)),
   );
   // The new token is shown either way: a 503 here would lose it, and the old one is already over.
@@ -348,8 +420,10 @@ export {
   deleteSessionCurrent,
   deleteToken,
   getTokenAgents,
+  getTokenRunners,
   getTokens,
   postTokenAgent,
+  postTokenRunner,
   postSessions,
   postSessionsOidc,
   postTokenRotate,

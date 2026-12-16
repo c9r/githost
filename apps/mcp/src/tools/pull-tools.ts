@@ -3,8 +3,11 @@
 // (repo/pulls-client.ts) with S(mcp, collab) on the caller's seal. A pull's conversation is its
 // issue part: `issue` reads it and `comment` adds to it, with the pull's number.
 //
-// Merging is merge-tools.ts'. Not yet here, with what they wait on: pull_files and line comments on
-// a review (the engine's diffs, through plat-pack's code aspect).
+// pull_request carries what reviewers wrote: an agent sent back with a reason has it where it hears
+// of it, newest first, and never has to ask for it to be said again.
+//
+// review_pull_request carries its line comments, so a reviewer points at the lines. Answering and
+// settling one is issue-tools.ts' `comment`. Merging is merge-tools.ts'.
 //
 // open_pull_request names its branches: POST /pulls reads this repository's tips itself, in its
 // transaction, so a head can't move between reading it and opening (collab-port/4). A fork's head
@@ -107,6 +110,127 @@ function pullView(
   };
 }
 
+/** A list's cursor argument: undefined when absent, null when it isn't one the Repo gave. */
+function cursorArg(a: ToolArgs, k: string): string | undefined | null {
+  const v = str(a, k);
+  return v === undefined || /^[1-9]\d{0,15}$/.test(v) ? v : null;
+}
+
+/** Reviews, and threads of line comments, one answer carries; and the comments of one thread. */
+const MAX_REVIEWS = 20;
+const MAX_THREADS = 20;
+const MAX_THREAD_COMMENTS = 10;
+
+/** The Repo's most line comments in a review (pulls.ts MAX_REVIEW_COMMENTS). */
+const MAX_LINE_COMMENTS = 100;
+
+/** A line comment as an agent writes it: GitHub's names. */
+interface LineAsked {
+  readonly path: string;
+  readonly line: number;
+  readonly startLine: number | undefined;
+  readonly side: "LEFT" | "RIGHT";
+  readonly body: string;
+}
+
+/** review_pull_request's `comments`; the message naming the first that's wrong. */
+function linesAsked(v: unknown): readonly LineAsked[] | string {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > MAX_LINE_COMMENTS)
+    return `comments must be a list of at most ${String(MAX_LINE_COMMENTS)}`;
+  const list: readonly unknown[] = v;
+  const asked: LineAsked[] = [];
+  for (const [i, given] of list.entries()) {
+    const at = `comments[${String(i)}]`;
+    if (typeof given !== "object" || given === null || Array.isArray(given))
+      return at + " must be an object: {path, line, body}";
+    const c: ToolArgs = { ...given };
+    const path = str(c, "path");
+    const body = str(c, "body");
+    if (path === undefined || body === undefined)
+      return at + " needs a path, a line and a body";
+    const line = positive(c, "line");
+    if (typeof line === "string") return `${at}: ${line}`;
+    const startLine =
+      c["start_line"] == null ? undefined : positive(c, "start_line");
+    if (typeof startLine === "string") return `${at}: ${startLine}`;
+    const side = c["side"] ?? "RIGHT";
+    if (side !== "LEFT" && side !== "RIGHT")
+      return at + ": side must be LEFT or RIGHT";
+    asked.push({ path, line, startLine, side, body });
+  }
+  return asked;
+}
+
+/** A review as its author gave it: the verdict, the words, and whether the head moved since. */
+function reviewView(
+  v: Pulls.ReviewVal,
+  head: string,
+  named: Named,
+): Record<string, unknown> {
+  return {
+    id: v.reviewId,
+    author: loginOf(named, v.author.accountId),
+    state: v.state,
+    body: v.body,
+    commit_id: v.commitOid,
+    on_current_head: v.commitOid === head,
+    submitted_at: iso(v.submittedAt),
+  };
+}
+
+/** The comments of a thread an answer shows: the first, which says what it's about, and the latest. */
+function shownOf(t: Pulls.ReviewThreadVal): readonly Pulls.ReviewCommentVal[] {
+  return t.comments.length <= MAX_THREAD_COMMENTS
+    ? t.comments
+    : [...t.comments.slice(0, 1), ...t.comments.slice(1 - MAX_THREAD_COMMENTS)];
+}
+
+/** Line comments on one place in the diff, and whether they're settled. */
+function threadView(
+  t: Pulls.ReviewThreadVal,
+  named: Named,
+): Record<string, unknown> {
+  const shown = shownOf(t);
+  const [root] = t.comments;
+  const left = t.replies + 1 - shown.length;
+  return {
+    id: t.threadId,
+    path: t.path,
+    // The line it's on now; gone from the diff, the line it was written on.
+    line: root?.line ?? root?.originalLine ?? null,
+    ...(root?.startLine == null ? {} : { start_line: root.startLine }),
+    side: root?.side ?? null,
+    outdated: t.outdated,
+    resolved: t.resolved !== null,
+    ...(t.resolved === null
+      ? {}
+      : { resolved_by: loginOf(named, t.resolved.by.accountId) }),
+    comments: shown.map((c) => ({
+      id: c.commentId,
+      review: c.reviewId,
+      author: loginOf(named, c.author.accountId),
+      body: c.body,
+      created_at: iso(c.createdAt),
+    })),
+    ...(left > 0 ? { comments_omitted: left } : {}),
+  };
+}
+
+/** The accounts a page of reviews and threads names. */
+function reviewIds(
+  reviews: readonly Pulls.ReviewVal[],
+  threads: readonly Pulls.ReviewThreadVal[],
+): number[] {
+  return [
+    ...reviews.map((v) => v.author.accountId),
+    ...threads.flatMap((t) => [
+      ...(t.resolved === null ? [] : [t.resolved.by.accountId]),
+      ...shownOf(t).map((c) => c.author.accountId),
+    ]),
+  ];
+}
+
 /** A branch argument; the message when it's missing or isn't a branch name. */
 function branchArg(a: ToolArgs, k: string): string | { readonly bad: string } {
   const v = str(a, k);
@@ -148,26 +272,71 @@ const pullRequest: Tool = {
   name: "pull_request",
   title: "A pull request",
   description:
-    "A pull request: title, body, state, head and base, mergeability, reviews so far and whose move it is, requested reviewers, and the size of its diff. Its conversation is `issue` with the same number. Reading it marks its notification read, if you have one.",
-  inputSchema: object({ repo: S.repo, number: S.number }, ["repo", "number"]),
+    "A pull request: title, body, state, head and base, mergeability and whose move it is, requested reviewers, the size of its diff, and what reviewers wrote: `reviews` (who, the verdict, their words) and `line_comments` (the file and line, what was said there, and whether it's resolved), both newest first, 20 of each. A `next` beside either means there are more: pass it back as `reviews_cursor` or `line_comments_cursor`, and the answer has that list's next page. Its conversation is `issue` with the same number. Reading it marks its notification read, if you have one.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      number: S.number,
+      reviews_cursor: {
+        type: "string",
+        description: "The previous answer's `reviews.next`.",
+      },
+      line_comments_cursor: {
+        type: "string",
+        description: "The previous answer's `line_comments.next`.",
+      },
+    },
+    ["repo", "number"],
+  ),
   annotations: { title: "A pull request", ...READ },
   purpose: COLLAB_PURPOSE,
   otherPurposes: [INBOX_PURPOSE],
-  // The directory batch, the pull, the names, the Inbox's mark.
-  bound: 4,
+  // The directory batch, the pull, its reviews, its line comments, the names, the Inbox's mark.
+  bound: 6,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
     const number = positive(a, "number");
     if (typeof number === "string") return badArguments(number);
+    const reviewsFrom = cursorArg(a, "reviews_cursor");
+    const linesFrom = cursorArg(a, "line_comments_cursor");
+    if (reviewsFrom === null || linesFrom === null)
+      return badArguments(
+        "a cursor is the `next` of the list it pages, from a previous answer",
+      );
     const names = await resolve(ctx, r.owner, r.name, []);
     if (isResult(names)) return names;
     const repoId = names.repo.id;
-    const pull = await ctx.call("repo", (token) =>
-      PullsClient.get(collab(ctx, token), repoId, number),
-    );
-    const named = await namedByIds(ctx.directory, pullIds(pull));
+    // A page of one list reads that list alone.
+    const first = reviewsFrom === undefined && linesFrom === undefined;
+    const [pull, reviews, threads] = await Promise.all([
+      ctx.call("repo", (token) =>
+        PullsClient.get(collab(ctx, token), repoId, number),
+      ),
+      first || reviewsFrom !== undefined
+        ? ctx.call("repo", (token) =>
+            PullsClient.listReviews(collab(ctx, token), repoId, number, {
+              cursor: reviewsFrom,
+              limit: MAX_REVIEWS,
+              order: "desc",
+            }),
+          )
+        : undefined,
+      first || linesFrom !== undefined
+        ? ctx.call("repo", (token) =>
+            PullsClient.listThreads(collab(ctx, token), repoId, number, {
+              cursor: linesFrom,
+              limit: MAX_THREADS,
+              order: "desc",
+            }),
+          )
+        : undefined,
+    ]);
+    const named = await namedByIds(ctx.directory, [
+      ...pullIds(pull),
+      ...reviewIds(reviews?.items ?? [], threads?.items ?? []),
+    ]);
     await ctx.call(
       "repo",
       (token) =>
@@ -180,10 +349,27 @@ const pullRequest: Tool = {
         ),
       INBOX_PURPOSE,
     );
-    return toolResult(
-      false,
-      pullView(pull, named, pageOf(ctx, names, number, true)),
-    );
+    return toolResult(false, {
+      ...pullView(pull, named, pageOf(ctx, names, number, true)),
+      ...(reviews === undefined
+        ? {}
+        : {
+            reviews: {
+              items: reviews.items.map((v) =>
+                reviewView(v, pull.head.oid, named),
+              ),
+              next: reviews.next,
+            },
+          }),
+      ...(threads === undefined
+        ? {}
+        : {
+            line_comments: {
+              items: threads.items.map((t) => threadView(t, named)),
+              next: threads.next,
+            },
+          }),
+    });
   },
 };
 
@@ -360,13 +546,47 @@ const reviewPullRequest: Tool = {
   name: "review_pull_request",
   title: "Review a pull request",
   description:
-    "Reviews a pull request as you: `event` APPROVE, REQUEST_CHANGES or COMMENT, with a `body` (REQUEST_CHANGES and COMMENT need one). Approving and requesting changes need review rights on the base branch, and the author can't approve their own. `commit_id` is the head you reviewed (pull_request's head.sha): a review of an older head is refused.",
+    "Reviews a pull request as you: `event` APPROVE, REQUEST_CHANGES or COMMENT, with a `body`, and `comments` on the lines they're about (REQUEST_CHANGES and COMMENT need one or the other). Point at the line wherever you can: whoever fixes it sees your words beside the code. Approving and requesting changes need review rights on the base branch, and the author can't approve their own. `commit_id` is the head you reviewed (pull_request's head.sha): a review of an older head is refused.",
   inputSchema: object(
     {
       repo: S.repo,
       number: S.number,
       event: { type: "string", enum: [...VERDICTS] },
       body: { type: "string" },
+      comments: {
+        type: "array",
+        maxItems: MAX_LINE_COMMENTS,
+        description:
+          "What you have to say about particular lines, each starting a thread there. A line the pull request's diff doesn't show is refused, and nothing is submitted.",
+        items: object(
+          {
+            path: { type: "string", description: "The file, from the root." },
+            line: {
+              type: "integer",
+              minimum: 1,
+              description:
+                "The line in the new file, or the old one with side LEFT. For several lines, the last.",
+            },
+            start_line: {
+              type: "integer",
+              minimum: 1,
+              description: "The first line, when it's about several.",
+            },
+            side: {
+              type: "string",
+              enum: ["LEFT", "RIGHT"],
+              description:
+                "RIGHT, the default: the new file. LEFT: the old one, for a line the change removed.",
+            },
+            body: {
+              type: "string",
+              description:
+                "Markdown. A ```suggestion block holds lines to put in place of these, which the author can apply as they are.",
+            },
+          },
+          ["path", "line", "body"],
+        ),
+      },
       commit_id: {
         type: "string",
         description:
@@ -390,8 +610,10 @@ const reviewPullRequest: Tool = {
     if (event === undefined)
       return badArguments("event must be APPROVE, REQUEST_CHANGES or COMMENT");
     const body = str(a, "body");
-    if (event !== "APPROVE" && body === undefined)
-      return badArguments(event + " needs a body");
+    const lines = linesAsked(a["comments"]);
+    if (typeof lines === "string") return badArguments(lines);
+    if (event !== "APPROVE" && body === undefined && lines.length === 0)
+      return badArguments(event + " needs a body, or comments on lines");
     const commit = str(a, "commit_id");
     if (commit !== undefined && !OID.test(commit))
       return badArguments("commit_id must be a full commit id");
@@ -401,7 +623,10 @@ const reviewPullRequest: Tool = {
       ctx,
       r.owner,
       r.name,
-      mentionLogins(body, full),
+      mentionLogins(
+        [body ?? "", ...lines.map((c) => c.body)].join("\n\n"),
+        full,
+      ),
     );
     if (isResult(names)) return names;
     const repoId = names.repo.id;
@@ -411,6 +636,14 @@ const reviewPullRequest: Tool = {
         body,
         commitOid: commit,
         ...mentionsAmong(names, body, full, reach),
+        ...(lines.length === 0
+          ? {}
+          : {
+              comments: lines.map((c) => ({
+                ...c,
+                ...mentionsAmong(names, c.body, full, reach),
+              })),
+            }),
       }),
     );
     return toolResult(
@@ -420,6 +653,7 @@ const reviewPullRequest: Tool = {
         state: review.state,
         commit_id: review.commitOid,
         submitted_at: iso(review.submittedAt),
+        ...(lines.length === 0 ? {} : { line_comments: lines.length }),
         url: pageOf(ctx, names, number, true),
       },
       "reviewed: " + review.state.toLowerCase().replace("_", " "),

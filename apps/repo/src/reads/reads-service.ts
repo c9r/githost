@@ -28,6 +28,7 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { FRONTS } from "@githost/lib/route-table";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
+import { whileStopped } from "../while-stopped.ts";
 import type { Env } from "../cloudflare.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Directory from "../tenant/directory/directory.ts";
@@ -358,6 +359,8 @@ async function mergedPage<T, R>(
   readonly tail: string | null;
   /** Sources past MAX_SOURCES, not read. */
   readonly omitted: number;
+  /** withheldOf over the sources that answered. */
+  readonly withheld: Withheld;
 }> {
   const before = Merge.decodeCursor(q.cursor);
   const { ids, omitted, sigs } = await sourcesOf(env, reader);
@@ -378,6 +381,7 @@ async function mergedPage<T, R>(
       total: counting ? { count: 0, capped: false } : undefined,
       tail: null,
       omitted,
+      withheld: {},
     };
   const answer = await ReadsClient.sources(
     { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
@@ -452,6 +456,7 @@ async function mergedPage<T, R>(
         ? Merge.encodeCursor(heads)
         : null,
     omitted,
+    withheld: withheldOf(answer.pages.map((p) => p.page)),
   };
 }
 
@@ -493,6 +498,7 @@ async function repoPage<T, R>(
   readonly total: Reviews.Total;
   /** The Tenant's head, on a first page it answered with one. */
   readonly tail: string | null;
+  readonly withheld: Withheld;
 } | null> {
   const before = Merge.decodeCursor(q.cursor);
   const tenantId = await repoTenantOf(env, q.repoId);
@@ -538,6 +544,7 @@ async function repoPage<T, R>(
       q.cursor === null && page.head !== undefined
         ? Merge.encodeCursor(new Map([[tenantId, String(page.head)]]))
         : null,
+    withheld: withheldOf([page]),
   };
 }
 
@@ -556,6 +563,7 @@ async function repoReviewsPage(
     reviews: page?.items ?? [],
     cursor: page?.cursor ?? null,
     ...(counting ? { total: page?.total ?? { count: 0, capped: false } } : {}),
+    ...page?.withheld,
   };
 }
 
@@ -588,6 +596,7 @@ async function repoEventsPage(
     events: page?.items ?? [],
     cursor: page?.cursor ?? null,
     tail: page?.tail ?? null,
+    ...page?.withheld,
   };
 }
 
@@ -626,65 +635,44 @@ async function sourcesOf(
   };
 }
 
-/** sourcesOf for one repository's tail: the Tenant it lives in alone (1 call), nothing signed. */
-async function repoSource(
-  env: Env,
-  repoId: number,
-): ReturnType<typeof sourcesOf> {
-  const tenantId = await repoTenantOf(env, repoId);
-  return {
-    ids: tenantId === null ? [] : [tenantId],
-    omitted: 0,
-    sigs: new Map(),
-  };
+/** `withheld` for an answer, as it's spread in. */
+type Withheld = Pick<Reads.EventsAnswer, "withheld">;
+
+/** Every permission a source said its events were left out for, each once; absent for none. */
+function withheldOf(pages: readonly (Feed.PullAnswer | null)[]): Withheld {
+  const all = new Set(pages.flatMap((p) => p?.withheld ?? []));
+  return all.size === 0 ? {} : { withheld: [...all].sort() };
 }
 
 /** `omitted` for an answer: present only when sources were left out. */
 const omittedOf = (n: number): { readonly omitted?: number } =>
   n > 0 ? { omitted: n } : {};
 
+/** What a tail asks of each source. */
+interface TailAsk {
+  readonly after: string;
+  readonly limit: number;
+  readonly wait: number;
+  readonly repoId: number | null;
+  readonly actorId: number | null;
+}
+
 /**
  * The tail: what each source added after its position, oldest first. With nothing new and `wait`,
  * it probes again (at most MAX_PROBES in all, every min(PROBE_EVERY_S, wait / 2) s): a fixed number
- * of calls however long it waits. A source the reader gained since its position isn't read: the
- * next first page brings it in. One it lost drops out.
+ * of calls however long it waits. A source with no position in `after` (the reader gained it since)
+ * is followed from its newest event and named in `joined`: what it held before isn't in the tail,
+ * and the reader is told so. One the reader lost drops out.
  */
 async function tailRead(
   env: Env,
   ports: ReadsPorts,
   reader: Reader,
-  q: {
-    readonly after: string;
-    readonly limit: number;
-    readonly wait: number;
-    readonly repoId: number | null;
-    readonly actorId: number | null;
-  },
+  q: TailAsk & { readonly repoId: null },
 ): Promise<Reads.EventsAnswer> {
-  let positions: Merge.Positions = Merge.decodeCursor(q.after);
-  // One repository's tail is its own Tenant's, as its first page was (repoEventsPage): 1 call too.
-  const { ids, omitted, sigs } =
-    q.repoId === null
-      ? await sourcesOf(env, reader)
-      : await repoSource(env, q.repoId);
-  const step = Math.min(PROBE_EVERY_S, q.wait / 2) * 1000;
-  for (let probe = 1; ; probe++) {
-    const sources: Reads.SourceRef[] = ids
-      .filter((id) => positions.has(id))
-      .map((tenantId) => ({
-        tenantId,
-        sig: sigs.get(tenantId)?.sig ?? null,
-        epoch: sigs.get(tenantId)?.epoch ?? 0,
-        cursor: String(Merge.tailSeq(positions.get(tenantId))),
-      }));
-    if (sources.length === 0)
-      return {
-        events: [],
-        cursor: null,
-        tail: q.after,
-        ...omittedOf(omitted),
-      };
-    const answer = await ReadsClient.sources(
+  const { ids, omitted, sigs } = await sourcesOf(env, reader);
+  const answer = await follow(q, ids, async (positions) => {
+    const { pages } = await ReadsClient.sources(
       { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
       {
         mode: "probe",
@@ -694,35 +682,114 @@ async function tailRead(
         state: null,
         q: null,
         reviewKind: null,
-        repoId: q.repoId,
+        repoId: null,
         actorId: q.actorId,
         narrow: null,
-        sources,
+        sources: ids.map((tenantId) => ({
+          tenantId,
+          sig: sigs.get(tenantId)?.sig ?? null,
+          epoch: sigs.get(tenantId)?.epoch ?? 0,
+          cursor: tailAfter(positions, tenantId),
+        })),
       },
     );
+    return pages;
+  });
+  return { ...answer, ...omittedOf(omitted) };
+}
+
+/**
+ * One repository's tail, from its own Tenant as its first page was (repoPage), for whoever reads it,
+ * a stranger too: the directory's repo_tenants row (1 call), then the Tenant (1 a probe).
+ */
+async function repoTailRead(
+  env: Env,
+  reader: Reader | null,
+  q: TailAsk & { readonly repoId: number },
+): Promise<Reads.EventsAnswer> {
+  const tenantId = await repoTenantOf(env, q.repoId);
+  if (tenantId === null) return { events: [], cursor: null, tail: q.after };
+  return follow(q, [tenantId], async (positions) => [
+    {
+      tenantId,
+      page: await TenantClient.pull(
+        {
+          TenantDomain: env.TenantDomain,
+          token: await sealFor(env, reader, "reads"),
+        },
+        { tenantId },
+        probeQuery(q, tailAfter(positions, tenantId)),
+      ),
+    },
+  ]);
+}
+
+/** A source's tail position, as a probe carries it; null: none, so the probe asks only its newest. */
+const tailAfter = (positions: Merge.Positions, id: number): string | null =>
+  positions.has(id) ? String(Merge.tailSeq(positions.get(id))) : null;
+
+/** The Tenant's pull a probe makes: what came after `after`, or with none, its newest event's page. */
+const probeQuery = (
+  q: Pick<TailAsk, "limit" | "repoId" | "actorId">,
+  after: string | null,
+): Feed.PullQuery => ({
+  kind: "events",
+  cursor: null,
+  limit: after === null ? 1 : q.limit,
+  filter: null,
+  state: null,
+  after: after === null ? null : Number(after),
+  q: null,
+  reviewKind: null,
+  repoId: q.repoId,
+  actorId: q.actorId,
+  narrow: null,
+});
+
+/** tailRead's and repoTailRead's loop over `ids`: `probe` asks each source once from its position. */
+async function follow(
+  q: TailAsk,
+  ids: readonly number[],
+  probe: (positions: Merge.Positions) => Promise<
+    readonly {
+      readonly tenantId: number;
+      readonly page: Feed.PullAnswer | null;
+    }[]
+  >,
+): Promise<Reads.EventsAnswer> {
+  const before = Merge.decodeCursor(q.after);
+  let positions: Merge.Positions = new Map(
+    ids.flatMap((id): [number, Merge.Position][] => {
+      const p = before.get(id);
+      return p === undefined ? [] : [[id, p]];
+    }),
+  );
+  const joined: number[] = [];
+  const step = Math.min(PROBE_EVERY_S, q.wait / 2) * 1000;
+  for (let n = 1; ; n++) {
     const pages: (Merge.SourcePage<Feed.Item> & { head: number })[] = [];
-    for (const p of answer.pages)
-      if (p.page !== null)
-        pages.push({
-          tenantId: p.tenantId,
-          items: p.page.events ?? [],
-          cursor: p.page.cursor,
-          head: p.page.head ?? Merge.tailSeq(positions.get(p.tenantId)),
-        });
-    const kept = new Map(
-      ids.flatMap((id): [number, Merge.Position][] => {
-        const p = positions.get(id);
-        return p === undefined ? [] : [[id, p]];
-      }),
-    );
-    const merged = Merge.mergeTail(pages, kept, q.limit);
+    const answered = await probe(positions);
+    for (const { tenantId, page } of answered) {
+      // One that failed keeps its position, or is joined by the next read.
+      if (page === null) continue;
+      const joins = !positions.has(tenantId);
+      if (joins) joined.push(tenantId);
+      pages.push({
+        tenantId,
+        items: joins ? [] : (page.events ?? []),
+        cursor: joins ? null : page.cursor,
+        head: page.head ?? (joins ? 0 : Merge.tailSeq(positions.get(tenantId))),
+      });
+    }
+    const merged = Merge.mergeTail(pages, positions, q.limit);
     positions = merged.positions;
-    if (merged.items.length > 0 || step <= 0 || probe >= MAX_PROBES)
+    if (merged.items.length > 0 || step <= 0 || n >= MAX_PROBES)
       return {
         events: merged.items,
         cursor: null,
-        tail: Merge.encodeCursor(positions),
-        ...omittedOf(omitted),
+        tail: Merge.encodeCursor(positions) ?? q.after,
+        ...(joined.length === 0 ? {} : { joined }),
+        ...withheldOf(answered.map((a) => a.page)),
       };
     await scheduler.wait(step);
   }
@@ -996,19 +1063,7 @@ async function childPages(
           { TenantDomain: env.TenantDomain, token },
           { tenantId: s.tenantId },
           body.mode === "probe"
-            ? {
-                kind: "events",
-                cursor: null,
-                limit: body.limit,
-                filter: null,
-                state: null,
-                after: Number(s.cursor),
-                q: null,
-                reviewKind: null,
-                repoId: body.repoId,
-                actorId: body.actorId,
-                narrow: null,
-              }
+            ? probeQuery(body, s.cursor)
             : {
                 kind: body.kind,
                 cursor: s.cursor,
@@ -1118,12 +1173,13 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
     (kind !== "events" ||
       refs.some(
         (r) =>
-          r.cursor === null ||
-          !Number.isSafeInteger(Number(r.cursor)) ||
-          Number(r.cursor) < 0,
+          r.cursor !== null &&
+          (!Number.isSafeInteger(Number(r.cursor)) || Number(r.cursor) < 0),
       ))
   )
-    return contract("a probe reads events, after each source's seq");
+    return contract(
+      "a probe reads events, after each source's seq, or null for its newest",
+    );
   const reviewKind: unknown = Reflect.get(v, "reviewKind");
   if (!(reviewKind === null || reviewKind === "issue" || reviewKind === "pull"))
     return contract("reviewKind must be issue, pull or null");
@@ -1338,7 +1394,11 @@ async function routeReadsService(
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  const opened = await getAuthClaims(request, { keys, self: "repo" });
+  const opened = await getAuthClaims(request, {
+    keys,
+    self: "repo",
+    whileStopped,
+  });
   const method = request.method;
   if (segment === "readable" && method === "POST") {
     const [part] = nextPathSegment(nextPathSegment(routing.path)[1]);
@@ -1442,6 +1502,7 @@ async function routeReadsService(
         reviews: page.items,
         cursor: page.cursor,
         ...(page.total === undefined ? {} : { total: page.total }),
+        ...page.withheld,
         ...omittedOf(page.omitted),
       };
       return json(answer);
@@ -1517,7 +1578,17 @@ async function routeReadsService(
       const after = url.searchParams.get("after");
       const inRepo = optionalId(url, "repoId");
       // One repository's: read where it lives, for whoever reads it (a stranger too).
-      if (inRepo !== null && (after === null || after === ""))
+      if (inRepo !== null && after !== null && after !== "")
+        return json(
+          await repoTailRead(env, readerOrStranger(opened, FRONTS, "reads"), {
+            after,
+            limit: limitOf(url),
+            wait: waitOf(url),
+            repoId: inRepo,
+            actorId: optionalId(url, "actorId"),
+          }),
+        );
+      if (inRepo !== null)
         return json(
           await repoEventsPage(env, readerOrStranger(opened, FRONTS, "reads"), {
             cursor: url.searchParams.get("cursor"),
@@ -1533,7 +1604,7 @@ async function routeReadsService(
             after,
             limit: limitOf(url),
             wait: waitOf(url),
-            repoId: inRepo,
+            repoId: null,
             actorId: optionalId(url, "actorId"),
           }),
         );
@@ -1560,6 +1631,7 @@ async function routeReadsService(
         cursor: page.cursor,
         tail: page.tail,
         ...omittedOf(page.omitted),
+        ...page.withheld,
       };
       return json(answer);
     }

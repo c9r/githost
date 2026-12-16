@@ -37,6 +37,8 @@ interface World {
   readonly tenant: string[];
   /** The root directory's rows by commit, as the engine would read them. */
   readonly roots: Map<string, Rows>;
+  /** Commits stored that no tip of this repository reaches. */
+  readonly strangers: Set<string>;
 }
 
 function world(
@@ -46,9 +48,19 @@ function world(
   const calls: string[] = [];
   const tenant: string[] = [];
   const roots = new Map<string, Rows>();
+  const strangers = new Set<string>();
   const engine: Engine.Port = {
     ...noEngine,
     code<T>(_granted: Granted, action: CodeAction, params: Engine.Params) {
+      if (action === "reach") {
+        const oid = String(params["oid"]);
+        const found: CodeActions["reach"]["answer"] = {
+          kind: roots.has(oid) ? "commit" : null,
+          known: !strangers.has(oid),
+          forward: null,
+        };
+        return Promise.resolve({ ok: true, value: found as T });
+      }
       if (action !== "dirs")
         return Promise.reject(new Error("unexpected engine call: " + action));
       const commit = String(params["commit"]);
@@ -81,6 +93,7 @@ function world(
     calls,
     tenant,
     roots,
+    strangers,
     access: {
       ...base,
       context: {
@@ -111,9 +124,16 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       login: "octo",
       kind: "user",
       chain: [],
+      app: null,
     },
     pushes: true,
+    withheld: [],
     bypass: null,
+    act: actOf(OWNER, null, {
+      login: "octo",
+      role: scopes.length > 0 ? "write" : "admin",
+    }),
+    on: () => null,
     refs: [],
     paths: pathGate(
       scopes,
@@ -180,6 +200,25 @@ async function first(w: World): Promise<Commits.Committed> {
 }
 
 describe("POST /commits", () => {
+  it("makes an empty repository's first branch its default for an administrator, and for nobody else", async () => {
+    const after = (by: ReturnType<typeof owner>) =>
+      withCollab(async (base) => {
+        const w = world(base);
+        await CommitsOps.commitFiles(w.access, by, {
+          branch: "trunk",
+          expect: null,
+          message: "Start\n",
+          edits: [edit("README.md", "# web\n")],
+        });
+        return w.access.context.entity.defaultBranch;
+      });
+    expect(await after(owner())).toBe("trunk");
+    expect(await after({ ...owner(), role: "write" })).toBe("main");
+    expect(await after({ ...owner(), refs: [["refs/heads/trunk"]] })).toBe(
+      "main",
+    );
+  });
+
   it("makes the first commit of an empty repository, then one on it against the file's base", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
@@ -316,6 +355,7 @@ describe("POST /commits", () => {
                   content: false,
                   partial: false,
                   catches: false,
+                  from: null,
                 },
               ],
               builtins: { "keep-comments": null },
@@ -460,6 +500,7 @@ describe("POST /commits", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -484,8 +525,32 @@ describe("POST /commits", () => {
       const push = ProvenanceSql.selectCommitPushes(sql, [two.commit]).get(
         two.commit,
       );
+      w.roots.set(two.commit, [
+        ["README.md", 0o100644, one.blobs["README.md"] ?? ""],
+        ["notes.md", 0o100644, two.blobs["notes.md"] ?? ""],
+      ]);
+      // An issue githost writes for someone who can't push: their commit, but not a push.
+      const three = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        expect: two.commit,
+        message: "Open it\n",
+        edits: [edit("issues/it.md", "# It\n")],
+        as: "issue",
+        role: "triage",
+      });
+      const rows = ProvenanceSql.selectCommitPushes(sql, [
+        two.commit,
+        three.commit,
+      ]);
       return {
         push: { agentId: push?.agentId, login: push?.act.login },
+        marks: [two.commit, three.commit].map((c) => {
+          const r = rows.get(c);
+          return [r?.act.login, r?.as, r?.act.hook, r?.act.role];
+        }),
+        runs: sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM ci_dispatches")
+          .one().n,
         log: sql
           .exec<{ login: string | null }>(
             "SELECT a.login FROM ref_log l JOIN acts a ON a.id = l.act ORDER BY l.seq",
@@ -500,8 +565,14 @@ describe("POST /commits", () => {
           .map((r) => r.name),
       };
     });
-    expect(out.log).toEqual(["octo", "octo"]);
+    expect(out.log).toEqual(["octo", "octo", "octo"]);
+    // The notes set off the `pushed` hook and a run, as the first commit did its run; the issue, neither.
     expect(out.pushers).toEqual(["octo"]);
+    expect(out.runs).toBe(2);
+    expect(out.marks).toEqual([
+      ["octo", null, null, "admin"],
+      ["octo", "issue", null, "triage"],
+    ]);
     // Who pushed the commit, as a decision's page reads it.
     expect(out.push).toEqual({ agentId: OWNER, login: "octo" });
   });
@@ -599,6 +670,60 @@ describe("POST /commits", () => {
     expect(out.again.status).toBe(422);
   });
 
+  it("starts a path-limited caller's branch at a commit accepted here, never at any other", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      // A commit the repository holds that only a proposal names.
+      const proposed = "7".repeat(40);
+      w.roots.set(proposed, w.roots.get(one.commit) ?? []);
+      const start = (branch: string, from: string, scopes?: PathScope[]) =>
+        CommitsOps.commitFiles(w.access, owner(scopes), {
+          branch,
+          from,
+          message: "Docs\n",
+          edits: [edit("docs/a.md", "a\n", null)],
+        });
+      const docs = [{ source: "helper's grant", paths: ["docs/"] }];
+      return {
+        refused: await refused(start("a", proposed, docs)),
+        a: tipOf(w.access, "a"),
+        tip: (await start("b", one.commit, docs)).old,
+        named: (await start("c", "main", docs)).old,
+        unlimited: (await start("d", proposed)).old,
+      };
+    });
+    expect(out.refused.status).toBe(403);
+    expect(out.refused.message).toMatch(/start at a branch/);
+    expect(out.a).toBeUndefined();
+    expect([out.tip, out.named, out.unlimited]).toEqual([null, null, null]);
+  });
+
+  it("starts no branch at a commit only another repository of the network has", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const other = "6".repeat(40);
+      w.roots.set(other, w.roots.get(one.commit) ?? []);
+      w.strangers.add(other);
+      const start = (from: string) =>
+        refused(
+          CommitsOps.commitFiles(w.access, owner(), {
+            branch: "x",
+            from,
+            message: "x\n",
+            edits: [edit("a.md", "a\n", null)],
+          }),
+        );
+      const none = "5".repeat(40);
+      return [
+        (await start(other)).message.replace(other, "ID"),
+        (await start(none)).message.replace(none, "ID"),
+      ];
+    });
+    expect(out).toEqual(["from: no commit ID here", "from: no commit ID here"]);
+  });
+
   it("a push that lands during the put makes the pack garbage and builds again on the new tip", async () => {
     const out = await withCollab(async (base) => {
       let w: World | undefined;
@@ -636,6 +761,145 @@ describe("POST /commits", () => {
     expect(out.puts).toBe(3);
     expect(out.garbage).toContain("branch moved");
   });
+
+  it.each([
+    { hooks: false, puts: 3 },
+    { hooks: true, puts: 2 },
+  ])(
+    "gives up on a branch other pushes keep moving, saying so, within its calls (push hooks: $hooks)",
+    async ({ hooks, puts }) => {
+      const out = await withCollab(async (base) => {
+        let w: World | undefined;
+        let racing = false;
+        let n = 0;
+        w = world(base, () => {
+          if (!racing || w === undefined) return;
+          const other = String(n++).repeat(40);
+          w.roots.set(other, w.roots.get(tipOf(w.access) ?? "") ?? []);
+          w.access.context.sql.exec(
+            "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+            other,
+          );
+        });
+        await first(w);
+        if (hooks)
+          PushHooksSql.writeRegistration(
+            w.access.context.sql,
+            {
+              ref: "refs/heads/main",
+              registration: {
+                tree: "d".repeat(40),
+                bundle: "e".repeat(40),
+                hooks: [
+                  {
+                    module: "register.ts",
+                    name: "any",
+                    event: "push",
+                    ref: null,
+                    paths: ["**"],
+                    content: false,
+                    partial: false,
+                    catches: false,
+                    from: null,
+                  },
+                ],
+                builtins: { "keep-comments": null },
+              },
+              code: "export default 1;",
+            },
+            {
+              act: actOf(OWNER, null, { login: "octo" }),
+              ref: "refs/heads/main",
+              old: "0".repeat(40),
+              new: "a".repeat(40),
+              pull: null,
+            },
+            Date.now(),
+          );
+        const judged: string[] = [];
+        const engine = w.access.context.ports.engine;
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...w.access.context,
+            ports: {
+              ...w.access.context.ports,
+              hooks: {
+                fetch: async (url) => {
+                  judged.push(new URL(url).pathname);
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                      ran: true,
+                      ms: 1,
+                      result: [
+                        {
+                          ref: "refs/heads/main",
+                          verdict: null,
+                          runs: [],
+                          logs: [],
+                        },
+                      ],
+                    }),
+                  };
+                },
+              },
+              engine: {
+                ...engine,
+                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                  if (action !== "push-hooks")
+                    return engine.code<T>(g, action, params);
+                  judged.push(action);
+                  return Promise.resolve({
+                    ok: true,
+                    value: {
+                      refs: [
+                        {
+                          ref: "refs/heads/main",
+                          changes: [{ path: "NOTES.md", status: "A", m: [0] }],
+                        },
+                      ],
+                    },
+                  } as Engine.Answer<T>);
+                },
+              },
+            },
+          },
+        };
+        racing = true;
+        const before = { calls: w.calls.length, tenant: w.tenant.length };
+        const lost = await refused(
+          CommitsOps.commitFiles(access, owner(), {
+            branch: "main",
+            message: "Notes\n",
+            edits: [edit("NOTES.md", "n\n", null)],
+          }),
+        );
+        const calls = w.calls.slice(before.calls);
+        return {
+          lost,
+          puts: calls.filter((c) => c.startsWith("put")).length,
+          judged,
+          all: calls.length + judged.length + w.tenant.length - before.tenant,
+          settles: settles(access),
+        };
+      });
+      expect(out.lost).toEqual({
+        status: 409,
+        type: "conflict",
+        message:
+          "other pushes to main kept landing first, so nothing was committed; try again",
+      });
+      expect(out.puts).toBe(puts);
+      expect(out.judged).toEqual(
+        hooks ? ["push-hooks", "/push", "push-hooks", "/push"] : [],
+      );
+      expect(out.all).toBeLessThanOrEqual(CommitsOps.COMMIT_CALLS);
+      // Nothing is kept of it: the payer's reservation is settled at 0.
+      expect(out.settles.at(-1)).toBe(0);
+    },
+  );
 
   it("refuses a path-limited caller's file outside its grant, and a bad request, before anything is called", async () => {
     const out = await withCollab(async (base) => {

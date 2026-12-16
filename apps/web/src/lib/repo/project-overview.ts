@@ -38,9 +38,8 @@ function forYouCard(f: Record_.ForYouIssue): Card {
     title: f.title,
     column: f.column,
     state: f.state,
-    rank: null,
+    rank: f.rank,
     assignees: strings(f.front["assignees"]),
-    assignees_active: {},
     labels: strings(f.front["labels"]),
     updated: at === null ? null : iso(at.at),
     branch: f.branch,
@@ -50,6 +49,7 @@ function forYouCard(f: Record_.ForYouIssue): Card {
     due: f.due,
     past_due: f.pastDue,
     movable: false,
+    held: null,
     schema: null,
   };
 }

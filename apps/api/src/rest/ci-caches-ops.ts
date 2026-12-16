@@ -4,6 +4,7 @@
 // keeps the cap. api adds GitHub's shapes, paging and status codes.
 //
 // Subrequests: the caller (CALLER_CALLS), the directory's row (1), the Repo (1).
+import { credentialed } from "@githost/rest/names";
 import { iso } from "@githost/github-shapes/time";
 import { paging, linkHeader, PagingError } from "@githost/github-shapes/paging";
 import { HttpError } from "@githost/lib/http-error";
@@ -48,12 +49,7 @@ async function repoIdOf(
 /** A write's deps: 401 for a stranger. */
 async function writer(call: RestCall): Promise<Deps> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   return deps;
 }
 

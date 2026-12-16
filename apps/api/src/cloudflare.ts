@@ -24,8 +24,7 @@ interface ApiEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
-  /** web: the page cache's purge (not called by this piece). */
-  readonly WebService: Fetcher;
+  readonly KeysDomain: DurableObjectNamespace;
   /** D1, read only: names and listings (repo writes them). */
   readonly directory: D1Database;
   readonly facts: D1Database;
@@ -46,6 +45,8 @@ interface ApiEnv {
   readonly SERVICE_PUBLIC_KEYS: string;
   /** The instance's public origin (the apex): where clone URLs point. */
   readonly PUBLIC_ORIGIN: string;
+  /** mcp's origin: MCP is served at `<MCP_ORIGIN>/mcp` (config/worker-config.ts). */
+  readonly MCP_ORIGIN: string;
   /** Web Push's VAPID public key, for a browser's subscription (GET /user/push); "" when push is off. */
   readonly VAPID_PUBLIC_KEY: string;
 }
@@ -77,6 +78,8 @@ interface ApiBindings {
    * `webSocket` is the queue's channel a waiting take listens on.
    */
   readonly RunnerQueueDomain: { getByName(name: string): DomainStreamStub };
+  /** A repository's keys, for the engine's question on each use (runner/key-ops.ts). */
+  readonly KeysDomain: { getByName(name: string): DomainStub };
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
   readonly directory: D1Like;
   readonly AnonLimiter: ApiLimiter;
@@ -87,6 +90,7 @@ interface ApiBindings {
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   readonly SERVICE_PUBLIC_KEYS: string;
   readonly PUBLIC_ORIGIN: string;
+  readonly MCP_ORIGIN: string;
   readonly VAPID_PUBLIC_KEY: string;
 }
 

@@ -1,0 +1,32 @@
+---
+/**
+ * On the card or row a move just put first of every open one: says so, with Undo. Rank is one order
+ * across the open columns, so a drop at the top of one can make a card what matters most, which the
+ * person may not have meant; this is where they learn it. Undo puts its old column and rank back,
+ * unless the card moved again since. It works without JavaScript; with it, BoardDrag posts it.
+ */
+import type { NowFirst } from "../../lib/board-page";
+
+interface Props {
+  path: string;
+  title: string;
+  action: string;
+  first: NowFirst;
+}
+const { path, title, action, first } = Astro.props;
+---
+<form method="post" action={action} class="board-first small" data-undo>
+  <input type="hidden" name="undo" value="1" />
+  <input type="hidden" name="path" value={path} />
+  <input type="hidden" name="column" value={first.column ?? ":none"} />
+  <input type="hidden" name="rank" value={first.rank ?? ""} />
+  <input type="hidden" name="was" value={first.was} />
+  <span class="board-first-t">{first.text}</span>
+  <button type="submit" class="btn-link" aria-label={`Undo: put “${title}” back`}>Undo</button>
+</form>
+<style>
+  .board-first { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-2); margin: 0; color: var(--fg-default); }
+  .board-first-t { font-weight: var(--fw-medium); }
+  .board-first button { font: inherit; min-height: 24px; }
+  @media (pointer: coarse) { .board-first button { padding: var(--space-3); margin: calc(-1 * var(--space-3)) 0 calc(-1 * var(--space-3)) calc(-1 * var(--space-2)); } }
+</style>

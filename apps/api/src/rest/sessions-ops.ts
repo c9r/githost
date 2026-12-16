@@ -1,10 +1,12 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, fresh?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
-//   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?}
+//   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
+//   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
+//   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
 //   POST  /api/v3/users/:agent/sessions/:id/usage       {turns}: the agent's own report
@@ -23,7 +25,7 @@
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
 // stop 2, wake 2, transcript 1, usage 1.
 import type * as Budget from "@githost/auth/budget";
-import type * as Session from "@githost/auth/session";
+import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
 import {
@@ -135,13 +137,12 @@ async function namesOf(
       : (named.agents.get(id)?.login ?? named.accounts.get(id)?.login ?? null);
 }
 
+/** Tokens by what they cost: read and written to the cache at input's price and up, read from it, and written out. */
 const tokensOut = (t: Session.ModelTokens) => ({
   model: t.model,
-  requests: t.requests,
-  input_tokens: t.input,
+  uncached_input_tokens: t.uncached,
+  cached_input_tokens: t.cached,
   output_tokens: t.output,
-  cache_creation_input_tokens: t.cacheCreation,
-  cache_read_input_tokens: t.cacheRead,
 });
 
 /** A session in main's shape (sessions-routes.ts sessionOut), its people by login. */
@@ -285,6 +286,13 @@ function runnerOf(b: Record<string, unknown>): string | null {
   throw fail(422, "runner is a runner's id");
 }
 
+/** `repos`: the repositories the runner clones; undefined when left out (the goal's). */
+function reposOf(b: Record<string, unknown>): readonly string[] | undefined {
+  const repos = Session.parseRepos(b["repos"]);
+  if (typeof repos === "string") throw fail(422, repos);
+  return repos;
+}
+
 /**
  * `role` with its `program` (else `fallback`, else the goal's repository): undefined when no role
  * is given, null to clear it.
@@ -405,12 +413,14 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const runner = runnerOf(b);
   const fresh = freshOf(b);
   const role = roleOf(b, goal, undefined);
+  const repos = reposOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
     goal: goal ?? null,
     message,
     role: role ?? null,
+    repos,
     fresh: false,
     resume: !fresh,
   });
@@ -432,6 +442,7 @@ async function renew(
     );
   const message = messageOf(b);
   const runner = runnerOf(b);
+  const repos = reposOf(b);
   const r = await resolve(call, login, true);
   const old = await liveSession(call, r, id);
   const role = roleOf(b, goal, old.guide?.program);
@@ -441,6 +452,7 @@ async function renew(
     goal: goal ?? null,
     message,
     role: role ?? null,
+    repos,
     fresh: true,
     resume: false,
   });
@@ -489,6 +501,33 @@ async function stop(
   await liveSession(call, r, id);
   await SessionClient.stopSession(access(call, r), ref(r));
   return json({ id, state: "stopping" }, 202);
+}
+
+/**
+ * Stop the agent, with a session or without one, or lift its stop. auth decides who may.
+ *
+ * @route POST /api/v3/users/:agent/stop
+ * @route DELETE /api/v3/users/:agent/stop
+ */
+async function stopRoute(call: RestCall, login: string): Promise<Response> {
+  const m = call.request.method;
+  if (m !== "POST" && m !== "DELETE") throw notAllowed();
+  const r = await resolve(call, login, true);
+  if (m === "DELETE") {
+    await SessionClient.liftStop(access(call, r), ref(r));
+    return new Response(null, { status: 204 });
+  }
+  const { stopped, session } = await SessionClient.stopAgent(
+    access(call, r),
+    ref(r),
+  );
+  return json(
+    {
+      stopped: { reason: "stopped", by: stopped.by, at: iso(stopped.at) },
+      session,
+    },
+    202,
+  );
 }
 
 async function wake(
@@ -572,7 +611,7 @@ function turnOf(v: unknown): Session.Turn {
     turn,
     state,
     at: when,
-    usage: usage.map((u: unknown): Session.ModelTokens => {
+    usage: usage.map((u: unknown): Session.TurnTokens => {
       if (typeof u !== "object" || u === null || Array.isArray(u))
         throw fail(422, "each usage is an object");
       const model: unknown = Reflect.get(u, "model");
@@ -583,6 +622,7 @@ function turnOf(v: unknown): Session.Turn {
         output: countOf(u, "output_tokens"),
         cacheCreation: countOf(u, "cache_creation_input_tokens"),
         cacheRead: countOf(u, "cache_read_input_tokens"),
+        cacheCreation1h: countOf(u, "ephemeral_1h_input_tokens"),
       };
     }),
   };
@@ -740,6 +780,31 @@ async function budgetRoute(call: RestCall, agent: string): Promise<Response> {
   throw notAllowed();
 }
 
+/**
+ * What the agent used and spent by day, newest first: auth's GET /usage/days (1), which decides who
+ * may read.
+ *
+ * @route GET /api/v3/users/:agent/usage
+ */
+async function usageRoute(call: RestCall, agent: string): Promise<Response> {
+  if (call.request.method !== "GET") throw notAllowed();
+  const text = call.url.searchParams.get("days");
+  const days = text === null ? null : Number(text);
+  if (days !== null && (!Number.isSafeInteger(days) || days < 1))
+    throw fail(422, "days is how many days back to read, 1 to 92");
+  const r = await resolve(call, agent, false);
+  const use = await SessionClient.getUsageDays(access(call, r), ref(r), {
+    days,
+  });
+  return json({
+    days: use.days.map((d) => ({
+      day: d.day,
+      spent_usd: usd(d.microUsd),
+      models: d.models.map(tokensOut),
+    })),
+  });
+}
+
 const notAllowed = (): HttpError =>
   new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
 
@@ -791,4 +856,11 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
-export { budgetOut, budgetRoute, ownUsage, sessionsRoute };
+export {
+  budgetOut,
+  budgetRoute,
+  ownUsage,
+  sessionsRoute,
+  stopRoute,
+  usageRoute,
+};

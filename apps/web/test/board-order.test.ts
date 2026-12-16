@@ -6,10 +6,13 @@ import assert from "node:assert/strict";
 import {
   accountOf,
   assigneeNames,
+  firstOf,
   inOrder,
+  inRankOrder,
   lanesOf,
   markOf,
   place,
+  placeAt,
   rankBetween,
   reassigned,
   slot,
@@ -39,6 +42,7 @@ type Board = {
   built_from: string | null;
   description: null;
   columns: { value: string | null; count: number; cards: Card[] }[];
+  closed: string | null;
 };
 
 void test("a rank between two others is the shortest number between them, a whole one when it fits", () => {
@@ -107,6 +111,7 @@ const board = (cols: { [value: string]: Card[] }): Board => ({
     count: cards.length,
     cards,
   })),
+  closed: "done",
 });
 // Ranks as people write them: whole numbers, one card without a rank, one with something else.
 const b = board({
@@ -132,7 +137,7 @@ const moved = (
 void test("a move puts the card between its new neighbors, and only it changes", () => {
   assert.deepEqual(
     place(b, "c", { to: "top" }),
-    moved("todo", "0", null, "Moved to the top"),
+    moved("todo", "0", null, "Moved to the top of the board"),
   );
   assert.deepEqual(
     place(b, "c", { to: "up" }),
@@ -144,16 +149,116 @@ void test("a move puts the card between its new neighbors, and only it changes",
   );
   assert.deepEqual(
     place(b, "a", { to: "bottom" }),
-    moved("todo", "4", "c", "Moved to the bottom"),
+    moved("todo", "5", "c", "Moved to the bottom of Todo"),
   );
   assert.deepEqual(
     place(b, "a", { column: "doing" }),
-    moved("doing", "8", "d", "Moved to Doing"),
+    moved("doing", "1", null, "Moved to Doing"),
   );
   assert.deepEqual(
     place(b, "a", { column: "done" }),
     moved("done", "1", null, "Moved to Done"),
   );
+});
+
+// One order across the open columns: t1(1) d1(2) t2(3) d2(4), and a done card nobody's order holds.
+const one = board({
+  todo: [card("t1", "todo", "1"), card("t2", "todo", "3")],
+  doing: [card("d1", "doing", "2"), card("d2", "doing", "4")],
+  done: [card("z", "done", "-5")],
+});
+/** The open cards' paths in order, after `path` went where `r` says. */
+const orderAfter = (
+  bd: Board,
+  path: string,
+  r: ReturnType<typeof placeAt> | ReturnType<typeof place>,
+) => {
+  assert.ok(r !== undefined && !("refused" in r), JSON.stringify(r));
+  return inRankOrder(
+    withWritten(bd, [{ path, column: r.column, rank: r.rank }])
+      .columns.filter((c) => c.value !== bd.closed)
+      .flatMap((c) => c.cards),
+  ).map((k) => k.path);
+};
+
+void test("a drop changes the order across columns as little as it can", () => {
+  // To the top of Doing: just above its first card, and still below Todo's first.
+  assert.deepEqual(orderAfter(one, "d2", placeAt(one, "d2", "doing", null)), [
+    "t1",
+    "d2",
+    "d1",
+    "t2",
+  ]);
+  assert.deepEqual(orderAfter(one, "t2", placeAt(one, "t2", "doing", null)), [
+    "t1",
+    "t2",
+    "d1",
+    "d2",
+  ]);
+  // Going down, just below the card it was dropped after, passing nothing in another column.
+  assert.deepEqual(orderAfter(one, "t1", placeAt(one, "t1", "doing", "d1")), [
+    "d1",
+    "t1",
+    "t2",
+    "d2",
+  ]);
+  // Where its own rank already fits, it keeps it.
+  const fits = placeAt(one, "t2", "doing", "d1");
+  assert.ok(!("refused" in fits));
+  assert.equal(fits.rank, "3");
+  // Above the card that was first of everything, it's first of everything.
+  assert.deepEqual(orderAfter(one, "d2", placeAt(one, "d2", "todo", null)), [
+    "d2",
+    "t1",
+    "d1",
+    "t2",
+  ]);
+});
+
+void test("Move to top goes above every open card, and another column keeps the rank", () => {
+  assert.equal(place(one, "d1", { to: "top" })?.rank, "0");
+  assert.equal(place(one, "t1", { to: "top" }), undefined);
+  // First in its column isn't first on the board, so there's still a top to go to.
+  assert.deepEqual(orderAfter(one, "d1", place(one, "d1", { to: "top" })), [
+    "d1",
+    "t1",
+    "t2",
+    "d2",
+  ]);
+  const across = place(one, "t2", { column: "doing" });
+  assert.deepEqual([across?.rank, across?.after], ["3", "d1"]);
+  // A card nobody ranked stays unranked.
+  assert.equal(place(b, "u1", { column: "doing" })?.rank, null);
+});
+
+void test("nobody is first in a tie, and a drop over a tied card goes above the number they share", () => {
+  const p = (path: string, project: string, rank: string | null) => ({
+    ...card(path, "todo", rank),
+    project,
+  });
+  assert.equal(firstOf(one)?.path, "t1");
+  assert.equal(
+    firstOf(board({ todo: [p("x/a", "x", "1"), p("zz", "", "1")] }))?.path,
+    "zz",
+  );
+  assert.equal(firstOf(board({ todo: [p("u", "", null)] })), undefined);
+  const tied = board({
+    todo: [p("x/a", "x", "1")],
+    doing: [p("y/a", "y", "1")],
+  });
+  assert.equal(firstOf(tied), undefined);
+  // Above one of them is above the number they share: no card in another column is rewritten.
+  const r = placeAt(
+    board({
+      todo: [p("x/a", "x", "1"), p("x/b", "x", "2")],
+      doing: [p("y/a", "y", "1")],
+    }),
+    "x/b",
+    "doing",
+    null,
+  );
+  assert.ok(!("refused" in r));
+  assert.deepEqual([r.rank, r.renumber], ["0", []]);
 });
 
 void test("a move that goes nowhere, or a card not on the board, writes nothing", () => {
@@ -168,7 +273,7 @@ void test("a move that goes nowhere, or a card not on the board, writes nothing"
 void test("a card without a number joins the numbered ones going up, and can't go down", () => {
   // The first one goes up past the last numbered card; one further down, to just after them.
   assert.equal(place(b, "u1", { to: "up" })?.rank, "2.5");
-  assert.equal(place(b, "u2", { to: "up" })?.rank, "4");
+  assert.equal(place(b, "u2", { to: "up" })?.rank, "5");
   assert.equal(place(b, "u2", { to: "top" })?.rank, "0");
   assert.equal(place(b, "u1", { to: "down" }), undefined);
   assert.equal(place(b, "u1", { to: "bottom" }), undefined);
@@ -268,14 +373,23 @@ void test("a second move before the index catches up starts from where the first
     [],
   );
   assert.deepEqual(unread(b, written), []);
+  // Moved and put straight back: the board, having read neither, looks right already. The page
+  // keeps the last move, for when the board has read the first and not the second.
+  const back = [{ path: "a", column: "todo", rank: "1" }];
+  assert.deepEqual(unread(stale, back, true), back);
+  assert.deepEqual(unread(b, back, true), []);
   // A column the board hasn't got, or a rank that isn't a number, never draws.
   assert.deepEqual(
     unread(stale, [{ path: "a", column: "nowhere", rank: "5" }]),
     [],
   );
-  assert.deepEqual(writtenOf(new URLSearchParams("w=soon~todo~a&w=3~~b")), [
-    { rank: "3", column: null, path: "b" },
-  ]);
+  assert.deepEqual(
+    writtenOf(new URLSearchParams("w=soon~todo~a&w=3~~b&w=~todo~c")),
+    [
+      { rank: "3", column: null, path: "b" },
+      { rank: null, column: "todo", path: "c" },
+    ],
+  );
 });
 
 void test("lanes by assignee: each one's queue, doing before todo, a shared card in both, nobody's last", () => {
@@ -341,7 +455,13 @@ void test("an agent named bare and by its login is one account, called by its na
 });
 
 void test("a mark is drawn from the whole login, however the board calls the account", () => {
-  const names = assigneeNames(["builder-7", "ines/builder-7", "ines", "scout", "gone"]);
+  const names = assigneeNames([
+    "builder-7",
+    "ines/builder-7",
+    "ines",
+    "scout",
+    "gone",
+  ]);
   const named = (n: string) =>
     n === "ines"
       ? { login: "ines", kind: "user" as const }
@@ -349,10 +469,22 @@ void test("a mark is drawn from the whole login, however the board calls the acc
         ? { login: "ines/scout", kind: "agent" as const }
         : undefined;
   const mark = (n: string) => markOf(n, accountOf(n, names, named));
-  assert.deepEqual(mark("builder-7"), { name: "ines/builder-7", kind: "agent" }, "the login a card writes");
+  assert.deepEqual(
+    mark("builder-7"),
+    { name: "ines/builder-7", kind: "agent" },
+    "the login a card writes",
+  );
   assert.deepEqual(mark("ines"), { name: "ines", kind: "user" });
-  assert.deepEqual(mark("scout"), { name: "ines/scout", kind: "agent" }, "the directory's, where no card says");
-  assert.deepEqual(mark("gone"), { name: "gone", kind: "unknown" }, "nobody's: no creature");
+  assert.deepEqual(
+    mark("scout"),
+    { name: "ines/scout", kind: "agent" },
+    "the directory's, where no card says",
+  );
+  assert.deepEqual(
+    mark("gone"),
+    { name: "gone", kind: "unknown" },
+    "nobody's: no creature",
+  );
 });
 
 void test("reassigning from a lane takes the account as the file wrote it, and keeps the rest as written", () => {

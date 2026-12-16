@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./bytes": "./src/bytes.ts",
+    "./sealed-box": "./src/sealed-box.ts",
     "./subrequest-budget": "./src/subrequest-budget.ts",
     "./front-matter": "./src/front-matter.ts",
     "./git-identity": "./src/git-identity.ts",
@@ -24,6 +25,8 @@
     "./queue-ops": "./src/queue-ops.ts",
     "./claims": "./src/claims.ts",
     "./grant": "./src/grant.ts",
+    "./key-place": "./src/key-place.ts",
+    "./sealed-box": "./src/sealed-box.ts",
     "./claims-sign": "./src/claims-sign.ts",
     "./claims-cache": "./src/claims-cache.ts",
     "./ratelimit": "./src/ratelimit.ts",

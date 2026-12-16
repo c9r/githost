@@ -107,6 +107,7 @@ const turn = (id: string, at: number, output: number): Session.Turn => ({
       output,
       cacheCreation: 0,
       cacheRead: 0,
+      cacheCreation1h: 0,
     },
   ],
 });
@@ -302,16 +303,181 @@ describe("usage", () => {
     expect(await ledgerOf(ACCOUNTS.agent)).toMatchObject([
       { kind: "spend", amount: 300, session: "s1", output: 15 },
     ]);
-    expect(totals).toEqual([
-      {
-        model: "claude-opus-5-5",
-        requests: 2,
-        input: 0,
-        output: 15,
-        cacheCreation: 0,
-        cacheRead: 0,
-      },
+    const rows = await inAgent(ACCOUNTS.agent, (context) =>
+      context.sql.exec("SELECT id, microUsd FROM Ledger ORDER BY id").toArray(),
+    );
+    expect(rows).toEqual([
+      { id: "turn:s1:t1:claude-opus-5-5", microUsd: -200 },
+      { id: "turn:s1:t2:claude-opus-5-5", microUsd: -100 },
     ]);
+  });
+
+  it("keeps what it used and spent by day and model, its helpers' with its own", async () => {
+    await world();
+    await funded(10_000_000);
+    const now = Date.now();
+    const today = Ledger.dayOf(now);
+    // Earlier today, or just now at midnight; and one a day before that, which closes into its day.
+    const two = turn("day-2", now, 500);
+    const [used] = two.usage;
+    if (used === undefined) throw new Error("no usage");
+    await report([
+      {
+        ...two,
+        usage: [
+          { ...used, input: 10, cacheCreation: 20, cacheRead: 30 },
+          { ...used, output: 2_000 },
+        ],
+      },
+      // A clock that's years off counts today.
+      turn("day-3", 5, 100),
+    ]);
+    const yesterday = Ledger.dayOf(now - Ledger.DAY_MS);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.storage.transactionSync(() =>
+        LedgerSql.append(context, {
+          ...Ledger.moneyEntry({
+            id: "day:one",
+            kind: "open",
+            at: now - Ledger.DAY_MS,
+            microUsd: -20_000,
+            agentId: ACCOUNTS.agent,
+          }),
+          kind: "spend",
+          model: "claude-opus-5-5",
+          output: 1_000,
+        }),
+      );
+    });
+    const answer = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "GET",
+      "/usage/days?days=2",
+      null,
+    );
+    expect(answer.status).toBe(200);
+    const model = "claude-opus-5-5";
+    expect(answer.body).toEqual({
+      days: [
+        {
+          day: today,
+          microUsd: 52_000 + 40 + 100 + 6,
+          models: [{ model, uncached: 30, cached: 30, output: 2_600 }],
+        },
+        {
+          day: yesterday,
+          microUsd: 20_000,
+          models: [{ model, uncached: 0, cached: 0, output: 1_000 }],
+        },
+      ],
+    });
+    const stranger = await call(
+      ACCOUNTS.agent,
+      await seal("stranger"),
+      "GET",
+      "/usage/days",
+      null,
+    );
+    expect(stranger.status).toBe(403);
+  });
+
+  it("closes days gone by into one entry each, and nothing a page reads changes", async () => {
+    await world();
+    await funded(10_000_000);
+    const now = Date.now();
+    const old = now - 4 * Ledger.DAY_MS;
+    const spend = (id: string, at: number, goal: string | null) =>
+      inAgent(ACCOUNTS.agent, (context) => {
+        context.storage.transactionSync(() =>
+          LedgerSql.append(context, {
+            ...Ledger.moneyEntry({
+              id,
+              kind: "open",
+              at,
+              microUsd: -20,
+              agentId: ACCOUNTS.agent,
+            }),
+            kind: "spend",
+            session: "s1",
+            goal,
+            model: "claude-opus-5-5",
+            output: 1,
+          }),
+        );
+      });
+    for (let i = 0; i < 5; i++) await spend("call:" + String(i), old + i, null);
+    await spend("call:goal", old + 9, "mona/notes#7");
+    await spend("call:new", now, null);
+    const read = async () => ({
+      ledger: await ledgerOf(ACCOUNTS.agent),
+      state: await stateOf(ACCOUNTS.agent),
+      days: (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "GET",
+          "/usage/days",
+          null,
+        )
+      ).body,
+      goals: (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "GET",
+          "/usage/goals",
+          null,
+        )
+      ).body,
+    });
+    const spends = () =>
+      inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ id: string }>(
+            "SELECT id FROM Ledger WHERE kind = 'spend' ORDER BY id",
+          )
+          .toArray()
+          .map((r) => r.id),
+      );
+    const before = await read();
+    expect(await spends()).toHaveLength(7);
+    // The next spend finds them old, and queues the closing.
+    await inAgent(ACCOUNTS.agent, (context) =>
+      BudgetSpendOps.spend(
+        context,
+        "test",
+        [
+          {
+            ...Ledger.moneyEntry({
+              id: "call:none",
+              kind: "open",
+              at: now,
+              microUsd: 0,
+              agentId: ACCOUNTS.agent,
+            }),
+            kind: "spend",
+            session: "s1",
+            model: "claude-opus-5-5",
+          },
+        ],
+        null,
+      ),
+    );
+    await runs(ACCOUNTS.agent, "budget/close");
+    const after = await spends();
+    expect(after.filter((id) => id.startsWith("day:"))).toHaveLength(2);
+    expect(after).toContain("call:new");
+    expect(after).toHaveLength(4);
+    expect(await read()).toEqual(before);
+    // Again, with one more that came late for that day: it joins the day's.
+    await spend("call:late", old + 20, null);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      BudgetSpendOps.receiveClose(context);
+      BudgetSpendOps.receiveClose(context);
+    });
+    expect(await spends()).toHaveLength(4);
+    expect((await stateOf(ACCOUNTS.agent)).spent).toBe(8 * 20);
   });
 
   it("keeps the session's activity at its latest turn by the turn's own time", async () => {
@@ -348,6 +514,7 @@ describe("usage", () => {
           output: 1,
           cacheCreation: 0,
           cacheRead: 0,
+          cacheCreation1h: 0,
         },
       ],
     }));

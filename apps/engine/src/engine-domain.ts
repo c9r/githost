@@ -71,6 +71,7 @@ import { type Verified, verifyGranted } from "./grants.ts";
 import { zipOf } from "./logs.ts";
 import {
   readyOrRefused,
+  resumeContainer,
   StartOnce,
   type StartPlan,
 } from "./container-start.ts";
@@ -396,6 +397,21 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   /** A memory restart held for the jobs running (restart), and its deadline's timer. */
   private restartHeld: ReturnType<typeof setTimeout> | null = null;
 
+  constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
+    super(ctx, env);
+    const c = this.container();
+    if (c?.running === true)
+      void ctx.blockConcurrencyWhile(async () => {
+        const { stale } = await resumeContainer(
+          c,
+          engineIdleMs(env),
+          c.images.engine,
+        );
+        // A deploy changed the engine: the next call starts the new one, once a job running ends.
+        if (stale) this.restart(c);
+      });
+  }
+
   override async fetch(req: Request): Promise<Response> {
     try {
       return await this.route(req);
@@ -574,16 +590,22 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
     if (action === "archive") return this.archive(v, own);
-    if (action === "merge") return this.merge(v, own);
+    if (action === "merge" || action === "make")
+      return this.writing(v, action, own);
     return this.codeCall(v, action, own, null);
   }
 
   /**
-   * POST /code/merge: the one code action that writes, the merge's pack under its `key`. Only on a
-   * push grant that writes this repository, for a key under its prefix; the engine checks both
-   * again (code.rs), from the `write` this passes and no other code call carries.
+   * POST /code/merge and /code/make: the code actions that write, the merge's or the made object's
+   * pack under its `key`. Only on a push grant that writes this repository, for a key under its
+   * prefix; the engine checks both again (code.rs), from the `write` this passes and no other code
+   * call carries.
    */
-  private merge(v: Verified, own: Record<string, unknown>): Promise<Response> {
+  private writing(
+    v: Verified,
+    action: "merge" | "make",
+    own: Record<string, unknown>,
+  ): Promise<Response> {
     const repo = v.claim.repo;
     const key = own["key"];
     if (
@@ -596,14 +618,16 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         status: 403,
         type: "grant-purpose",
         message:
-          "A merge writes only on a push grant, under its repository's prefix",
+          "A " +
+          action +
+          " writes only on a push grant, under its repository's prefix",
       });
-    return this.codeCall(v, "merge", own, repo);
+    return this.codeCall(v, action, own, repo);
   }
 
   /**
    * The Container's code action, with the packs and the egress grants added, and the prefix it may
-   * write: a merge's alone, null for every read.
+   * write: a merge's or a made object's, null for every read.
    */
   private async codeCall(
     v: Verified,

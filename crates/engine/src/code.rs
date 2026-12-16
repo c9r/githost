@@ -140,17 +140,21 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
             "push-hooks" => api::push_hooks(&g, o)?,
             "mergeability" => api::mergeability(cfg, repo, g, o, max_objects)?,
-            // The one action that writes: only with the `write` EngineDomain passes on a push grant
+            // The actions that write (a merge, and git's objects made one at a time): only with the `write` EngineDomain passes on a push grant
             // (and on no read), and a key under it.
-            "merge" => {
+            "merge" | "make" => {
                 let write = o.get("write").and_then(Value::as_str);
                 let key = o.get("key").and_then(Value::as_str);
-                if write == Some(repo) && key.is_some_and(|k| super::valid_key(k, repo)) {
-                    api::merge(cfg, repo, g, o, max_objects)?
+                if write != Some(repo) || !key.is_some_and(|k| super::valid_key(k, repo)) {
+                    Out::Json(403, json!({"error": format!("a {action} writes only under a grant's own repository")}))
+                } else if action == "make" {
+                    super::make::make(cfg, repo, &g, o)?
                 } else {
-                    Out::Json(403, json!({"error": "a merge writes only under a grant's own repository"}))
+                    api::merge(cfg, repo, g, o, max_objects)?
                 }
             }
+            // What a ref may be pointed at over the API (make.rs).
+            "reach" => super::make::reach(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -233,7 +237,9 @@ fn entry_at(commit: &gix::Commit<'_>, path: &str) -> Res<EntryId> {
 
 /// History, optionally limited to a path, newest first by commit time.
 ///
-/// `{start: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// `{start: [oid], hide?: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// With `hide`, only commits those don't reach: what moving a branch from one to the other brought.
+/// More of them than `maxScan` answers none, with `next` "" (no cursor goes on from it).
 /// With a path, a commit is listed if the path's entry differs from every parent's; when it
 /// matches some parent's (TREESAME), only that parent is followed (git's default history
 /// simplification). At most `maxScan` commits are walked per request; `next` is an opaque
@@ -251,13 +257,28 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
         Some(_) => return Ok(json!({"commits": [], "next": null, "scanned": 0})),
         None => api::oids(o, "start")?,
     };
+    // `hide`: only commits these don't reach, so a landing's own (old..new).
+    let inside: Option<HashSet<ObjectId>> = match o.get("hide") {
+        None | Some(Value::Null) => None,
+        Some(_) => {
+            let mut s = HashSet::new();
+            for info in g.rev_walk(start.iter().copied()).with_hidden(api::oids(o, "hide")?).all()? {
+                if s.len() >= max_scan {
+                    return Ok(json!({"commits": [], "next": "", "scanned": s.len(), "skipped": skip}));
+                }
+                s.insert(info?.id);
+            }
+            Some(s)
+        }
+    };
+    let walks = |id: &ObjectId| inside.as_ref().is_none_or(|s| s.contains(id));
     // Newest first; equal times leave in the order they were queued (git's commit_list_insert_by_date).
     let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
     let mut seq = 0u64;
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut entries: HashMap<ObjectId, EntryId> = HashMap::new();
     for id in start {
-        if seen.insert(id) {
+        if walks(&id) && seen.insert(id) {
             let c = g.find_commit(id)?;
             queue.push((commit_time(&c), Reverse(seq), id));
             seq += 1;
@@ -306,7 +327,7 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         };
         for p in follow {
-            if seen.insert(p) {
+            if walks(&p) && seen.insert(p) {
                 let pc = g.find_commit(p)?;
                 queue.push((commit_time(&pc), Reverse(seq), p));
                 seq += 1;
@@ -660,6 +681,30 @@ pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: Objec
         Some(v) => Err(v),
         None => Ok(mb),
     }
+}
+
+/// Whether one of `tips` reaches `id` (or is it), walking at most compare's caps; past one, `Err`
+/// holds the 422's body. They reach it exactly when it is its own merge base with them, as git's
+/// in_merge_bases_many: the walk stops at commits older than `id`.
+pub(crate) fn reached(g: &gix::Repository, id: ObjectId, tips: &[ObjectId]) -> Result<bool, Value> {
+    if tips.contains(&id) {
+        return Ok(true);
+    }
+    if tips.is_empty() {
+        return Ok(false);
+    }
+    let caps = Caps::new(g, COMPARE_TIME, COMPARE_COMMITS);
+    let mut graph = gix::revwalk::Graph::new(&caps, None);
+    let base = gix::revision::plumbing::merge_base(id, tips, &mut graph).ok().flatten().map(|b| *b.first());
+    match caps.timeout(&format!("looking for {id} in the repository's history"), "Push it with git instead.") {
+        Some(v) => Err(v),
+        None => Ok(base == Some(id)),
+    }
+}
+
+/// A tree's own entries as GitHub's git/trees body, URLs under `api`.
+pub(crate) fn shallow_tree(g: &gix::Repository, id: ObjectId, api: &str) -> Res<Vec<u8>> {
+    git_tree(g, id, false, api, MAX_TREE, MAX_TREE_BYTES)
 }
 
 /// The commits `head` has and `base` lacks, walking at most compare's caps and counting to
@@ -1579,6 +1624,38 @@ mod tests {
         assert_eq!(rows["y.txt"], logged_y.trim());
     }
 
+    /// `hide`: a landing's own commits, through a merge, without what the branch already had; and no
+    /// answer rather than a part of one when there are more than the walk's cap.
+    #[test]
+    fn history_hides_what_the_old_tip_reaches() {
+        let r = crate::merge::tests::Repo::new("history-hide");
+        r.commit("x.txt", "0", "base");
+        let old = r.commit("x.txt", "1", "main x");
+        r.git(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+        r.commit("y.txt", "side", "side y");
+        let side_x = r.commit("x.txt", "1", "side x, the same");
+        let side_x2 = r.commit("x.txt", "2", "side x again");
+        r.git(&["checkout", "-q", "main"]);
+        // Both sides changed x.txt: the merge takes the side's.
+        r.git(&["merge", "-q", "--no-ff", "--no-edit", "-X", "theirs", "side"]);
+        let new = r.head();
+        let g = r.open();
+        let ask = |more: Value| {
+            let mut o = json!({"start": [new.to_string()], "path": "x.txt"});
+            o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let v = history(&g, &o).unwrap();
+            let oids: Vec<String> = v["commits"].as_array().unwrap().iter().map(|c| c["oid"].as_str().unwrap().to_owned()).collect();
+            (oids, v["next"].clone())
+        };
+        let hide = json!([old.to_string()]);
+        let (got, next) = ask(json!({"hide": hide}));
+        assert_eq!((got, next), (vec![side_x2.to_string(), side_x.to_string()], Value::Null));
+        let (all, _) = ask(json!({}));
+        assert!(all.len() > 2, "{all:?}");
+        let (none, next) = ask(json!({"hide": hide, "maxScan": 2}));
+        assert_eq!((none.len(), next), (0, json!("")));
+    }
+
     #[test]
     fn tree_commits_stops_at_its_cap_and_says_what_it_reached() {
         let r = crate::merge::tests::Repo::new("tree-commits-cap");
@@ -1880,7 +1957,9 @@ mod tests {
         let pr = json!({"base": main.to_string(), "head": side.to_string()});
         let (status, v) = json(api::diff(&cfg, &g, &pr).unwrap());
         assert_eq!((status, v["mergeBase"].as_str()), (200, Some(main.to_string().as_str())), "{v}");
-        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 10)).unwrap());
+        // Any walk reads the merge, the side's five and main's tip. Past those it varies with the second
+        // each commit was made in, so the cap is below them.
+        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 5)).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
         assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");

@@ -180,6 +180,12 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         "Alice <7+alice@noreply.githost.test>"
     );
 
+    // githost's MCP is where githost said, which isn't the host its API is on.
+    let mcp: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("sessions/s-alice-1/mcp.json")).unwrap())
+            .unwrap();
+    assert_eq!(mcp["mcpServers"]["githost"]["url"], support::MCP_URL);
+
     // The session's settings: the platform's, built from nothing.
     let settings: serde_json::Value = serde_json::from_slice(
         &std::fs::read(r.home.join("sessions/s-alice-1/settings.json")).unwrap(),
@@ -404,8 +410,23 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     let a = ack_of(&fake, "j3s", 60);
     assert_eq!(a["ok"], true, "{a}");
 
+    // And again: however many sessions continue it, Claude Code starts the conversation with the
+    // first one's paths, and won't start where they're missing.
+    fake.push_job(json!({ "id": "j3t", "kind": "resume", "agent": { "login": "alice", "name": "Alice", "email": "7+alice@noreply.githost.test" }, "session": "s-alice-2b", "resumes": "s-alice-2", "native_id": native, "message": "Once more.", "by": "owner", "repos": [{ "url": url }] }));
+    let a = ack_of(&fake, "j3t", 60);
+    assert_eq!(a["resumed"], true, "{a}");
+    assert!(
+        r.home.join("sessions/s-alice-1/settings.json").exists(),
+        "the conversation's own settings are missing"
+    );
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/sessions/s-alice-2b/state" && c.2["state"] == "asleep"
+    });
+    fake.push_job(json!({ "id": "j3u", "kind": "stop", "agent": { "login": "alice" }, "session": "s-alice-2b", "by": "owner" }));
+    assert_eq!(ack_of(&fake, "j3u", 60)["ok"], true);
+
     // A resume this runner can't do starts fresh in the same folder, and says why.
-    fake.push_job(json!({ "id": "j3x", "kind": "resume", "agent": { "login": "alice" }, "session": "s-alice-3", "resumes": "s-alice-2", "native_id": "00000000-0000-4000-8000-000000000000", "by": "owner" }));
+    fake.push_job(json!({ "id": "j3x", "kind": "resume", "agent": { "login": "alice" }, "session": "s-alice-3", "resumes": "s-alice-2b", "native_id": "00000000-0000-4000-8000-000000000000", "by": "owner" }));
     let a = ack_of(&fake, "j3x", 60);
     assert_eq!(a["ok"], true, "{a}");
     assert_eq!(a["resumed"], false, "{a}");

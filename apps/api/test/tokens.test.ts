@@ -84,7 +84,7 @@ describe("REST v3 tokens", () => {
     expect(toAccount(w).some(([, , path]) => path === "/tokens")).toBe(false);
   });
 
-  it("an agent's token without expires_at never expires; a person's takes auth's default, and null is never", async () => {
+  it("without expires_at, a token takes auth's default for whoever holds it, and null is never", async () => {
     const w = world();
     const body = { name: "s", permissions: {} };
     await call(w, "POST", "/api/v3/users/mona/scout/tokens", {
@@ -100,7 +100,7 @@ describe("REST v3 tokens", () => {
       w.sent
         .filter((s) => s.path === "/tokens" && s.method === "POST")
         .map((s): unknown => Reflect.get(Object(s.body), "expires")),
-    ).toEqual([{ kind: "never" }, { kind: "default" }, { kind: "never" }]);
+    ).toEqual([{ kind: "default" }, { kind: "default" }, { kind: "never" }]);
   });
 
   it("mints one that manages an organization's agents, named by its login both ways", async () => {
@@ -192,6 +192,36 @@ describe("REST v3 tokens", () => {
     expect((await call(w, "GET", path + "?limit=x", { auth })).status).toBe(
       422,
     );
+    expect((await call(w, "GET", path, {})).status).toBe(401);
+  });
+
+  it("lists the runners one registered, with whose each is, a page at a time", async () => {
+    const w = world();
+    const path = "/api/v3/user/tokens/" + TOKEN_ID + "/runners";
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", path + "?after=09&limit=2", { auth });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({
+      runners: [
+        {
+          id: "0a",
+          name: "laptop",
+          owner: "mona",
+          at: new Date(1_700_000_000_000).toISOString(),
+        },
+        // An owner the directory no longer names.
+        {
+          id: "0b",
+          name: "ci",
+          owner: null,
+          at: new Date(1_700_000_000_001).toISOString(),
+        },
+      ],
+      next: "0b",
+    });
+    expect(toAccount(w)).toEqual([
+      ["a102", "GET", "/tokens/" + TOKEN_ID + "/runners?after=09&limit=2"],
+    ]);
     expect((await call(w, "GET", path, {})).status).toBe(401);
   });
 

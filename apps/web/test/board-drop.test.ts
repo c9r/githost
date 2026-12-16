@@ -81,7 +81,7 @@ void test("a drop within its own column reorders it, said as up or down", () => 
   assert.equal(up.said, "Moved up");
   const top = placeAt(b(), "c", "todo", null);
   assert.ok(!("refused" in top));
-  assert.equal(top.said, "Moved to the top");
+  assert.equal(top.said, "Moved to the top of Todo");
 });
 
 void test("a drop where the card already is writes nothing", () => {
@@ -109,7 +109,7 @@ void test("a drop is refused only when its card or its neighbor changed", () => 
   ]) as never;
   const r = placeAt(moved, "a", "doing", "d");
   assert.ok(!("refused" in r));
-  assert.equal(r.rank, "2");
+  assert.equal(r.rank, "1.5");
 });
 
 void test("a card without a number dropped after an unnumbered one goes after the numbered ones", () => {

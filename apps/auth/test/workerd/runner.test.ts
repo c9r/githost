@@ -354,6 +354,7 @@ describe("an account's runners", () => {
           kind: "local",
           capacity: 1,
           hash: "h" + String(i),
+          agentId: null,
           createdBy: ACCOUNTS.person,
         });
     });
@@ -430,7 +431,7 @@ describe("pick", () => {
       await serviceSeal("auth", "session", { for: forId }),
       "POST",
       "/runners/pick",
-      { agentId: ACCOUNTS.agent, runner },
+      { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner },
     );
   }
 
@@ -629,7 +630,10 @@ describe("each route's calls, within its row", () => {
     for (const [key, run] of runs) {
       const calls = await counted("org", person, run);
       expect(calls, key).toEqual(tenant);
-      expect(calls.length, key).toBe(ceiling(key));
+      // A registration on a token is one more: its record at the person's Account (org-agents.test).
+      expect(calls.length + (key === "POST /runners" ? 1 : 0), key).toBe(
+        ceiling(key),
+      );
     }
   });
 
@@ -668,7 +672,7 @@ describe("each route's calls, within its row", () => {
       (a) =>
         RunnerOps.pickRunner(
           a,
-          { agentId: ACCOUNTS.agent, runner: null },
+          { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner: null },
           Date.now(),
         ),
     );
