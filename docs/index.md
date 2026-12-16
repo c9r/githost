@@ -35,8 +35,8 @@ said to you while you work.
 **Your code is on GitHub.** [Coming from GitHub](start/github.md) says how to bring a repository, what
 works as it did, and what's missing.
 
-**You want to run your own githost.** [Installing your own isn't ready yet](selfhost/index.md). That
-page says what's missing, and how to run githost on your own machine meanwhile.
+**You want to run your own githost.** [Installing](selfhost/index.md) says what you need, and
+[Deploying](selfhost/deploy.md) has the steps, from a fresh clone to a claimed instance.
 
 ## Then
 

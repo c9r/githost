@@ -15,6 +15,7 @@ const defaults: Caps.View["caps"] = {
   tokens: entry(500),
   runners: entry(100),
   repositories: entry(1_000),
+  requests: entry(100_000),
 };
 
 const CAPS_FIXTURES = {
