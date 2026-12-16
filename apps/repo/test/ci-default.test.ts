@@ -338,23 +338,23 @@ describe("the default branch's events", () => {
   });
 
   it("says which workflows nothing starts, as the default branch's files stand", async () => {
-    const release = ".github/workflows/release.yml";
-    const w = await withFiles([{ path: release, content: "on: release" }]);
+    const follow = ".github/workflows/follow.yml";
+    const w = await withFiles([{ path: follow, content: "on: workflow_run" }]);
     const of = () =>
       withAccess(w, (a) =>
-        CiRunsSql.workflowAt(a.context.sql, a.context.entity.repoId, release),
+        CiRunsSql.workflowAt(a.context.sql, a.context.entity.repoId, follow),
       );
     await drain(w, Date.now());
     expect(await of()).toMatchObject({
       canStart: false,
-      unsupportedEvents: ["release"],
+      unsupportedEvents: ["workflow_run"],
     });
-    w.files = [{ path: release, content: "on: [push, release]" }];
+    w.files = [{ path: follow, content: "on: [push, workflow_run]" }];
     await moveMain(w, B);
     await drain(w, Date.now());
     expect(await of()).toMatchObject({
       canStart: true,
-      unsupportedEvents: ["release"],
+      unsupportedEvents: ["workflow_run"],
     });
     // Gone from the branch, there's nothing to say of it.
     w.files = [];
@@ -362,7 +362,7 @@ describe("the default branch's events", () => {
     await drain(w, Date.now());
     expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
     // Where issues are kept as files, a change to one's file starts them too (record-events.ts).
-    w.files = [{ path: release, content: "on: [issues, push]" }];
+    w.files = [{ path: follow, content: "on: [issues, push]" }];
     await moveMain(w, B);
     await drain(w, Date.now());
     expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
