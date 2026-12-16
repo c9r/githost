@@ -783,6 +783,73 @@ async function comments(
   };
 }
 
+/**
+ * `GET /issues/comments`: a page of the repository's live comments, numbered issues' and then issue
+ * files', each in its id's order, so one cursor (the last id) walks both: comment files' ids all lie
+ * above Record_.COMMENT_ID_BASE. Files' comments are only for a caller who may read the contents, as
+ * the issue list's files are. `since` keeps those changed at or after it; `skip` passes over the
+ * first that many of both. No subrequest past the two permission checks.
+ */
+async function repoComments(
+  access: Repo.ContextAccess,
+  q: {
+    readonly after: number;
+    readonly since: number;
+    readonly limit: number;
+    readonly skip: number;
+  },
+): Promise<Repo.Page<Issues.CommentVal>> {
+  await allows(access, "issues:read");
+  const { sql, entity } = access.context;
+  const numbered =
+    q.after >= Record_.COMMENT_ID_BASE
+      ? { items: [], next: null }
+      : IssuesSql.selectRepoComments(
+          sql,
+          entity.repoId,
+          q.after,
+          q.limit,
+          q.skip,
+          q.since,
+        );
+  const room = q.limit - numbered.items.length;
+  // A full page of them still asks the files for one, to know whether a next page starts there.
+  if (numbered.next !== null) return numbered;
+  const reads =
+    (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
+    true;
+  if (!reads) return numbered;
+  // What the skip didn't spend on numbered comments: none left when it reached one of them.
+  const skip =
+    q.skip === 0 || numbered.items.length > 0
+      ? 0
+      : Math.max(
+          0,
+          q.skip -
+            (q.after >= Record_.COMMENT_ID_BASE
+              ? 0
+              : IssuesSql.countRepoComments(sql, q.after, q.since)),
+        );
+  const files = RecordSql.selectCommentsById(
+    sql,
+    Math.max(q.after, Record_.COMMENT_ID_BASE),
+    q.since,
+    room + 1,
+    skip,
+  );
+  const items = [
+    ...numbered.items,
+    ...files
+      .slice(0, room)
+      .map((row) => commentOf(entity.repoId, row.issue_number, row)),
+  ];
+  return {
+    items,
+    next:
+      files.length > room ? String(items.at(-1)?.commentId ?? q.after) : null,
+  };
+}
+
 /** `GET /issues/:n/timeline`. */
 async function timeline(
   access: Repo.ContextAccess,
@@ -1201,6 +1268,7 @@ export {
   read,
   page,
   comments,
+  repoComments,
   timeline,
   comment,
   edit,

@@ -75,7 +75,8 @@ function judge(r: {
       ? "stopped"
       : s.state === "asleep"
         ? "asleep"
-        : s.goal !== null && lc(s.goal.repo) !== lc(r.here)
+        : // Words alone say nothing of where it works: taken as working here.
+          s.goal !== null && "repo" in s.goal && lc(s.goal.repo) !== lc(r.here)
           ? "elsewhere"
           : "working";
   const mayNow =
@@ -193,7 +194,8 @@ async function getReach(call: RestCall, agentLogin: string): Promise<Response> {
 
   const g = agentView.session?.goal ?? null;
   let goal: Reach["goal"] = null;
-  if (g !== null && lc(g.repo) === lc(full)) {
+  // A goal in words isn't shown here: its words are for those who answer for the agent.
+  if (g !== null && "repo" in g && lc(g.repo) === lc(full)) {
     if ("number" in g) {
       const title = await IssuesClient.get(
         { RepoDomain: env.RepoDomain, token: seal },
