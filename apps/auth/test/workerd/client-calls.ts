@@ -13,6 +13,7 @@ import * as BudgetClient from "../../src/budget/budget-client.ts";
 import type * as Connector from "../../src/connector/connector.ts";
 import * as ConnectorClient from "../../src/connector/connector-client.ts";
 import type * as Credential from "../../src/credential/credential.ts";
+import * as DeviceClient from "../../src/device/device-client.ts";
 import * as CredentialClient from "../../src/credential/credential-client.ts";
 import type * as Plan from "../../src/plan/plan.ts";
 import * as PlanClient from "../../src/plan/plan-client.ts";
@@ -140,6 +141,20 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.createFullToken(access, ref, f.body);
   },
+  "POST /device/look": (f: Fixture<{ code: string }, unknown>, sent: Sent[]) =>
+    DeviceClient.lookDevice(account(f, sent), refOf(f), f.body.code),
+  "POST /device/approve": (
+    f: Fixture<{ code: string; repositories: "all" }, unknown>,
+    sent: Sent[],
+  ) =>
+    DeviceClient.approveDevice(
+      account(f, sent),
+      refOf(f),
+      f.body.code,
+      f.body.repositories,
+    ),
+  "POST /device/deny": (f: Fixture<{ code: string }, unknown>, sent: Sent[]) =>
+    DeviceClient.denyDevice(account(f, sent), refOf(f), f.body.code),
   "GET /tokens/ending": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
