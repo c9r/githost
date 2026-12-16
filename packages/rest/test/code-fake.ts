@@ -322,7 +322,7 @@ export function codeHandler(
         ? params.oid
         : "ref" in params
           ? params.ref
-          : "head" in params
+          : "head" in params && typeof params.head === "string"
             ? params.head
             : undefined
       : undefined;
