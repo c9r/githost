@@ -4108,6 +4108,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
         bytes: flight::pack_bytes(&pack_dir),
         cap: cfg.wait,
+        fetch: !spec.common.is_empty(),
     };
     // Followed from R2 (program clone-via-r2.md): the parts are planned from the estimate, and a
     // pack past what they hold is refused now, in git's words, rather than cut at the 40th part.
