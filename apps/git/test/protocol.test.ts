@@ -268,6 +268,53 @@ describe("fetch", () => {
     );
   });
 
+  it("says on band 3 that an answer which ends in the packfile section before its pack was cut short", async () => {
+    // The stream's head, then nothing: the object relaying it was reset before the pack began.
+    const head = fetchStream.response[0];
+    const ended = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc.encode(`${JSON.stringify(head)}\n`));
+        c.close();
+      },
+    });
+    const out = await all(
+      renderFetch(new Framed(ended), {
+        v2: true,
+        caps: fetchStream.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    expect(pkts(out, true).at(-1)).toBe(
+      "3|githost: the pack was cut short (it ended before the pack); fetch again\n",
+    );
+  });
+
+  it("says in an ERR line that an answer broke before its packfile section began", async () => {
+    // A progress line, then the connection drops before the stream's head.
+    const sent = [
+      enc.encode(`${JSON.stringify({ progress: "Counting\n" })}\n`),
+    ];
+    const broken = new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = sent.shift();
+        if (next === undefined) c.error(new Error("Network connection lost."));
+        else c.enqueue(next);
+      },
+    });
+    const out = await all(
+      renderFetch(new Framed(broken), {
+        v2: true,
+        caps: fetchStream.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    expect(pkts(out).at(-1)).toBe(
+      "ERR githost: the answer was cut short (Network connection lost.); fetch again\n",
+    );
+  });
+
   /** fetchStream's answer with the pack line saying `bytes`, then `pack` as its bytes, then a clean end. */
   function counted(
     bytes: number,
