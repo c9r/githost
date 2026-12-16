@@ -9,6 +9,7 @@ import { credentialed } from "@githost/rest/names";
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import {
+  enableWorkflow,
   getRetention,
   setRetention,
   workflowDispatch,
@@ -508,6 +509,26 @@ async function postWorkflowDispatch(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * @route PUT /api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/enable
+ * @route PUT /api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/disable
+ *
+ * 204, as GitHub's; 401 for a stranger. The directory's row (1), then the Repo (1; actions:write).
+ */
+async function putWorkflowEnabled(
+  call: RestCall,
+  owner: string,
+  name: string,
+  workflow: string,
+  enabled: boolean,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  credentialed(deps);
+  const repo = await repoNamed(deps, owner, name);
+  await enableWorkflow(deps.collab, repo.id, { workflow, enabled });
+  return new Response(null, { status: 204 });
+}
+
 /** A 422 for a body GitHub's validation refuses. */
 function invalid(message: string): HttpError {
   return new HttpError({ status: 422, type: "validation", message });
@@ -892,6 +913,7 @@ async function getCommitStates(
 }
 
 export {
+  putWorkflowEnabled,
   getCheckRun,
   getCombinedStatus,
   getCommitAnnotations,

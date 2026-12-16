@@ -8,7 +8,8 @@ import migration0002 from "../../migrations/credential/0002-session-tokens.sql";
 import migration0003 from "../../migrations/credential/0003-made-by.sql";
 import migration0004 from "../../migrations/credential/0004-agents-org.sql";
 import migration0005 from "../../migrations/credential/0005-token-runner.sql";
-import migration0006 from "../../migrations/credential/0006-made-with.sql";
+import migration0006 from "../../migrations/credential/0006-ending.sql";
+import migration0007 from "../../migrations/credential/0007-made-with.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Credential from "./credential.ts";
 
@@ -29,11 +30,12 @@ const credentialMigrations: readonly Migration[] = [
     name: "token-runner",
     sql: migration0005,
   },
+  { aspect: "credential", version: 6, name: "ending", sql: migration0006 },
   {
     aspect: "credential",
-    version: 6,
+    version: 7,
     name: "made-with",
-    sql: migration0006,
+    sql: migration0007,
   },
 ];
 

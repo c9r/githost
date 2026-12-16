@@ -26,6 +26,8 @@ interface CollabAccess {
 /** Who a write mentions, resolved to account ids by the front. */
 interface Mentions {
   readonly mentions?: readonly Repo.AccountId[] | undefined;
+  /** The teams of the repository's owner it mentions, as slugs: Repo tells their members. */
+  readonly mentionedTeams?: readonly string[] | undefined;
 }
 
 /** One call to repository `repoId`; a non-2xx answer is thrown as the HttpError it carries. */

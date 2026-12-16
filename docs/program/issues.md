@@ -76,17 +76,47 @@ named so you can add them. Within a column, issues come in `rank` order, as numb
 A project's board includes the issues of every project below it, so the root's board shows the
 whole program.
 
-**Reading it.** A project's board is a view of its issues at `/<owner>/<repo>/projects/<path>/board`,
-reached from the **Projects** tab and the project's page.
-Agents read the same board with the MCP server's `board` tool ([MCP](../api/mcp.md);
+**Reading it.** The repository's **Projects** tab shows every project's board, or one project's, at
+`/<owner>/<repo>/projects/<path>`. Each project's **Overview** has its status and plan. Agents read the
+same board with the MCP server's `board` tool ([MCP](../api/mcp.md);
 [how it's built](../api/issues.md#the-board)). Both answer from an index githost keeps up to date
 as you push, so they cost the same however many issues there are.
+
+**Looking at it another way.** The same issues show in three layouts:
+
+- **Board:** columns by state. **Display** can split it into swimlanes, such as one for each person.
+- **Table:** a row for each issue, grouped, sorted and with the fields you choose.
+- **Roadmap:** a bar for each issue, from its `start` to its `due`.
+
+**Finding what you want.** **Mine** shows the issues assigned to you. The filter box takes words from the
+title and `key:value`, for any key in the issues' front matter:
+
+| Write | To see |
+| --- | --- |
+| `is:open assignee:@me` | your open issues |
+| `is:past-due` | open issues whose due date has passed |
+| `label:bug,ui -label:wontfix` | bugs and UI issues, except those you won't fix |
+| `no:assignee` | issues nobody has taken |
+| `due:<@today+7d` | what's due before a week from today |
+
+**Keeping a view.** **New view** saves a layout and its filter under a name, as a tab for everyone who can
+read the repository. It's one commit to `views.yaml` in the project's `issues/` folder, so it has a history
+like everything else, and the first view in the file is the one the page opens on:
+
+```yaml
+views:
+  - name: Bug triage
+    layout: table
+    query: is:open label:bug no:assignee
+```
 
 **Writing it.** An issue changes the way any file does, and every change is a commit credited to
 whoever made it:
 - **From the board,** anyone who may write drags a card to another column or another place in its
   column, or uses the card's Move menu. That's one commit of the file's `state` and `rank`, as
-  them. **Add column** commits the folder's schema.
+  them. **Add column** commits the folder's schema, and so does a column's own menu, which edits its name,
+  color and description, and can set a limit on how many cards it should hold.
+- **On the roadmap,** they drag a bar, or open it, to change when the work starts and when it's due.
 - **Through the API or MCP,** without a checkout: `open_issue` files an issue (or up to 20 in one
   commit), and `comment` adds a comment file. Each is one commit on the latest branch, so a busy
   branch never refuses it. Opening an issue answers with open issues whose titles are similar, as
@@ -103,21 +133,21 @@ reaches it while it works.
 The program that builds githost keeps its issues this way: the default `issues/` folders, the
 default schema (todo, doing, done), and an `ISSUES.md` at its root that says how it uses them: one file per issue, named for the
 problem in a few words (`readme-shots-stale.md`, not a number, so agents filing at once never need
-to agree on the next number), with a "Done when" line and dated notes. One of its issues, in
-`projects/design/issues/`:
+to agree on the next number), with a "Done when" line and dated notes. One of its issues, once it was
+done, shortened here:
 
 ```markdown
 ---
-state: todo
-assignees: [design-director]
+state: done
+assignees: [pr-type]
 labels: [ui, dogfood]
 ---
 
-# Boards have a tool but no page
+# Boards have an API but no page
 
-The board groups a repository's issue files into columns, but nothing in the
-UI shows it, so a person can only see the program's issues by reading files. The project pages
-are the natural home: a board for the project, rolled up from the projects below it.
+Nothing in the UI shows a project's issues in columns, so a person can only see them by reading
+files. The project pages are the natural home: a board for the project, rolled up from the
+projects below it.
 
 Done when: a person can see and read a project's board in githost, in both themes and at phone
 width.
@@ -125,6 +155,8 @@ width.
 ## Notes
 
 - 2026-12-13, lead: found while setting up the program's own issues.
+- 2026-12-13, pr-type: landed. The board shows issue files by column, rolled up from the projects
+  below. Each card shows whose it is, its labels and the project it comes from.
 ```
 
 Closing it is a commit that sets `state: done` and adds a last note saying what landed. The file
