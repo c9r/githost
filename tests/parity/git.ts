@@ -2130,7 +2130,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1769",
     check: "Fork PR runs get a read-only job token whatever the workflow asks.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:815",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:855",
     anchor: "perms: trusted ? perms : readOnly(perms),",
     status: "same",
     how: "[G-ci-8] Every job of a fork's run has its permissions cut to reading when it's made (readOnly, ci-retry.ts).",
@@ -2450,7 +2450,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1111",
     check:
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:429",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:470",
     anchor:
       "const forkWaits = author !== null && !(await writesHere(access, author));",
     status: "same",
@@ -2462,7 +2462,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1231",
     check: "Fork runs get no secrets.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:89",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:99",
     anchor: "const fork = row.headRepoId !== repoId;",
     status: "different",
     how: "[G-ci-37] A run gets no secrets and read-only tokens when it's a fork's, or when its workflow file isn't the default branch's and whoever pushed the commit may not change workflows: settled as the run is made (ownFiles, ci_runs.no_secrets) and read as each job starts (jobFor, ci-pump-ops.ts).",
@@ -2473,7 +2473,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:211",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:218",
     anchor:
       "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
@@ -2707,7 +2707,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:429",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:468",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1717",
+    system: "apps/auth/src/session/session-ops.ts:1722",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3178,7 +3178,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:429",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:468",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",

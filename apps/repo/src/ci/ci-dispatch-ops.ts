@@ -40,16 +40,18 @@ import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as CiSql from "./ci-sql.ts";
 import { overLimitWords } from "../repo/over-limit.ts";
+import { eventBody } from "../webhooks/webhooks-body.ts";
+import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 
 /**
  * Dispatches planned per step. Each is a Tenant admission, for a fork's pull whether its author
- * writes here and the loan of its head's packs, an engine read of its workflow files and a planning
- * call, with one logins read for them all (DISPATCH_COST). Few enough that an alarm has room for a
+ * writes here and the loan of its head's packs, an engine read of its workflow files, a pull's GitHub
+ * body named (pullBodyOf) and a planning call, with one logins read for them all (DISPATCH_COST). Few enough that an alarm has room for a
  * webhook's send beside them; a full batch arms the next step at once.
  */
 const DISPATCH_BATCH = 2;
 /** The most subrequests a ci/dispatch step makes. */
-const DISPATCH_COST = 1 + DISPATCH_BATCH * 5;
+const DISPATCH_COST = 1 + DISPATCH_BATCH * 6;
 /** A dispatch nothing could plan for this long fails. */
 const DISPATCH_HORIZON_MS = 6 * 3600_000;
 /** What's shown when a commit's workflow files are past what the engine reads. */
@@ -60,12 +62,18 @@ const WORKFLOWS_DIR = ".github/workflows";
 const ZERO_OID = "0".repeat(40);
 const OID = /^[0-9a-f]{40}$/;
 
-/** The pull events that start `pull_request` workflows, with GitHub's action names (its default types). */
-const PULL_ACTIONS: { readonly [type: string]: string } = {
-  "pulls.opened": "opened",
-  "pulls.reopened": "reopened",
-  "pulls.synchronized": "synchronize",
-};
+/**
+ * GitHub's `pull_request` action for one of Repo's events on a pull, when it has one: any of them
+ * starts the workflows whose `types` name it (opened, synchronize and reopened by default), as on
+ * GitHub. The same names its webhooks have (github-shapes' mapping).
+ */
+function pullActionOf(event: Events.Def): string | undefined {
+  if (event.subject.kind !== "pull") return undefined;
+  return (
+    WebhooksOps.githubEvents(event).find((w) => w.event === "pull_request")
+      ?.action ?? undefined
+  );
+}
 
 /** A title's most characters in a dispatch (the run's display title). */
 const MAX_TITLE = 256;
@@ -84,8 +92,8 @@ function pullDispatchFor(
   repoId: number,
   event: Events.Def,
 ): Dispatch.Body | undefined {
-  const action = PULL_ACTIONS[event.type];
-  if (action === undefined || event.subject.kind !== "pull") return undefined;
+  const action = pullActionOf(event);
+  if (action === undefined) return undefined;
   const number = Number(event.subject.id);
   if (!Number.isSafeInteger(number)) return undefined;
   const row = PullsSql.selectRow(sql, number);
@@ -502,9 +510,40 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
 }
 
 /**
- * Plan one dispatch and register its runs. Subrequests, at most four: the Tenant's admission, for a
- * fork's pull whether its author writes here, the engine's read of the workflow files, and the
- * planner. A throw is tried again later.
+ * A pull dispatch's `github.event`: GitHub's `pull_request` body for the event that made it, as its
+ * webhook has it (`merged`, `label`, `labels`, `draft` and the rest), shaped when it's planned. The
+ * planner still judges its workflows' `types` against `pr.action`. Undefined for any other dispatch, a
+ * re-run, or an event no longer kept: the planner then makes the short body it always has. 1
+ * subrequest, the names.
+ */
+async function pullBodyOf(
+  context: Repo.Context,
+  d: Dispatch.Val,
+): Promise<Record<string, unknown> | undefined> {
+  const action = d.body.pr?.action;
+  if (
+    d.body.event !== "pull_request" ||
+    action === undefined ||
+    d.body.rerun !== undefined ||
+    d.body.payload !== undefined ||
+    d.eventId === null ||
+    !d.eventId.startsWith("e")
+  )
+    return undefined;
+  const access = { context, claims: undefined, iss: undefined };
+  const ev = WebhooksOps.eventAt(access, Number(d.eventId.slice(1)));
+  if (ev === null) return undefined;
+  return eventBody(access, ev, WebhooksOps.eventFacts(ev), {
+    event: "pull_request",
+    action,
+  });
+}
+
+/**
+ * Plan one dispatch and register its runs. Subrequests, at most six: the Tenant's admission, for a
+ * fork's pull whether its author writes here and the loan of its head's packs, the engine's read of
+ * the workflow files, a pull's GitHub body named (pullBodyOf), and the planner. A throw is tried
+ * again later.
  */
 async function planOne(
   context: Repo.Context,
@@ -561,6 +600,7 @@ async function planOne(
   if (truncated) runs = [cantRun(WORKFLOWS_DIR, TOO_BIG)];
   else if (asked.length === 0) runs = [];
   else {
+    const payload = d.body.payload ?? (await pullBodyOf(context, d));
     const answer = await ports.planner.start({
       files: asked,
       event: {
@@ -573,7 +613,7 @@ async function planOne(
         pr: d.body.pr,
         mergeGroup: d.body.mergeGroup,
         inputs: d.body.inputs,
-        payload: d.body.payload as Plan.Event["payload"],
+        payload: payload as Plan.Event["payload"],
         vars: CiSecretsOps.varsOf(context),
         runAttempt: attemptOf(sql, repoId, d.body),
         serverUrl: context.env.PUBLIC_ORIGIN.replace(/\/+$/, ""),
@@ -1164,7 +1204,6 @@ function retry(
 }
 
 export {
-  PULL_ACTIONS,
   groupBuilt,
   groupGone,
   APPROVAL_JOB,
