@@ -28,6 +28,7 @@ import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as Money from "./money.ts";
+import * as Budget from "../../src/budget/budget.ts";
 import * as Credential from "../../src/credential/credential.ts";
 import * as CredentialOps from "../../src/credential/credential-ops.ts";
 import type { Env } from "../../src/cloudflare.ts";
@@ -588,6 +589,38 @@ describe("an agent with nothing left of its budget", () => {
       message: null,
     });
     expect(await jobs()).toHaveLength(count + 1);
+  });
+
+  it("with none of its own, isn't started or woken while the budget it spent from is gone", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    // It spent from a budget above, which isn't there any more (its holder retired).
+    await inAccount(AGENT, (c) => {
+      c.storage.transactionSync(() => {
+        BudgetOps.spend(c, 100_000, [], id, Date.now());
+      });
+    });
+    const above = {
+      status: 422,
+      body: {
+        type: "budget",
+        message:
+          "mona/scout has no budget of its own, and the budget above it that it spends from is spent: fund that one, or give mona/scout a budget of its own",
+      },
+    };
+    const count = (await jobs()).length;
+    expect(
+      await call(AGENT, await seal("person"), "POST", "/session/wake", null),
+    ).toMatchObject(above);
+    expect(await start({ fresh: true })).toMatchObject(above);
+    expect(await jobs()).toHaveLength(count);
+    // A budget of its own, and it goes on.
+    await fund();
+    expect(
+      (await call(AGENT, await seal("person"), "POST", "/session/wake", null))
+        .status,
+    ).toBe(204);
   });
 
   it("is refused when the spend lands during the owner's pick", async () => {
@@ -3154,7 +3187,14 @@ describe("each route's calls, within its row", () => {
       if (key === "PUT /session/goal") await move(moveOf(id, 1, "asleep"));
       const calls = await counted(admin, run);
       expect(calls, key).toEqual(expected);
-      const d1 = { "POST /session": 2, "PUT /session/role": 1 }[key] ?? 0;
+      // Not made here: the directory's (D1), and an agent with no budget of its own asking its
+      // chain again for the budget above (at most 7, counted in spend.test.ts).
+      const d1 =
+        {
+          "POST /session": 2 + 7,
+          "POST /session/wake": 7,
+          "PUT /session/role": 1,
+        }[key] ?? 0;
       expect(calls.length + d1, key).toBe(ceiling(key));
     }
   });

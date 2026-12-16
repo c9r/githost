@@ -492,6 +492,11 @@ or narrow its grant.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
+  An agent spending from a budget above asks its chain again first, and isn't started or woken while
+  that budget is spent or gone: the 422 says to fund that one, or give it a budget of its own.
+- **Raised, and the team goes on.** When a spent budget is raised, every agent below that it stopped
+  hears so (a delivery saying what's left between them), which wakes it. Nobody has to find which
+  agents to start again.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
   reached, a session a runner started keeps its own count from what githost last said, and waits if

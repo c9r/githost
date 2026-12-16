@@ -501,6 +501,29 @@ const standing: Budget.Standing = {
   lowered: null,
 };
 
+/** The budget an agent below spends from was raised; the world's agent never spent from it, so keeps nothing. */
+const above = {
+  name: "an agent below hears the budget it spends from was raised",
+  method: "POST",
+  route: "/budget/above",
+  path: "/budget/above",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: {
+    holderId: ACCOUNTS.agent,
+    state: {
+      budget: 2_000_000,
+      spent: 500_000,
+      allotted: 0,
+      unpriced: [],
+      exhaustedAt: null,
+    },
+  },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Budget.AboveBody, null>;
+
 const setPlan = {
   name: "an administrator sets a plan",
   method: "PUT",
@@ -631,6 +654,7 @@ const SESSION_FIXTURES = {
   allotShort,
   returned,
   below,
+  above,
   budgetSpare,
   setPlan,
   sessionById,

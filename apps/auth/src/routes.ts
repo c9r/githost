@@ -624,9 +624,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 9,
-    summary:
-      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A stopped agent's is started by whoever may undo the stop (403 stopped), which lifts it and reaches its home Tenant (1): the owner's /runners/pick (1), which keeps a computer to whoever registered it and its list, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and a role's guide is read from its program on the starter's seal (the directory 1, the Repo's GET /record/guide 1; 422 no-role). A refused enqueue is undone here.",
+    subrequests: 16,
   },
   {
     aspect: "session",
@@ -677,9 +675,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 3,
+    subrequests: 10,
     summary:
-      "Wake the agent's asleep session now (mayRun, an administrator's check 1): RunnerQueue's wake. Renew is POST /session with `fresh`.",
+      "Wake the agent's asleep session now (mayRun, an administrator's check 1): RunnerQueue's wake. Not while it's out of money: an agent with no budget of its own first asks its chain again for the budget it spends from (at most 7). Renew is POST /session with `fresh`.",
   },
   {
     aspect: "session",
@@ -887,11 +885,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "budget",
     method: "POST",
-    path: "/budget/fund",
-    accepts: [principal, service(FRONTS, "budget")],
-    subrequests: 8,
+    path: "/budget/above",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 1,
     summary:
-      "At an agent above: an agent below with no budget of its own spent (auth `budget`, for that agent). Answers whether this agent's budget holds it; if it does, it takes what's new to it, once however often it's sent. The turn that spends it tells this agent's creator (1).",
+      "At an agent below: the budget it spends from was raised (auth `budget`, for that budget's agent, from its queue's budget/raised). Kept when it's the one this agent last spent from; one that budget had stopped is told it's funded on its own Inbox (1), which wakes it.",
   },
   {
     aspect: "plan",
