@@ -6,7 +6,7 @@
  *
  * @example <AgentRow row={row} owner="ines" act={{ text: "pushed to main", repo: "geo/orbit", at }} />
  */
-import { accountPath, agentShown, profilePath, repoPath, sessionPath, sessionsPath } from "../lib/format";
+import { accountPath, agentShown, profilePath, relative, repoPath, sessionPath, sessionsPath } from "../lib/format";
 import { OPEN_WORDS, reachWords } from "../lib/account/open-items";
 import type { ShownCompact } from "../lib/account/people-index";
 import type { WorkRow } from "../lib/account/at-work";
@@ -34,6 +34,8 @@ const whose = agent.name.slice(0, agent.name.indexOf("/"));
 const own = whose.toLowerCase() === owner.toLowerCase();
 const reach = reachWords(agent);
 const called = agentShown(agent.name, whose);
+// Said only when it reads as older than the words above it.
+const guessedAt = said === null || said.assumedAt === null || relative(said.assumedAt) === relative(said.at) ? null : said.assumedAt;
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 ---
 <li class:list={["agent", { revoked: agent.revoked }]}>
@@ -47,10 +49,10 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
       {said !== null && <Time at={said.at} />}
     </p>
     {said !== null && <p class="agent-words">{said.text}</p>}
-    {said === null && row.silent && <p class="agent-none">Hasn't said anything yet.</p>}
+    {said === null && row.silent && agent.revoked !== true && <p class="agent-none">Hasn't said anything yet.</p>}
     {said !== null && said.guesses.map((g, i) => (
       <>
-        <p class="agent-belief">Assuming{said.assumedAt !== null && <>, <Time at={said.assumedAt} /></>}: <Belief text={g.text} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.standing === null ? `and ${said.moreGuesses} more` : <a href={said.standing}>and {said.moreGuesses} more</a>}</span></>}</p>
+        <p class="agent-belief">Assuming{guessedAt !== null && <>, <Time at={guessedAt} /></>}: <Belief text={g.text} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.standing === null ? `and ${said.moreGuesses} more` : <a href={said.standing}>and {said.moreGuesses} more</a>}</span></>}</p>
         {g.answer !== null && <AnswerLine answer={g.answer} sentTo={g.sent ? called : undefined} />}
         {g.telling !== null && agent.revoked !== true && <Tell telling={g.telling} />}
       </>
