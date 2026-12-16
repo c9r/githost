@@ -3192,8 +3192,7 @@ export const area: Area = {
       check:
         "GET /notifications?wait (an agent's take) and POST /notifications/deliveries/:id/ack act only on the caller's own Inbox, and a fine-grained token narrowed to some repositories takes and acks only their threads (tokenScope).",
       system: "apps/repo/src/inbox/inbox-domain.ts:465",
-      anchor:
-        "// A principal reads and writes its own Inbox only; a message, and whether it was read, are the",
+      anchor: "// A principal reads and writes its own Inbox only;",
       status: "same",
       how: "",
       owner: "collab-port",
