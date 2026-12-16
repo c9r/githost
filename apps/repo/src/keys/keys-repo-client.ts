@@ -4,12 +4,14 @@ import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Keys from "./keys.ts";
 
 /** What a person sends: the same bodies, less whose the repository is, which Repo adds. */
-/** `workflows` may be left out: then it isn't given to workflows. */
-type Save = Omit<Keys.SaveBody, keyof Keys.Write | "workflows"> & {
+/** `workflows` and `sure` may be left out: then it isn't given to workflows, and isn't sure. */
+type Save = Omit<Keys.SaveBody, keyof Keys.Write | "workflows" | "sure"> & {
   readonly workflows?: boolean;
+  readonly sure?: boolean;
 };
+/** `admin` is Repo's to say, never a caller's. */
 type Change = Pick<Keys.ChangeBody, "version"> &
-  Partial<Omit<Keys.ChangeBody, keyof Keys.Owner | "version">>;
+  Partial<Omit<Keys.ChangeBody, keyof Keys.Owner | "version" | "admin">>;
 /** `admin` is Repo's to say, from its can(). */
 type Give = Omit<Keys.GiveBody, keyof Keys.Write | "admin">;
 
