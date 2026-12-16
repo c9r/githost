@@ -7,7 +7,7 @@ import { actOf } from "./fixtures/acts.ts";
 import type {
   CodeAction,
   CodeActions,
-  Granted,
+  CodeGranted,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import { parseCommit } from "../src/commits/commits-http.ts";
@@ -53,7 +53,7 @@ function world(
   const strangers = new Set<string>();
   const engine: Engine.Port = {
     ...noEngine,
-    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+    code<T>(granted: CodeGranted, action: CodeAction, params: Engine.Params) {
       if (action === "reach") {
         const oid = String(params["oid"]);
         const found: CodeActions["reach"]["answer"] = {
@@ -77,7 +77,11 @@ function world(
               ok: true,
               value: {
                 dirs: Object.fromEntries(
-                  dirs.map((d) => [d, d === "" ? root : null]),
+                  // A folder below the root is `roots`' `<commit>:<folder>`, where a test sets one.
+                  dirs.map((d) => [
+                    d,
+                    d === "" ? root : (roots.get(commit + ":" + d) ?? null),
+                  ]),
                 ),
               },
             };
@@ -153,6 +157,28 @@ const edit = (
   content: content === null ? null : enc.encode(content),
   ...(base !== undefined ? { base } : {}),
 });
+
+/** Git's id for an object of `kind`: sha1 over `<kind> <length>\0` and the bytes. */
+async function objectOid(kind: string, body: Uint8Array): Promise<string> {
+  const head = enc.encode(kind + " " + String(body.length) + "\0");
+  const all = new Uint8Array(head.length + body.length);
+  all.set(head);
+  all.set(body, head.length);
+  const digest = await crypto.subtle.digest("SHA-1", all);
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** A tree of one entry, as git writes it: `<mode in octal> <name>\0` and the id's 20 bytes. */
+const treeOid = (mode: number, name: string, oid: string): Promise<string> => {
+  const head = enc.encode(mode.toString(8) + " " + name + "\0");
+  const id = Uint8Array.from(oid.match(/../g) ?? [], (h) => parseInt(h, 16));
+  const body = new Uint8Array(head.length + id.length);
+  body.set(head);
+  body.set(id, head.length);
+  return objectOid("tree", body);
+};
 
 async function refused(p: Promise<unknown>): Promise<{
   status: number;
@@ -451,7 +477,11 @@ describe("POST /commits", () => {
               hooks: leaf,
               engine: {
                 ...engine,
-                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                code<T>(
+                  g: CodeGranted,
+                  action: CodeAction,
+                  params: Engine.Params,
+                ) {
                   if (action !== "push-hooks")
                     return engine.code<T>(g, action, params);
                   asked.push(
@@ -944,7 +974,11 @@ describe("POST /commits", () => {
               },
               engine: {
                 ...engine,
-                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                code<T>(
+                  g: CodeGranted,
+                  action: CodeAction,
+                  params: Engine.Params,
+                ) {
                   if (action !== "push-hooks")
                     return engine.code<T>(g, action, params);
                   judged.push(action);
@@ -1151,12 +1185,40 @@ describe("POST /record/projects", () => {
           parent: "",
         }),
       );
-      return { empty, start, made, tip: tipOf(w.access), nameless };
+      const tip = tipOf(w.access);
+      // The engine's tree at the new tip, as git ids it: projects/web-header/STATUS.md beside
+      // README.md, so the start below finds the file already as it would write it.
+      const blob = await objectOid(
+        "blob",
+        enc.encode("# Web header\n\nJust started.\n"),
+      );
+      const header = await treeOid(0o100644, "STATUS.md", blob);
+      const projects = await treeOid(0o40000, "web-header", header);
+      w.roots.set(made.commit, [
+        ...(w.roots.get(start.commit) ?? []),
+        ["projects", 0o40000, projects],
+      ]);
+      w.roots.set(made.commit + ":projects", [["web-header", 0o40000, header]]);
+      w.roots.set(made.commit + ":projects/web-header", [
+        ["STATUS.md", 0o100644, blob],
+      ]);
+      // Started again with the same name, the file is already as start writes it: still refused.
+      const again = await refused(
+        RecordProjects.createProject(w.access, owner(), {
+          name: "Web header",
+          parent: "projects",
+        }),
+      );
+      return { empty, start, made, tip, nameless, again };
     });
     expect(out.empty.status).toBe(409);
     expect(out.made.path).toBe("projects/web-header/STATUS.md");
     expect(out.made.commit).not.toBe(out.start.commit);
     expect(out.tip).toBe(out.made.commit);
     expect(out.nameless.status).toBe(422);
+    expect(out.again.status).toBe(409);
+    expect(out.again.message).toBe(
+      "projects/web-header already holds a status file (projects/web-header/STATUS.md)",
+    );
   });
 });

@@ -10,6 +10,7 @@ import type {
   AdoptRequest,
   AdoptResult,
   CodeAction,
+  CodeGranted,
   Granted,
   JobAccepted,
   JobRequest,
@@ -44,7 +45,7 @@ interface EnginePort {
    * and its own answer, `T` (as the gateway's codeJson read it: the engine's JSON, unchecked).
    */
   code<T>(
-    granted: Granted,
+    granted: CodeGranted,
     action: CodeAction,
     params: EngineParams,
   ): Promise<EngineAnswer<T>>;

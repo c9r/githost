@@ -266,12 +266,14 @@ export async function pullsEngine(t: Helpers, c: CollabRepo) {
             e.type === "PullRequestEvent" &&
             e.payload.action === "synchronize" &&
             e.payload.number === n &&
-            e.payload.pull_request?.head.sha === sha &&
             e.actor.login === alice.name,
         ),
+        // The feed's pull_request is the pull's number, title and links; the head is on the delivery
+        // (docs/api/v3.md, Webhooks: "a synchronize is at the head it pushed") and the pull itself, above.
         "synchronize",
       );
       // The lines changed since: applying again is a conflict, not a silent edit.
+      // A gap, unfiled: docs/api/pulls.md says 409 for an outdated suggestion; pulls-suggest.ts:171 answers 422.
       const again = await call("POST", api(`/pulls/${n}/suggestions`), {
         auth: bearer(alice),
         body: { comments: [one.id] },
