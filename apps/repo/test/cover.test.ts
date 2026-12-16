@@ -16,6 +16,7 @@ import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import * as CoverOps from "../src/packs/cover-ops.ts";
 import * as CoverSql from "../src/packs/cover-sql.ts";
+import * as JobsOps from "../src/packs/jobs-ops.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -370,6 +371,55 @@ describe("a clone's cover", () => {
       expect(CoverOps.covered(c.sql, live, [MAIN], 4)).toBeUndefined();
       expect(CoverSql.selectCoverByJob(c.sql, jobId)?.state).toBe("dropped");
     });
+  });
+
+  it("repacks beside a cover, ready or being built, without the packs it was built from", async () => {
+    for (const [repoId, ready] of [
+      [957, false],
+      [958, true],
+    ] as const) {
+      const started: JobRequest[] = [];
+      await messy(repoId, started);
+      const jobId = await inRepo(repoId, (c) => CoverOps.ask(c, Date.now()));
+      if (jobId === undefined) throw new Error("no cover");
+      const built = await inRepo(
+        repoId,
+        (c) => CoverSql.selectCoverByJob(c.sql, jobId)?.packs ?? [],
+      );
+      expect(built).toHaveLength(2);
+      if (ready) {
+        const key = await inRepo(
+          repoId,
+          (c) => CoverSql.selectCoverByJob(c.sql, jobId)?.key ?? "",
+        );
+        await finish(repoId, jobId, {
+          ok: true,
+          kind: "cover",
+          value: { key, objects: 25, bytes: 2500 },
+        });
+      }
+      // Pushes since: more packs than a clone streams, so a repack is due.
+      await inRepo(repoId, async (c) => {
+        c.storage.transactionSync(() => {
+          for (let n = 3; n <= 12; n++)
+            listPack(
+              c.sql,
+              pack(repoId, n, { bottom: [MAIN], heads: [NEXT] }),
+              n,
+            );
+          PacksSql.markWork(c.sql, "repack", 1);
+        });
+        await JobsOps.repack(c);
+      });
+      const repack = started.find((r) => r.job.kind === "repack");
+      if (repack?.job.kind !== "repack") throw new Error("no repack");
+      expect(repack.job.merge.length).toBeGreaterThan(1);
+      expect(repack.job.merge.some((k) => built.includes(k))).toBe(false);
+      await inRepo(repoId, (c) => {
+        const cover = CoverSql.selectCoverByJob(c.sql, jobId);
+        expect(cover?.state).toBe(ready ? "ready" : "running");
+      });
+    }
   });
 
   it("tells a waiting clone why when the engine couldn't build the cover", async () => {
