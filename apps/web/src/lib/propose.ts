@@ -28,8 +28,9 @@ type LogRow = {
   agent: string;
   kind: string;
   ref: string;
-  old: string;
-  new: string;
+  /** null where a later force push or deletion took it back and the viewer can't write. */
+  old: string | null;
+  new: string | null;
   at: number;
   on_behalf_of?: { login: string } | null;
 };

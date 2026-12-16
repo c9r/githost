@@ -130,6 +130,24 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/key-standing",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 1,
+    summary:
+      "May an agent use a repository's keys now: ?repoId=&accountId=&homeId= to Reach.KeyStanding. Its grant and every agent's above it, at its home (1 when that isn't this one), then everyone's role here.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/key-grant",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or with no grant or chain kept, may not.",
+  },
+  {
+    aspect: "reach",
     method: "POST",
     path: "/reach/members/which",
     whileStopped: true,
