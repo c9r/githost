@@ -189,8 +189,10 @@ async function deleteKeys(
   const prefix = writePrefix(v);
   if (!isStrings(keys) || keys.length > MAX_DELETE)
     throw bad(`A delete takes at most ${String(MAX_DELETE)} keys`);
+  // A segment's and a flight part's R2 key is its own: under the area, then the repository.
   const segment = (k: string): boolean =>
-    k.startsWith(`search/${prefix}/`) && SEGMENT_KEY.test(k);
+    (k.startsWith(`search/${prefix}/`) && SEGMENT_KEY.test(k)) ||
+    (k.startsWith(`flights/${prefix}/`) && FLIGHT_PART_KEY.test(k));
   for (const k of keys)
     if (
       !segment(k) &&
@@ -201,7 +203,9 @@ async function deleteKeys(
           validReachKey(k)
         ))
     )
-      throw outside(`${k} isn't one of this repository's packs or segments`);
+      throw outside(
+        `${k} isn't one of this repository's packs, segments or flight parts`,
+      );
   // A segment's R2 key is its own (egress.ts); a pack's sits under packs/ (packKey).
   const stored = keys.flatMap((k) => {
     if (segment(k)) return [k];
@@ -215,6 +219,9 @@ async function deleteKeys(
 
 /** A code search segment's key, which is its R2 key (search.rs key_name; egress.ts). */
 const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;
+
+/** A flight's part, which is its R2 key: `flights/<repo>/<flight>/<part>` (clone-via-r2.md). */
+const FLIGHT_PART_KEY = /^flights\/[^/]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/;
 
 /** A stored pack's key: `<repo>/<name>.pack`, one segment under the prefix. */
 const PACK_KEY = /^[^/]+\/[A-Za-z0-9._-]+\.pack$/;
@@ -281,8 +288,9 @@ export async function logPutRoute(
 const STORED = "packs/";
 
 /**
- * POST /packs/list: one page of the repository's stored packs, or of its code search segments
- * (`area: "search"`, keys whole), for the orphan sweep and the purge. A pack's index is listed as its
+ * POST /packs/list: one page of the repository's stored packs, of its code search segments
+ * (`area: "search"`, keys whole), or of its flights' parts (`area: "flights"`, keys whole), for the
+ * orphan sweep and the purge. A pack's index is listed as its
  * pack: left out when the page has the pack, else under the pack's key, so one left without its pack
  * is collected as an orphan pack is.
  */
@@ -295,10 +303,11 @@ async function list(
   const prefix = writePrefix(v);
   if (cursor !== null && typeof cursor !== "string")
     throw bad("cursor isn't a string or null");
-  if (area !== undefined && area !== "search")
-    throw bad('area is "search" or absent');
-  const strip = area === "search" ? "" : STORED;
-  const root = area === "search" ? `search/${prefix}/` : `${STORED}${prefix}/`;
+  if (area !== undefined && area !== "search" && area !== "flights")
+    throw bad('area is "search", "flights" or absent');
+  const strip = area === undefined ? STORED : "";
+  const root =
+    area === undefined ? `${STORED}${prefix}/` : `${area}/${prefix}/`;
   const page = await packs.list({
     prefix: root,
     limit: LIST_PAGE,

@@ -375,6 +375,17 @@ export interface ProfileSessions {
 }
 
 /** What an agent's page reads, for its tab. */
+/** Its retirement, from auth's tree: when, by whom, and what it gave back. */
+export interface AgentRetired {
+  readonly at: number;
+  /** The login that retired it, as it was then; null when nobody named did. */
+  readonly by: string | null;
+  /** What its budget had left, in dollars, given back; null when it had no budget. */
+  readonly returned: number | null;
+  /** Who it went back to: its creator, when that's an agent; null when a person made it, and it simply isn't spent. */
+  readonly to: string | null;
+}
+
 export interface AgentProfile {
   readonly agent: DirectoryAgent;
   readonly name: string | null;
@@ -387,6 +398,8 @@ export interface AgentProfile {
   readonly stopped: { readonly org: string } | null;
   /** Someone stopped it (its Stop): on the overview, what that did; null when nobody has. */
   readonly halt: AgentHalt | null;
+  /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
+  readonly retired: AgentRetired | null;
   readonly cascade: Agents.Cascade | null;
   readonly narrowed: readonly Narrowed[];
   /** Its repositories on the first page its home lists; `more`: there are more. */
@@ -673,7 +686,7 @@ export async function agentProfile(
   at: string | null,
   revoking = false,
 ): Promise<AgentProfile> {
-  const agent = await agentNamed(s, login);
+  const agent = await agentNamed(s, login, "retired-too");
   const ref = { accountId: agent.id };
   const home = { tenantId: agent.ownerId };
   const feedAt = tab === "activity" ? at : null;
@@ -958,6 +971,21 @@ export async function agentProfile(
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    retired:
+      tree.retired === null
+        ? null
+        : {
+            at: tree.retired.at,
+            by: tree.retired.by,
+            returned:
+              tree.retired.returned === null
+                ? null
+                : tree.retired.returned / 1_000_000,
+            to:
+              tree.creatorId === null || !loginOf(tree.creatorId).includes("/")
+                ? null
+                : loginOf(tree.creatorId),
+          },
     halt:
       halted === null
         ? null

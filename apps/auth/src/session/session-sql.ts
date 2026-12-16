@@ -12,6 +12,7 @@ import migration0003 from "../../migrations/session/0003-wake-refused.sql";
 import migration0004 from "../../migrations/session/0004-mod-start.sql";
 import migration0005 from "../../migrations/session/0005-listed-goal.sql";
 import migration0006 from "../../migrations/session/0006-waits-until.sql";
+import migration0007 from "../../migrations/session/0007-moment-told.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -23,6 +24,7 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 4, name: "mod-start", sql: migration0004 },
   { aspect: "session", version: 5, name: "listed-goal", sql: migration0005 },
   { aspect: "session", version: 6, name: "waits-until", sql: migration0006 },
+  { aspect: "session", version: 7, name: "moment-told", sql: migration0007 },
 ];
 
 const COLUMNS =
@@ -498,6 +500,27 @@ function setWakeRefused(
 }
 
 /** Asleep until `until` on its owner's Claude limit; null once that's over, or it ran. */
+/**
+ * Mark that the home has been told a moment of this session; true when it hadn't been before. One
+ * write, which a second call finds already done.
+ */
+function markMomentTold(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  at: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE Session SET momentToldAt = ? WHERE accountId = ? AND id = ? AND momentToldAt IS NULL RETURNING id",
+        at,
+        ref.accountId,
+        ref.id,
+      )
+      .toArray().length > 0
+  );
+}
+
 function setWaitsUntil(
   sql: SqlStorage,
   ref: Session.Ref,
@@ -912,6 +935,7 @@ export {
   setGoal,
   setResumed,
   setWakeRefused,
+  markMomentTold,
   setWaitsUntil,
   upsertGuide,
   upsertListed,

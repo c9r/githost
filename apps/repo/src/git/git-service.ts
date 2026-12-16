@@ -398,7 +398,9 @@ async function postReceive(
   const s = started.started;
   const engineAnswer = await received(env, engine, s, rest);
   const verdict =
-    engineAnswer === STALLED ? null : await judgePush(hooks, s, engineAnswer);
+    engineAnswer === STALLED
+      ? null
+      : await judgePush(hooks, s, engineAnswer);
   const committed = await (
     await call("commit", {
       id: s.id,
@@ -450,7 +452,10 @@ async function received(
   engine: EnginePort,
   s: Started,
   pack: ReadableStream<Uint8Array>,
-): Promise<(ReceiveAnswer & { staged: boolean }) | typeof STALLED> {
+): Promise<
+  | (ReceiveAnswer & { staged: boolean })
+  | typeof STALLED
+> {
   const head = s.engine;
   const staged = s.uploadId !== null;
   // Held to progress, not to a total time (main's push-deadline.ts): each chunk re-arms the watch.

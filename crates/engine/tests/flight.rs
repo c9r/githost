@@ -167,9 +167,9 @@ fn a_wave_of_clones_builds_each_pack_once_and_bounds_the_builds_it_runs() {
     let tip = commits[7].clone();
     let base = git_in(&src, &["pack-objects", "--all", "--stdout", "-q"], b"");
     let url = gateway(HashMap::from([("r1/0-base.pack".to_owned(), base)]));
-    // A build weighs 64 MiB and 400 B an object (about 1 MiB here): 300 MiB of memory gives builds
-    // 150 MiB, two at once.
-    let engine = engine(&dir.join("data"), &url, 300 * MIB);
+    // A build weighs 100 MiB and 2 KiB an object (about 1 MiB here): 500 MiB of memory gives builds
+    // 250 MiB, two at once.
+    let engine = engine(&dir.join("data"), &url, 500 * MIB);
     let packs = "r1/0-base.pack";
 
     // The wave: every clone of the tip at once, cold (the first fills the cache).
