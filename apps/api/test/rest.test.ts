@@ -242,6 +242,14 @@ describe("REST's HTTP", () => {
       next: null,
     });
     expect(last.headers.get("link")).toBeNull();
+    expect(last.headers.get("x-githost-withheld")).toBeNull();
+    // A bare list says in a header what the caller's token or grant kept out of it.
+    const held = pageResponse("https://githost.test", url(""), {
+      items: [],
+      next: null,
+      withheld: ["issues", "account"],
+    });
+    expect(held.headers.get("x-githost-withheld")).toBe("issues, account");
   });
 
   it("matches If-None-Match by any listed tag, weak or strong, or *", () => {

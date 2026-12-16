@@ -16,6 +16,7 @@
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
@@ -49,6 +50,7 @@ import * as ReachOps from "./reach/reach-ops.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
   MAX_CHAIN,
+  MAX_ROLES_ACCOUNTS,
   isRole,
   type AgentGrant,
   type BulkAccessBody,
@@ -276,6 +278,29 @@ function idsOf(body: Json): readonly number[] {
   return isIds(body.ids) ? body.ids : contract("ids must be a list of ids");
 }
 
+/** POST /reach/roles' `chains`, by account: each at most MAX_CHAIN links, for at most its accounts. */
+function chainsOf(v: unknown): ReadonlyMap<number, readonly number[]> {
+  const chains = new Map<number, readonly number[]>();
+  if (v === undefined) return chains;
+  if (!Array.isArray(v) || v.length > MAX_ROLES_ACCOUNTS)
+    return contract("chains must be a list, at most one for each account");
+  for (const c of v) {
+    if (
+      !isObject(c) ||
+      !isInt(c.accountId) ||
+      !isIds(c.chain) ||
+      c.chain.length > MAX_CHAIN
+    )
+      return contract(
+        "a chain names its accountId, and at most " +
+          String(MAX_CHAIN) +
+          " ids",
+      );
+    chains.set(c.accountId, c.chain);
+  }
+  return chains;
+}
+
 function teamOf(body: Json): { readonly slug: string; readonly name: string } {
   if (!isStr(body.slug) || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(body.slug))
     return contract("slug must be lowercase letters, digits and dashes");
@@ -497,7 +522,11 @@ class TenantDomain extends DurableObject<Env> {
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
-    const opened = await getAuthClaims(request, { keys, self: "repo" });
+    const opened = await getAuthClaims(request, {
+      keys,
+      self: "repo",
+      whileStopped,
+    });
     const { route, params } = matchRoute(
       TENANT_ROUTES,
       request.method,
@@ -874,19 +903,28 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isIds(body.repos) || !isIds(body.accounts))
           return contract("repos and accounts must be lists of ids");
-        for (const flag of ["assignable", "people", "granted", "limits"] as const)
+        for (const flag of [
+          "assignable",
+          "people",
+          "granted",
+          "limits",
+        ] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
+        const viewer =
+          access.opened?.iss === "api" ? TenantAuth.principalOf(access) : null;
+        const chains = new Map(chainsOf(body.chains));
+        if (viewer !== null) chains.set(viewer.id, viewer.chain);
         const answer = ReachOps.roles(context, body.repos, body.accounts, {
           assignable: body.assignable === true,
           people: body.people === true,
           granted: body.granted === true,
           limits: body.limits === true,
+          chains,
         });
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
-        if (access.opened?.iss !== "api") return json(answer);
         return json(
-          ReachOps.rolesSeen(access, answer, TenantAuth.principalOf(access)),
+          viewer === null ? answer : ReachOps.rolesSeen(access, answer, viewer),
         );
       }
       case "POST /reach/teams/which": {

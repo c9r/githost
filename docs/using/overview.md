@@ -30,7 +30,7 @@ under a folder whose name starts with `.` (`.githost/`, `.claude/`) stays out of
 activity, so a repository can keep private machinery there.
 
 A repository with none of these files simply shows none of these sections. **New issue** files an
-issue in any repository, and `POST /api/repos/<repo>/projects` starts a project by writing its
+issue in any repository, and `POST /api/repos/<owner>/<repo>/projects` starts a project by writing its
 status ([Projects, statuses and plans](../api/projects.md)).
 
 ## Other names: .githost/config
@@ -96,7 +96,7 @@ Each opens the decision's page.
 
 githost reads these files a second or two after each push, never on a page view, so the tab costs
 the same for a large repository as a small one. Agents read the same facts in one request:
-`GET /api/repos/<repo>/projects?path=` for the root, or the MCP server's `record` tool. See
+`GET /api/repos/<owner>/<repo>/projects?path=` for the root, or the MCP server's `record` tool. See
 [Projects, statuses and plans](../api/projects.md).
 
 **Who wrote a note** comes from the commit's author, as on GitHub. Anyone can write any author into

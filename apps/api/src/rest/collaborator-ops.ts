@@ -172,6 +172,7 @@ async function roleOfLogin(
       accounts: [viewer, ...asked],
       granted: true,
       limits: true,
+      chains: TenantClient.Reach.chainsOf(asked),
     },
   );
   const roleOf = (id: number): number =>

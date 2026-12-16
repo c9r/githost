@@ -163,15 +163,26 @@ function selectLowSeq(sql: SqlStorage): number {
   );
 }
 
-/** The repositories here an account holds a grant on, directly or through a team, each once. */
-function grantedRepos(sql: SqlStorage, accountId: number): number {
+/**
+ * The repositories here an account holds a grant on, directly or through a team, each once: those
+ * `only` names (null: every one).
+ */
+function grantedRepos(
+  sql: SqlStorage,
+  accountId: number,
+  only: readonly number[] | null,
+): number {
   return sql
     .exec<{ readonly n: number }>(
       "SELECT COUNT(*) AS n FROM (SELECT repo_id FROM access WHERE account_id = ? " +
         "UNION SELECT g.repo_id FROM team_members AS m " +
-        "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)",
+        "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)" +
+        (only === null
+          ? ""
+          : " WHERE repo_id IN (SELECT value FROM json_each(?))"),
       accountId,
       accountId,
+      ...(only === null ? [] : [JSON.stringify(only)]),
     )
     .one().n;
 }

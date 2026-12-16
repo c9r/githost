@@ -151,6 +151,7 @@ async function world(): Promise<World> {
                 refs: [],
                 paths: [],
                 hooks: false,
+                countsAs: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],
@@ -404,6 +405,8 @@ describe("dispatchFor", () => {
       { ref: "refs/pull/1/head", old: A, new: B },
       { ref: "refs/for/main", old: ZERO, new: B },
       { ref: "refs/heads/gh-readonly-queue/main/pr-1-" + A, old: ZERO, new: B },
+      // Saved work: a stopped agent could have changed a workflow in it.
+      { ref: "refs/heads/ended/helper/20261215T2315Z", old: ZERO, new: B },
       { ref: "refs/heads/main", old: A, new: "not-an-oid" },
     ])
       expect(CiDispatchOps.dispatchFor(event(p)), p.ref).toBeUndefined();
@@ -782,6 +785,7 @@ describe("ci/dispatch", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: [],
             topic: null,
+            countsAs: null,
           });
           return number;
         };
@@ -1464,6 +1468,7 @@ const ownerAnswer: CanAnswer = {
   },
   pushes: true,
   bypass: null,
+  countsAs: null,
   refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
@@ -2763,6 +2768,7 @@ describe("a fork's runs", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: chain,
             topic: null,
+            countsAs: null,
           });
           RecordEvent.event(
             context,
@@ -2810,6 +2816,7 @@ describe("a fork's runs", () => {
     actor,
     role: "write",
     relation: "collaborator",
+    countsAs: null,
     refs: [],
   });
 

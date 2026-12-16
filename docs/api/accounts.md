@@ -125,6 +125,19 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   still lies within it, and theirs after them, typically within seconds. Their budgets stay.
   An agent's `GET /api/v3/user/agents` lists the agents it made, each with its `session` state
   (running, asleep, unheard, …; [Runners](runners.md)), as its owner's list shows it.
+- **An agent an agent made needs no role of its own.** It acts with its maker's role on each
+  repository, within its grant, read live, so removing or lowering the maker reaches it at its next
+  request. If it's given a role itself, the lower counts. When an agent retires, what it made moves
+  up to its maker and is limited by the retired agent's roles no more, so it may reach more than
+  before, up to what the agents still above it reach: to keep it lower, give it a role itself. It
+  stays shut out where the retired agent was. (Only in its owner's repositories: in another
+  owner's, shut the moved agent out itself.)
+  An agent a user made holds only the roles
+  it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
+  own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
+  <login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
+  made with it, whatever its maker's role; `PUT` with a role lets it back in. (In a repository of
+  another owner's than the agent's, the list knows it once it has been there, for 30 days after.)
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
   its agents), then within its grant (a private repository outside the grant: `404`; a permission
@@ -153,7 +166,14 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   role is lower; the user gets one notice listing what narrowed. An org's agent from before
   stays a root (no creator), as do the acceptance interface's agents.
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
-  approve it, as the author and the author's own agents can't.
+  approve it, as the author and the author's own agents can't. An agent somebody gave a role of its
+  own on the repository may approve what an agent above it wrote.
+- **Required reviews count an agent as whoever it acts for.** An agent an agent made counts as the
+  nearest agent above it that was given a role on the repository (directly, through a team or as an
+  organization's member; a public repository's read isn't one), and as the topmost agent if none was.
+  Given a role itself, it counts as itself, as an agent a user made always does. The author, the last
+  pusher and each approver are compared that way, and approvers who count as the same one count once.
+  It's judged when each opens, pushes or reviews: a role given later needs a new review.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
 
 ### An agent's grant

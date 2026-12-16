@@ -70,7 +70,11 @@ function push(
     RefsOps.apply(
       access,
       [{ name: ref, old, new: next, forced, changed: what }],
-      { by, kind: "user", reason: "push", session: null, chain: [] },
+      {
+        act: actBy(by),
+        reason: "push",
+        session: null,
+      },
       T0,
       true,
     ),

@@ -9,6 +9,7 @@ import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { isEnded } from "../refs/refs.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Events from "../events/events.ts";
@@ -261,6 +262,9 @@ function dispatchFor(event: Events.Def): Dispatch.Body | undefined {
   if (!/^refs\/(heads|tags)\//.test(ref)) return undefined;
   // The queue's own refs start theirs where the group is built (groupBuilt), not by an event.
   if (CiDispatchSql.isGroupRef(ref)) return undefined;
+  // Saved work isn't a push to build: a stopped agent could change a workflow there, and the run
+  // would hold the repository's secrets (rev-authority).
+  if (isEnded(ref)) return undefined;
   if (!OID.test(after) || after === ZERO_OID) return undefined;
   // Past the push's first MAX_PUSH_WORKFLOWS refs (git-receive.ts pushFanout): an event, no run.
   if (p.workflowsSkipped === true) return undefined;
