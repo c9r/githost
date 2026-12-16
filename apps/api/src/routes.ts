@@ -4173,12 +4173,21 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
 const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
+    method: "GET",
+    path: "/api/runner/keys",
+    accepts: [service(["engine"], "key")],
+    subrequests: 1,
+    summary:
+      "The keys of ?repo=<id> an agent may use now, for its container's stand-ins: {keys: [{key, name, shape, hosts}], more}, from the repository's keys object (1; its own 1). Never a value.",
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/api/runner/keys/use",
     accepts: [service(["engine"], "key")],
     subrequests: 1,
     summary:
-      "May the request an agent's container is about to make carry this saved key now: {key, host, method, path, headers}, to the repository's keys object (1; its own 1). {may: true, box, where} or {may: false, message}.",
+      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order.",
   },
   {
     aspect: "runner",

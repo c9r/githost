@@ -329,6 +329,13 @@ fn compose(g: &gix::Repository, o: &Value) -> Made<Composed> {
 fn made(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Made<Value> {
     let Composed { id, kind, names, fresh } = compose(g, o)?;
     let stored = if fresh.is_empty() { Value::Null } else { api::store_objects(cfg, repo, o, &fresh)? };
+    // `g` sees only the packs its request listed (`View`), never the one just stored: the answer
+    // reads what was made from memory, over them.
+    let shown = g.clone().with_object_memory();
+    for obj in &fresh {
+        gix::objs::Write::write_buf(&shown.objects, obj.kind, &obj.data)?;
+    }
+    let g = &shown;
     let value = match kind {
         Kind::Commit => api::commit_json(&g.find_commit(id)?)?,
         Kind::Tag => super::tags::tag(g, id).unwrap_or(Value::Null),

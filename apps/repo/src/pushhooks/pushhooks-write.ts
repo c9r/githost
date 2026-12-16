@@ -27,8 +27,6 @@ import * as PushHooksOps from "./pushhooks-ops.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import {
   BUILTIN,
-  HOOKS_ADMIN_ONLY,
-  type Carried,
   type Landing,
   type RegistrationWrite,
   type Verdict,
@@ -43,13 +41,6 @@ interface Write {
   readonly new: string;
   /** The writer is the repository's admin (can()'s role). */
   readonly admin: boolean;
-  /** A grant naming .githost/ lets this writer change the hooks (can()'s paths.hooksGranted). */
-  readonly hooksGranted: boolean;
-  /**
-   * For a route that checks no path grants: why a change to the hooks through it is an admin's,
-   * said under the refusal. null: the route checks them.
-   */
-  readonly adminOnly: string | null;
   /** The paths the write changes, when the route knows them all; null: unknown (judged). */
   readonly paths?: readonly string[] | null;
   /** The write's own pack, stored and not yet listed: the engine reads it. */
@@ -87,7 +78,7 @@ function writeJudged(
   if (reg.builtins[BUILTIN] !== null) return true;
   return reg.hooks.some(
     (h) =>
-      h.event === "push" &&
+      h.event === "pre-receive" &&
       (h.ref === null || h.ref.some((p) => PushHooksJudge.refMatches(p, ref))),
   );
 }
@@ -156,20 +147,14 @@ async function judgeWrite(
     updates: [{ ref: w.ref, old: w.old, new: w.new }],
     pusher: { name: agent, kind: subject.kind === "agent" ? "agent" : "user" },
     admin: w.admin,
-    hooksGranted: w.hooksGranted,
     skip: false,
     registering: PushHooksSql.selectRegistering(context.sql, now),
   });
-  const reason = new Map(verdict.refused).get(w.ref);
-  if (reason === undefined) return { verdict };
+  if (!new Map(verdict.refused).has(w.ref)) return { verdict };
   context.storage.transactionSync(() =>
     PushHooksOps.recordVerdict(context.sql, verdict, agent, Date.now()),
   );
-  const why =
-    w.adminOnly !== null && reason === HOOKS_ADMIN_ONLY
-      ? [`  ${w.adminOnly}`]
-      : [];
-  return { refused: [...verdict.lines, ...why].join("\n") };
+  return { refused: verdict.lines.join("\n") };
 }
 
 /** What making another branch the default one registers, found before the caller's transaction. */
@@ -185,18 +170,20 @@ interface Switch {
 
 /**
  * The default branch is about to be `branch`, whose register.ts then counts: registered here as a
- * push of it would be, and refused as one when it doesn't load. Only an admin switches it, who may
- * change the hooks. Engine 1, the hooks leaf ≤ 1.
+ * push of it would be, and refused as one when it doesn't load. The same for a group the merge
+ * queue is about to land on it (`at`). Engine 1, the hooks leaf ≤ 1.
  */
 async function judgeSwitch(
   access: Repo.ContextAccess,
   branch: string,
   now: number,
+  /** The commit it's about to be at (a merge queue's group); absent: its tip. */
+  at?: string,
 ): Promise<Switch | { readonly refused: string }> {
   const { context } = access;
   const { sql } = context;
   const ref = "refs/heads/" + branch;
-  const to = RefsSql.select(sql, ref)?.oid ?? ZERO_OID;
+  const to = at ?? RefsSql.select(sql, ref)?.oid ?? ZERO_OID;
   const from =
     RefsSql.select(sql, "refs/heads/" + context.entity.defaultBranch)?.oid ??
     ZERO_OID;
@@ -205,7 +192,10 @@ async function judgeSwitch(
     await grantWith(context, null, "code", []),
     "push-hooks",
     // As a branch just made, so the answer is its `.githost/` whole, whatever is registered.
-    { commands: [[ref, ZERO_OID, to]], head: [ref] },
+    {
+      commands: [[ref, ZERO_OID, to]],
+      head: at === undefined ? [ref] : [ref, at],
+    },
   );
   if (!got.ok)
     return {
@@ -240,6 +230,8 @@ function commitSwitch(
   s: Switch,
   act: Acts.Def,
   now: number,
+  /** The pull request whose merge switched it (the queue's). */
+  pull: number | null = null,
 ): void {
   const { sql } = access.context;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
@@ -257,7 +249,7 @@ function commitSwitch(
   PushHooksOps.register(
     sql,
     s.write,
-    subject.login ?? "anonymous",
+    { act, ref: s.ref, old: s.from, new: s.to, pull },
     now,
   );
 }

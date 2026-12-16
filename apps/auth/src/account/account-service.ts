@@ -28,7 +28,7 @@ function parseBody(body: unknown): Service.AccountCreateBody {
   if (typeof login !== "string" || !validLogin(login))
     throw invalid(
       invalidLogin(
-        "login: letters, digits, '.', '_' and '-', at most 39, starting with a letter or digit",
+        "login: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
         login,
       ),
     );

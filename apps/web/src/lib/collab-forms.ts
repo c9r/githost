@@ -99,7 +99,11 @@ export interface PullWrites {
   submitPending(
     draft: number,
     r: { event: Verdict; body?: string | undefined },
-  ): Promise<{ id: number }>;
+  ): Promise<{
+    id: number;
+    /** Who its summary and drafts named and weren't told, in words (bodies.ts leftOutNotice). */
+    leftOut?: string | undefined;
+  }>;
   /** A line comment into the viewer's pending review (`draft`; 0 starts one). */
   addPending(draft: number, c: LineComment): Promise<void>;
   discardPending(draft: string): Promise<void>;
@@ -442,13 +446,14 @@ export async function pullAction(
             event === "APPROVE" ? "approve" : "feedback",
             body !== "" ? body : undefined,
           );
+        const sent =
+          event === "APPROVE"
+            ? "Approved, with your review comments."
+            : event === "REQUEST_CHANGES"
+              ? "Review sent: the author sees your comments together."
+              : "Review sent.";
         return {
-          done:
-            event === "APPROVE"
-              ? "Approved, with your review comments."
-              : event === "REQUEST_CHANGES"
-                ? "Review sent: the author sees your comments together."
-                : "Review sent.",
+          done: r.leftOut === undefined ? sent : `${sent} ${r.leftOut}`,
           anchor: `pullrequestreview-${r.id}`,
         };
       }

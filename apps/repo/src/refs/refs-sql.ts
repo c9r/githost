@@ -17,6 +17,7 @@ import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
+import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -52,6 +53,12 @@ const refsMigrations: readonly Migration[] = [
     version: 12,
     name: "commit-written-as",
     sql: migration0012,
+  },
+  {
+    aspect: "refs",
+    version: 13,
+    name: "commit-stands-for",
+    sql: migration0013,
   },
 ];
 
@@ -166,6 +173,18 @@ function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
   if (first === undefined) return [];
   const second = seek(">", first);
   return second === undefined ? [first] : [first, second];
+}
+
+/** Every object a ref shows its readers: each one's target, and an annotated tag's own object. */
+function selectTargets(sql: SqlStorage): Set<string> {
+  const rows = sql
+    .exec<{ oid: string; peeled: string | null }>(
+      "SELECT oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
+    )
+    .toArray();
+  return new Set(
+    rows.flatMap((r) => (r.peeled === null ? [r.oid] : [r.oid, r.peeled])),
+  );
 }
 
 /** The branches whose tip is `oid`, by name, at most `limit`: a seek of refs_target. */
@@ -818,6 +837,7 @@ export {
   selectNamed,
   targetsWithPrefix,
   branchesAt,
+  selectTargets,
   selectTips,
   selectKeptOids,
   countRefs as count,

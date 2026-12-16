@@ -272,7 +272,6 @@ async function commitFiles(
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
   if (onto === null) {
     const paths = answer.paths.check(
-      ref,
       req.edits.map((e) => e.path),
       true,
     );
@@ -408,8 +407,8 @@ async function commitFiles(
         key,
         pack,
       );
-      // Judged as a push of this commit would be: the caller's role and .githost/ grant, the
-      // paths whole (path grants were checked above, so adminOnly is null).
+      // Judged as a push of this commit would be: the caller's role, and the
+      // paths whole.
       const judged =
         onto !== null
           ? null
@@ -418,8 +417,6 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               admin: answer.role === "admin",
-              hooksGranted: answer.paths.hooksGranted,
-              adminOnly: null,
               paths: req.edits.map((e) => e.path),
               pack: key,
             });
@@ -466,6 +463,10 @@ async function commitFiles(
             },
           };
         }
+        const under =
+          req.noCode === true && tip !== null
+            ? (ProvenanceSql.standsFor(sql, tip) ?? { oid: tip, since: 0 })
+            : undefined;
         const write: Refs.Write = {
           // githost commits an issue's file for someone who can't push here, as what they are here.
           act: {
@@ -480,6 +481,9 @@ async function commitFiles(
           refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
           ...(req.as === undefined ? {} : { as: req.as }),
+          ...(under === undefined
+            ? {}
+            : { standsFor: { oid: under.oid, since: under.since + 1 } }),
         };
         const [result] = RefsOps.apply(
           access,
@@ -567,6 +571,7 @@ async function commitFiles(
             },
           },
           at,
+          { act: ActsSql.put(sql, write.act) },
         );
         return {
           end: "committed",

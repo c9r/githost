@@ -1563,6 +1563,26 @@ void describe("server rendering", () => {
       )
     ).text();
     assert.match(bad, /unbalanced parenthesis/);
+    // repo: adds repositories, each asked as the viewer; past five, or with org:, the page says so.
+    const search = async (q: string) =>
+      (
+        await fetch(
+          `${base}/acceptance/atlas/search?q=${encodeURIComponent(q)}`,
+          { headers: { cookie: `githost_session=${SESSION}` } },
+        )
+      ).text();
+    const named = (n: number) =>
+      Array.from(
+        { length: n },
+        (_, i) => ` repo:acceptance/r${String(i)}`,
+      ).join("");
+    assert.match(
+      await search("parse" + named(5)),
+      /at most 5 repositories, this one included, and this one names 6/,
+    );
+    const org = await search("parse org:acme");
+    assert.match(org, /<mark[^>]*>parse<\/mark>Csv/);
+    assert.match(org, /Searched without[\s\S]{0,80}org:acme/);
   });
 
   void test("signed out, / is the front page, in the instance's name", async () => {

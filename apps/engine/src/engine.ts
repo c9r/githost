@@ -1162,6 +1162,8 @@ export interface CodeActions {
         additions: number;
         deletions: number;
         partial?: true | undefined;
+        /** The commit both share; absent when they share none. */
+        base?: string | undefined;
       };
     };
   };
