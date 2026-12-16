@@ -27,7 +27,7 @@ import type { Meter } from "@githost/lib/ratelimit";
 import { authenticate, type CallerRequest } from "../caller/caller-ops.ts";
 import { bearerOf, type Caller } from "../caller/caller.ts";
 import { ANON_PERIOD_S, chargeAddress } from "@githost/lib/shed";
-import { refuseExportTokenElsewhere } from "./export-token.ts";
+import { exportTokenReader } from "./export-token.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
@@ -138,10 +138,11 @@ async function adminCaller(call: AdminCall): Promise<AdminWho> {
       who.rate,
     );
   recordCredential(request, who.caller.principal);
-  refuseExportTokenElsewhere(
-    request.method,
-    new URL(request.url).pathname,
+  const backup = await exportTokenReader(
+    env,
     who.caller.principal,
+    req,
+    request,
   );
   if (who.caller.rate !== null)
     recordRate(
@@ -154,6 +155,12 @@ async function adminCaller(call: AdminCall): Promise<AdminWho> {
       },
       who.caller.rate,
     );
+  // A backup's token (#375): read as the scheduled backup is, for the administrator who made it.
+  if (backup !== undefined)
+    return {
+      caller: { seal: undefined, principal: backup, instanceExport: true },
+      req,
+    };
   const { principal } = who.caller;
   if (principal.kind !== "user" || principal.token !== null)
     throw new HttpError({

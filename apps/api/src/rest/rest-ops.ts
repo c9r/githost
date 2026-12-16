@@ -32,7 +32,7 @@ import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress } from "@githost/lib/shed";
 import { exportReader } from "../admin/instance-export.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
-import { refuseExportTokenElsewhere } from "../admin/export-token.ts";
+import { exportTokenReader } from "../admin/export-token.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
   MAX_BODY_BYTES,
@@ -174,12 +174,15 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
       who.rate,
     );
   recordCredential(request, who.caller.principal);
-  refuseExportTokenElsewhere(
-    request.method,
-    call.url.pathname,
+  const backup = await exportTokenReader(
+    env,
     who.caller.principal,
+    { rid, now },
+    request,
   );
-  refuseFineGrainedWrite(request, call.url, who.caller.principal);
+  // A backup's token's one write is starting and ending an export, which it's held to already.
+  if (backup === undefined)
+    refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
     recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
   if (who.caller.rate !== null)
@@ -193,6 +196,15 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
       },
       who.caller.rate,
     );
+  // A backup's token (#375): served as the scheduled backup is, for the administrator who made it.
+  if (backup !== undefined)
+    return {
+      seal: undefined,
+      principal: undefined,
+      instanceExport: { adminId: backup.id },
+      rid,
+      now,
+    };
   return {
     seal: who.caller.seal,
     principal: who.caller.principal,

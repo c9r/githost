@@ -21,9 +21,10 @@
 // no other api call mints: rev-auth) or S(api, tree), so auth's and repo's records show the backup as that administrator's reads
 // (docs/selfhost/backup.md, "Scheduled backups").
 //
-// A seam: githost/program#375's `instance-export: read` token (keys-run), for an operator's backup
-// run outside a Container, is meant to resolve through this same exportReader, to the same
-// allowlist and the same administrator, rather than through a token's own route checks.
+// githost/program#375's `instance_export: read` token, for an operator's backup run outside a
+// Container, is held to this same allowlist (isExportRead) and served the same way, acting for the
+// administrator who made it rather than the first one (export-token.ts exportTokenReader, called
+// where adminCaller and callerOf open a credential).
 //
 // Subrequests: the CredentialLimiter under one fixed key (1), the directory for the administrator
 // (1), auth's site-admin (1): CALLER_CALLS, as a credential's own. Remembered per request, so the
