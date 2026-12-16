@@ -139,7 +139,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
         .collect();
     // No blobs: the commit for the github context, and for `paths` filters the trees to diff
     // (with the base, or the parent); jobs fetch the whole tree when they check out.
-    let paths = d.rerun.is_none() && parsed.iter().any(|(_, w)| w.as_ref().is_ok_and(|w| filter::needs_paths(&w.on, &d.event)));
+    let paths = d.rerun.is_none() && d.payload.is_none() && parsed.iter().any(|(_, w)| w.as_ref().is_ok_and(|w| filter::needs_paths(&w.on, &d.event)));
     let dir = sh.cfg.data.join("dispatch").join(job::sanitize(&d.dispatch_id));
     std::fs::remove_dir_all(&dir).ok();
     let git_base = sh.gw.git_base(&d.repo);
@@ -197,7 +197,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
             }
         };
         // Triggering.
-        let fires = if d.rerun.is_some() {
+        let fires = if d.rerun.is_some() || d.payload.is_some() {
             true
         } else {
             let pr_action = d.pr.as_ref().and_then(|p| p.action.clone());
@@ -361,6 +361,13 @@ fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: 
     Ok(())
 }
 
+/// `github.event` for an event githost judged: its payload, over what every event has.
+fn judged_event(payload: &Map<String, Value>, wf: &Workflow, repository: Value, sender: Value) -> Value {
+    let mut event = Map::from_iter([("workflow".into(), json!(wf.path)), ("repository".into(), repository), ("sender".into(), sender)]);
+    event.extend(payload.clone());
+    Value::Object(event)
+}
+
 fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inputs: &Value) -> Value {
     let (owner, name) = d.repo.split_once('/').unwrap_or(("", &d.repo));
     let ref_name = d.git_ref.strip_prefix("refs/heads/").or_else(|| d.git_ref.strip_prefix("refs/tags/")).unwrap_or(&d.git_ref).to_string();
@@ -368,8 +375,9 @@ fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inp
     let repository = json!({"full_name": d.repo, "name": name, "owner": {"login": owner}});
     let sender = json!({"login": d.actor});
     let head_commit = store.commit_info(&sha).unwrap_or(Value::Null);
-    let event = match d.event.as_str() {
-        "push" => json!({
+    let event = match (d.event.as_str(), &d.payload) {
+        (_, Some(payload)) => judged_event(payload, wf, repository, sender),
+        ("push", _) => json!({
             "ref": d.git_ref,
             "before": d.before.clone().unwrap_or_else(|| ZERO.into()),
             "after": d.sha,
@@ -380,7 +388,7 @@ fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inp
             "repository": repository,
             "sender": sender,
         }),
-        "pull_request" => {
+        ("pull_request", _) => {
             let pr = d.pr.clone().unwrap_or_default();
             json!({
                 "action": pr.action.clone().unwrap_or_else(|| "synchronize".into()),
@@ -404,7 +412,7 @@ fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inp
                 "sender": sender,
             })
         }
-        "merge_group" => {
+        ("merge_group", _) => {
             let m = d.merge_group.clone().unwrap_or_default();
             json!({
                 "action": "checks_requested",
@@ -877,6 +885,24 @@ mod tests {
         assert_eq!(p[6].needs, vec!["build (linux, 1)", "build (mac, 1)", "named (1)", "named (2)"]);
         assert_eq!(p[1].strategy["job-index"], json!(1));
         assert_eq!(p[1].strategy["job-total"], json!(2));
+    }
+
+    /// An event githost judged, as it sends one: its payload is `github.event`, over what every event has.
+    #[test]
+    fn judged_events() {
+        let wf = workflow::parse("w.yml", "on: {schedule: [{cron: '0 0 * * *'}], issues: }\njobs: {j: {runs-on: x, steps: [{run: x}]}}\n").unwrap();
+        let d: Dispatch = serde_json::from_value(json!({
+            "dispatchId": "d", "repo": "acme/app", "event": "schedule", "actor": "ann",
+            "sha": "a", "ref": "refs/heads/main", "workflows": ["w.yml"], "payload": {"schedule": "0 0 * * *"},
+        }))
+        .unwrap();
+        let of = |p: &Map<String, Value>| judged_event(p, &wf, json!({"full_name": d.repo}), json!({"login": d.actor}));
+        assert_eq!(
+            of(d.payload.as_ref().unwrap()),
+            json!({"schedule": "0 0 * * *", "workflow": "w.yml", "repository": {"full_name": "acme/app"}, "sender": {"login": "ann"}})
+        );
+        let opened = json!({"action": "opened", "issue": {"number": 7}, "sender": {"login": "bo", "id": 3}});
+        assert_eq!(of(opened.as_object().unwrap())["sender"], json!({"login": "bo", "id": 3}));
     }
 
     #[test]

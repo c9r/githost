@@ -271,6 +271,21 @@ async function tokenRoutes(
   request: Request,
 ): Promise<Response | undefined> {
   if (path !== "/tokens" && !path.startsWith("/tokens/")) return undefined;
+  // Her agents whose tokens end soon, and carrying on the ones she picks; or one, at its own Account.
+  if (path === "/tokens/ending" && at.name === "a101") {
+    if (method === "GET")
+      return json(
+        JSON.stringify({ agents: endingAt(Date.now()), more: false }),
+      );
+    const b = record(await request.json());
+    return Array.isArray(b.agents) &&
+      b.agents.length > 0 &&
+      Number(b.expiresAt) > Date.now()
+      ? new Response(null, { status: 202 })
+      : refused(422, "invalid", "Expected agents and a later end");
+  }
+  if (method === "PUT" && path === "/tokens/end")
+    return json(JSON.stringify(await request.json()));
   const fixture = record(JSON.parse(at.env.TOKENS));
   const list = record(record(fixture.lists)[at.name]);
   if (Object.keys(list).length === 0)
@@ -467,6 +482,41 @@ const PUBLIC: Record<string, ReturnType<typeof view>> = {
       revokedAt: Date.UTC(2026, 10, 20),
     },
   ),
+  [`a${String(2 ** 40 + 9)}`]: view(
+    2 ** 40 + 9,
+    "ada/x-sync",
+    "Bot",
+    "x-sync",
+    {
+      ownerId: 101,
+    },
+  ),
+};
+
+/**
+ * ada's agents whose tokens end soon, as auth's GET /tokens/ending lists them: one that ended
+ * yesterday; then, in three days, one made with a token since revoked, one never used, two that start
+ * ticked, and one whose organization she doesn't own. Made at each call: a Worker has no clock before.
+ */
+const endingAt = (now: number) => {
+  const one = (agentId: number, login: string) => ({
+    agentId,
+    login,
+    endsAt: now + 3 * 86_400_000,
+    madeAt: Date.UTC(2026, 11, 1),
+    usedAt: now - 3_600_000,
+    until: null,
+    refused: null,
+    madeWith: null,
+  });
+  return [
+    { ...one(2 ** 40 + 9, "ada/x-sync"), endsAt: now - 86_400_000 },
+    { ...one(2 ** 40 + 11, "ada/y-sync"), madeWith: "revoked" },
+    { ...one(2 ** 40 + 12, "ada/z-sync"), usedAt: null },
+    one(2 ** 40 + 2, "acceptance/scout"),
+    one(2 ** 40 + 1, "ada/builder-1"),
+    one(2 ** 40 + 13, "elsewhere/bot"),
+  ];
 };
 
 /** The acceptance org's profile, as anyone reads it (auth's public view). */

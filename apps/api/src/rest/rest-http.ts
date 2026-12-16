@@ -3,6 +3,7 @@
 // a repository's ETag and If-None-Match, a renamed repository's 301. @githost/rest answers values
 // and opaque cursors; only this module turns them into URLs and headers.
 import { HttpError } from "@githost/lib/http-error";
+import { leftOut } from "@githost/rest/bodies";
 import { MAX_LIMIT, type Page, type PageQuery } from "@githost/rest/page";
 
 /** GitHub's media type, on every answer. */
@@ -205,7 +206,32 @@ function bodyTooLarge(max: number = MAX_BODY_BYTES): HttpError {
   });
 }
 
+/** The most names x-githost-not-told carries: a header has little room. */
+const MAX_NOT_TOLD = 50;
+
+/**
+ * `res` with who its write's texts name and don't tell (bodies.ts leftOut), as `x-githost-not-told`:
+ * logins, comma-separated. The write went ahead either way. A draft review tells no one yet.
+ */
+function tellingLeftOut(
+  res: Response,
+  full: string,
+  texts: readonly unknown[],
+): Response {
+  const names = leftOut(
+    texts.map((t) => (typeof t === "string" ? t : undefined)),
+    full,
+  );
+  if (names.length > 0)
+    res.headers.set(
+      "x-githost-not-told",
+      names.slice(0, MAX_NOT_TOLD).join(", "),
+    );
+  return res;
+}
+
 export {
+  tellingLeftOut,
   MAX_BODY_BYTES,
   bodyTooLarge,
   boundedText,

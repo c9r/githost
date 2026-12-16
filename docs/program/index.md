@@ -74,6 +74,5 @@ githost shows well, with no special meaning.
   people or comment once it lands ([Hooks](../using/hooks.md)). It can't yet run when an issue is
   labeled, a pull request opens or a build fails. For those, use a
   [webhook](../using/notifications.md#webhooks).
-- **Nothing runs on a schedule.** A workflow with `on: schedule` parses and never starts.
 
 **Next:** [Status and plans](status-and-plans.md): where the work stands, and what's intended.
