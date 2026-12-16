@@ -43,6 +43,8 @@ import {
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 /** The acceptance battery's administrator, through api: under any owner (the built-in org, id 1). */
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
+/** A site administrator restoring a backup, whom api has asked auth about: under any owner. */
+const ADMIN = { iss: ["api"], purpose: "admin" } as const;
 
 const json = (body: unknown, status: number): Response =>
   new Response(JSON.stringify(body), {
@@ -66,8 +68,8 @@ async function routeReposService(
 }
 
 /**
- * How the caller makes a repository under `ownerId` (creator.ts): the acceptance administrator may
- * under anyone; whom or what the owner's Tenant checks, it checks as it reserves the slot, in the
+ * How the caller makes a repository under `ownerId` (creator.ts): the acceptance administrator and a
+ * site administrator may under anyone, who then owns it as if they'd made it; whom or what the owner's Tenant checks, it checks as it reserves the slot, in the
  * same call.
  */
 function makingOf(opened: OpenedClaims | undefined, ownerId: number): Making {
@@ -77,6 +79,19 @@ function makingOf(opened: OpenedClaims | undefined, ownerId: number): Making {
   ) {
     requireService(opened, ACCEPTANCE);
     return OWN_MAKING;
+  }
+  if (
+    opened?.claims.kind === "service" &&
+    opened.claims.purpose === ADMIN.purpose
+  ) {
+    const { acting } = requireService(opened, ADMIN);
+    if (acting.kind !== "for")
+      throw new HttpError({
+        status: 403,
+        type: "service-refused",
+        message: "An administrator's restore acts for the administrator",
+      });
+    return { ...OWN_MAKING, restorer: acting.id };
   }
   const claims = requireService(opened, CREATE);
   const acting = claims.acting;
@@ -133,6 +148,7 @@ async function postRepos(
     description: create.description,
     reservationId,
     makers: making.makers,
+    restorer: making.restorer,
   });
   await settleRepo(w, repoId);
   const created: Repo.Created = {

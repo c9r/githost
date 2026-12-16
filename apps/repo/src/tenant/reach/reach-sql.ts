@@ -967,6 +967,25 @@ function selectAccess(
     .toArray()[0];
 }
 
+/** A repository's direct grants after `after` by account id, at most `limit`. */
+function listAccess(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): AccessRow[] {
+  return sql
+    .exec<AccessRow>(
+      "SELECT " +
+        ACCESS_COLUMNS +
+        " FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
+      repoId,
+      after,
+      limit,
+    )
+    .toArray();
+}
+
 /**
  * The limits someone's access to a repository stands at: a live invitation's, which a new one
  * or a grant replaces; else their direct grant's; else none.
@@ -1621,6 +1640,7 @@ export type {
 };
 export {
   limitsInForce,
+  listAccess,
   reachMigrations as migrations,
   selectAsker,
   putAsker,

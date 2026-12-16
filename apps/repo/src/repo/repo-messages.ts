@@ -220,6 +220,8 @@ interface RepoConstruct {
   readonly act: Acts.Def;
   /** The agents that made it, whom the payer's Tenant makes its admins (creator.ts); none for a person. */
   readonly makers: readonly number[];
+  /** The site administrator who made it to restore a backup into (creator.ts); null otherwise. */
+  readonly restorer: number | null;
 }
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -297,6 +299,8 @@ function parseConstruct(body: unknown): RepoConstruct {
     fork: body["fork"] === undefined ? null : parseForkInit(body["fork"]),
     act: parseAct(body["act"]),
     makers: body["makers"] === undefined ? [] : parseMakers(body["makers"]),
+    restorer:
+      body["restorer"] === undefined ? null : int(body["restorer"], "restorer"),
   };
 }
 
