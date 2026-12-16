@@ -475,11 +475,14 @@ describe("RepoService POST /git/fetch", () => {
     const visible = pack(924, 1, null).key;
     const hidden = pack(924, 2, null).key;
     /** The keys of the grant a shallow fetch of `wants` sends the engine. */
-    const granted = async (wants: string[]): Promise<readonly string[]> => {
+    const granted = async (
+      wants: string[],
+      shallow: string[] = [],
+    ): Promise<readonly string[]> => {
       const { engine, calls } = fakeEngine();
       await postFetch(
         await gitClaim(true),
-        fetchHead("rewritten", { wants, deepen: 1 }),
+        fetchHead("rewritten", { wants, shallow, deepen: 1 }),
         engine,
       );
       const [call] = calls.uploadPack;
@@ -492,6 +495,9 @@ describe("RepoService POST /git/fetch", () => {
     // A kept tip, or an id the Repo DO can't vouch for, may need what's set apart.
     expect(await granted([KEPT])).toEqual([visible, hidden]);
     expect(await granted([MAIN, "9".repeat(40)])).toEqual([visible, hidden]);
+    // A shallow clone made before the rewrite deepens from a commit that's now only set apart.
+    expect(await granted([MAIN], [KEPT])).toEqual([visible, hidden]);
+    expect(await granted([MAIN], [MAIN])).toEqual([visible]);
     // A ref moved since the scan may reach into the hidden pack (a restore): marked, it's granted.
     await runInDurableObject(
       stub(924),

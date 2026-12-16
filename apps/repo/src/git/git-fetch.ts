@@ -55,13 +55,15 @@ async function planFetch(
     head.deepenNot.length === 0 &&
     head.filter === null &&
     borrowed.length === 0;
-  // What the engine fills before it answers: not the hidden packs unless the wants may need one.
+  // What the engine fills before it answers: not the hidden packs unless the wants may need one,
+  // or the client's shallow commits do (a deepen walks from them, and one made before a rewrite may
+  // now be only in a hidden pack).
   const grant = () =>
     grantFor(
       context,
       "fetch",
       forId,
-      packsFor(context, head.wants, packs),
+      packsFor(context, [...head.wants, ...head.shallow], packs),
       borrowed,
     );
 
