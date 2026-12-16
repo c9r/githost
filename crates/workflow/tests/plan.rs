@@ -307,6 +307,22 @@ fn a_run_without_its_id_yet_says_where_it_goes() {
 }
 
 #[test]
+fn says_where_the_repository_is_and_its_default_branch() {
+    let file = "on: push\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}\n";
+    let mut e = push();
+    e["serverUrl"] = json!("https://githost.example");
+    e["defaultBranch"] = json!("trunk");
+    let r = start_with(&[(PATH, file)], e, json!({})).runs.remove(0);
+    let repo = &r.github["event"]["repository"];
+    assert_eq!(repo["default_branch"], "trunk");
+    assert_eq!(repo["html_url"], "https://githost.example/acme/app");
+    assert_eq!(repo["clone_url"], "https://githost.example/acme/app.git");
+    // Without them, it says only what it knows.
+    let r = start_with(&[(PATH, file)], push(), json!({})).runs.remove(0);
+    assert!(r.github["event"]["repository"].get("default_branch").is_none());
+}
+
+#[test]
 fn a_run_is_titled_by_its_run_name() {
     let file = "run-name: ${{ inputs.title || github.event.head_commit.message }}\non:\n  push:\n  workflow_dispatch:\n    inputs:\n      title: {}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}\n";
     let commit = json!({"commit": {"message": "Fix it\n\nbody"}});

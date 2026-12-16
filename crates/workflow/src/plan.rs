@@ -72,6 +72,8 @@ pub struct Event {
     pub run_attempt: Option<u64>,
     /// Where people reach githost.
     pub server_url: String,
+    /// The repository's default branch, as `github.event.repository.default_branch`.
+    pub default_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -771,7 +773,18 @@ fn github_context(e: &Event, wf: &Workflow, commit: &Value, inputs: &Value) -> V
     let (owner, name) = e.repo.split_once('/').unwrap_or(("", &e.repo));
     let ref_name = e.git_ref.strip_prefix("refs/heads/").or_else(|| e.git_ref.strip_prefix("refs/tags/")).unwrap_or(&e.git_ref);
     let ref_type = if e.git_ref.starts_with("refs/tags/") { "tag" } else { "branch" };
-    let repository = json!({"full_name": e.repo, "name": name, "owner": {"login": owner}});
+    let mut repository = json!({"full_name": e.repo, "name": name, "owner": {"login": owner}});
+    // What actions read of the repository beyond its name: where it is, and its default branch
+    // (paths-filter compares a push with it, for one).
+    if !e.server_url.is_empty() {
+        repository["html_url"] = json!(format!("{}/{}", e.server_url, e.repo));
+        repository["clone_url"] = json!(format!("{}/{}.git", e.server_url, e.repo));
+        repository["url"] = json!(format!("{}/api/v3/repos/{}", e.server_url, e.repo));
+    }
+    if let Some(b) = &e.default_branch {
+        repository["default_branch"] = json!(b);
+        repository["master_branch"] = json!(b);
+    }
     let sender = json!({"login": e.actor});
     let mut event = match e.event.as_str() {
         "push" => json!({

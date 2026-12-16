@@ -689,6 +689,9 @@ within 6 hours fails, saying why.
   workflow is disabled.
 - **Cancel** ends at once the jobs that haven't started. One that's running has 5 minutes for its
   `always()` steps, as on GitHub, and then its container is stopped.
+- **When an agent's act started a run**, its jobs that haven't started yet ask whether that agent may
+  still act, as its writes do. If it was stopped or revoked since, they end `cancelled`
+  without any secrets, saying who stopped it. Someone who may write here re-runs them.
 - **Concurrency groups** ([above](#concurrency)) are kept by the repository. A run or a job that waits
   for its group starts when whoever holds it finishes; it has no container while it waits.
 - A job that nothing is heard from for 15 minutes fails with "The runner stopped answering". The
