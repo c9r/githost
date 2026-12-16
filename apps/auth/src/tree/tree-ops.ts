@@ -70,6 +70,11 @@ const HAND_PAGE = 7;
  */
 const WORK_PAGE = 7;
 /**
+ * Failed steps in a row after which a repository whose hand-back still fails is passed over, so a
+ * retirement settles (about 25 minutes of backoff): its work there stays where it was, logged.
+ */
+const WORK_GIVE_UP_AFTER = 12;
+/**
  * What one tree/step may call: the listing and a retired agent's Inbox (2) and one page of work, whichever runs: a revoke's
  * children (CASCADE_PAGE), pending moves (4 × MOVE_PAGE; a stop's page of them is written locally first), a retirement's
  * return and children (1 + 3 × MOVE_PAGE), its repositories (1 + HAND_PAGE) or its work (1 + WORK_PAGE), or children
@@ -1476,16 +1481,20 @@ async function workPage(
   tree: AgentsSql.Tree,
   ownerId: number,
   cursor: string | null,
+  attempt: number,
   rid: string,
 ): Promise<
   | {
       readonly done: boolean;
       readonly next: string | null;
       readonly handed: number;
+      /** A repository's hand-back failed and will be tried again, after a backoff. */
+      readonly failed: boolean;
     }
   | undefined
 > {
   const { env, entity } = context;
+  const giveUp = attempt >= WORK_GIVE_UP_AFTER;
   try {
     const page = await InboxClient.openWork(
       {
@@ -1524,10 +1533,21 @@ async function workPage(
             repoId,
             { agentId: entity.accountId, ownerId, to },
           );
-          return { done: !answer.more, handed: answer.handed };
+          return { done: !answer.more, handed: answer.handed, failed: false };
         } catch (error) {
           console.error("tree/step: handing back work in", repoId, error);
-          return { done: isFinal(error), handed: 0 };
+          if (isFinal(error)) return { done: true, handed: 0, failed: false };
+          if (giveUp) {
+            console.error(
+              "tree/step: gave up handing back work in",
+              repoId,
+              "after",
+              attempt,
+              "failed steps",
+            );
+            return { done: true, handed: 0, failed: false };
+          }
+          return { done: false, handed: 0, failed: true };
         }
       }),
     );
@@ -1535,6 +1555,7 @@ async function workPage(
       done: visits.every((v) => v.done),
       next: page.next,
       handed: visits.reduce((n, v) => n + v.handed, 0),
+      failed: visits.some((v) => v.failed),
     };
   } catch (error) {
     console.error("tree/step: reading open work of", entity.accountId, error);
@@ -1602,12 +1623,14 @@ async function retirePage(
       tree,
       entity.ownerId,
       state.workAfter,
+      state.attempt,
       rid,
     );
     if (page === undefined) return true;
     TreeSql.advanceRetireWork(sql, page);
-    // A repository that has more takes this page again, at once.
-    return false;
+    // A repository that has more takes this page again, at once; one that failed, after a backoff
+    // (never at once: a hand-back that fails every time would otherwise run as fast as the queue).
+    return page.failed;
   }
   return false;
 }

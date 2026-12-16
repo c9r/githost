@@ -202,3 +202,38 @@ fn upload_bench() {
     eprintln!("bench: {} gets in all", gets.load(std::sync::atomic::Ordering::Relaxed));
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// A file read at the tip on a cold engine, by range (by_range.rs) and then by a fill, each on an
+/// empty cache: GITHOST_BENCH_PATH names the file (default `crates/engine/src/main.rs`).
+#[test]
+#[ignore = "a benchmark: GITHOST_BENCH_REPO names the repository"]
+fn code_read_bench() {
+    let Some(src) = std::env::var_os("GITHOST_BENCH_REPO").map(PathBuf::from) else {
+        panic!("GITHOST_BENCH_REPO: a repository's git dir");
+    };
+    let path = std::env::var("GITHOST_BENCH_PATH").unwrap_or_else(|_| "crates/engine/src/main.rs".into());
+    let net = Net::from_env();
+    let root = std::env::var_os("GITHOST_BENCH_DIR").map_or_else(std::env::temp_dir, PathBuf::from).join(format!("code-bench-{}", std::process::id()));
+    std::fs::remove_dir_all(&root).ok();
+    let remote = root.join("remote");
+    let keys = store_packs(&src, &remote);
+    let gets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let url = gateway(remote, net, gets.clone());
+    let tip = tips(&src)[0].to_string();
+    let body = serde_json::to_vec(&serde_json::json!({"repo": "r", "packs": keys, "commit": tip, "path": path})).unwrap();
+    for (label, data) in [("by range", "ranged"), ("filled", "filled")] {
+        let cfg = Cfg { data: root.join(data), ..crate::upload_tests::cfg(&url) };
+        let before = gets.load(std::sync::atomic::Ordering::Relaxed);
+        let t = Instant::now();
+        if label == "filled" {
+            drop(View::of(&cfg, "r", &keys).unwrap());
+        }
+        let out = crate::code::handle(&cfg, "blob", &body, None);
+        let size = match out {
+            crate::api::Out::Blob { size, .. } => size,
+            o => panic!("{o:?}"),
+        };
+        eprintln!("bench code blob {label}: {size} bytes in {:?}, {} gets; gets wait {:?}, at {:?} MB/s", t.elapsed(), gets.load(std::sync::atomic::Ordering::Relaxed) - before, net.rtt, net.mbps);
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
