@@ -1914,6 +1914,30 @@ describe("goal and role", () => {
     expect(await guideText()).toBe("Lead it better.");
   });
 
+  it("a resumed session keeps its goal unless given one; a start afresh has none", async () => {
+    await world();
+    const stopped = async (): Promise<void> => {
+      const live = await inAccount(
+        AGENT,
+        (c) => SessionSql.selectLive(c.sql, AGENT)?.id ?? "",
+      );
+      await move(moveOf(live, 1, "running"));
+      await move(moveOf(live, 2, "ended", { why: "stopped" }));
+    };
+    const goalNow = async (): Promise<unknown> =>
+      await inAccount(AGENT, (c) => SessionSql.selectLive(c.sql, AGENT)?.goal);
+    await started({ goal: { repo: "mona/site", number: 7 } });
+    await stopped();
+    await started({ resume: true, goal: null });
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 7 });
+    await stopped();
+    await started({ resume: true, goal: { repo: "mona/site", number: 9 } });
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 9 });
+    await stopped();
+    await started({ goal: null });
+    expect(await goalNow()).toBeNull();
+  });
+
   it("a resumed session keeps its role, read again; a start afresh has none", async () => {
     await world();
     const stopped = async (): Promise<void> => {
