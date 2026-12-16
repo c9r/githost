@@ -172,4 +172,17 @@ describe("RepoService's relay of a clone's wait", () => {
       text: JSON.stringify({ error: "githost: the readers are full" }) + "\n",
     });
   });
+
+  it("ends in an error, not a short pack, when the engine's pack is cut after the pack line", async () => {
+    const cut = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(encoder.encode("PACK half"));
+        c.error(new Error("the engine's stream was cut"));
+      },
+    });
+    const got = await read(
+      waited(linesOf(ENGINE), noConcat, () => Promise.resolve(cut)),
+    );
+    expect(got).toEqual({ error: "the engine's stream was cut" });
+  });
 });
