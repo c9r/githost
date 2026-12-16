@@ -1333,10 +1333,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
           `WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`,
         );
     } else if (cmd === "upload" && a !== undefined && b !== undefined) {
-      const sha = process.argv[5];
-      if (sha === undefined)
-        die("usage: backup upload <dir> <host> <40-hex sha>");
-      const u = await uploadCopy(resolve(a), b, sha, bucket(), verifyExport);
+      // The commit the instance ran: backup.json's version, unless given.
+      const u = await uploadCopy(
+        resolve(a),
+        b,
+        process.argv[5] ?? null,
+        bucket(),
+        verifyExport,
+      );
       log(
         `uploaded ${b}/${u.entry.dir}: ${u.entry.repositories} repositories, ${u.packsSent} packs sent and ${u.packsHeld} already there, ${u.others} other files, ${(u.bytes / 2 ** 20).toFixed(0)} MiB`,
       );
@@ -1357,7 +1361,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | upload <dir> <host> <sha> | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

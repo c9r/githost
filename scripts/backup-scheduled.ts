@@ -33,8 +33,10 @@ function need(name: string): string {
 const url = need("GITHOST_URL");
 const host = need("BACKUP_HOST");
 const sha = need("BACKUP_SHA");
-if (!/^[0-9a-f]{40}$/.test(sha)) {
-  log(`BACKUP_SHA is a full commit id, not ${sha}`);
+if (!/^[0-9a-f]{12,40}$/.test(sha)) {
+  log(
+    `BACKUP_SHA is a githost commit of 12 to 40 hex (the version tag), not ${sha}`,
+  );
   process.exit(2);
 }
 const target = targetFromEnv(env);

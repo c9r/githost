@@ -236,7 +236,7 @@ void test("a backup that doesn't verify sends nothing", async () => {
     assert.equal(b.seen.length, 0);
     await assert.rejects(
       upload(dir, "git.example.com", "0123abc", target, whole),
-      /40-hex commit/,
+      /12 to 40 hex/,
     );
   } finally {
     await b.close();
@@ -313,6 +313,43 @@ void test("packs go in the week of the backup, so a new week sends them all agai
     // Each backup reads back its own week's copy.
     await download("h", join(root, "back"), target, whole);
     assert.deepEqual(tree(join(root, "back")), tree(monday));
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("a backup's version is its 12-hex tag, given or as backup.json recorded it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const dir = backupFolder(root, "2026-12-16T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    // No version recorded and none given: nothing goes up.
+    await assert.rejects(
+      upload(dir, "h", null, target, whole),
+      /backup\.json has no version/,
+    );
+    assert.equal(b.seen.length, 0);
+    // The tag a deploy's Workers carry (codeVersionOf), recorded by the backup.
+    const json = join(dir, "backup.json");
+    writeFileSync(
+      json,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(json, "utf8")),
+        version: "0123456789ab",
+      }),
+    );
+    const u = await upload(dir, "h", null, target, whole);
+    assert.equal(u.entry.sha, "0123456789ab");
+    assert.equal(u.entry.dir, "backups/20261216T100000Z-0123456789ab");
   } finally {
     await b.close();
     rmSync(root, { recursive: true, force: true });
