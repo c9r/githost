@@ -78,13 +78,15 @@ function covered(
     return undefined;
   const live = new Set(packs.map((p) => p.key));
   const gone = cover.packs.find((k) => !live.has(k));
-  if (gone !== undefined || RefsSql.movedAwaySince(sql, cover.logSeq)) {
+  const moved =
+    gone === undefined ? RefsSql.movedAwaySince(sql, cover.logSeq) : undefined;
+  if (gone !== undefined || moved !== undefined) {
     drop(
       sql,
       cover,
       gone !== undefined
         ? `a pack it was built from (${gone}) left the list`
-        : "a ref moved away from what it holds",
+        : `a ref moved away from what it holds: ${moved?.ref ?? "?"} ${moved?.how ?? "moved"}`,
       now,
     );
     return undefined;
