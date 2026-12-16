@@ -29,54 +29,40 @@ export async function run(t: Helpers) {
   const { check, eq, ok, call, bearer, R, BASE } = t;
   const expect: Helpers["expect"] = t.expect;
   const as = (a: { token: string }) => ({ auth: bearer(a) });
-  const agentOf = async (login: string): Promise<User> => ({
-    name: login,
-    token: (
-      await ok<{ token: string }>(
-        "POST",
-        `/api/principals/${encodeURIComponent(login)}/token`,
-      )
-    ).token,
-  });
   const ALL = {
     permissions: { contents: "read", metadata: "read" },
     repositories: "all",
   };
-
-  const person = await ok<User>("POST", "/api/users", {
-    body: { login: `ms-person-${R}` },
+  const person = await t.mk("ms-person", "user");
+  /** An agent `maker` makes: its login is `<root>/<name>` (an agent's agents have its owner), its first token comes with it. */
+  const agentOf = async (
+    maker: User,
+    name: string,
+    grant?: unknown,
+  ): Promise<User> => ({
+    name: `${maker.name.split("/")[0]}/${name}`,
+    token: (
+      await ok<{ token: string }>("POST", "/api/v3/user/agents", {
+        ...as(maker),
+        body: { name, ...(grant !== undefined ? { grant } : {}) },
+      })
+    ).token,
   });
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(person),
-    body: { login: `ms-lead-${R}` },
-  });
-  const lead = await agentOf(`${person.name}/ms-lead-${R}`);
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(lead),
-    body: { login: `ms-worker-${R}`, grant: ALL },
-  });
-  const worker = await agentOf(`${person.name}/ms-worker-${R}`);
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(person),
-    body: { login: `ms-sibling-${R}` },
-  });
-  const sibling = await agentOf(`${person.name}/ms-sibling-${R}`);
-  const outsider = await ok<User>("POST", "/api/users", {
-    body: { login: `ms-outsider-${R}` },
-  });
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(outsider),
-    body: { login: `ms-stray-${R}` },
-  });
-  const stray = await agentOf(`${outsider.name}/ms-stray-${R}`);
+  const lead = await agentOf(person, `ms-lead-${R}`);
+  const worker = await agentOf(lead, `ms-worker-${R}`, ALL);
+  const sibling = await agentOf(person, `ms-sibling-${R}`);
+  const outsider = await t.mk("ms-outsider", "user");
+  const stray = await agentOf(outsider, `ms-stray-${R}`);
 
   const send = (from: User, to: string, text: unknown) =>
-    call<Sent>("POST", `/api/v3/users/${to}/messages`, {
+    call<Sent>("POST", `/api/v3/users/${encodeURIComponent(to)}/messages`, {
       ...as(from),
       body: { text },
     });
-  const take = (who: User) =>
-    ok<Taken>("GET", "/api/v3/notifications?wait=0", as(who));
+  // `wait` is seconds to park for a delivery: the system settles a message off the send, so what
+  // a check expects is waited for, and what it expects absent is not.
+  const take = (who: User, wait = 0) =>
+    ok<Taken>("GET", `/api/v3/notifications?wait=${wait}`, as(who));
 
   await check(
     "messages: a lead's and a person's reach the worker whole, each its own line, read once acknowledged",
@@ -88,7 +74,7 @@ export async function run(t: Helpers) {
       expect(/^[0-9a-f]{16}$/.test(a.json.id), `id ${a.json.id}`);
       const b = await send(person, worker.name, "And from me.");
       eq(b.status, 201, "person → worker");
-      const d = (await take(worker)).delivery;
+      const d = (await take(worker, 15)).delivery;
       expect(d !== null, "a delivery");
       eq(
         d.lines.map((l) => [
@@ -149,7 +135,7 @@ export async function run(t: Helpers) {
         201,
         "agent → its person",
       );
-      const d = (await take(sibling)).delivery;
+      const d = (await take(sibling, 15)).delivery;
       eq(
         d?.lines.map((l) => [l.text, l.from?.login]),
         [["Your branch?", worker.name]],
@@ -187,10 +173,14 @@ export async function run(t: Helpers) {
       );
       eq(
         (
-          await call("POST", `/api/v3/users/${worker.name}/messages`, {
-            auth: null,
-            body: { text: "hi" },
-          })
+          await call(
+            "POST",
+            `/api/v3/users/${encodeURIComponent(worker.name)}/messages`,
+            {
+              auth: null,
+              body: { text: "hi" },
+            },
+          )
         ).status,
         401,
         "signed out",
