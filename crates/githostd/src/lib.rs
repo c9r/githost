@@ -7,6 +7,7 @@ pub mod disk;
 pub mod ended;
 pub mod harness;
 pub mod helper;
+pub mod memory;
 pub mod runner;
 pub mod session_env;
 pub mod sweep;

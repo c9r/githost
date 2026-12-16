@@ -24,6 +24,8 @@ Parts in angle brackets, such as `<branch>`, stand for what githost fills in.
 ## Pushing with git
 
 git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason is one of these.
+When a program can act on it, a last line says which kind it is, `remote: githost: refusal code:
+<code>`, the same word REST answers as `code` ([Refusals](../api/v3.md#refusals)).
 
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
@@ -92,10 +94,12 @@ Another open branch changes the same file. Nothing was refused; talk to its auth
 request before reviewers find out at merge.
 [Who else is changing these files](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
-### `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`
-On an instance with plans, the account is past 80% of its storage or CI minutes. Past the refusal
-point, pushes answer **`githost: <account>'s storage is <used> of the <included> the <plan> plan includes …, so pushes and uploads are refused.`**
-Delete what's no longer needed, or ask the account's owner to upgrade. Clones, fetches and the API keep
+### `storage limit`
+On an instance with plans, the account is past the storage its plan allows, so pushes and uploads
+are refused. The push says how much is used, the limit, and the page to change it on. Before that, past
+80%, every push prints `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`.
+Delete what's no longer needed, or ask the account's owner to upgrade. A deleted repository counts until
+it's [deleted for good](../api/repositories.md#deleted-repositories). Clones, fetches and the API keep
 working.
 
 ## Signing in and permissions

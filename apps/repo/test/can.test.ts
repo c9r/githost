@@ -59,6 +59,8 @@ interface Case {
   readonly patterns?: readonly string[];
   /** Told can()'s whole answer, for what an outcome leaves out. */
   readonly tell?: (answer: Answer) => void;
+  /** Told the code of a refusal. */
+  readonly refusedAs?: ((code: string | undefined) => void) | undefined;
 }
 
 const person = (id: number, token: ClaimsToken | null = null): Claims => ({
@@ -89,7 +91,7 @@ const agent = (
     owner,
     chain: [owner],
     token: null,
-    credential: { kind: "token", id: "t-agent" },
+    credential: { kind: "token", id: "t-agent", expiresAt: null },
     grantVersion,
     session: null,
   };
@@ -220,11 +222,13 @@ async function decideCounted(
               warnings: [],
             }),
           teamIds: async () => [],
-          expandTeams: async () => [],
+          expandTeams: async () => ({ members: [], next: null }),
+          owns: async () => false,
           deliver: async (_t, b) => ({
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
           }),
+          audit: () => Promise.resolve(),
           unlist: async () => {},
         },
         engine: noEngine,
@@ -286,6 +290,7 @@ async function decideCounted(
           return { ok: true, role: a.role, bypass: a.bypass };
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
+          c.refusedAs?.(error.code);
           return { ok: false, status: error.status, type: error.type ?? "" };
         }
       };
@@ -313,6 +318,73 @@ const refused = (status: number, type: string): Outcome => ({
   ok: false,
   status,
   type,
+});
+
+describe("can: which refusal it is", () => {
+  it("names what's in the way: the role, the token, the grant, the branches given, protection, or a reserved ref", async () => {
+    const codeOf = async (c: Parameters<typeof decide>[0]) => {
+      let code: string | undefined;
+      const { ok } = await decide({
+        ...c,
+        refusedAs: (told) => {
+          code = told;
+        },
+      });
+      return ok ? "allowed" : code;
+    };
+    const narrow: ClaimsToken = {
+      id: "t",
+      expiresAt: null,
+      repos: "all",
+      scopes: { contents: "read" },
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+    };
+    const write = { action: "contents:write" as const, reach: writer };
+    const anyone = person(PERSON);
+    expect([
+      await codeOf({
+        ...write,
+        claims: anyone,
+        reach: { role: "read" },
+        params: push("topic"),
+      }),
+      await codeOf({
+        ...write,
+        claims: person(PERSON, narrow),
+        params: push("topic"),
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        reach: {
+          role: "write",
+          refs: [
+            { accountId: PERSON, login: "u22", patterns: ["refs/heads/a/*"] },
+          ],
+        },
+        params: push("refs/heads/b"),
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        params: push("main"),
+        patterns: ["main"],
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        params: push("refs/archive/x"),
+      }),
+    ]).toEqual([
+      "role_required",
+      "token_limit",
+      "ref_limit",
+      "branch_protected",
+      "ref_reserved",
+    ]);
+  });
 });
 
 describe("can: ref scopes", () => {
@@ -877,11 +949,13 @@ describe("can: path grants", () => {
                 warnings: [],
               }),
             teamIds: async () => [],
-            expandTeams: async () => [],
+            expandTeams: async () => ({ members: [], next: null }),
+            owns: async () => false,
             deliver: async (_t, b) => ({
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],
             }),
+            audit: () => Promise.resolve(),
             unlist: async () => {},
           },
           engine: noEngine,

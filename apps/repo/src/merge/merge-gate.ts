@@ -35,6 +35,10 @@ interface GateVerdicts {
 }
 
 interface GateInput extends GateVerdicts {
+  /** The commit the head stands for (Merge.Gate.code); absent, itself. */
+  readonly code?: Merge.Gate["code"] | undefined;
+  /** The base gained only issues and comments since the commit the head shares with it. */
+  readonly hasTipCode?: boolean | undefined;
   readonly number: number;
   /** The rule's pattern and rule for the base, or null when it's unprotected. */
   readonly protection: {
@@ -45,6 +49,11 @@ interface GateInput extends GateVerdicts {
     readonly author: Repo.AccountId;
     /** Whom a required review counts the author as; null, itself. */
     readonly authorCountsAs: Reach.CountsAs | null;
+    /**
+     * Opened by a CI job: the people its run acts for (CiRunsSql.selectPeople). The pull request
+     * counts as each of theirs too, so none of them approves it. [] for any other author.
+     */
+    readonly runPeople: readonly Repo.AccountId[];
     readonly baseRef: string;
     readonly head: Repo.Oid;
     readonly revision: number;
@@ -52,10 +61,14 @@ interface GateInput extends GateVerdicts {
   };
   /** The base's current tip, or null when the base branch doesn't exist. */
   readonly tip: Repo.Oid | null;
-  /** Who pushed the current revision, if recorded. */
+  /**
+   * Who pushed the current revision, if recorded: an account, or a CI job (no account) with the
+   * people its run acts for, who each count as its last pusher.
+   */
   readonly pusher: {
-    readonly accountId: Repo.AccountId;
+    readonly accountId: Repo.AccountId | null;
     readonly countsAs: Reach.CountsAs | null;
+    readonly runPeople: readonly Repo.AccountId[];
   } | null;
   readonly checks: readonly Merge.CheckState[];
   readonly unresolvedThreads: number;
@@ -127,14 +140,14 @@ function ownersNeeded(
  */
 function countedHint(
   sides: ReadonlyMap<Repo.AccountId, { readonly login: string; n: number }>,
-  author: Repo.AccountId,
-  pusher: Repo.AccountId | null,
+  authors: ReadonlySet<Repo.AccountId>,
+  pushers: ReadonlySet<Repo.AccountId>,
 ): string {
   const why = [...sides].slice(0, HINT_SETS).map(([id, { login, n }]) => {
     const approvals = `${String(n)} ${plural(n, "approval counts", "approvals count")} as ${login}'s`;
-    return id === author
+    return authors.has(id)
       ? `${approvals}, and so does the pull request`
-      : id === pusher
+      : pushers.has(id)
         ? `${approvals}, and so does its last push`
         : `${approvals}, so as one`;
   });
@@ -210,28 +223,40 @@ function evaluate(input: GateInput): Merge.Gate {
   // when the rule asks for an approval of the last push. An agent an agent made that nobody gave a
   // role counts as the agent above it that was given one (countsAs): so the author, the pusher and
   // each approver are compared as whom they count as, and those who count as one approve once. Given
-  // a role of its own, an agent may approve what an agent above it wrote.
+  // a role of its own, an agent may approve what an agent above it wrote. What a CI job opened or
+  // pushed counts as each person its run acts for (who pushed or dispatched it, set its schedule, or
+  // ran it again): none of them is the someone else a required review asks for.
   const sideOf = (v: Verdict): Repo.AccountId =>
     Reach.countedAs(v.authorId, v.countsAs);
   const author = Reach.countedAs(pull.author, pull.authorCountsAs);
-  const pusher =
-    reviews?.lastPush !== true || input.pusher === null
-      ? null
-      : // The author's own push is the author's side, whatever role it was given since it opened this.
-        input.pusher.accountId === pull.author
-        ? author
-        : Reach.countedAs(input.pusher.accountId, input.pusher.countsAs);
+  const authors = new Set([author, ...pull.runPeople]);
+  const pushers = new Set<Repo.AccountId>();
+  if (reviews?.lastPush === true && input.pusher !== null) {
+    const { accountId, countsAs, runPeople } = input.pusher;
+    // The author's own push is the author's side, whatever role it was given since it opened this.
+    if (accountId !== null)
+      pushers.add(
+        accountId === pull.author
+          ? author
+          : Reach.countedAs(accountId, countsAs),
+      );
+    for (const id of runPeople) pushers.add(id);
+  }
+  const lastPushed = reviews?.lastPush === true && input.pusher !== null;
+  const theirs = (v: Verdict, id: Repo.AccountId): boolean =>
+    v.authorId === id ||
+    v.authorOwnerId === id ||
+    (!isAgentId(id) && v.authorChain.includes(id));
   const fresh = input.verdicts.filter(
     (v) =>
       v.state === "APPROVED" &&
-      v.authorId !== pull.author &&
-      v.authorOwnerId !== pull.author &&
-      (isAgentId(pull.author) || !v.authorChain.includes(pull.author)) &&
+      !theirs(v, pull.author) &&
+      !pull.runPeople.some((id) => theirs(v, id)) &&
       (reviews?.dismissStale !== true || v.revision === pull.revision),
   );
   const counted = fresh.filter((v) => {
     const side = sideOf(v);
-    return side !== author && side !== pusher;
+    return !authors.has(side) && !pushers.has(side);
   });
   const approvals = [
     ...new Map(counted.map((v) => [sideOf(v), v.authorId])).values(),
@@ -242,14 +267,14 @@ function evaluate(input: GateInput): Merge.Gate {
     const login =
       v.countsAs?.login ??
       (side === author ? pull.authorCountsAs?.login : undefined) ??
-      (side === pusher ? input.pusher?.countsAs?.login : undefined);
+      (pushers.has(side) ? input.pusher?.countsAs?.login : undefined);
     const held = sides.get(side);
     if (held !== undefined)
       sides.set(side, { login: login ?? held.login, n: held.n + 1 });
     else sides.set(side, { login: login ?? "", n: 1 });
   }
   for (const [side, { login, n }] of sides)
-    if (login === "" || (side !== author && side !== pusher && n < 2))
+    if (login === "" || (!authors.has(side) && !pushers.has(side) && n < 2))
       sides.delete(side);
   const required = reviews?.count ?? 0;
   if (reviews !== null) {
@@ -275,7 +300,7 @@ function evaluate(input: GateInput): Merge.Gate {
       add({
         rule: "required_pull_request_reviews",
         reason: "approval required",
-        hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pusher === null ? "" : " other than its last pusher"}${countedHint(sides, author, pusher)}`,
+        hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pull.runPeople.length === 0 ? "" : " other than the people the workflow run that opened it acts for"}${lastPushed ? " other than its last pusher" : ""}${countedHint(sides, authors, pushers)}`,
         scope: "pull",
       });
     }
@@ -357,9 +382,10 @@ function evaluate(input: GateInput): Merge.Gate {
       });
   }
 
-  // Strict: the head must contain the base's tip (its merge would be a fast-forward).
+  // Strict: the head must contain the base's tip (its merge would be a fast-forward), or all its code.
   const behind =
     input.tip !== null &&
+    input.hasTipCode !== true &&
     methods !== null &&
     methods.merge.state !== "fast-forward" &&
     methods.merge.state !== "up-to-date";
@@ -435,6 +461,7 @@ function evaluate(input: GateInput): Merge.Gate {
     strict: checks?.strict === true,
     checked,
     head: pull.head,
+    code: input.code ?? null,
     tip: input.tip,
     bypassed,
     blockers: remaining,

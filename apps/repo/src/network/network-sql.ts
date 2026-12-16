@@ -35,6 +35,9 @@ const borrowed = (sql: SqlStorage, key: string): boolean =>
  * `holder` gives `keys` back; answers those no one holds any longer. Its own key (its prefix's) is
  * deletable when no one borrows it, else it's an orphan, kept for its borrowers. A borrowed key is
  * deletable when it was the last borrow of an orphan; while its owner holds it, the owner decides.
+ * The orphan's row stays, so a release sent again because the delete after it failed answers the same,
+ * and so does one after a borrow taken back late. A key is never used twice (it holds a random id), so
+ * the second delete finds nothing.
  */
 function release(
   sql: SqlStorage,
@@ -61,7 +64,7 @@ function release(
     );
     if (borrowed(sql, key)) continue;
     const orphan = sql
-      .exec("DELETE FROM pack_orphans WHERE key = ? RETURNING key", key)
+      .exec("SELECT 1 FROM pack_orphans WHERE key = ?", key)
       .toArray();
     if (orphan.length > 0) deletable.push(key);
   }

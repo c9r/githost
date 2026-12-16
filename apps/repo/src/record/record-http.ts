@@ -14,6 +14,7 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import * as RecordAsk from "./record-ask.ts";
 import type * as RecordBoard from "./record-board.ts";
 import * as RecordCounts from "./record-counts.ts";
+import * as RecordGuide from "./record-guide.ts";
 import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordViews from "./record-views.ts";
@@ -408,6 +409,14 @@ async function routeRecord(
           login: reader.subject.login,
         }),
       );
+    case "GET /record/guide":
+      return json(
+        await RecordGuide.guide(
+          access,
+          reader,
+          url.searchParams.get("role") ?? "",
+        ),
+      );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
     case "GET /record/board": {
@@ -524,7 +533,7 @@ function heldOn(context: Repo.Context): RecordBoard.Writes {
         RefsSql.select(context.sql, "refs/heads/" + branch) === undefined
           ? `Its branch, ${branch}, is gone.`
           : RecordWrites.isLocked(context, branch)
-            ? `${branch} is locked, so nothing on it changes.`
+            ? `${branch} is locked.`
             : null;
       judged.set(branch, held);
     }

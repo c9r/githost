@@ -1,5 +1,6 @@
 // The keys Domain's typed client (backend-client): one function a route, each one subrequest. Repo's calls
 // take its own `keys` claim for whoever it let in; `use` takes the engine's `key` claim for the agent.
+import type * as Audit from "@githost/lib/audit";
 import {
   type DomainResponse,
   type DomainStub,
@@ -42,13 +43,18 @@ async function moved(
   access: KeysAccess,
   home: Keys.Home,
   owner: Keys.Owner,
+  cause: Audit.Cause | null,
 ): Promise<void> {
-  await call(access, home, "PUT", "/owner", owner);
+  await call(access, home, "PUT", "/owner", { ...owner, cause });
 }
 
 /** At the repository's purge: every key, for good. */
-async function forget(access: KeysAccess, home: Keys.Home): Promise<void> {
-  await call(access, home, "DELETE", "/");
+async function forget(
+  access: KeysAccess,
+  home: Keys.Home,
+  cause: Audit.Cause | null,
+): Promise<void> {
+  await call(access, home, "DELETE", "/", { cause });
 }
 
 const keyPath = (ref: Keys.Ref): string => "/keys/" + String(ref.number);
@@ -85,8 +91,9 @@ async function remove(
   access: KeysAccess,
   home: Keys.Home,
   ref: Keys.Ref,
+  body: Keys.Write,
 ): Promise<void> {
-  await call(access, home, "DELETE", keyPath(ref));
+  await call(access, home, "DELETE", keyPath(ref), body);
 }
 
 const give = async (
@@ -111,14 +118,32 @@ async function takeAway(
   home: Keys.Home,
   ref: Keys.Ref,
   agentId: number,
+  body: Keys.Write,
 ): Promise<void> {
   await call(
     access,
     home,
     "DELETE",
     keyPath(ref) + "/users/" + String(agentId),
+    body,
   );
 }
+
+/** Every key `agentId` was given here: for its home, which says who may read it. */
+const givenTo = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  agentId: number,
+): Promise<readonly Keys.Given[]> =>
+  (await call(access, home, "GET", "/agents/" + String(agentId))).json<
+    readonly Keys.Given[]
+  >();
+
+const held = async (
+  access: KeysAccess,
+  home: Keys.Home,
+): Promise<Keys.HeldAnswer> =>
+  (await call(access, home, "GET", "/held")).json<Keys.HeldAnswer>();
 
 const use = async (
   access: KeysAccess,
@@ -128,4 +153,17 @@ const use = async (
   (await call(access, home, "POST", "/use", body)).json<Keys.UseAnswer>();
 
 export type { KeysAccess as Access };
-export { change, forget, give, list, moved, remove, save, takeAway, use, view };
+export {
+  change,
+  forget,
+  give,
+  givenTo,
+  held,
+  list,
+  moved,
+  remove,
+  save,
+  takeAway,
+  use,
+  view,
+};

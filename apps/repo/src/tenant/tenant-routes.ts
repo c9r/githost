@@ -20,6 +20,9 @@ import {
 } from "@githost/lib/route-table";
 import { TOLD_AT_ONCE } from "./reach/reach-askers.ts";
 
+/** `GET /reach/agent-keys/:accountId/uses`: how many repositories one page asks, at most. */
+const KEY_REPOS = 8;
+
 const TENANT_ROUTES: readonly Route[] = [
   // tenant
   {
@@ -87,13 +90,22 @@ const TENANT_ROUTES: readonly Route[] = [
     summary: "Search the Tenant's repositories (?q=&cursor=&limit=), ranked.",
   },
   {
+    aspect: "audit",
+    method: "POST",
+    path: "/audit/copies",
+    accepts: [service(["repo"], "audit")],
+    subrequests: 0,
+    summary:
+      "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing.",
+  },
+  {
     aspect: "directory",
     method: "DELETE",
     path: "/directory/repos/:repoId",
     accepts: [service(["repo"], "unlist")],
     subrequests: 0,
     summary:
-      "Unlist (Repo's delete saga). 204 also when already gone; a newer repoId under the same name is untouched.",
+      "Unlist (Repo's delete saga), with the act that purged it ({cause}). 204 also when already gone; a newer repoId under the same name is untouched.",
   },
   {
     aspect: "directory",
@@ -144,7 +156,34 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "authorize")],
     subrequests: 0,
     summary:
-      "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or with no grant or chain kept, may not.",
+      "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or stopped, or with no grant or chain kept, may not.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/agent-keys/:accountId",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "At the agent's home, before a person's letting it use a key is written: {repoId}. 204; 404 when it isn't homed here.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/agent-keys/:accountId/uses",
+    accepts: [principal],
+    subrequests: KEY_REPOS + 1,
+    summary:
+      "The saved keys an agent has, at its home (?after=<repoId>): Reach.AgentKeyUses, by repository, from each one's keys object (at most 8 a page), named by the directory, with whether the reader may take them away. For the agent, its chain or the Tenant's owners, on a full credential. 503 rather than leave a repository out.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/agent-keys/:accountId",
+    accepts: [service(["auth", "api", "web"], "reach")],
+    subrequests: 0,
+    summary:
+      "At the agent's home: the repositories where it may have a saved key, Reach.AgentKeys, and whether an agent below it may have one. Never too few; each repository says whether it still has one.",
   },
   {
     aspect: "reach",
@@ -221,6 +260,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "POST",
+    path: "/reach/together",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "{accounts: [a, b]} to whether one repository here gave each a role (its owner's, an organization's owner's, a team's or a direct grant; never public or base read), and the other Tenants each stands in when homed here (≤200): an Inbox's check of who may message whom across owners.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
     path: "/reach/roles",
     whileStopped: true,
     accepts: [
@@ -256,7 +304,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "teams")],
     subrequests: 0,
     summary:
-      "{slugs ≤10, actorId} to {teams: [{slug, teamId, members ≤50, truncated}]}, read live (notify's team mentions, one call per event); none unless actorId is the org's member. 422 too-many-slugs.",
+      "{slugs ≤10, actorId, after?} to {members ≤100, next}: whom the teams hold between them, read live, a page at a time (notify's team mentions, one call a page); none unless actorId is the org's member. 422 too-many-slugs.",
   },
   {
     aspect: "reach",
@@ -377,7 +425,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/teams",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer, or a site administrator's backup through api).",
@@ -386,7 +435,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/grants",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of a repository's direct grants as written, by account id (?after, ?limit ≤100): {grants: [{accountId, role, refs, paths}], next}, for its export (a repository admin, or a site administrator's backup through api).",
@@ -395,7 +445,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/shut-out",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of the agents shut out of a repository, by account id (?after, ?limit ≤100): {accountIds, next}, for its export (a repository admin, or a site administrator's backup through api).",
@@ -673,4 +724,4 @@ const TENANT_ROUTES: readonly Route[] = [
   },
 ];
 
-export { TENANT_ROUTES };
+export { KEY_REPOS, TENANT_ROUTES };

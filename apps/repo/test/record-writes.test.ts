@@ -240,6 +240,7 @@ function owner(): CanAnswer {
       login: "octo",
       kind: "user",
       chain: [],
+      app: null,
     },
     pushes: true,
     withheld: [],
@@ -1042,7 +1043,7 @@ describe("record: writes", () => {
     expect(out.behalf).toEqual([403, false, 201, true]);
     expect(out.held).toEqual([
       [true, null],
-      [false, "project/api is locked, so nothing on it changes."],
+      [false, "project/api is locked."],
       // Protected, not locked: githost commits the move.
       [true, null],
       [false, "Its branch, project/api, is gone."],
@@ -1848,6 +1849,13 @@ describe("record: writes", () => {
       const written = ViewsFile.writeViews(null, add);
       if ("refused" in written) throw new Error(written.refused);
       await keep(fake, added.path, written.text);
+      // Beside the issues, and not Markdown: a push like any other, so checks start over.
+      const { sql } = access.context;
+      const pushed = ProvenanceSql.selectCommitPushes(sql, [added.commit]).get(
+        added.commit,
+      );
+      expect(pushed).toMatchObject({ as: null });
+      expect(ProvenanceSql.standsFor(sql, added.commit)).toBeNull();
       const read = await RecordViews.readViews(access, owner(), "");
       // Someone saved it meanwhile: a save from the older read is refused.
       const stale = await refused(
@@ -2898,6 +2906,17 @@ describe("record: issue files by number", () => {
       );
       expect(column(page2.json, "number")).toEqual([row]);
       expect(at(page2.json, "next")).toBeNull();
+      // The same page by its number, in each order, and nothing past the end.
+      for (const [q, want] of [
+        ["limit=1&skip=1", [row]],
+        ["limit=1&skip=1&direction=asc", [n]],
+        ["limit=2&skip=2", []],
+        ["limit=2&skip=9", []],
+      ] as const)
+        expect(
+          column((await list("files=true&" + q)).json, "number"),
+          q,
+        ).toEqual(want);
       for (const [q, want] of [
         ["labels=BUG", [n]],
         ["assignee=9", []],
@@ -3178,6 +3197,22 @@ describe("record: issue files by number", () => {
         as: "issue",
         act: { role: "read" },
       });
+      // It stands for the code under the owner's issue and this comment, so checks there hold here;
+      // the owner's, who could push it, is marked the same, with their role.
+      const opened = ProvenanceSql.selectCommitPushes(sql, [made.commit]).get(
+        made.commit,
+      );
+      expect(opened).toMatchObject({ as: "issue", act: { role: "admin" } });
+      const under = ProvenanceSql.standsFor(sql, made.commit);
+      expect(under?.since).toBe(1);
+      expect(ProvenanceSql.standsFor(sql, row?.added_sha ?? "")).toEqual({
+        oid: under?.oid,
+        since: 2,
+      });
+      // Markdown anywhere else, or anything but Markdown beside an issue, is code's.
+      for (const p of ["README.md", "issues/views.yaml", "docs/issues/a.md"])
+        expect(RecordOps.changesNoCode(sql, [path, p])).toBe(false);
+      expect(RecordOps.changesNoCode(sql, [path])).toBe(true);
       await keep(fake, path, RecordText.commentText(forged));
 
       // Her own comment is hers to change, and nobody else's is; a triager's role doesn't change hers.

@@ -1733,6 +1733,8 @@ const ciWorkflow = {
   state: "active",
   createdAt: now - 72 * H,
   updatedAt: now - 72 * H,
+  canStart: true,
+  unsupportedEvents: [],
 };
 const ciRun = (runId: number, over: Record<string, unknown>) => ({
   repoId: 7,
@@ -1863,6 +1865,45 @@ const ciJobs = [
   }),
 ];
 
+// Jobs whose logs are only live parts: 23's runner died four hours ago, its log never stored; 24
+// runs. Not in run 11's list.
+const ciLiveJobs = [
+  ciCheck(23, {
+    key: "deploy",
+    name: "deploy",
+    conclusion: "failure",
+    log: "live",
+    steps: [step(1, "Ship", "failure")],
+  }),
+  ciCheck(24, {
+    key: "soak",
+    name: "soak",
+    status: "in_progress",
+    conclusion: null,
+    completedAt: null,
+    log: "live",
+    steps: [
+      {
+        ...step(1, "Soak", "success"),
+        status: "in_progress",
+        conclusion: null,
+        completedAt: null,
+      },
+    ],
+  }),
+];
+/** Each one's parts, as many as its live log has: one line a part. */
+const CI_PARTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["23", ["##[group]Run ship\n", "pushing\n", "stopped mid"]],
+  [
+    "24",
+    [
+      "##[group]Run soak\n",
+      ...Array.from({ length: 8 }, (_, i) => `tick ${String(i)}\n`),
+    ],
+  ],
+]);
+
 /** repo's CI routes for atlas, or undefined for a path that isn't one. */
 function ciAnswer(url: URL): Response | undefined {
   const p = url.pathname;
@@ -1883,6 +1924,33 @@ function ciAnswer(url: URL): Response | undefined {
       items,
       next: null,
       total: filters > 1 ? null : items.length,
+    });
+  }
+  // Run 11 made two artifacts, one of them expired; no other run made any.
+  if (p === "/ci/artifacts") {
+    const made = url.searchParams.get("run") === "11";
+    const at = { runId: 11, attempt: 1, jobId: 21, digest: null };
+    const artifacts = [
+      { ...at, artifactId: 2, name: "report", bytes: 20_480, state: "ready" },
+      { ...at, artifactId: 1, name: "trace", bytes: 900, state: "expired" },
+    ].map((a) => ({ ...a, createdAt: now, updatedAt: now, expiresAt: now }));
+    return json(made ? { total: 2, artifacts } : { total: 0, artifacts: [] });
+  }
+  // A live log, six parts a read, as repo's.
+  const live = /^\/ci\/jobs\/(\d+)\/log\/live$/.exec(p);
+  if (live !== null) {
+    const parts = CI_PARTS.get(live[1] ?? "");
+    if (parts === undefined)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const after = Number(url.searchParams.get("after") ?? "0");
+    const next = Math.max(after, Math.min(parts.length, after + 6));
+    return json({
+      jobId: Number(live[1]),
+      status: live[1] === "24" ? "in_progress" : "completed",
+      complete: false,
+      parts: parts.length,
+      next,
+      text: parts.slice(after, next).join(""),
     });
   }
   // A job's stored log a range at a time: test's (22) in one range; build's (21) runs on past
@@ -2007,7 +2075,7 @@ function ciAnswer(url: URL): Response | undefined {
   if (job !== null) {
     const id = Number(job[2]);
     const found =
-      ciJobs.find((j) => j.checkId === id) ??
+      [...ciJobs, ...ciLiveJobs].find((j) => j.checkId === id) ??
       (job[1] === "checks" && id === 30
         ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
         : undefined);
@@ -2998,6 +3066,7 @@ export class RepoDomain {
           string,
           {
             pushedBy: { accountId: number; ownerId: number | null } | null;
+            app: string | null;
             title: string;
             value: string;
           }
@@ -3005,13 +3074,22 @@ export class RepoDomain {
       > = {
         "decisions/launch.md": {
           pushedBy: { accountId: BUILDER, ownerId: ADA },
+          app: null,
           title: "Launch on Monday?",
           value: "Ship",
         },
         "decisions/naming.md": {
           pushedBy: null,
+          app: null,
           title: "Call it atlas?",
           value: "atlas",
+        },
+        // Ada's, from a connected chat.
+        "decisions/pricing.md": {
+          pushedBy: { accountId: ADA, ownerId: null },
+          app: "Claude (claude.ai)",
+          title: "Charge for seats?",
+          value: "Wait",
         },
       };
       const settled = decidedIn[path];
@@ -3059,7 +3137,11 @@ export class RepoDomain {
           },
           decision: {
             oid: oid(0xb2),
-            decided: { ...deciding, pushedBy: settled.pushedBy },
+            decided: {
+              ...deciding,
+              pushedBy: settled.pushedBy,
+              app: settled.app,
+            },
             known: true,
             feedback: null,
           },
@@ -3655,6 +3737,17 @@ export class RepoDomain {
       });
     }
     if (url.pathname === "/refs") {
+      // The branches and tags a path starts with, whole segments only.
+      const leads = url.searchParams.get("leads");
+      if (leads !== null)
+        return json({
+          items: [...refs, ...topics].filter((r) =>
+            `${leads}/`.startsWith(
+              `${leads.startsWith("refs/") ? r.name : r.name.replace(/^refs\/(heads|tags)\//, "")}/`,
+            ),
+          ),
+          next: null,
+        });
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.
       const prefix = url.searchParams.get("prefix") ?? "";
       const limit = Number(url.searchParams.get("limit") ?? "100");
@@ -4799,6 +4892,7 @@ export class RunnerQueueDomain {
           result: { ok: false, error: "claude: not logged in on this machine" },
         },
       ],
+      openJobs: 0,
       jobsPrunedBefore: null,
     });
   }

@@ -37,12 +37,21 @@ export type CiConclusion =
   | "stale"
   | "startup_failure";
 
+/** A workflow on, or why it is off: by hand, its repository idle for 60 days, or brought by a fork (GitHub's). */
+export type WorkflowState =
+  | "active"
+  | "disabled_manually"
+  | "disabled_inactivity"
+  | "disabled_fork";
+
 /** The parts of Repo's WorkflowVal the workflow shape reads. */
 export interface WorkflowFacts {
   readonly workflowId: number;
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: WorkflowState;
+  readonly canStart: boolean;
+  readonly unsupportedEvents: readonly string[];
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -248,6 +257,9 @@ export function workflowShape(s: Shaping, w: WorkflowFacts) {
     name: w.name,
     path: w.path,
     state: w.state,
+    // Ours: GitHub starts every event it accepts.
+    can_start: w.canStart,
+    unsupported_events: w.unsupportedEvents,
     created_at: iso(w.createdAt),
     updated_at: iso(w.updatedAt),
     url: apiOf(s) + "/actions/workflows/" + w.workflowId,

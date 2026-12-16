@@ -1,0 +1,104 @@
+---
+/**
+ * /pricing: what it costs on this instance, and everything you get (lib/features.ts), each line
+ * opening the docs page that shows how. Public, the same for everyone, in the reader's theme; its
+ * header is the docs' (a server island), so the page itself asks nobody who's there. One call:
+ * auth's sign-in info, for the instance's name, its plans and whether joining is open.
+ *
+ * The price follows the operator's PLANS (docs/selfhost/deploy.md, "Plans and limits"): one free
+ * plan is said in a sentence; priced plans are cards; with none (an instance that sells nothing),
+ * the page is the list. "pricing" is a reserved login (apps/auth/src/account/names.ts).
+ * The words are brand-lead's (program repository, projects/brand/issues/feature-list.md).
+ */
+import Layout from "../layouts/Layout.astro";
+import Button from "../components/Button.astro";
+import FeatureList from "../components/FeatureList.astro";
+import type * as Service from "@githost/auth/service";
+import { noSignInInfo } from "../lib/signin";
+import { limitsPhrase, onlyFree, rows, unlimitedOf } from "../lib/plans";
+
+const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
+const name = info.name.trim() || "githost";
+const canJoin = info.providers.length > 0 && info.join !== "invite";
+const plans = info.plans !== null && info.plans.length > 0 ? info.plans : null;
+const free = onlyFree(plans);
+const unlimited = plans !== null ? unlimitedOf(plans) : "";
+const OPENS = "Each line opens the page that shows you how.";
+const title = free !== undefined ? `${name} is free today` : plans !== null ? "Pricing" : "What you get";
+const description =
+  free !== undefined
+    ? `${name} is free today, with ${limitsPhrase(free)}. Here’s everything you get.`
+    : `Everything you get with ${name}, and what it costs.`;
+---
+<Layout title={plans !== null ? "Pricing" : "What you get"} description={description} readerHeader="Pricing">
+  <article class="pricing" aria-labelledby="pricing-title">
+    <header class="pr-head">
+      <h1 id="pricing-title">{title}</h1>
+      {free !== undefined ? (
+        <p class="pr-lede"><strong>One plan for now: {limitsPhrase(free)}.</strong> You pay for your agents’ models yourself, as you do now. Here’s what you get. {OPENS}</p>
+      ) : plans === null ? (
+        <p class="pr-lede"><strong>githost is open source, under the MIT license.</strong> Here’s what you get. {OPENS}</p>
+      ) : null}
+    </header>
+
+    {plans !== null && free === undefined && (
+      <section class="pr-plans" aria-label="Plans">
+        <ul class="plan-list">
+          {plans.map((p) => (
+            <li class="plan" aria-labelledby={`plan-${p.id}`}>
+              <h2 id={`plan-${p.id}`} class="plan-label">{p.label}</h2>
+              {p.price && <p class="plan-price">{p.price}</p>}
+              {p.description && <p class="plan-desc">{p.description}</p>}
+              <dl class="plan-ruled">
+                {rows(plans, p).map((r) => <div><dt>{r.k}</dt><dd>{r.v}</dd></div>)}
+              </dl>
+            </li>
+          ))}
+          {/* Every instance runs the same open source, so any instance that shows pricing says so (owner, 2026-12-11). */}
+          <li class="plan" aria-labelledby="plan-selfhost">
+            <h2 id="plan-selfhost" class="plan-label">Self-hosted</h2>
+            <p class="plan-price">Open source</p>
+            <div class="plan-ruled">
+              <p class="plan-desc">githost is made to run on your own Cloudflare account, under the MIT license. Installing it there isn’t ready yet.</p>
+              <a class="plan-link" href="/docs/selfhost">Where self-hosting stands</a>
+            </div>
+          </li>
+        </ul>
+        {unlimited !== "" && <p class="plan-note">Every plan here includes unlimited {unlimited}.</p>}
+        <p class="pr-lede pr-after">Here’s what you get on every plan. {OPENS}</p>
+      </section>
+    )}
+
+    <FeatureList form="whole" level={2} />
+
+    <div class="pr-cta">
+      {canJoin ? <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button> : <Button variant="primary" size="lg" href="/signin">Sign in</Button>}
+      <a href="/docs">Read the docs</a>
+    </div>
+  </article>
+</Layout>
+<style>
+  .pricing { max-width: 76rem; margin: 0 auto; padding-bottom: clamp(3rem, 6vw, 5rem); }
+  .pr-head { padding: clamp(1.5rem, 5vw, 4rem) 0 clamp(2rem, 4vw, 3.5rem); }
+  .pr-head h1 { margin: 0; font-family: var(--font-display); font-size: clamp(2.5rem, 1.6rem + 3.6vw, 4.5rem); font-weight: 600; line-height: 1.02; letter-spacing: -0.035em; text-wrap: balance; }
+  .pr-lede { max-width: 52rem; margin: clamp(1rem, 2vw, 1.5rem) 0 0; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.4375rem); line-height: 1.45; color: var(--fg-muted); text-wrap: pretty; }
+  .pr-lede strong { font-weight: var(--fw-medium); color: var(--fg-default); }
+  .pr-after { margin-bottom: clamp(2rem, 4vw, 3.5rem); }
+  .pr-cta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); padding-top: clamp(2rem, 4vw, 3rem); border-top: 1px solid var(--border-default); }
+  .pr-cta a:not(.btn) { color: var(--fg-default); font-weight: var(--fw-semibold); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
+
+  /* Plans, where the operator sells some: the cards the front page used to carry. */
+  .plan-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+  .plan { display: flex; flex-direction: column; gap: var(--space-2); padding: 1.5rem; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); }
+  .plan-label { margin: 0; font-size: var(--text-md); font-weight: var(--fw-medium); }
+  .plan-price { margin: 0; font-family: var(--font-display); font-size: 1.75rem; font-weight: 600; letter-spacing: -0.01em; }
+  .plan-desc { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--fg-muted); }
+  .plan-ruled { margin: var(--space-2) 0 0; border-top: 1px solid var(--border-default); }
+  .plan-ruled div { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; font-size: var(--text-sm); }
+  .plan-ruled div + div { border-top: 1px solid var(--border-default); }
+  .plan-ruled dt { color: var(--fg-muted); }
+  .plan-ruled dd { margin: 0; font-weight: var(--fw-medium); }
+  div.plan-ruled { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding-top: var(--space-2); }
+  .plan-link { font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .plan-note { margin: var(--space-4) 0 0; font-size: var(--text-sm); color: var(--fg-muted); }
+</style>

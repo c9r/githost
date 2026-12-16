@@ -13,6 +13,7 @@ import {
   type OpenedClaims,
   requireService,
 } from "@githost/lib/claims";
+import * as Audit from "@githost/lib/audit";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, type Routing } from "@githost/lib/routing";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
@@ -38,6 +39,7 @@ import {
   requireCreateRepository,
   type Making,
 } from "./creator.ts";
+import { overLimit } from "./over-limit.ts";
 
 /** A front creating for its caller, on the caller's seal: under the caller's own account. */
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
@@ -78,7 +80,7 @@ function makingOf(opened: OpenedClaims | undefined, ownerId: number): Making {
     opened.claims.purpose === ACCEPTANCE.purpose
   ) {
     requireService(opened, ACCEPTANCE);
-    return OWN_MAKING;
+    return { ...OWN_MAKING, cause: Audit.causeOf(opened.claims) };
   }
   if (
     opened?.claims.kind === "service" &&
@@ -91,7 +93,8 @@ function makingOf(opened: OpenedClaims | undefined, ownerId: number): Making {
         type: "service-refused",
         message: "An administrator's restore acts for the administrator",
       });
-    return { ...OWN_MAKING, restorer: acting.id };
+    const cause = Audit.causeOf(opened.claims, true);
+    return { ...OWN_MAKING, cause, restorer: acting.id };
   }
   const claims = requireService(opened, CREATE);
   const acting = claims.acting;
@@ -148,6 +151,7 @@ async function postRepos(
     description: create.description,
     reservationId,
     makers: making.makers,
+    cause: making.cause,
     restorer: making.restorer,
   });
   await settleRepo(w, repoId);
@@ -226,11 +230,7 @@ async function claimAndReserve(
   }
   if (!reserved.ok) {
     await releaseRepo(w, repoId);
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: reserved.message,
-    });
+    throw overLimit(reserved);
   }
 
   return {

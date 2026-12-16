@@ -224,6 +224,8 @@ function applyRefs(
             after: c.new,
             // Unknown counts as a rewrite (protect.rs's check): the outdate then reads both sides.
             forced: c.forced !== false,
+            act: write.act,
+            quiet: write.standsFor !== undefined,
           },
           now,
         );
@@ -433,10 +435,6 @@ async function restoreKept(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
       session,
-      chain: subject.chain,
-      countsAs: answer.countsAs,
-      login: subject.login,
-      accepted: true,
     };
     const [result] = applyRefs(
       access,
@@ -637,9 +635,6 @@ async function deleteRef(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
       session,
-      chain: subject.chain,
-      countsAs: answer.countsAs,
-      login: subject.login,
     };
     const [result] = applyRefs(
       access,

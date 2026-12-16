@@ -29,6 +29,10 @@ export type ChangeFacts =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  /** A connected app recorded this answer as you. */
+  | { readonly kind: "answered"; readonly to: string }
+  /** The app it was done through. */
+  | { readonly kind: "through"; readonly app: string }
   | {
       readonly kind: "head";
       readonly from: string;
@@ -281,6 +285,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
     repository: null,
     people: s.people,
   });
+  const retired =
+    t.retiredMentionId === null ? undefined : s.people(t.retiredMentionId);
   return {
     thread: String(t.threadId),
     reason: t.reason,
@@ -300,6 +306,10 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
         : words === ""
           ? t.reason.replace(/_/g, " ")
           : words + (by.length === 0 ? "" : " by " + by.join(", ")),
+    /** Meant for this agent, retired since: you're its nearest active ancestor. */
+    ...(retired === undefined
+      ? {}
+      : { retired_mention: { login: retired.login } }),
     /** How its commenter asked to be heard: `now`, or `send`, at the agent's next pause. */
     ...(t.reach === null ? {} : { reach: t.reach }),
     ...(t.watch === null
@@ -323,6 +333,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
+                  /** An agent of another owner, who shares a repository with it. */
+                  ...(t.relation === "reader" ? { other_owner: true } : {}),
                 },
               }),
           text: t.text,
@@ -527,6 +539,15 @@ export interface SummaryFacts {
   readonly login?: string | undefined;
 }
 
+/**
+ * It tells a decision's asker what came of it: only a decision is decided or given feedback, and
+ * its asker hears of both as a change or a comment.
+ */
+const toAsker = (s: SummaryFacts): boolean =>
+  s.change.items.some(
+    (c) => c.kind === "feedback" || (c.kind === "state" && c.to === "decided"),
+  );
+
 /** Why it's yours, in GitHub's words for the reason. */
 function whyOf(s: SummaryFacts): string {
   const reason = s.reason;
@@ -541,7 +562,7 @@ function whyOf(s: SummaryFacts): string {
     case "author":
       return "You opened it";
     case "comment":
-      return "You commented";
+      return toAsker(s) ? "You asked" : "You commented";
     case "hook": {
       // The hook's, never anyone's who set it off: they didn't write it. What did is said after.
       const said = s.change.items.find((c) => c.kind === "said");
@@ -553,7 +574,7 @@ function whyOf(s: SummaryFacts): string {
       return on === null ? hook : hook + ", " + on;
     }
     case "state_change":
-      return "You closed or reopened it";
+      return toAsker(s) ? "You asked" : "You closed or reopened it";
     case "delegated": {
       // It concerns an agent: named, with who made it (brand: never "your agent", never "owned by").
       const a = s.actor;
@@ -572,8 +593,13 @@ function whyOf(s: SummaryFacts): string {
           : globWords(glob);
       return what === "" ? "Watching" : "Watching " + what;
     }
-    case "decision":
-      return "Decision needed";
+    case "decision": {
+      // Told of their own act because an app made it as them: what it recorded, first.
+      const mine = s.change.items.find((c) => c.kind === "answered");
+      return mine?.kind === "answered"
+        ? "Recorded as your answer: " + mine.to
+        : "Decision needed";
+    }
     case "next":
       return "You're next";
     case "goal_closed":
@@ -632,6 +658,10 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "new feedback";
+    case "answered":
+      return undefined;
+    case "through":
+      return "through " + c.app;
     case "head":
       return c.commits === undefined
         ? "new commits"
@@ -692,6 +722,11 @@ function commonDir(paths: readonly string[]): string {
 export function notificationSummary(s: SummaryFacts, shown?: string): string {
   const parts = [whyOf(s)];
   const said = s.change.items
+    .filter(
+      (c) =>
+        c.kind === "through" ||
+        !s.change.items.some((x) => x.kind === "answered"),
+    )
     .map((c) => changeOf(c, s.reason))
     .filter((p): p is string => p !== undefined)
     .slice(0, 2);

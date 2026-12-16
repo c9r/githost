@@ -3,7 +3,10 @@
 // reviewers from DO SQL, computes the recipients, and puts one notification per recipient on the
 // outbox, with the actor's own look beside them. It makes no call. Its writes are bounded by the
 // item's caps: the author, MAX_ASSIGNEES assignees, one named account and the mentions one text
-// resolved (MAX_LOOKUP at most), so no event needs a page.
+// resolved (MAX_LOOKUP at most). Only the teams it mentions have no cap: their first page is told
+// here, and the rest a page a message (notify-actor.ts).
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
@@ -66,6 +69,7 @@ interface Told {
   readonly accountId: number;
   readonly reason: Inbox.Reason;
   readonly reach: Inbox.ReachChoice | null;
+  readonly mine?: boolean;
 }
 
 const reachOf = (v: unknown): Inbox.ReachChoice | null =>
@@ -98,7 +102,12 @@ function toldOf(event: Events.Val): Told[] {
     const given: unknown = Reflect.get(t, "reason");
     const reason = TOLD_REASONS.find((r) => r === given);
     if (typeof accountId === "number" && reason !== undefined)
-      out.push({ accountId, reason, reach: reachOf(Reflect.get(t, "reach")) });
+      out.push({
+        accountId,
+        reason,
+        reach: reachOf(Reflect.get(t, "reach")),
+        ...(Reflect.get(t, "mine") === true ? { mine: true } : {}),
+      });
   }
   return out;
 }
@@ -198,20 +207,78 @@ function recordFile(
     });
 }
 
-/** Notify each recipient of `event` through `outbox`; nothing for a type that notifies no one. */
+interface TeamPageMessage {
+  readonly type: "notify/team-page";
+  /** The event that mentions the teams, by its seq in the log. */
+  readonly seq: number;
+  /** The organization whose teams they are: the repository's owner when it was written. */
+  readonly orgId: number;
+  readonly slugs: readonly string[];
+  /** Everyone up to this account has been told. */
+  readonly after: number;
+  /** Failures in a row at this page. */
+  readonly tries: number;
+}
+
+function enqueueTeamPage(
+  sql: Repo.Context["sql"],
+  message: Omit<TeamPageMessage, "type">,
+  scheduled?: number,
+): void {
+  const queued: TeamPageMessage = { type: "notify/team-page", ...message };
+  QueueSql.enqueue(sql, queued, {
+    priority: Queue.PRIORITY_BACKGROUND,
+    scheduled,
+  });
+}
+
+/**
+ * Notify each recipient of `event` through `outbox`; nothing for a type that notifies no one. The
+ * teams it mentions past their first page go on from the queue, armed in the same transaction.
+ */
 function record(
   context: Pick<Repo.Context, "sql" | "entity">,
   event: Events.Val,
   outbox: Notify.Outbox,
 ): void {
   if (!NotifyRecipients.notifies(event.type)) return;
+  const rest = event.teamMentions?.rest ?? null;
+  if (rest !== null)
+    enqueueTeamPage(context.sql, {
+      seq: event.seq,
+      orgId: context.entity.ownerId,
+      ...rest,
+      tries: 0,
+    });
   if (event.subject.kind === "file") {
     recordFile(context, event, outbox);
     return;
   }
+  deliver(context, event, outbox, event.teamMentions?.members ?? [], null);
+}
+
+/** A later page of the teams `event` mentions: tells those of `members` nothing else told. */
+function recordTeamPage(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  members: readonly number[],
+): void {
+  deliver(context, event, outbox, members, "team_mention");
+}
+
+/** An issue's or a pull request's event to whom it tells; `only` those told for that reason. */
+function deliver(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  teamMentions: readonly number[],
+  only: Inbox.Reason | null,
+): void {
   const number = itemNumber(event);
   if (number === null) return;
   const { sql, entity } = context;
+  // An issue file's has no row: its people are told by its own record.file_changed.
   const row = IssuesSql.selectRow(sql, number);
   if (row === undefined) return;
   const named = namedOf(event);
@@ -221,7 +288,7 @@ function record(
     authorId: row.authorId,
     assignees: IssuesSql.selectAssignees(sql, number),
     mentions: mentionsOf(event),
-    teamMentions: event.teamMentions ?? [],
+    teamMentions,
     named,
     told: toldOf(event),
   });
@@ -276,7 +343,8 @@ function record(
         : NotifyState.UNCHANGED,
       reason,
     );
-  for (const [accountId, reason] of recipients)
+  for (const [accountId, reason] of recipients) {
+    if (only !== null && reason !== only) continue;
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
@@ -287,8 +355,9 @@ function record(
         reach: choiceFor(event, accountId),
       },
     });
+  }
   // The actor's own change is a look: their thread on the item is read up to it.
-  if (event.actor !== null)
+  if (event.actor !== null && only === null)
     outbox.put(Notify.inboxDest(event.actor.accountId), {
       type: "inbox/delivery",
       at: event.at,
@@ -300,4 +369,5 @@ function record(
     });
 }
 
-export { record };
+export type { TeamPageMessage };
+export { enqueueTeamPage, record, recordTeamPage };

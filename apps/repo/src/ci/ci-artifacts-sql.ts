@@ -253,6 +253,16 @@ function upsertSummary(
   );
 }
 
+/** How long job `jobId`'s step summary is; undefined when it stored none. */
+function selectSummary(sql: SqlStorage, jobId: number): number | undefined {
+  return sql
+    .exec<{ readonly bytes: number }>(
+      "SELECT bytes FROM ci_summaries WHERE job_id = ?",
+      jobId,
+    )
+    .toArray()[0]?.bytes;
+}
+
 /** Run `runId`'s newest ready artifact of each name, of any attempt, newest first (download-artifact's). */
 function selectRunNewest(
   sql: SqlStorage,
@@ -291,5 +301,6 @@ export {
   selectReadyNamed,
   setState,
   setUploadId,
+  selectSummary,
   valOf,
 };

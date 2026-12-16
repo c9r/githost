@@ -85,7 +85,11 @@ function pusherOf(u: ReturnType<People>): {
   kind: string;
   at: string | null;
 } {
-  return { login: u.login, kind: u.type === "Bot" ? "agent" : "user", at: null };
+  return {
+    login: u.login,
+    kind: u.type === "Bot" ? "agent" : "user",
+    at: null,
+  };
 }
 
 /** A decision file as pages list it: its front matter read, and its facts' people named. */
@@ -120,6 +124,7 @@ export function decisionOf(
               by.pushedBy === null
                 ? null
                 : pusherOf(who(by.pushedBy.accountId)),
+            app: by.app,
           }
         : null,
     known: decided === null || facts.known,
@@ -145,8 +150,7 @@ export function decisionPageOf(
   const named = (x: string) => {
     const n = x.replace(/^@/, "").toLowerCase();
     return (
-      n === me ||
-      (me !== undefined && !n.includes("/") && me.endsWith(`/${n}`))
+      n === me || (me !== undefined && !n.includes("/") && me.endsWith(`/${n}`))
     );
   };
   const asked =

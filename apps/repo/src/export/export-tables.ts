@@ -210,6 +210,17 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   stored:
     "stored-bytes accounting with the payer: the restore reserves and counts its own",
 
+  // The audit log: who could reach the source, and who changed it. It stays with the source and its
+  // owner's Tenant, where nobody can alter it; a file somebody holds isn't a record of that.
+  audit_log: "the audit log of the source's access: kept there",
+  audit_names: "what the accounts in the source's audit log were called",
+  audit_act: "the audit log's act in force: empty between changes",
+  audit_out: "audit entries in flight to the source's Tenant",
+  // Objects made through the API that no ref reaches yet.
+  made_objects:
+    "objects nothing points at, which go after 7 days: an export carries what its refs reach",
+  made_expiry: "when those go: the target has none to expire",
+
   // Refs: derived and in flight.
   ref_facts:
     "derived: kept by triggers on refs and ref_log as the rows are restored",
@@ -230,6 +241,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   forks: "a fork network's members: a restore is a repository of its own",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
+  fork_held:
+    "packs borrowed for a deleted fork's pulls: a restore is a repository of its own, with every object its pulls reach in its own packs",
   pull_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
 
@@ -301,6 +314,14 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "CI work in flight: a dispatch's queued runs before a runner takes it",
   ci_dispatch_watch:
     "CI work in flight: when each sent dispatch's runner was last heard from",
+  ci_listeners:
+    "derived: read again from the default branch's workflows at the next push or issue",
+  ci_schedules:
+    "CI work in flight: a restore must not start runs; read again at the next push or issue",
+  ci_default_state:
+    "derived: what the two tables above were read at, and the queued schedule's mark",
+  ci_job_rates:
+    "CI work in flight: what running jobs' tokens have used of the API this hour",
   ci_concurrency:
     "CI work in flight: who holds and who waits on a concurrency group",
   ci_caches:
@@ -353,9 +374,6 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
-  },
-  commit_pushes: {
-    chain: "array of account ids (an agent's chain, creator first), or null",
   },
   // ? Payloads differ by type and are untyped (Events.Def payload). Known: {askedBy, holder, from}
   //   on decisions.*, {assignee, handedFrom: {accountId, ownerId}} on *.assigned, {reviewer, team}

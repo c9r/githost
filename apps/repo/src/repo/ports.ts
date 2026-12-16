@@ -27,6 +27,12 @@ import type * as Repo from "./repo.ts";
 import type * as Runner from "./runner-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 
+/** git's pack of no objects: `PACK`, version 2, a count of 0, and the SHA-1 of those 12 bytes. */
+const EMPTY_PACK = Uint8Array.from(
+  atob("UEFDSwAAAAIAAAAAAp0IgjvYqOq1EK1qx1yCPP0+0x4="),
+  (c) => c.charCodeAt(0),
+);
+
 /** The constraint a rename to a name its owner already has meets (classify's naming). */
 const REPOS_OWNER_NAME = "repos.owner_id, repos.name_lc";
 
@@ -80,10 +86,19 @@ function tenantPort(env: Env): Tenant.Port {
           ref,
           r,
         );
-        return { ok: true, reservationId: held.reservationId };
+        return {
+          ok: true,
+          reservationId: held.reservationId,
+          notice: held.notice,
+        };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: error.message };
+          return {
+            ok: false,
+            reason: "over-limit",
+            message: error.message,
+            limit: error.planLimit,
+          };
         throw error;
       }
     },
@@ -98,7 +113,12 @@ function tenantPort(env: Env): Tenant.Port {
         return { ok: true };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: error.message };
+          return {
+            ok: false,
+            reason: "over-limit",
+            message: error.message,
+            limit: error.planLimit,
+          };
         throw error;
       }
     },
@@ -126,12 +146,21 @@ function tenantPort(env: Env): Tenant.Port {
         body,
       );
     },
-    async unlist(tenantId, repoId) {
+    async unlist(tenantId, repoId, cause) {
       const ref = { tenantId };
       await TenantClient.unlist(
         await tenantAccess(env, ref, "unlist"),
         ref,
         repoId,
+        cause,
+      );
+    },
+    async audit(tenantId, body) {
+      const ref = { tenantId };
+      await TenantClient.audit(
+        await tenantAccess(env, ref, "audit"),
+        ref,
+        body,
       );
     },
     async teamIds(orgId, slugs) {
@@ -143,14 +172,22 @@ function tenantPort(env: Env): Tenant.Port {
       );
       return answer.teams;
     },
-    async expandTeams(orgId, slugs, actorId) {
+    async expandTeams(orgId, slugs, actorId, after) {
       const ref = { tenantId: orgId };
-      const answer = await TenantClient.expandTeams(
+      return TenantClient.expandTeams(
         await tenantAccess(env, ref, "teams"),
         ref,
-        { slugs, actorId },
+        { slugs, actorId, after },
       );
-      return answer.teams;
+    },
+    async owns(orgId, accountId) {
+      const ref = { tenantId: orgId };
+      const which = await TenantClient.membersWhich(
+        await tenantAccess(env, ref, "members"),
+        ref,
+        { ids: [accountId] },
+      );
+      return which.owners.includes(accountId);
     },
   };
 }
@@ -210,7 +247,8 @@ function directoryPort(env: Env): Directory.Port {
         DirectoryRead.reads(env.directory),
         [
           DirectoryRead.accountsByLoginsQuery(logins),
-          DirectoryRead.agentsByLoginsQuery(agents),
+          // A file that names a retired agent tells who stands in for it: its Inbox passes it on.
+          DirectoryRead.agentsByLoginsQuery(agents, "retired-too"),
           DirectoryRead.accountsByIdsQuery([ownerId]),
         ],
       );
@@ -378,6 +416,13 @@ function enginePort(env: Env): Engine.Port {
         { ...(await collectAccess(env, repo)), keys: [...keys] },
       );
       return deleted;
+    },
+    async receiveNothing(head) {
+      return engineDomain.receivePack(
+        { EngineDomain: env.EngineDomain },
+        head,
+        new Response(EMPTY_PACK).body,
+      );
     },
     async putPack(granted, key, pack) {
       await engineService.put(

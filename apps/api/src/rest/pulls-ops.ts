@@ -5,12 +5,18 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), each
 // route's sum in routes.ts.
+import { credentialed } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "@githost/rest/deps";
 import * as Commits from "@githost/rest/commits";
 import * as PullCode from "@githost/rest/pull-code";
 import * as Pulls from "@githost/rest/pulls";
-import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
+import {
+  json,
+  pageQueryOf,
+  pageResponse,
+  tellingLeftOut,
+} from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
@@ -35,12 +41,7 @@ async function writing(
   call: RestCall,
 ): Promise<{ readonly deps: Deps; readonly body: Pulls.Body }> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   return { deps, body: await bodyOf(call.request) };
 }
 
@@ -101,7 +102,8 @@ async function patchPull(
 ): Promise<Response> {
   const n = numberOf(number);
   const { deps, body } = await writing(call);
-  return json(await Pulls.editPull(deps, owner, name, n, body));
+  const pull = await Pulls.editPull(deps, owner, name, n, body);
+  return tellingLeftOut(json(pull), owner + "/" + name, [body["body"]]);
 }
 
 /**
@@ -146,7 +148,24 @@ async function postReview(
   const n = numberOf(number);
   const { deps, body } = await writing(call);
   // GitHub answers a review 200, submitted or pending.
-  return json(await Pulls.createReview(deps, owner, name, n, body));
+  const review = await Pulls.createReview(deps, owner, name, n, body);
+  const comments: readonly unknown[] = Array.isArray(body["comments"])
+    ? body["comments"]
+    : [];
+  return tellingLeftOut(
+    json(review),
+    owner + "/" + name,
+    review.state === "PENDING"
+      ? []
+      : [
+          body["body"],
+          ...comments.map((c): unknown =>
+            typeof c === "object" && c !== null
+              ? Reflect.get(c, "body")
+              : undefined,
+          ),
+        ],
+  );
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/pulls/:number/reviews */
@@ -365,7 +384,9 @@ async function postComment(
   const n = numberOf(number);
   const { deps, body } = await writing(call);
   const c = await Pulls.createReviewComment(deps, owner, name, n, body);
-  return json(c, 201, { Location: c.url });
+  return tellingLeftOut(json(c, 201, { Location: c.url }), owner + "/" + name, [
+    body["body"],
+  ]);
 }
 
 /** @route POST /api/v3/repos/:owner/:repo/pulls/:number/comments/:comment_id/replies */
@@ -380,7 +401,9 @@ async function postReply(
   const id = numberOf(commentId);
   const { deps, body } = await writing(call);
   const c = await Pulls.createReply(deps, owner, name, n, id, body);
-  return json(c, 201, { Location: c.url });
+  return tellingLeftOut(json(c, 201, { Location: c.url }), owner + "/" + name, [
+    body["body"],
+  ]);
 }
 
 /** @route PUT /api/v3/repos/:owner/:repo/pulls/:number/queue */
@@ -393,6 +416,19 @@ async function putQueue(
   const n = numberOf(number);
   const { deps, body } = await writing(call);
   return json(await Pulls.enqueuePull(deps, owner, name, n, body), 201);
+}
+
+/** @route DELETE /api/v3/repos/:owner/:repo/pulls/:number/queue */
+async function deleteQueue(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps } = await writing(call);
+  await Pulls.dequeuePull(deps, owner, name, n);
+  return new Response(null, { status: 204 });
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/merge-queue */
@@ -439,10 +475,13 @@ export {
   listFiles,
   listPulls,
   listReviews,
+  numberOf,
   patchPull,
   postComment,
   postReply,
   postReview,
   putMerge,
+  deleteQueue,
   putQueue,
+  writing,
 };

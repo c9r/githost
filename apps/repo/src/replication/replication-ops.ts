@@ -18,6 +18,7 @@
 // Interleaving: delivery awaits the destination. Requests may record meanwhile; the cursor only
 // moves forward (ackThrough), and a batch that doesn't follow on is answered resendFrom, so
 // overlap costs a call and nothing else.
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -82,7 +83,12 @@ function record(
       ReplicationSql.append(
         context.sql,
         old,
-        { type: "repo/removed", repoId: repo.repoId },
+        {
+          type: "repo/removed",
+          repoId: repo.repoId,
+          why: "repository-transferred",
+          cause: AuditSql.currentCause(context.sql),
+        },
         now,
       );
       scheduleDelivery(context, destKey(old), now, 0);
@@ -131,6 +137,8 @@ function inboxOutbox(
       const accountId = Number(dest.slice("inbox:".length));
       if (!dest.startsWith("inbox:") || !Number.isSafeInteger(accountId))
         throw new Error("notify put to an unknown destination: " + dest);
+      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      if (accountId <= 0) return;
       const to = inboxDest(repo, accountId);
       ReplicationSql.append(context.sql, to, item, now);
       scheduleDelivery(context, destKey(to), now, 0);
@@ -303,8 +311,8 @@ function recordFacts(context: Recording, now: number): void {
 }
 
 /**
- * The agents that made this repository, sent right behind its `repo/created` in the transaction that
- * constructs it: the Tenant makes them its admins as it lists it. Apart from the event, whose
+ * The agent that made this repository and its chain, sent right behind its `repo/created` in the transaction that
+ * constructs it: the Tenant makes its agents among them admins as it lists it. Apart from the event, whose
  * payload the repository's readers see.
  */
 function recordMakers(
@@ -318,7 +326,12 @@ function recordMakers(
   ReplicationSql.append(
     context.sql,
     dest,
-    { type: "repo/made", repoId: repo.repoId, makers },
+    {
+      type: "repo/made",
+      repoId: repo.repoId,
+      makers,
+      cause: AuditSql.currentCause(context.sql),
+    },
     now,
   );
   scheduleDelivery(context, destKey(dest), now, 0);

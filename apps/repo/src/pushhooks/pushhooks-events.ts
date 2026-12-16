@@ -258,6 +258,16 @@ function isDraft(ev: Events.Val): boolean {
   );
 }
 
+/**
+ * What a hook's limits are counted over: all of one commit's builds, all that one push did to issue
+ * files (record-events.ts), or the one event.
+ */
+function causeOf(ev: Events.Val, about: About, key: string): string {
+  if (about.build !== null) return `build:${about.build}`;
+  const { push } = ev.payload;
+  return typeof push === "string" ? `push:${push}` : key;
+}
+
 /** pushhooks/event: never lets a throw out. */
 async function receiveEvent(
   access: Repo.ContextAccess,
@@ -409,7 +419,7 @@ async function receiveEvent(
           run,
           hook: r.hook,
           effects,
-          cause: about.build === null ? key : `build:${about.build}`,
+          cause: causeOf(e.ev, about, key),
           url: `/repos/${String(context.entity.repoId)}${about.path}`,
           credit: about.credit,
           // Whoever began a build is the one who wants to hear how it went.

@@ -20,7 +20,7 @@ import { makeWorld, principalSeal, serviceSeal } from "./replay.ts";
 const CHILD = ACCOUNTS.agent + 100;
 
 const OWN: Agents.Grant = {
-  scopes: { contents: "write", issues: "read" },
+  scopes: { contents: "write", issues: "read", agents: "write" },
   repos: [501, 502],
   refs: ["refs/heads/work/*"],
   paths: ["src/"],

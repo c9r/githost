@@ -263,7 +263,7 @@ async function postReceive(
       scopes: s.scopes,
       admin: s.admin,
       choosesDefault: s.choosesDefault,
-      countsAs: s.countsAs,
+      act: s.act,
       outcome:
         engineAnswer === STALLED
           ? { kind: "stalled", error: PUSH_STALLED }
@@ -273,7 +273,18 @@ async function postReceive(
       propose: proposeOptions(head.options.pushOptions),
     })
   ).json<{ report: Report }>();
-  return answer([line({ report: inOrder(head.commands, committed.report) })]);
+  const report = inOrder(head.commands, committed.report);
+  return answer([
+    line({
+      report:
+        s.notice === undefined
+          ? report
+          : {
+              ...report,
+              messages: [...(report.messages ?? []), "githost: " + s.notice],
+            },
+    }),
+  ]);
 }
 
 /**
@@ -453,14 +464,28 @@ function changedOf(t: TipPaths): Refs.Changed | null {
   };
 }
 
-/** The report's refs in the order the client sent its commands. */
+/**
+ * The report's refs in the order the client sent its commands, and the codes of its refusals as one
+ * more line: what a program reads, as REST's `code` is, where git shows a person the words.
+ */
 function inOrder(commands: readonly Command[], report: Report): Report {
+  const codes = new Set(
+    report.refs.flatMap((r) =>
+      "code" in r && r.code !== undefined ? [r.code] : [],
+    ),
+  );
+  const messages = [
+    ...(report.messages ?? []),
+    ...(codes.size === 0
+      ? []
+      : ["githost: refusal code: " + [...codes].sort().join(", ")]),
+  ];
   const at = new Map(commands.map((c, i) => [c.ref, i]));
   const rank = (ref: string): number => at.get(ref) ?? commands.length;
   return {
     unpack: report.unpack,
     refs: [...report.refs].sort((a, b) => rank(a.ref) - rank(b.ref)),
-    ...(report.messages === undefined ? {} : { messages: report.messages }),
+    ...(messages.length === 0 ? {} : { messages }),
     ...(report.link === undefined ? {} : { link: report.link }),
     ...(report.links === undefined ? {} : { links: report.links }),
   };
@@ -550,4 +575,4 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { watched, STALLED, routeGitService, changedOf, outcomeOf };
+export { watched, STALLED, routeGitService, changedOf, judgePush, outcomeOf };

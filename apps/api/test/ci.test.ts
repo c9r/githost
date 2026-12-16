@@ -402,6 +402,26 @@ describe("a workflow_dispatch", () => {
   });
 });
 
+describe("a workflow turned on or off", () => {
+  it("tells the Repo which, and answers 204", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const at = PIN + "/actions/workflows/";
+    for (const path of ["ci.yml/disable", "7/enable"])
+      expect((await call(w, "PUT", at + path, { auth })).status).toBe(204);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      ["PUT", "/ci/workflows/enabled", { workflow: "ci.yml", enabled: false }],
+      ["PUT", "/ci/workflows/enabled", { workflow: "7", enabled: true }],
+    ]);
+    expect((await call(w, "PUT", at + "7/enable", {})).status).toBe(401);
+    expect((await call(w, "POST", at + "7/enable", { auth })).status).toBe(405);
+  });
+});
+
 describe("the runner's asks of its dispatch", () => {
   it("pass on to the Repo on the dispatch's claims, JSON both ways", async () => {
     const w = fakeWorld();
@@ -716,9 +736,10 @@ describe("Actions secrets and variables", () => {
       (await call(w, "DELETE", PIN + "/actions/secrets/TOKEN", { auth }))
         .status,
     ).toBe(204);
-    // Secrets are for a signed-in writer only; a stranger is refused before the Repo is asked.
+    // Secrets are a signed-in writer's, variables a collaborator's; a stranger is refused before the Repo is asked.
     const before = w.sent.length;
-    expect((await call(w, "GET", PIN + "/actions/secrets")).status).toBe(401);
+    for (const path of ["secrets", "variables", "variables/REGION"])
+      expect((await call(w, "GET", PIN + "/actions/" + path)).status).toBe(401);
     expect(w.sent.length).toBe(before);
 
     const vars = await call(w, "GET", PIN + "/actions/variables?per_page=1", {

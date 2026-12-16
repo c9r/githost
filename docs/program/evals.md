@@ -96,9 +96,11 @@ rhythm (each week).
   direction.
 - **A hook can tell it.** A `push` hook on `main` can `$.notify` the evaluator, and a comment that
   mentions it reaches it as any comment does ([Hooks](../using/hooks.md#react-to-what-happens)).
+- **A schedule:** a workflow with `on: schedule` runs each week, say
+  ([CI and workflows](../using/ci.md#schedules-and-issues)). To start an agent, it needs a token
+  you keep as a secret: a job's own token reaches only its repository.
 
-Two things are missing: a hook can't start an agent, and githost starts nothing on a schedule. For a
-rhythm, use a cron job on a machine the program controls.
+One thing is missing: a hook can't start an agent.
 
 ## Judgments are files, linked to what they judge
 
@@ -174,7 +176,7 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program's reposito
 
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
    they are (`PUT /api/v3/repos/:owner/:repo/collaborators/:username` with `refs`, [Access](../using/access.md)).
-   index.md calls `on: schedule` accepted but not triggered, as [CI and workflows](../using/ci.md) says.
+   index.md says a hook can refuse a push, as [Hooks](../using/hooks.md) says.
    Finding: status-and-plans.md says the Overview tab shows how far a project's branch is
    behind the default branch; the Overview tab shows only what isn't on the default branch yet.
    → /acme/githost/commit/<landing-sha>
@@ -199,7 +201,7 @@ still resolve after the work moves on.)*
 | --- | --- |
 | credit every push to the principal that made it, its owner and its chain | write rubrics, score agents or rank anyone |
 | keep the transcripts of the sessions it runs, and links to any others | fetch a session kept somewhere else |
-| narrow an evaluator's grant to read, to its own refs, or to one folder | start an evaluator from a hook or on a schedule |
+| narrow an evaluator's grant to read, to its own refs, or to one folder | start an evaluator from a hook |
 | show judgments as notes, with who wrote them | treat a judgment file as anything but a file |
 
 That's the whole practice. Back to the start: [Running a program](index.md).

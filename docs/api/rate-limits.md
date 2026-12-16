@@ -15,6 +15,7 @@ Every authenticated request is rate limited as GitHub's API is, with GitHub's he
 | `core` (every `/api/v3`, legacy `/api/*` and git request) | a user or agent, all its tokens and sessions together                                                                                                                         | 5,000 an hour               |
 | `graphql` (points)                                        | the same                                                                                                                                                                      | 5,000 points an hour        |
 | `core`                                                    | a job's `GITHUB_TOKEN` (calls from workflow steps; [CI and workflows](../using/ci.md))                                                                                        | 1,000 an hour, per job      |
+| `graphql`                                                 | the same, counted apart                                                                                                                                                       | 1,000 points, per job       |
 | `core`                                                    | anonymous, per IP                                                                                                                                                             | 60 a minute (see below)     |
 | secondary                                                 | a user or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
 
@@ -32,7 +33,7 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 
 - REST: 1.
 - `GET /api/v3/rate_limit`: 0.
-- A conditional request (`If-None-Match` or `If-Modified-Since`): 0 if it answers `304 Not Modified`, and 1 if it answers anything else. The 1 is charged after the answer, and its headers already count it. It is still refused once nothing remains. The late charge is best-effort: if it's lost (the runtime ends work after a response without promising it completes), the count is one lower, and no request is refused for it. That's deliberate. Making it durable would put a queue on every conditional request's path for a soft limit.
+- A conditional request (`If-None-Match`): 0 if it answers `304 Not Modified`, and 1 if it answers anything else. The 1 is charged after the answer, and its headers already count it. It is still refused once nothing remains. The late charge is best-effort: if it's lost (the runtime ends work after a response without promising it completes), the count is one lower, and no request is refused for it. That's deliberate. Making it durable would put a queue on every conditional request's path for a soft limit.
 - GraphQL: GitHub's points. The planner counts the requests each connection needs (one per parent object, at its parents' `first`/`last`), sums them, divides by 100 and rounds, at least 1. It computes them before any call (see "GraphQL").
 
 **Exceeding.**

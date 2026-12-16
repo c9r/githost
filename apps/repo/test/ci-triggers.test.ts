@@ -1,12 +1,153 @@
 // The Repo's reading of a workflow's `on:`, for the runs it shows queued before a runner judges them.
 import { describe, expect, it } from "vitest";
+import { webhookEvents } from "@githost/github-shapes/webhooks";
+import * as CiAsks from "../src/ci/ci-asks.ts";
 import * as CiTriggers from "../src/ci/ci-triggers.ts";
 
 const push = (ref: string): CiTriggers.TriggerEvent => ({ name: "push", ref });
 const starts = (content: string, e: CiTriggers.TriggerEvent) =>
   CiTriggers.triggerOf(content, e).starts;
 
+/** What of a workflow's `on:` starts nothing, through what's stored of it. */
+const unstarted = (content: string, filed = false) =>
+  CiAsks.unstarted(
+    CiAsks.stored(CiTriggers.listeningOf(content)?.asks ?? []),
+    filed,
+  );
+
 describe("CiTriggers", () => {
+  it("names the events and types that start nothing, and says when that's all there is", () => {
+    const never = (...unsupportedEvents: string[]) => ({
+      canStart: false,
+      unsupportedEvents,
+    });
+    expect(unstarted("on: release")).toEqual(never("release"));
+    expect(unstarted("on: [release, pushh]")).toEqual(
+      never("release", "pushh"),
+    );
+    expect(
+      unstarted("on: { pull_request: { types: [labeled, closed] } }"),
+    ).toEqual(never("pull_request: labeled", "pull_request: closed"));
+    expect(
+      unstarted("on: { pull_request: { types: [opened, labeled] }, watch: }"),
+    ).toEqual({
+      canStart: true,
+      unsupportedEvents: ["pull_request: labeled", "watch"],
+    });
+    const fine = { canStart: true, unsupportedEvents: [] };
+    for (const on of [
+      "push",
+      "[push, pull_request, merge_group, workflow_dispatch]",
+      "{ push: { branches: [main] }, issues: , issue_comment: { types: [created] } }",
+      "{ schedule: [{ cron: '0 4 * * *' }] }",
+    ])
+      expect(unstarted("on: " + on), on).toEqual(fine);
+    // What can't be read isn't judged here: its run says what's wrong.
+    expect(unstarted("on: [")).toEqual(fine);
+    expect(unstarted("on: { issues: { types: [1] } }")).toEqual(fine);
+  });
+
+  it("starts an issue's and a comment's every type that has an event here", () => {
+    const types = (event: string, prefix: string, all: readonly string[]) =>
+      all.filter((t) =>
+        webhookEvents({
+          type: "issues." + prefix + t,
+          subject: {
+            kind: event === "issues" ? "issue" : "issue-comment",
+            id: "1",
+          },
+          payload: {},
+        }).some((w) => w.event === event && w.action === t),
+      );
+    const never = (event: string, all: readonly string[]) =>
+      unstarted(
+        `on: { ${event}: { types: [${all.join(", ")}] } }`,
+      ).unsupportedEvents.map((e) => e.slice(event.length + 2));
+    // GitHub's, from its events page.
+    const issues =
+      "opened edited deleted transferred pinned unpinned closed reopened assigned unassigned labeled unlabeled locked unlocked milestoned demilestoned typed untyped".split(
+        " ",
+      );
+    const fired = types("issues", "", issues);
+    expect(fired.length).toBeGreaterThan(0);
+    expect(never("issues", issues)).toEqual(
+      issues.filter((t) => !fired.includes(t)),
+    );
+    const comments = ["created", "edited", "deleted"];
+    expect(types("issue_comment", "comment_", comments)).toEqual(comments);
+    expect(never("issue_comment", comments)).toEqual([]);
+    // Where issues are files under `.githost/`, a push changes them, and that starts nothing yet.
+    expect(unstarted("on: [issues, issue_comment, push]", true)).toEqual({
+      canStart: true,
+      unsupportedEvents: ["issues", "issue_comment"],
+    });
+    expect(unstarted("on: { issues: { types: [opened] } }", true)).toEqual({
+      canStart: false,
+      unsupportedEvents: ["issues"],
+    });
+  });
+
+  it("says what running a workflow by hand asks for, and that others can't be", () => {
+    const of = CiTriggers.dispatchInputsOf;
+    expect(of("on: workflow_dispatch")).toEqual([]);
+    expect(of("on: [push, workflow_dispatch]")).toEqual([]);
+    expect(of("on:\n  workflow_dispatch:\n")).toEqual([]);
+    expect(of("on: push")).toBeNull();
+    expect(of("on:\n  push:\n")).toBeNull();
+    expect(of("on: [")).toBeNull();
+    expect(
+      of(
+        [
+          "on:",
+          "  workflow_dispatch:",
+          "    inputs:",
+          "      where:",
+          "        description: Where to",
+          "        type: choice",
+          "        required: true",
+          "        options: [staging, production]",
+          "        default: staging",
+          "      dry: { type: boolean, default: true }",
+          "      count: { type: number, default: 3 }",
+          "      note:",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      {
+        name: "where",
+        description: "Where to",
+        required: true,
+        default: "staging",
+        kind: "choice",
+        options: ["staging", "production"],
+      },
+      {
+        name: "dry",
+        description: null,
+        required: false,
+        default: "true",
+        kind: "boolean",
+        options: [],
+      },
+      {
+        name: "count",
+        description: null,
+        required: false,
+        default: "3",
+        kind: "number",
+        options: [],
+      },
+      {
+        name: "note",
+        description: null,
+        required: false,
+        default: "",
+        kind: "string",
+        options: [],
+      },
+    ]);
+  });
+
   it("reads `on:` as a name, a list or a map, and the workflow's name", () => {
     expect(starts("on: push", push("refs/heads/main"))).toBe(true);
     expect(starts("on: [pull_request, push]", push("refs/heads/a"))).toBe(true);

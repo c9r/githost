@@ -383,6 +383,12 @@ export const runPath = (repo: string, id: string | number, attempt?: number) =>
 /** The GitHub-shaped API of a repository (`/api/v3/repos/<owner>/<name>`); flat names are acceptance's. */
 export const ciApiPath = (repo: string) =>
   `/api/v3/repos/${repo.includes("/") ? repoSeg(repo) : `acceptance/${seg(repo)}`}`;
+/** An artifact's ZIP, from its run's page (GitHub's URL). */
+export const artifactPath = (
+  repo: string,
+  run: string | number,
+  id: string | number,
+) => `${runPath(repo, run)}/artifacts/${seg(String(id))}`;
 /** A job and its log. Target: `/<owner>/<repo>/actions/runs/<run>/job/<id>`. */
 export const jobPath = (repo: string, id: string | number) =>
   `${repoActionsPath(repo)}/jobs/${seg(String(id))}`;
@@ -510,10 +516,10 @@ export const DIDNT_START = "didn't start";
 /** ISO string → milliseconds (for Time). */
 export const ms = (at: string | null | undefined): number | null =>
   at !== null && at !== undefined && at !== "" ? Date.parse(at) : null;
-/** Target: `/<owner>/<repo>/settings[/access|branches]`. */
+/** Target: `/<owner>/<repo>/settings[/access|branches|actions|keys]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches",
+  section?: "access" | "branches" | "actions" | "keys",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */

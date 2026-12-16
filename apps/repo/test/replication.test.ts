@@ -13,8 +13,11 @@ import type {
 import { describe, expect, it } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
@@ -79,6 +82,7 @@ async function withRepo<T>(
       applyAspectMigrations(state.storage, [
         ...ActsSql.migrations,
         ...QueueSql.migrations,
+        ...AuditSql.migrations,
         ...EventsSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
@@ -88,6 +92,8 @@ async function withRepo<T>(
         ...StoredSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
+        // Every event is offered to the default branch's workflows (ci-default-ops.ts recorded).
+        ...CiSql.migrations,
         // The ref-write door reads the push-hooks registration (pushhooks-actor.ts refMoved).
         ...PushHooksSql.migrations,
       ]);
@@ -115,6 +121,7 @@ async function withRepo<T>(
             chargeCi: () => Promise.resolve(),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
+            audit: () => Promise.resolve(),
             unlist: () => Promise.reject(new Error("unused")),
             usage: () =>
               Promise.resolve({
@@ -131,6 +138,7 @@ async function withRepo<T>(
               }),
             teamIds: () => Promise.reject(new Error("unused")),
             expandTeams: () => Promise.reject(new Error("unused")),
+            owns: async () => false,
             deliver: async (to, body) => {
               sent.push({ kind: "tenant", to, body });
               return script.answer(body);
@@ -629,11 +637,14 @@ describe("replication: delivery", () => {
   it("ends the old payer's stream with removed and starts the new one's at seq 1 on a transfer", async () => {
     const out = await withRepo(async (access, sent) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
-      access.context.sql.exec(
-        "UPDATE repo SET tenant_id = ?, owner_id = ?, generation = 1",
-        77,
-        77,
-      );
+      const { storage, sql } = access.context;
+      AuditSql.act(storage, { actor: Audit.NOBODY, now: T0 }, () => {
+        sql.exec(
+          "UPDATE repo SET tenant_id = ?, owner_id = ?, generation = 1",
+          77,
+          77,
+        );
+      });
       RecordEvent.event(
         access.context,
         {

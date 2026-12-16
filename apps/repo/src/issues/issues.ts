@@ -92,6 +92,12 @@ interface IssueActingFacts {
    * no can() answered (a ref write's author): they give no verdict.
    */
   readonly refs: readonly (readonly string[])[] | null;
+  /**
+   * For a CI job's token: the people its run acts for (its actor, and whoever set it off or ran it
+   * again), CiRunsSql.selectPeople. A required review counts what the job writes as theirs. Absent
+   * or [] for anyone else.
+   */
+  readonly runPeople?: readonly Repo.AccountId[] | undefined;
 }
 
 interface IssueRef extends Repo.Ref {
@@ -598,6 +604,11 @@ interface IssueLists {
   };
 }
 
+/** A page of a subject's reactions, oldest first; with `content`, only that one's. */
+interface IssueReactionsQuery extends Repo.PageParams {
+  readonly content?: IssueReaction | undefined;
+}
+
 /** GET /issues/:n/page's parameters. */
 interface IssuePageParams {
   /** A middle slice of the timeline from this cursor (a window's `headNext` or a slice's `next`). */
@@ -700,6 +711,7 @@ export type {
   IssuePageRead as PageRead,
   IssueLists as Lists,
   IssuePageParams as PageParams,
+  IssueReactionsQuery as ReactionsQuery,
   IssueCounts as Counts,
   IssueList as List,
   IssueLinkFacts as LinkFacts,

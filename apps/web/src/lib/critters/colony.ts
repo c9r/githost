@@ -719,7 +719,10 @@ export function individual(
           : i >= n - lights);
     // the stalk the cluster hangs on; standing free (attach "none") it would be a line to nothing
     const bend = f(4 - r() * 8);
-    body = o.attach === "none" ? "" : `<path d="M0,-30 Q${bend},-8 0,6" fill="none" stroke="${line}" stroke-opacity=".5" stroke-width="${sw(small ? 2.4 : 1.2)}"/>`;
+    body =
+      o.attach === "none"
+        ? ""
+        : `<path d="M0,-30 Q${bend},-8 0,6" fill="none" stroke="${line}" stroke-opacity=".5" stroke-width="${sw(small ? 2.4 : 1.2)}"/>`;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + r(),
         d = i === 0 ? 0 : 9 + r() * 4;
@@ -745,7 +748,9 @@ export function individual(
       pts.push([x, y]);
     }
     // its line runs up from the spring to where it hangs; a coil standing free has no line to nothing
-    const d = (o.attach === "none" ? "M" : "M0,-36 L") + pts.map(([x, y]) => `${f(x)},${f(y)}`).join(" L");
+    const d =
+      (o.attach === "none" ? "M" : "M0,-36 L") +
+      pts.map(([x, y]) => `${f(x)},${f(y)}`).join(" L");
     body = `<path d="${d}" fill="none" stroke="${lc}" stroke-opacity=".75" stroke-width="${sw(small ? 3.2 : 1.6)}" stroke-linecap="round"/>`;
     let n = small ? 2 : 4 + Math.floor(r() * 3);
     // an agent's coil: its beads of light follow its traits, in count and in where along the spring they sit

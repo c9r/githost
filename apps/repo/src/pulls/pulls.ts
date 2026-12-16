@@ -235,8 +235,8 @@ interface PullPatch {
   readonly title?: string | undefined;
   readonly body?: string | undefined;
   readonly state?: "open" | "closed" | undefined;
-  /** A new base, resolved by the route. */
-  readonly base?: PullBranch | undefined;
+  /** The base: a branch here, so its `oid` may be left out. The one it has already changes nothing. */
+  readonly base?: PullBranchAsked | undefined;
   readonly draft?: boolean | undefined;
   readonly maintainerCanModify?: boolean | undefined;
 }
@@ -301,6 +301,8 @@ interface ReviewCreate {
    * them hear it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
    */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
+  /** The owner's teams it mentions, as slugs: the route expands them (NotifyTeams). */
+  readonly mentionedTeams?: readonly string[] | undefined;
   readonly reach?: Issues.ReachChoices | undefined;
 }
 
@@ -331,6 +333,8 @@ interface ReviewCommentCreate {
    * it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
    */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
+  /** The owner's teams it mentions, as slugs: the route expands them (NotifyTeams). */
+  readonly mentionedTeams?: readonly string[] | undefined;
   readonly reach?: Issues.ReachChoices | undefined;
 }
 

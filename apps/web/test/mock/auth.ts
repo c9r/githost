@@ -12,6 +12,9 @@
 
 interface Env {
   readonly VERIFIED: string;
+  /** ada's session a token opened, and what it verifies as. */
+  readonly TOKEN_SESSION: string;
+  readonly VERIFIED_BY_TOKEN: string;
   readonly SIGN_IN: string;
   readonly TOKEN: string;
   readonly OPENED: string;
@@ -50,7 +53,10 @@ export class AccountDomain {
           ? this.env.VERIFIED_AGENT
           : this.name === "a104"
             ? this.env.VERIFIED_LIMITED
-            : this.env.VERIFIED,
+            : request.headers.get("authorization") ===
+                `Bearer ${this.env.TOKEN_SESSION}`
+              ? this.env.VERIFIED_BY_TOKEN
+              : this.env.VERIFIED,
       );
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
@@ -265,6 +271,21 @@ async function tokenRoutes(
   request: Request,
 ): Promise<Response | undefined> {
   if (path !== "/tokens" && !path.startsWith("/tokens/")) return undefined;
+  // Her agents whose tokens end soon, and carrying on the ones she picks; or one, at its own Account.
+  if (path === "/tokens/ending" && at.name === "a101") {
+    if (method === "GET")
+      return json(
+        JSON.stringify({ agents: endingAt(Date.now()), more: false }),
+      );
+    const b = record(await request.json());
+    return Array.isArray(b.agents) &&
+      b.agents.length > 0 &&
+      Number(b.expiresAt) > Date.now()
+      ? new Response(null, { status: 202 })
+      : refused(422, "invalid", "Expected agents and a later end");
+  }
+  if (method === "PUT" && path === "/tokens/end")
+    return json(JSON.stringify(await request.json()));
   const fixture = record(JSON.parse(at.env.TOKENS));
   const list = record(record(fixture.lists)[at.name]);
   if (Object.keys(list).length === 0)
@@ -461,6 +482,45 @@ const PUBLIC: Record<string, ReturnType<typeof view>> = {
       revokedAt: Date.UTC(2026, 10, 20),
     },
   ),
+  [`a${String(2 ** 40 + 9)}`]: view(
+    2 ** 40 + 9,
+    "ada/x-sync",
+    "Bot",
+    "x-sync",
+    {
+      ownerId: 101,
+    },
+  ),
+};
+
+/**
+ * ada's agents whose tokens end soon, as auth's GET /tokens/ending lists them: one that ended
+ * yesterday; then, in three days, one made with a token since revoked, one never used, two that start
+ * ticked, and one whose organization she doesn't own. Made at each call: a Worker has no clock before.
+ */
+const endingAt = (now: number) => {
+  const one = (agentId: number, login: string) => ({
+    agentId,
+    login,
+    endsAt: now + 3 * 86_400_000,
+    madeAt: Date.UTC(2026, 11, 1),
+    usedAt: now - 3_600_000,
+    until: null,
+    refused: null,
+    madeWith: null,
+  });
+  return [
+    { ...one(2 ** 40 + 9, "ada/x-sync"), endsAt: now - 86_400_000 },
+    { ...one(2 ** 40 + 11, "ada/y-sync"), madeWith: "revoked" },
+    { ...one(2 ** 40 + 12, "ada/z-sync"), usedAt: null },
+    one(2 ** 40 + 2, "acceptance/scout"),
+    one(2 ** 40 + 1, "ada/builder-1"),
+    one(2 ** 40 + 13, "elsewhere/bot"),
+    // More that start ticked than show before the rest fold away.
+    ...[1, 2, 3, 4, 5].map((n) =>
+      one(2 ** 40 + 20 + n, "ada/worker-" + String(n)),
+    ),
+  ];
 };
 
 /** The acceptance org's profile, as anyone reads it (auth's public view). */
@@ -541,6 +601,24 @@ export default {
       return json(JSON.stringify(IDENTITIES));
     if (request.method === "GET" && path === "/service/signin/settings")
       return json(JSON.stringify(SETTINGS));
+    // An administrator's one-time sign-in link: grace's is made; nobody else is there.
+    if (request.method === "POST" && path === "/service/signin/links") {
+      const { login, hours } = (await request.json()) as {
+        login: string;
+        hours: number;
+      };
+      if (login !== "grace") return refused(404, "not-found", "No such person");
+      return new Response(
+        JSON.stringify({
+          login,
+          url: "https://githost.example/signin/link?code=onceonly",
+          expiresAt: new Date(Date.now() + hours * 3_600_000).toISOString(),
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (request.method === "DELETE" && path === "/service/signin/links/grace")
+      return new Response(null, { status: 204 });
     if (request.method === "PUT" && path === "/service/signin/instance")
       return json(await request.text());
     // A new organization (/organizations/new): lab is made (120), taken is taken, settings reserved.
@@ -553,7 +631,7 @@ export default {
         return refused(
           422,
           "invalid",
-          "login: letters, digits, '.', '_' and '-', at most 39, starting with a letter or digit: \"settings\" is reserved",
+          'login: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit: "settings" is reserved',
         );
       return new Response(
         JSON.stringify({ accountId: 120, login: body.login }),

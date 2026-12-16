@@ -768,6 +768,10 @@ export interface CiWorkflow {
   id: number;
   name: string;
   path: string;
+  /** Whether anything in its file on the default branch starts it. */
+  can_start: boolean;
+  /** The events there that start nothing here: `release`, `pull_request: labeled`. */
+  unsupported_events: readonly string[];
 }
 export interface CiRun {
   id: number;
@@ -820,6 +824,8 @@ export interface CiJob {
   started_at: string | null;
   completed_at: string | null;
   workflow_name: string | null;
+  /** What the job wrote to GITHUB_STEP_SUMMARY, in bytes; null when it wrote none. */
+  summary_bytes: number | null;
   steps: CiStep[];
   log: {
     complete: boolean;
@@ -827,15 +833,6 @@ export interface CiJob {
     live_url: string;
     expired_at?: string | null;
   };
-}
-/** One page of a running job's log (`…/jobs/{id}/logs/live?after=`). */
-export interface CiLivePage {
-  job_id: number;
-  status: CiStatus;
-  complete: boolean;
-  parts: number;
-  next: number;
-  text: string;
 }
 /** A check run's note on lines of a file (GitHub's annotation, with the check run it's from). */
 export interface CheckAnnotation {

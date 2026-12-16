@@ -254,6 +254,12 @@ async function commit(
   /** The tip the write was planned at: a branch moved since is a 409. */
   expect?: Repo.Oid,
 ): Promise<Commits.Committed> {
+  // An issue, a comment or a question, and no push: it runs nothing, and the checks and approvals of
+  // the code under it stand. Judged by what it writes, here, where githost makes the commit.
+  const noCode = RecordOps.changesNoCode(
+    access.context.sql,
+    edits.map((e) => e.path),
+  );
   return CommitsOps.commitFiles(
     access,
     {
@@ -269,9 +275,9 @@ async function commit(
       edits,
       ...(expect === undefined ? {} : { expect }),
       ...(answer.few === true ? { few: true } : {}),
-      ...(answer.behalf === true
-        ? { as: "issue" as const, role: answer.role }
-        : {}),
+      ...(noCode ? { noCode: true as const } : {}),
+      ...(noCode || answer.behalf === true ? { as: "issue" as const } : {}),
+      ...(answer.behalf === true ? { role: answer.role } : {}),
     },
   );
 }
