@@ -1410,7 +1410,7 @@ const projectMutations = {
     );
     return {
       clientMutationId: mutationId(i),
-      projectV2: new ProjectNode(ctx, { id: projectId, val: gone }),
+      projectV2: ProjectNode.ofView(ctx, gone),
     };
   },
 

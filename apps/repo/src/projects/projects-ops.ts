@@ -235,10 +235,18 @@ async function patch(
 }
 
 /** deleteProjectV2 (an admin): the index forgets it first, then the caller empties the object. */
-async function remove(ctx: ProjectContext): Promise<Projects.ProjectVal> {
-  const { project } = await allowed(ctx, "admin");
+/** deleteProjectV2: an admin's. The answer is the Project as it was, counted (GitHub's payload). */
+async function remove(ctx: ProjectContext): Promise<Projects.ProjectView> {
+  const { project, role } = await allowed(ctx, "admin");
+  const was: Projects.ProjectView = {
+    project,
+    role,
+    items: ProjectsSql.countOpenItems(ctx.sql),
+    fields: ProjectsSql.countFields(ctx.sql),
+    fieldVals: ProjectsSql.selectFields(ctx.sql),
+  };
   await ctx.ports.indexRelease(project.id);
-  return project;
+  return was;
 }
 
 /** link/unlinkProjectV2ToRepository: an admin's, for a repository the caller reads. */

@@ -50,7 +50,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 2,
     summary:
-      "deleteProjectV2 (an admin's) → the Project as it was; the object is emptied. The Tenant (1), the directory (1).",
+      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. The Tenant (1), the directory (1).",
   },
   {
     aspect: "projects",

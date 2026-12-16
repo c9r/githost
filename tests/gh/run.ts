@@ -56,8 +56,8 @@ import type {
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
 // In this order; a group whose module isn't here yet is skipped.
-const GROUPS = ["api", "repo", "issue", "pr", "run", "auth", "project"].filter((g) =>
-  existsSync(join(here, `cmd-${g}.ts`)),
+const GROUPS = ["api", "repo", "issue", "pr", "run", "auth", "project"].filter(
+  (g) => existsSync(join(here, `cmd-${g}.ts`)),
 );
 const argOf = (k: string) => process.argv.find((a, i, all) => all[i - 1] === k);
 const onlyArg = argOf("--only") ?? "";

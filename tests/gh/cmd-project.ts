@@ -17,10 +17,17 @@ interface Field {
   type: string;
   options?: { id: string; name: string }[];
 }
+/** item-add's and item-create's answer (gh's JSONProjectItem). */
+interface Added {
+  id: string;
+  title: string;
+  type: string;
+}
+/** item-list's items. */
 interface Item {
   id: string;
   title: string;
-  content: { type: string; title: string; id?: string; url?: string };
+  content: { type: string; title: string; id?: string };
   status?: string;
   note?: string;
 }
@@ -109,8 +116,8 @@ export default async function project(t: GhCtx) {
     },
   );
 
-  let issueItem: Item | undefined;
-  let draftItem: Item | undefined;
+  let issueItem: Added | undefined;
+  let draftItem: Added | undefined;
   await check(
     "gh project item-add and item-create: an issue by URL, and a draft",
     async () => {
@@ -129,7 +136,7 @@ export default async function project(t: GhCtx) {
           "From gh",
         ])
       ).stdout.trim();
-      issueItem = await json<Item>([
+      issueItem = await json<Added>([
         "project",
         "item-add",
         String(p.number),
@@ -139,11 +146,11 @@ export default async function project(t: GhCtx) {
         url,
       ]);
       eq(
-        [issueItem.content.type, issueItem.content.title],
+        [issueItem.type, issueItem.title],
         ["Issue", "Plan the board"],
-        "issue item",
+        `issue item ${JSON.stringify(issueItem)}`,
       );
-      draftItem = await json<Item>([
+      draftItem = await json<Added>([
         "project",
         "item-create",
         String(p.number),
@@ -154,7 +161,11 @@ export default async function project(t: GhCtx) {
         "--body",
         "Its body",
       ]);
-      eq(draftItem.content.type, "DraftIssue", "draft item");
+      eq(
+        [draftItem.type, draftItem.title],
+        ["DraftIssue", "A draft"],
+        `draft item ${JSON.stringify(draftItem)}`,
+      );
     },
   );
 
@@ -195,7 +206,20 @@ export default async function project(t: GhCtx) {
         "--text",
         "first",
       ]);
-      const draftId = draftItem.content.id ?? "";
+      const listed = async () =>
+        (
+          await json<{ items: Item[] }>([
+            "project",
+            "item-list",
+            String(p.number),
+            "--owner",
+            login,
+          ])
+        ).items;
+      // The draft's own id (DI_), which item-edit takes for its title and body.
+      const draftId =
+        (await listed()).find((i) => i.content.type === "DraftIssue")?.content
+          .id ?? draftItem.id;
       expect(draftId.startsWith("DI_"), `draft id: ${draftId}`);
       await me.gh([
         "project",
@@ -205,17 +229,15 @@ export default async function project(t: GhCtx) {
         "--title",
         "A draft, renamed",
       ]);
-      const l = await json<{ items: Item[] }>([
-        "project",
-        "item-list",
-        String(p.number),
-        "--owner",
-        login,
-      ]);
-      const got = l.items.find((i) => i.id === issueItem?.id);
-      eq([got?.status, got?.note], ["Done", "first"], "issue's values");
+      const items = await listed();
+      const got = items.find((i) => i.id === issueItem?.id);
       eq(
-        l.items.find((i) => i.id === draftItem?.id)?.content.title,
+        [got?.status, got?.note],
+        ["Done", "first"],
+        `issue's values ${JSON.stringify(items)}`,
+      );
+      eq(
+        items.find((i) => i.content.type === "DraftIssue")?.content.title,
         "A draft, renamed",
         "draft's title",
       );

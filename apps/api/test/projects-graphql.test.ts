@@ -1,123 +1,78 @@
-// gh project's GraphQL, as gh sends it (tests/gh/catalog.json records the live ones): each operation
-// validates against the schema and plans within a small fixed number of subrequests, whatever the
-// number of Projects, items or fields it pages through.
+// gh project's GraphQL, as gh sent it (tests/gh/catalog.json, recorded by tests/gh cmd-project): each
+// operation plans a small fixed number of subrequests, whatever the number of Projects, items or
+// fields it pages through (graphql.test.ts runs each against the fakes and holds it to its plan).
 import {
   getOperationAST,
   parse,
-  specifiedRules,
-  validate,
-  OverlappingFieldsCanBeMergedRule,
+  type DocumentNode,
+  type OperationDefinitionNode,
 } from "graphql";
 import { describe, expect, it } from "vitest";
+import catalog from "../../../tests/gh/catalog.json";
 import { planOf } from "../src/graphql/graphql-plan.ts";
 import { schema } from "../src/graphql/graphql-schema.ts";
-import { projectNodeId } from "@githost/github-shapes/ids";
-import QUERIES from "./gh-projects-queries.json";
+import { CALLER_CALLS } from "../src/routes.ts";
 
-const RULES = specifiedRules.filter(
-  (r) => r !== OverlappingFieldsCanBeMergedRule,
-);
-const PROJECT = projectNodeId("ProjectV2", 7);
-const ITEM = projectNodeId("ProjectV2Item", 7, 3);
-const FIELD = projectNodeId("ProjectV2SingleSelectField", 7, 3);
+/** Each gh project operation and its subrequests past the caller's: why, in the source names. */
+const MOST: Readonly<Record<string, number>> = {
+  // account (1) for each of user and organization.
+  UserOrgOwner: 2,
+  // account (1), projectList: the directory's page with its counts, the Tenant (2).
+  UserProjects: 3,
+  // account (1), projectByNumber: the directory and the Project's GET / with its fields (2).
+  UserProject: 3,
+  // As UserProject, and a page of items (1).
+  UserProjectWithFields: 4,
+  UserProjectWithItems: 4,
+  // The owner by id, the Tenant's POST /projects (and a link when a repository is named) (3).
+  CreateProjectV2: 3,
+  // The issue's repository opened (2), its issue read (2).
+  GetIssueOrPullRequest: 4,
+  // The content's repository opened (2), the Project's one write (1).
+  AddItem: 3,
+  // The Project's one write.
+  CreateField: 1,
+  CreateDraftItem: 1,
+  UpdateItemValues: 1,
+  ClearItemFieldValue: 1,
+  EditDraftIssueItem: 1,
+  DeleteProject: 1,
+};
 
-/** Each operation, the variables gh sends it, and the most subrequests it may plan. */
-const CASES: readonly [
-  keyof typeof QUERIES,
-  Record<string, unknown>,
-  number,
-][] = [
-  // The caller (3) and, past it, each source.
-  ["UserOrgOwner", { login: "mona" }, 3 + 2],
-  ["ViewerOwner", {}, 3],
-  // A list: the account (1), the directory's page with its counts and the Tenant (2).
-  [
-    "UserProjects",
-    { login: "mona", first: 30, firstFields: 0, firstItems: 0 },
-    3 + 1 + 2,
-  ],
-  // A Project: the account, the directory and its GET / (fields in it), items(first: 0) counted.
-  [
-    "UserProject",
-    { login: "mona", number: 1, firstFields: 100, firstItems: 0 },
-    3 + 1 + 2,
-  ],
-  [
-    "UserProjectWithItems",
-    { login: "mona", number: 1, firstFields: 100, firstItems: 100, query: "" },
-    3 + 1 + 2 + 1,
-  ],
-  [
-    "OrgProjectWithFields",
-    { login: "acme", number: 1, firstFields: 100, firstItems: 100 },
-    3 + 1 + 2 + 1,
-  ],
-  [
-    "CreateProjectV2",
-    { input: { ownerId: "VV8x", title: "T" }, firstFields: 0, firstItems: 0 },
-    3 + 3,
-  ],
-  [
-    "AddItem",
-    { input: { projectId: PROJECT, contentId: "I_kwDOAAABAA" } },
-    3 + 1,
-  ],
-  [
-    "CreateDraftItem",
-    { input: { projectId: PROJECT, title: "T", body: "" } },
-    3 + 1,
-  ],
-  ["DraftIssueByID", { id: projectNodeId("DraftIssue", 7, 3) }, 3 + 1],
-  [
-    "EditDraftIssueItem",
-    { input: { draftIssueId: projectNodeId("DraftIssue", 7, 3), title: "T" } },
-    3 + 1,
-  ],
-  [
-    "UpdateItemValues",
-    {
-      input: {
-        projectId: PROJECT,
-        itemId: ITEM,
-        fieldId: FIELD,
-        value: { text: "x" },
-      },
-    },
-    3 + 1,
-  ],
-  [
-    "ClearItemFieldValue",
-    { input: { projectId: PROJECT, itemId: ITEM, fieldId: FIELD } },
-    3 + 1,
-  ],
-  [
-    "CreateField",
-    { input: { projectId: PROJECT, name: "F", dataType: "TEXT" } },
-    3 + 1,
-  ],
-];
+function operation(text: string): {
+  doc: DocumentNode;
+  op: OperationDefinitionNode;
+} {
+  const doc = parse(text);
+  const op = getOperationAST(doc);
+  if (op === null || op === undefined) throw new Error("no operation");
+  return { doc, op };
+}
 
 describe("gh project's GraphQL", () => {
-  for (const [name, variables, most] of CASES)
-    it(`${name} validates and plans at most ${String(most)} subrequests`, () => {
-      const doc = parse(QUERIES[name]);
-      expect(validate(schema, doc, RULES).map((e) => e.message)).toEqual([]);
-      const op = getOperationAST(doc);
-      if (op === null || op === undefined) throw new Error("no operation");
-      const plan = planOf(schema, doc, op, variables);
+  const seen = new Set<string>();
+  for (const g of catalog.graphql) {
+    const most = g.operation === null ? undefined : MOST[g.operation];
+    if (most === undefined) continue;
+    seen.add(g.operation ?? "");
+    it(`${g.operation ?? ""} plans at most the caller's and ${String(most)}`, () => {
+      const { doc, op } = operation(g.query);
+      const plan = planOf(schema, doc, op, g.variables);
       expect(plan.errors.map((e) => e.message)).toEqual([]);
-      expect(plan.subrequests).toBeLessThanOrEqual(most);
+      expect(plan.subrequests).toBeLessThanOrEqual(CALLER_CALLS + most);
     });
+  }
+
+  it("has every operation gh project sent in its catalog", () => {
+    expect([...seen].sort()).toEqual(Object.keys(MOST).sort());
+  });
 
   it("refuses a Project's fields read on every Project of a list", () => {
-    const doc = parse(
+    const { doc, op } = operation(
       'query{user(login:"mona"){projectsV2(first:30){nodes{fields(first:5){nodes{__typename}}}}}}',
     );
-    const op = getOperationAST(doc);
-    if (op === null || op === undefined) throw new Error("no operation");
-    const plan = planOf(schema, doc, op, {});
-    expect(plan.errors.map((e) => e.extensions["type"])).toContain(
-      "RESOURCE_LIMITS_EXCEEDED",
-    );
+    expect(
+      planOf(schema, doc, op, {}).errors.map((e) => e.extensions["type"]),
+    ).toContain("RESOURCE_LIMITS_EXCEEDED");
   });
 });

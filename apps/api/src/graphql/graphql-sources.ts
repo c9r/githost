@@ -155,14 +155,22 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   ),
   S("projectView", 1, "the Project's GET /"),
   S("projectFields", 1, "the Project's GET /fields"),
-  S("projectItems", 1, "the Project's GET /items (a page, each item with its issue's copied facts)"),
+  S(
+    "projectItems",
+    1,
+    "the Project's GET /items (a page, each item with its issue's copied facts)",
+  ),
   S("projectNode", 1, "the Project's GET /, or one item's or field's"),
   S(
     "createProjectV2",
     3,
     "the directory's owner by id, the owner's Tenant POST /projects, the Project's PUT /links when a repository is named",
   ),
-  S("projectWrite", 1, "the Project's one write (a field, an item, its values, a draft, a link)"),
+  S(
+    "projectWrite",
+    1,
+    "the Project's one write (a field, an item, its values, a draft, a link)",
+  ),
 ];
 
 const SOURCE: ReadonlyMap<string, GraphqlSource> = new Map(
@@ -288,7 +296,7 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["Repository.projectsV2", ["projectCounts"]],
   ["CreateProjectV2Payload.projectV2", ["projectVal", "projectCounts"]],
   ["UpdateProjectV2Payload.projectV2", ["projectVal"]],
-  ["DeleteProjectV2Payload.projectV2", ["projectVal"]],
+  ["DeleteProjectV2Payload.projectV2", PROJECT_WHOLE],
   ["ProjectV2Item.project", ["projectVal", "projectFields"]],
   ["ProjectV2Field.project", ["projectVal", "projectFields"]],
   ["ProjectV2SingleSelectField.project", ["projectVal", "projectFields"]],
