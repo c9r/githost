@@ -8,11 +8,14 @@
 // chooses both.
 //
 // Refused before asking, because no answer could make it safe: TRACE, which sends a key back; a change of
-// protocol; and a header by which some services let a caller name another method or path.
+// protocol; and a header, or a name in the query, by which some services let a caller name another method
+// or path. Some read that from a form's body too, which isn't looked at: the page says so.
 //
 // Subrequests: 1 with no stand-in; otherwise one question for each key, at most MAX_KEYS, and the call.
 import * as Door from "./door.ts";
-import type * as KeyRule from "@githost/lib/key-rule";
+import { openBox } from "@githost/lib/sealed-box";
+import * as KeyPlace from "@githost/lib/key-place";
+import { hidden } from "./hidden.ts";
 import * as KeySwap from "./key-swap.ts";
 
 /** Most keys one request may use: some services want two (an application's, and an account's). */
@@ -27,18 +30,25 @@ interface KeyEgressProps {
   readonly standIns: readonly KeySwap.StandIn[];
 }
 
-/** May the caller use this key for this call now, and its value; or why not, in words its person can act on. */
+/** May the caller use this key for this call now? */
+interface KeyQuestion extends KeyPlace.Request {
+  readonly key: string;
+}
+
+/** The key, sealed, and where its box says it goes; or why not, in words the caller's person can act on. */
 type KeyAnswer =
-  | { readonly may: true; readonly value: string }
+  | {
+      readonly may: true;
+      readonly box: string;
+      readonly where: Pick<KeyPlace.Place, "hosts" | "headers">;
+    }
   | { readonly may: false; readonly message: string };
 
 interface KeyEgress extends KeyEgressProps {
   /** One call to githost. Throws when githost doesn't answer, which says nothing about the key. */
-  readonly ask: (of: {
-    readonly key: string;
-    readonly host: string;
-    readonly call: KeyRule.Call;
-  }) => Promise<KeyAnswer>;
+  readonly ask: (question: KeyQuestion) => Promise<KeyAnswer>;
+  /** What opens people's keys: this Worker's alone (CLAUDE_KEYS, until they share a ring). */
+  readonly opens: string;
   readonly send: Door.Send;
 }
 
@@ -49,6 +59,14 @@ const NOT_SENT =
 /** Headers by which some services let a caller name another method or path than the request's. */
 const OTHERWISE =
   /^(?:x-http-method(?:-override)?|x-method-override|x-original-(?:url|uri|method)|x-rewrite-url|x-forwarded-(?:uri|url|path|prefix|method)|x-envoy-original-path)$/;
+
+/** The same in a query. */
+const OTHERWISE_ASKED = [
+  "_method",
+  "$httpmethod",
+  "httpmethod",
+  "x-http-method-override",
+];
 
 /** A key's value as a header can carry it whole. */
 const VALUE = /^[\x21-\x7e]+$/;
@@ -66,6 +84,29 @@ function refused(status: number, why: string): Response {
       },
     },
   );
+}
+
+/**
+ * The key's value, when its box was sealed for this host and these headers. Checked here too, so that a
+ * row changed where keys are kept can't send one anywhere its owner didn't say.
+ */
+async function valueOf(
+  opens: string,
+  question: KeyQuestion,
+  { box, where }: Extract<KeyAnswer, { readonly may: true }>,
+): Promise<string | undefined> {
+  const sealedFor =
+    where.hosts.includes(question.host) &&
+    question.headers.every((h) =>
+      where.headers.some((w) => w.header === h.header && w.how === h.how),
+    );
+  if (!sealedFor) return undefined;
+  const value = await openBox(
+    opens,
+    KeyPlace.boxContext(question.key, where),
+    box,
+  );
+  return value !== undefined && VALUE.test(value) ? value : undefined;
 }
 
 /** A container's call to `egress.host`. */
@@ -100,25 +141,28 @@ async function keyEgress(
           name +
           "`, which could name another call",
       );
+  for (const name of url.searchParams.keys())
+    if (OTHERWISE_ASKED.includes(name.toLowerCase()))
+      return await refuse(
+        403,
+        "a key can't be used with `" +
+          name +
+          "` in the query, which could name another call",
+      );
+  const questionOf = (key: string): KeyQuestion => ({
+    key,
+    host: egress.host,
+    method: request.method,
+    path: url.pathname,
+    headers: found
+      .filter((f) => f.key === key)
+      .map(({ header, how }) => ({ header, how })),
+  });
   let answers: readonly (readonly [string, KeyAnswer])[];
   try {
     answers = await Promise.all(
       keys.map(
-        async (key) =>
-          [
-            key,
-            await egress.ask({
-              key,
-              host: egress.host,
-              call: {
-                method: request.method,
-                path: url.pathname,
-                places: found
-                  .filter((f) => f.key === key)
-                  .map(({ header, how }) => ({ header, how })),
-              },
-            }),
-          ] as const,
+        async (key) => [key, await egress.ask(questionOf(key))] as const,
       ),
     );
   } catch (error) {
@@ -128,11 +172,15 @@ async function keyEgress(
   const values = new Map<string, string>();
   for (const [key, answer] of answers) {
     if (!answer.may) return await refuse(403, answer.message);
-    if (!VALUE.test(answer.value))
-      return await refuse(403, "this key can't be sent in a header");
-    values.set(key, answer.value);
+    const value = await valueOf(egress.opens, questionOf(key), answer);
+    if (value === undefined)
+      return await refuse(
+        403,
+        "this key can't be opened for this call. Save it again",
+      );
+    values.set(key, value);
   }
-  return await Door.passOn(
+  const answer = await Door.passOn(
     {
       origin: url.origin,
       // Judged by githost, for each key.
@@ -144,17 +192,24 @@ async function keyEgress(
       who: egress.who,
       path: url.pathname,
       search: url.search,
-      add: KeySwap.swapped(request.headers, egress.standIns, values),
+      add: {
+        ...KeySwap.swapped(request.headers, egress.standIns, values),
+        // Asked for plain, so what's hidden can be found.
+        "accept-encoding": "identity",
+      },
       using: "key " + keys.join(" "),
-      hide: [...values.values()].flatMap(KeySwap.formsOf),
+      // Taken out below, in one pass and without changing the answer's length.
+      hide: [],
     },
     egress.send,
   );
+  return hidden(answer, [...values.values()].flatMap(KeySwap.formsOf));
 }
 
 export type {
   KeyAnswer as Answer,
   KeyEgressProps as Props,
   KeyEgress as Egress,
+  KeyQuestion as Question,
 };
 export { MAX_KEYS, keyEgress };

@@ -1,13 +1,13 @@
 // A request on its way out of a container, and the stand-ins in it (program projects/product/secrets.md,
 // "The door"): which keys it wants to use, and what goes on in their place. Only questions of text: no
-// call is made here, and nothing is known of containers. Where a key may go is KeyRule's, in lib.
+// call is made here, and nothing is known of containers. Where a key may go is KeyPlace's, in lib.
 //
 // A stand-in counts only where it's a whole credential: a header's whole value, or the whole token, user
 // or password in it. Anywhere else it's left as it is, and gives nothing away.
-import type * as KeyRule from "@githost/lib/key-rule";
+import type * as KeyPlace from "@githost/lib/key-place";
 
 /** One stand-in in one header. */
-interface SwapFound extends KeyRule.Place {
+interface SwapFound extends KeyPlace.Header {
   /** The key's id. */
   readonly key: string;
 }
@@ -30,7 +30,7 @@ const decoded = (text: string): string | undefined => {
 
 /** A credential's parts: what of the header's value could be a key, and the value with them replaced. */
 function partsOf(value: string): {
-  readonly how: KeyRule.How;
+  readonly how: KeyPlace.Form;
   readonly parts: readonly string[];
   readonly join: (parts: readonly string[]) => string;
 } {

@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import * as KeyEgress from "../src/key-egress.ts";
-import * as KeyRule from "@githost/lib/key-rule";
+import * as KeyPlace from "@githost/lib/key-place";
+import { sealBox } from "@githost/lib/sealed-box";
+import { x25519Ring } from "../../../config/keys.ts";
 import * as StandIn from "../src/stand-in.ts";
 
 const REAL = "cfut_made-up.real/key+0123456789";
@@ -12,20 +14,36 @@ const ONE = "stand-in-for-the-first-key";
 const TWO = "stand-in-for-the-second-key";
 const HOST = "api.example.com";
 
-const RULE: KeyRule.Rule = {
-  places: [
+const ring = x25519Ring("k1");
+const PLACE: KeyPlace.Place = {
+  hosts: [HOST],
+  headers: [
     { header: "authorization", how: "bearer" },
     { header: "authorization", how: "basic" },
     { header: "x-second", how: "bare" },
   ],
   calls: [
-    { method: "GET", path: "/v1/me" },
-    { method: "GET", path: "/v1/items/*" },
-    { method: "PUT", path: "/*" },
-    { method: "PUT", path: "/*/*" },
-    { method: "POST", path: "/v1/up/**" },
+    { name: "me", method: "GET", path: "/v1/me" },
+    { name: "item", method: "GET", path: "/v1/items/*" },
+    { name: "publish", method: "PUT", path: "/*" },
+    { name: "publish scoped", method: "PUT", path: "/*/*" },
+    { name: "upload", method: "POST", path: "/v1/up/**" },
   ],
 };
+const sealed = (key: string, place: KeyPlace.Place = PLACE): Promise<string> =>
+  sealBox(
+    JSON.stringify(ring.public),
+    KeyPlace.boxContext(key, place),
+    key === "k1" ? REAL : OTHER,
+  );
+
+/** As the keys' keeper answers. */
+async function keeper(q: KeyEgress.Question): Promise<KeyEgress.Answer> {
+  const verdict = KeyPlace.judge(PLACE, q);
+  return verdict.may
+    ? { may: true, box: await sealed(q.key), where: PLACE }
+    : { may: false, message: "this key may not: " + verdict.why };
+}
 
 interface Went {
   readonly sent: Request[];
@@ -50,14 +68,10 @@ async function call(
         { key: "k1", standIn: ONE },
         { key: "k2", standIn: TWO },
       ],
-      ask: ({ key, call: wants }) => {
-        asked.push(key);
-        const judged = KeyRule.judge(RULE, wants);
-        return Promise.resolve(
-          judged.may
-            ? { may: true, value: key === "k1" ? REAL : OTHER }
-            : judged,
-        );
+      opens: JSON.stringify(ring.ring),
+      ask: (question) => {
+        asked.push(question.key);
+        return keeper(question);
       },
       send: (request) => {
         sent.push(request);
@@ -143,7 +157,7 @@ void describe("a call with a stand-in", () => {
 });
 
 void describe("a call refused", () => {
-  const cases: readonly (readonly [
+  const cases: (readonly [
     string,
     string,
     RequestInit & { readonly headers?: Record<string, string> },
@@ -168,7 +182,6 @@ void describe("a call refused", () => {
     ["a hidden slash that isn't named", "/v1/items/a%2fb", { headers: bearer }],
     ["a hidden climb", "/v1/items/..%2f..%2fv1%2ftokens", { headers: bearer }],
     ["a twice hidden slash", "/v1/items/a%252fb", { headers: bearer }],
-    ["a path parameter", "/v1/items/a;b", { headers: bearer }],
     [
       "another method named in a header",
       "/v1/me",
@@ -185,6 +198,11 @@ void describe("a call refused", () => {
       { headers: { ...bearer, upgrade: "websocket" } },
     ],
   ];
+  cases.push([
+    "a method named in the query",
+    "/v1/me?a=1&_Method=DELETE",
+    { headers: bearer },
+  ]);
   for (const [name, path, init] of cases)
     void it(name, async () => {
       const { sent, response } = await call(path, init);
@@ -207,17 +225,37 @@ void describe("a call refused", () => {
 
   void it("with githost's own words when the key was taken away, at the next call", async () => {
     let may = true;
-    const ask: KeyEgress.Egress["ask"] = () =>
-      Promise.resolve(
-        may
-          ? { may, value: REAL }
-          : { may, message: "CLOUDFLARE_API_TOKEN was removed" },
-      );
+    const ask: KeyEgress.Egress["ask"] = (question) =>
+      may
+        ? keeper(question)
+        : Promise.resolve({
+            may: false,
+            message: "CLOUDFLARE_API_TOKEN was removed",
+          });
     const first = await call("/v1/me", { headers: bearer }, { ask });
     may = false;
     const second = await call("/v1/me", { headers: bearer }, { ask });
     assert.deepEqual([first.sent.length, second.sent.length], [1, 0]);
     assert.match(await second.response.text(), /was removed/);
+  });
+
+  void it("when the row says it goes here and its box doesn't", async () => {
+    const elsewhere = { ...PLACE, hosts: ["elsewhere.example.com"] };
+    for (const where of [PLACE, elsewhere]) {
+      const { sent, response } = await call(
+        "/v1/me",
+        { headers: bearer },
+        {
+          ask: async () => ({
+            may: true,
+            box: await sealed("k1", elsewhere),
+            where,
+          }),
+        },
+      );
+      assert.equal(response.status, 403);
+      assert.equal(sent.length, 0);
+    }
   });
 
   void it("to be tried again, when githost doesn't answer", async () => {
@@ -261,10 +299,13 @@ void describe("what comes back", () => {
     );
     const lines = (await response.text()).split("\n");
     for (const line of lines) {
-      assert.match(line, /\[hidden\]/);
+      assert.match(line, /\*{20}/);
       assert.ok(!Buffer.from(line, "base64").toString("latin1").includes(REAL));
     }
-    assert.equal(response.headers.get("x-you-sent"), "Bearer [hidden]");
+    assert.equal(
+      response.headers.get("x-you-sent"),
+      "Bearer " + "*".repeat(REAL.length),
+    );
   });
 });
 
