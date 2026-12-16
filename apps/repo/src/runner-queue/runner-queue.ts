@@ -259,23 +259,6 @@ interface CapacityBody {
 /** A frame on `GET /channel`'s WebSocket: there's something to take. */
 type ChannelFrame = { readonly kind: "ready"; readonly queued: number };
 
-/**
- * The outbox's message on `githost-session-moved`, consumed in auth: a session moved. `seq`
- * increases per session; Account applies a move only past the last seq it applied.
- */
-interface SessionMovedMessage {
-  readonly kind: "session/moved";
-  readonly agentId: number;
-  readonly session: string;
-  readonly runner: string;
-  readonly seq: number;
-  readonly state: SessionState;
-  readonly why: string | null;
-  readonly nativeId: string | null;
-  readonly workdir: string | null;
-  readonly kept: readonly KeptWork[] | null;
-}
-
 /** What a client needs to call a RunnerQueue (backend-client): the namespace, and the caller's seal (the owner's, the runner's, or a service's for this call). */
 interface RunnerQueueDomainAccess {
   /** The namespace binding, as far as the client uses it (env.RunnerQueueDomain satisfies it). */
@@ -312,7 +295,6 @@ export type {
   ViewAnswer,
   CapacityBody,
   ChannelFrame,
-  SessionMovedMessage,
 };
 export {
   JOB_KINDS,

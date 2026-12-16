@@ -7,6 +7,7 @@
 // The ports are fakes, so each send and each Tenant read is visible. The world is built through the
 // routes, except the fixtures' running session and queued wake, which only a runner's answers and a
 // generated id could make: those two rows are written directly.
+import * as Inbound from "@githost/lib/inbound";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
@@ -27,7 +28,7 @@ import { testSeal } from "./seal.ts";
 const A = ACCOUNTS;
 
 interface Fakes {
-  readonly sent: RunnerQueue.SessionMovedMessage[];
+  readonly sent: Inbound.SessionMovedMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -1063,6 +1064,39 @@ describe("a container runner", () => {
       ["asleep", "failed: API Error: 400"],
       ["ended", "stopped"],
     ]);
+  });
+
+  it("tells a stopped session's end with what was kept of its work, as auth accepts it", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const started = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(started) + "/ack", seal, { ok: true });
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...firstJob("c-1"),
+      spec: {
+        kind: "stop",
+        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        session: "c-1",
+      },
+    });
+    const stop = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(stop) + "/ack", seal, {
+      ok: true,
+      kept: [
+        { repo: "clean", result: "nothing" },
+        { repo: "site", ref: "ended/ann/1", sha: "a".repeat(40) },
+      ],
+    });
+    await later(0);
+    const end: unknown = JSON.parse(JSON.stringify(f.sent.at(-1)));
+    expect(end).toMatchObject({ session: "c-1", state: "ended" });
+    expect(Inbound.isSessionMovedMessage(end)).toBe(true);
+    expect(end).toMatchObject({
+      kept: [
+        { repo: "clean", ref: null, sha: null, result: "nothing", notes: [] },
+        { repo: "site", ref: "ended/ann/1", result: null, notes: [] },
+      ],
+    });
   });
 
   it("never boots for a start stopped before its container took it", async () => {
