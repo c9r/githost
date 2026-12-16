@@ -256,6 +256,7 @@ function sessions(): Record<
           cached: 120_000,
           output: 3_100,
           cacheCreation: 8_000,
+          cacheCreation1h: 0,
           cacheRead: 120_000,
         },
       ],
