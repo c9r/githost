@@ -56,11 +56,6 @@ export const resources: ResourcesOf = (mode) => ({
           },
         ]
       : [],
-  // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
-  // CLAUDE_TOKEN: the operator's own Claude token, for CLAUDE_TOKEN_ACCOUNT's agents; optional.
-  // CLAUDE_KEYS: what opens a Claude key someone gave, for one call at a time (agent-githost.ts).
-  // KEYS_PRIVATE_KEYS: what opens a saved key, per request, and agents' stand-ins (agent-keys.ts); optional,
-  // and without it no container gets a key.
   secrets: [
     "SERVICE_KEYS",
     "RUNNER_SECRET",

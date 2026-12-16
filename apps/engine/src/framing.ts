@@ -39,7 +39,10 @@ export function nativeHead(
   grants: ReadonlyMap<string, string>,
 ): Uint8Array {
   const json = enc.encode(
-    JSON.stringify({ packs, egress_grants: Object.fromEntries(grants) }),
+    JSON.stringify({
+      packs,
+      egress_grants: Object.fromEntries(grants),
+    }),
   );
   const out = new Uint8Array(4 + json.byteLength);
   new DataView(out.buffer).setUint32(0, json.byteLength);
