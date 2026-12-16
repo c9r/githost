@@ -43,6 +43,7 @@ import {
   type SwapMessage,
 } from "./jobs.ts";
 import * as OrphansOps from "./orphans-ops.ts";
+import { visibleQueries } from "./readable-ops.ts";
 import type * as Packs from "./packs.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as RemovalOps from "./removal-ops.ts";
@@ -88,15 +89,6 @@ const STAYING_QUERIES: readonly string[] = [
 ];
 
 /**
- * The roots a clone may reach (program design/clone-carries.md, step 2): what the advertisement
- * shows (git-sql.ts selectAdvertised), every ref but review refs, and the heads of pull requests
- * whose head is here, but not one a removal let go of. Every other root only keeps what it reaches: kept tips, review refs, other
- * pulls' heads, bases and merge commits, the queue, open decisions, drafts, objects made through
- * the API. Copied first, so a root that's both is visible.
-const visibleQueries = (repoId: number): readonly string[] => [
-  "SELECT rowid AS k, oid FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
-  "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL AND name NOT LIKE 'refs/reviews/%'",
-  `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE head_repo_id = ${String(Math.trunc(repoId))} AND let_go_at IS NULL`,
  * Every root: those that stay, and a commit being removed for good while the removal's rounds let go of
  * what holds it (PacksSql.REMOVAL_ROOTS; removal-ops.ts). The rounds' jobs take STAYING_QUERIES.
  */
