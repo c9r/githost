@@ -1835,6 +1835,16 @@ async function settle(access: Repo.ContextAccess, now: number): Promise<void> {
 /** How long a write waits to be read into the record before it answers anyway (settle). */
 const SETTLE_MS = 3_000;
 
+/** What a pass's ask is built from (issuesAsk): it changes whenever a pass applies. */
+function indexBase(sql: SqlStorage): string {
+  return JSON.stringify([
+    RecordSql.metaGet(sql, "issues_from") ?? null,
+    RecordSql.metaGet(sql, "issues_cursor") ?? null,
+    RecordSql.metaGet(sql, "issues_build") ?? null,
+    RecordSql.selectSummary(sql) === undefined,
+  ]);
+}
+
 /**
  * record/compute: one pass. Engine 1, directory ≤ 2. A refusal (the engine's answer as a value) is
  * logged and stored as nothing; a transient failure throws, and the next ref update arms another.
@@ -1851,6 +1861,11 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
     snap === undefined ? currentTips(sql) : (JSON.parse(snap) as Tips);
   const head = HEADS + context.entity.defaultBranch;
   const ask = issuesAsk(sql, tips, head);
+  // Where the index stood when this pass asked. The input gate opens across the engine's await, so
+  // a write's settle and the armed pass can both be out at once; whichever applies second would
+  // apply a diff from a base the first already moved (history twice, events and tells against the
+  // rows the first one wrote). It drops its answer and arms a pass from where the index is now.
+  const base = indexBase(sql);
   let raw: CodeRecordAnswer | null = null;
   if (tips.length > 0) {
     // A rebuild's later pages carry no summary, so no status document to render links for.
@@ -1930,6 +1945,13 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
         }),
   );
   context.storage.transactionSync(() => {
+    if (indexBase(sql) !== base) {
+      console.info(
+        "record/compute: another pass applied meanwhile; armed again",
+      );
+      arm(sql, now, now);
+      return;
+    }
     RecordSql.putWorkers(sql, [...workers], now);
     if (raw === null || raw.githost !== true) {
       // No branches, or no default branch: nothing to read. Kept as a row, so a read isn't pending.

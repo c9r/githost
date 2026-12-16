@@ -209,6 +209,8 @@ function parseReceiveStart(body: unknown): ReceiveStart {
       body.hooksOption === undefined
         ? null
         : nullableStr(body.hooksOption, "hooksOption"),
+    // Absent from an older RepoService: the engine stores the pack.
+    staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };
 }
 
@@ -371,6 +373,8 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     session:
       body.session === undefined ? null : nullableStr(body.session, "session"),
     propose: proposeOptions(body.propose),
+    // Absent from an older RepoService: the engine stored the pack, as it did then.
+    staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };
 }
 
