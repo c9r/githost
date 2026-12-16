@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A decision · githost</title>
+<style>/* The show_decision view. The host's theme variables (ext-apps' --color-*, --font-*, --border-radius-*)
+   lead; githost's own warm palette stands in where a host sets none. The option buttons are the web's
+   DecisionChoice (apps/web/src/components/record/DecisionChoice.astro), class for class. */
+:root {
+  color-scheme: light dark;
+  --bg: var(--color-background-primary, light-dark(#fbf8f3, #15171c));
+  --surface: var(--color-background-secondary, light-dark(#fffdf9, #1c1f26));
+  --fg: var(--color-text-primary, light-dark(#1d1b18, #ece6dc));
+  --muted: var(--color-text-secondary, light-dark(#5f5850, #a59d91));
+  --line: var(--color-border-primary, light-dark(#d9d1c4, #3a3d45));
+  --link: var(--color-text-info, light-dark(#19648c, #8fe3ff));
+  --ok: var(--color-text-success, light-dark(#1d6b3a, #7fd69b));
+  --bad: var(--color-text-danger, light-dark(#a8261b, #ff9b8f));
+  --amber: light-dark(#ff9a14, #ffc46b);
+  --radius: var(--border-radius-md, 8px);
+  --sans: var(
+    --font-sans,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif
+  );
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.45 var(--sans);
+}
+#app {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* A reason's page shows what fits the inline height; the rest is in githost. */
+.page.text p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+h1 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.2;
+  font-weight: 650;
+  text-wrap: balance;
+}
+h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+p {
+  margin: 0;
+}
+.small {
+  font-size: 13px;
+}
+.muted {
+  color: var(--muted);
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+}
+.meta.ok {
+  color: var(--ok);
+}
+.meta.bad {
+  color: var(--bad);
+}
+.state {
+  padding: 0 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.state.open {
+  color: light-dark(#ad390a, #ff9f5a);
+}
+.state.done {
+  color: light-dark(#6b3fa0, #c9a6ff);
+}
+.tag {
+  font-weight: 600;
+  color: var(--muted);
+}
+a,
+.link {
+  color: var(--link);
+}
+.btn {
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+.btn:focus-visible,
+.more:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.btn.pg {
+  min-width: 32px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 15px;
+  line-height: 1;
+}
+/* Two to a row where the host is phone-wide or more: four options take two rows. */
+.dc-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 6px;
+}
+.dc-choice {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  column-gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px 6px 12px;
+  text-align: start;
+  font-size: 15px;
+  line-height: 1.25;
+}
+.dc-choice-t {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.dc-choice-t .icon {
+  vertical-align: -2px;
+}
+.dc-choice-rec {
+  font-weight: 600;
+  color: var(--muted);
+}
+.dc-choice.rec {
+  border-color: var(--amber);
+  box-shadow: inset 4px 0 0 var(--amber);
+}
+.dc-choice.rec .dc-choice-rec {
+  color: var(--fg);
+}
+.dc-choice.chosen {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.dc-choice[aria-busy="true"] {
+  opacity: 1;
+  border-style: dashed;
+}
+.more {
+  min-height: 34px;
+  text-align: start;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--link);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.pager {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>"use strict";(()=>{var J="2026-01-26",m=e=>typeof e=="object"&&e!==null;function D(e){if(!m(e))return{};let t={};return Array.isArray(e.content)&&(t.content=e.content.flatMap(i=>m(i)&&typeof i.type=="string"?[typeof i.text=="string"?{type:i.type,text:i.text}:{type:i.type}]:[])),m(e.structuredContent)&&(t.structuredContent=e.structuredContent),e.isError===!0&&(t.isError=!0),t}function H(e){if(!m(e))return;let t=document.documentElement,i=e.theme==="light"||e.theme==="dark"?e.theme:void 0;i!==void 0&&(t.dataset.theme=i,t.style.colorScheme=i);let s=m(e.styles)?e.styles:{};if(m(s.variables))for(let[o,l]of Object.entries(s.variables))typeof l=="string"&&o.startsWith("--")&&t.style.setProperty(o,l);let c=m(s.css)?s.css.fonts:void 0;if(typeof c=="string"&&c!==""){let o=document.getElementById("host-fonts")??document.head.appendChild(document.createElement("style"));o.id="host-fonts",o.textContent=c}}function R(e,t){let i=window.parent,s=1,c=new Map,o=d=>i.postMessage({jsonrpc:"2.0",...d},"*"),l=(d,n)=>new Promise((r,p)=>{let f=s++;c.set(f,{ok:r,fail:p}),o({id:f,method:d,params:n})}),u=(d,n)=>o({method:d,params:n}),y={onToolResult:()=>{},callTool:async(d,n)=>{let r=await l("tools/call",{name:d,arguments:n});return D(r)},openLink:async d=>{await l("ui/open-link",{url:d})}},w=document.documentElement,v="",T=0,k=d=>{let n=JSON.stringify(d);if(n===v)return;v=n;let r=++T;delete w.dataset.ready,y.onToolResult(D(d)),document.fonts.ready.then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{r===T&&(w.dataset.ready="")})))};window.addEventListener("message",d=>{if(d.source!==i||!m(d.data)||d.data.jsonrpc!=="2.0")return;let n=d.data,r=typeof n.id=="number"||typeof n.id=="string"?n.id:void 0;if(typeof n.method=="string"){let f=m(n.params)?n.params:{};if(n.method==="ui/notifications/tool-result"?k(f):n.method==="ui/notifications/host-context-changed"&&H(f),r===void 0)return;n.method==="ping"||n.method==="ui/resource-teardown"?o({id:r,result:{}}):o({id:r,error:{code:-32601,message:`${n.method} isn't something this view does`}});return}if(typeof r!="number")return;let p=c.get(r);p!==void 0&&(c.delete(r),m(n.error)?p.fail(new Error(typeof n.error.message=="string"?n.error.message:"The host refused.")):p.ok(n.result))});let x="",E=()=>{let d=Math.ceil(window.innerWidth),n=Math.ceil(document.documentElement.getBoundingClientRect().height);`${d}x${n}`!==x&&(x=`${d}x${n}`,u("ui/notifications/size-changed",{width:d,height:n}))};return l("ui/initialize",{appInfo:{name:e,version:t},appCapabilities:{},protocolVersion:J}).then(d=>(H(m(d)?d.hostContext:void 0),u("ui/notifications/initialized",{}),new MutationObserver(E).observe(document.body,{childList:!0,subtree:!0,characterData:!0,attributes:!0}),new ResizeObserver(E).observe(document.documentElement),E(),y))}function A(e){return e.replace(/!\[([^\]]*)\]\([^)]*\)/g,"$1").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1").replace(/`([^`]*)`/g,"$1").replace(/(\*\*|__)(.+?)\1/g,"$2").replace(/(^|[\s(])[*_](\S(?:.*?\S)?)[*_](?=[\s).,;:!?]|$)/g,"$1$2").replace(/\s+/g," ").trim()}function z(e){let t=[],i=!1;return e.forEach((s,c)=>{/^\s*(```|~~~)/.test(s)&&(i=!i);let o=i?null:/^(#{1,2})\s+(.*?)\s*#*\s*$/.exec(s),[,l,u]=o??[];l!==void 0&&u!==void 0&&t.push({at:c,level:l.length,text:u})}),t}function P(e,t){let i=[],s=[],c=!1,o=()=>{let l=A(s.join(" "));l!==""&&i.push(l),s=[]};for(let l of e){if(/^\s*(```|~~~)/.test(l)){o(),c=!c;continue}c||(l.trim()===""?o():/^\s*([-*+]|\d+[.)])\s+/.test(l)?(o(),s.push(l.replace(/^\s*([-*+]|\d+[.)])\s+/,""))):s.push(l.replace(/^\s*>\s?/,"")))}return o(),i.slice(0,t)}function S(e){let t=e.replace(/\r\n?/g,`
+`).split(`
+`),i=z(t),s=i.filter(u=>u.level===2),c=i.find(u=>u.level===1),o=s[0]?.at??t.length,l=c!==void 0&&c.at<o?c.at+1:0;return{intro:P(t.slice(l,o),4),sections:s.map((u,y)=>({head:A(u.text),paragraphs:P(t.slice(u.at+1,s[y+1]?.at??t.length),4)}))}}var $=e=>typeof e=="object"&&e!==null,O=e=>Array.isArray(e)&&e.every(t=>typeof t=="string"),j=e=>e===null||typeof e=="string";function B(e){if(!$(e))return;let t=e.viewer,i=e.asked_by;if(typeof e.path!="string"||typeof e.title!="string"||!O(e.options)||!j(e.recommend)||!O(e.for)||!j(e.decided)||typeof e.body!="string"||typeof e.repo!="string"||typeof e.page!="string"||typeof e.binding!="string"||!$(t)||typeof t.can_decide!="boolean")return;let s=t.reason==="not_asked"||t.reason==="no_write"?t.reason:null,c=$(i)&&typeof i.name=="string"?{login:typeof i.login=="string"?i.login:null,name:i.name,at:typeof i.at=="string"?i.at:"",pushed_by:typeof i.pushed_by=="string"?i.pushed_by:null}:null;return{path:e.path,title:e.title,options:e.options,recommend:e.recommend,for:e.for,decided:e.decided,body:e.body,body_truncated:e.body_truncated===!0,asked_by:c,viewer:{can_decide:t.can_decide,reason:s},repo:e.repo,page:e.page,binding:e.binding}}function a(e,t={},...i){let s=document.createElement(e);for(let[c,o]of Object.entries(t))s.setAttribute(c,o);for(let c of i)c!==!1&&c!==void 0&&s.append(c);return s}var N='<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" class="icon"><path fill="currentColor" d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>',q=e=>e.length<=1?e[0]??"":`${e.slice(0,-1).join(", ")} and ${e.at(-1)}`;function I(e,t,i){let s=t.decided,c=t.binding,o,l,u=0,y=!1,w=S(t.body),v=n=>{let r=s===null,p=n===t.recommend;if(n===s){let g=a("span",{class:"dc-choice-t"});return g.innerHTML=N,g.append(` ${n}`),a("p",{class:"dc-choice chosen"},g,a("span",{class:"dc-choice-rec small"},"chosen"))}let f=a("button",{type:"button",class:`dc-choice btn${p?" rec":""}`,...r?{}:{"aria-label":`Choose ${n} instead`}},a("span",{class:"dc-choice-t"},n),p&&a("span",{class:"dc-choice-rec small"},"Recommended"));return l!==void 0&&f.setAttribute("disabled",""),l===n&&f.setAttribute("aria-busy","true"),f.addEventListener("click",()=>{T(n)}),f},T=async n=>{if(l=n,o=void 0,d(),c===void 0)return;let r=await i.decide(n,c).catch(p=>({ok:!1,error:p instanceof Error?p.message:String(p)}));l=void 0,r.ok?(s=r.decided,c=r.binding,o={ok:!0,text:`${r.decided}, committed as you${r.commit!==void 0?` (${r.commit.slice(0,7)})`:""}`}):o={ok:!1,text:r.error},u=0,d()},k=n=>{let r=a("a",{href:t.page},n);return r.addEventListener("click",p=>{p.preventDefault(),i.open(t.page)}),r},x=()=>{let n=t.for.length>0?q(t.for):"the repository's administrators",r=t.asked_by!==null?t.asked_by.login??t.asked_by.name:void 0,p=a("span",{class:`state ${s===null?"open":"done"}`},s===null?"Open":"Decided"),f=o!==void 0?a("p",{class:`meta small ${o.ok?"ok":"bad"}`,role:o.ok?"status":"alert"},o.ok&&p,` ${o.text}`):a("p",{class:"meta small"},p,` For ${n}${r!==void 0?` \xB7 from ${r}`:""}`),g=a("section",{class:"page","aria-label":"Decide"},f,a("h1",{},t.title));if(t.viewer.can_decide&&t.options.length>0){let h=s===null||c!==void 0,_=h?t.options.length<=4||y?t.options:t.options.filter(b=>b===t.recommend||b===s):t.options.filter(b=>b===s),C=h?t.options.length-_.length:0,L=a("div",{class:"dc-choices"},..._.map(v));if(C>0){let b=a("button",{type:"button",class:"more small"},`Other options\u2026 (${C})`);b.addEventListener("click",()=>{y=!0,d()}),L.append(b)}g.append(L),h||g.append(a("p",{class:"small muted"},"To change it, open it in githost."))}else t.viewer.can_decide?g.append(a("p",{class:"small"},"No options are set: answer it in githost.")):g.append(a("p",{class:"small"},...t.options.flatMap((h,_)=>[_>0?" \xB7 ":"",h===s||h===t.recommend?a("strong",{},h):h,h===t.recommend?" (recommended)":""])),a("p",{class:"small muted"},t.viewer.reason==="no_write"?"It's for you, but you can't write to this repository. Ask an admin for write access.":"This one isn't for you to decide."));return g},E=()=>{let n=[];w.intro.length>0&&n.push(a("section",{class:"page text","aria-label":"Why"},a("h2",{},"Why"),...w.intro.map(r=>a("p",{},r))));for(let r of w.sections)r.paragraphs.length!==0&&n.push(a("section",{class:"page text","aria-label":r.head},a("h2",{},r.head,r.head===t.recommend?a("span",{class:"tag small"},"Recommended"):void 0),...r.paragraphs.map(p=>a("p",{},p))));return n},d=()=>{let n=[x(),...E()];u=Math.min(u,n.length-1);let r=n[u]??x(),p=a("nav",{class:"bar small","aria-label":"Decision"});if(t.viewer.can_decide&&s===null&&p.append(k("Feedback"),k("Hand to\u2026")),p.append(k("Open in githost")),n.length>1){let f=a("button",{type:"button",class:"btn pg","aria-label":"Previous page"},"\u2039"),g=a("button",{type:"button",class:"btn pg","aria-label":"Next page"},"\u203A");u===0&&f.setAttribute("disabled",""),u===n.length-1&&g.setAttribute("disabled",""),f.addEventListener("click",()=>{u=Math.max(0,u-1),d()}),g.addEventListener("click",()=>{u=Math.min(n.length-1,u+1),d()}),p.append(a("span",{class:"pager"},f,a("span",{class:"count muted","aria-live":"polite"},a("span",{class:"sr-only"},"Page "),`${u+1}/${n.length}`),g))}e.replaceChildren(r,p)};d()}var M=document.getElementById("app"),V=e=>{let t=document.createElement("p");t.className="muted small",t.textContent=e,M?.replaceChildren(t)};async function F(e,t,i){let s=await e.callTool("view_decide",{binding:i,option:t}),c=(s.content??[]).flatMap(l=>l.type==="text"&&l.text!==void 0?[l.text]:[]).join(`
+`).trim(),o=s.structuredContent;return s.isError===!0||o===void 0||typeof o.decided!="string"?{ok:!1,error:c!==""?c.replace(/^[a-z][a-z0-9_]*:\s*/,""):"It wasn't decided."}:{ok:!0,decided:o.decided,commit:typeof o.commit=="string"?o.commit:void 0,binding:typeof o.binding=="string"&&o.binding!==""?o.binding:void 0}}var W=(e,t)=>{let i=B(t.structuredContent);if(M!==null){if(i===void 0){V(t.isError===!0?"githost couldn't read this decision.":"This isn't a decision githost can show.");return}I(M,i,{decide:(s,c)=>F(e,s,c),open:s=>{e.openLink(s)}})}};V("Loading the decision\u2026");R("githost-decision","1.0.0").then(e=>{e.onToolResult=t=>W(e,t)});})();
+</script>
+</body>
+</html>
