@@ -3400,7 +3400,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1140",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1145",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "same",
