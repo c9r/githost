@@ -183,7 +183,7 @@ export interface SourceShape {
 /** A collaborator as GitHub lists one, with where its role comes from. */
 export type CollaboratorShape = ReturnType<typeof simpleUser> & {
   readonly permissions: ReturnType<typeof permissionsOf>;
-  readonly role_name: Reach.Role;
+  readonly role_name: Reach.Role | "none";
   readonly ref_patterns: readonly string[] | null;
   readonly paths: readonly string[] | null;
   readonly sources: readonly SourceShape[];
@@ -243,7 +243,8 @@ export async function listCollaborators(
     items.push({
       ...simpleUser(deps.origin, a),
       permissions: permissionsOf(p.role),
-      role_name: p.role,
+      // As the permission endpoint says it: an agent capped to nothing has none.
+      role_name: p.role ?? "none",
       ref_patterns: p.refs,
       paths: p.paths,
       sources: p.sources.map((s): SourceShape => ({
