@@ -151,6 +151,11 @@ interface RepoView {
    * when the payer's Tenant didn't answer (the view doesn't fail for it).
    */
   readonly usage: Usage.UsageAnswer | null;
+  /**
+   * For a fork, the repository its network grew from (GitHub's `source`): the network's id, which
+   * is its first parent's repoId. Absent for a repository that isn't a fork.
+   */
+  readonly sourceId?: number;
 }
 
 /** PATCH / takes any of these. */

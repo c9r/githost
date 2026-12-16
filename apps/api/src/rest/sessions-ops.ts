@@ -57,6 +57,8 @@ import {
 
 /** Most a starter's words may be (main's MAX_MESSAGE, auth's too). */
 const MAX_MESSAGE = 10_000;
+/** Most a stop's why may be (auth's Stop.MAX_WHY). */
+const MAX_WHY = 500;
 /** A list page: main's default, and the most auth answers. */
 const PAGE = 30;
 const MAX_PAGE = 100;
@@ -295,6 +297,14 @@ function messageOf(b: Record<string, unknown>): string | null {
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && v.length <= MAX_MESSAGE) return v;
   throw fail(422, `message is text, at most ${String(MAX_MESSAGE)} characters`);
+}
+
+/** A stop's `why`: null when left out. */
+function whyOf(b: Record<string, unknown>): string | null {
+  const v = b["why"];
+  if (v === undefined || v === null) return null;
+  if (typeof v === "string" && v.length <= MAX_WHY) return v;
+  throw fail(422, `why is text, at most ${String(MAX_WHY)} characters`);
 }
 
 function runnerOf(b: Record<string, unknown>): string | null {
@@ -558,10 +568,16 @@ async function stopRoute(call: RestCall, login: string): Promise<Response> {
   const { stopped, session } = await SessionClient.stopAgent(
     access(call, r),
     ref(r),
+    { why: whyOf(await bodyOf(call.request)) },
   );
   return json(
     {
-      stopped: { reason: "stopped", by: stopped.by, at: iso(stopped.at) },
+      stopped: {
+        reason: "stopped",
+        by: stopped.by,
+        at: iso(stopped.at),
+        why: stopped.why,
+      },
       session,
     },
     202,
@@ -726,10 +742,7 @@ const LEDGER_PAGE = 30;
 const MAX_LEDGER_PAGE = 100;
 
 /** A ledger row in main's shape (budget-sql.ts entryOut), its people by login. */
-function entryOut(
-  e: Budget.Entry,
-  login: (id: number | null) => string | null,
-) {
+function entryOut(e: Budget.Line, login: (id: number | null) => string | null) {
   return {
     id: e.id,
     at: new Date(e.at).toISOString(),
@@ -750,6 +763,16 @@ function entryOut(
     budget_usd: e.budget === null ? null : usd(e.budget),
     spent_usd: usd(e.spent),
     allotted_usd: usd(e.allotted),
+    // The state before a change that isn't a spend: what a set moved the budget from, what a return
+    // added to spent. Null for a spend and the oldest row kept.
+    before:
+      e.before === null
+        ? null
+        : {
+            budget_usd: e.before.budget === null ? null : usd(e.before.budget),
+            spent_usd: usd(e.before.spent),
+            allotted_usd: usd(e.before.allotted),
+          },
   };
 }
 

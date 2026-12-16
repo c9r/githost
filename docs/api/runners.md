@@ -571,12 +571,14 @@ or narrow its grant.
   under it spend from its maker's.
 - **No number, no limit.** Where nobody has set a number, spending is recorded and nothing stops it.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
-  request asks first, subagents' and workflows' too. Near the end, subagents stop and the session is
-  told to save its work with what's left. Then nothing more is sent: the session and its files stay,
-  and it goes on once it's funded. A request's cost isn't known until it ends, so it stops
-  just under the number: before a request that would likely pass it, judged by the dearest it has
-  made. A request dearer than any before it can still pass it, by the difference. The turn that used the budget up tells the agent's
-  creator: a delivery with reason `budget`, which wakes an asleep supervisor.
+  request asks first, subagents' and workflows' too. A request goes while anything is left, and none
+  goes once it's spent: githost doesn't guess what the next request will cost, so the last one, and
+  any already out alongside it, can take it a little over. Whoever wants a margin sets a lower
+  budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
+  session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
+  with `exhausted_at`) exactly when nothing is left: what's spent and handed on has reached it. The
+  turn that used it up tells the agent's creator: a delivery with reason `budget`, which wakes an
+  asleep supervisor.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
@@ -634,10 +636,16 @@ or narrow its grant.
   is a pause: a stopped agent keeps its budget.
 - **Recorded.** `GET /api/v3/users/<agent>/budget` shows it, with a ledger row at each change
   (`set`, `spend`, `allot`, `release`, `fund`, `return`, `returned`) and the state after it, newest
-  first. Each session's spends since the last change that wasn't a spend are one `spend` row, moved
-  to the top at its latest report: a working session reports every few seconds, several can spend
-  from one budget at once, and a fund, a return or a lowering stays in sight. The
-  agent's own `whoami`, over MCP, shows it too.
+  first. What an agent spent in one session on one day is one `spend` row, with its tokens by what they
+  cost, at its latest use; `agent` names who spent it when it's another that spends from this budget. A change that isn't a
+  spend also carries `before`, the state before it, so it reads on its own: a `set`'s `amount_usd` is
+  the new number and `before.budget_usd` the old one ("Lowered to $2.00 by ines" on its page); a
+  `returned`'s `amount_usd` is what came back to this agent, and its `spent_usd` less `before`'s is
+  what the retired agent spent of what this one gave it. `before` is null for a spend and for the
+  first row. The agent's own `whoami`, over MCP, shows its budget too.
+- **Its repository's hooks hear it too.** When a budget is used up by work on an issue, the issue's
+  repository gets the event `budget.spent`, once for each funding: the agent and the issue, and no
+  amounts ([webhooks](../using/notifications.md#webhooks), [mods](../using/mods.md)).
 
 ```json
 {"budget_usd": 0.08, "spent_usd": 0.04, "allotted_usd": 0, "headroom_usd": 0.04,
@@ -645,7 +653,8 @@ or narrow its grant.
  "funded_by": [{"by": "lead", "usd": 0.08}], "spends_from": "scout",
  "ledger": [{"id": "fund:9f2c…", "at": "…", "kind": "fund", "amount_usd": 0.05, "by": "lead",
              "session": null, "agent": null, "budget_usd": 0.08, "spent_usd": 0.04,
-             "allotted_usd": 0}]}
+             "allotted_usd": 0,
+             "before": {"budget_usd": 0.03, "spent_usd": 0.04, "allotted_usd": 0}}]}
 ```
 
 ## Reaching an agent

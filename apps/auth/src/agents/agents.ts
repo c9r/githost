@@ -243,7 +243,12 @@ type TreeCascade =
  * adopts it or they rejoin. That one is asked of the organization's Tenant each time, never kept.
  */
 type TreeStopped =
-  | { readonly reason: "stopped"; readonly at: number; readonly by: string }
+  | {
+      readonly reason: "stopped";
+      readonly at: number;
+      readonly by: string;
+      readonly why: string;
+    }
   | { readonly reason: "creator_left"; readonly orgId: number };
 
 /**

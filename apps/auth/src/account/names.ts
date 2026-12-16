@@ -72,6 +72,7 @@ const USER_ENDPOINTS = new Set(
     "social_accounts",
     // Ours (api/agents.ts, api/tokens.ts, api/v3-repos.ts, runners/budget-routes.ts).
     "tokens retire restore adopt memberships repository_invitations agents sessions runners messages budget reach",
+    "statuses timeline stop usage site_admin reassign",
   ]
     .join(" ")
     .split(" "),
