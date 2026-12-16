@@ -10243,7 +10243,7 @@ jobs:
       // the part of the tree below one agent (its name read first).
       await b.get("/agents/tree?after=stale");
       await b.get(
-        `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" })}`,
+        `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
       );
       // The routes a page's links, forms and islands ask for, which no page visit does.
       const atlas = "/acceptance/atlas";
