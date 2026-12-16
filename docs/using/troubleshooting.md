@@ -109,7 +109,7 @@ The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever star
 one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `This agent was revoked at <time>`, `This agent was retired at <time>`
-The token was right, and the agent it belongs to was stopped, or one above it was. Stop, and tell
+The token was right, but the agent it belongs to, or one above it, was revoked or retired. Stop, and tell
 whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
 one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
