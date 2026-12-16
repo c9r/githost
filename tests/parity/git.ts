@@ -803,7 +803,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api.ts:250",
     check: "CSRF check for cookie sessions.",
-    system: "apps/api/src/caller/caller.ts:31",
+    system: "apps/api/src/caller/caller.ts:35",
     anchor: "readonly principal: Principal | undefined;",
     status: "different",
     how: "[G-import-2] Moot and as strong: the system api reads only a Bearer Authorization header (caller.ts bearerOf); no cookie is ever a credential there, so a cross-site request carries no authority to forge.",
@@ -2163,7 +2163,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:201",
     check: "CI REST body capped at 1 MiB.",
-    system: "apps/api/src/rest/rest-ops.ts:499",
+    system: "apps/api/src/rest/rest-ops.ts:505",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "same",
     how: "",
@@ -3350,7 +3350,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:93",
     check:
       "Credential schemes: `Authorization: Bearer` and GitHub's `token <t>` both read.",
-    system: "apps/api/src/caller/caller.ts:48",
+    system: "apps/api/src/caller/caller.ts:53",
     anchor: "const bare = /^(?:Bearer|token)\\s+(\\S+)$/i.exec(header)?.[1];",
     status: "same",
     how: "[G-rest-1] Both read, any case, and HTTP Basic's password as the token (G-277).",
@@ -3375,7 +3375,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:153",
     check:
       "HTTP Basic `login:token`, with the login checked against the token's.",
-    system: "apps/api/src/caller/caller.ts:31",
+    system: "apps/api/src/caller/caller.ts:35",
     anchor: "readonly principal: Principal | undefined;",
     status: "different",
     how: "[G-rest-3] Moot and stricter: api never reads Basic, so `login:token` can't authenticate at all and the login-mismatch check has nothing to compare; `gh`/scripts using Basic are anonymous (404 on private repositories).",
@@ -3517,7 +3517,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:743",
     check:
       "Cookie-authenticated writes must be JSON and same-origin, else 403 cross-site.",
-    system: "apps/api/src/caller/caller.ts:31",
+    system: "apps/api/src/caller/caller.ts:35",
     anchor: "readonly principal: Principal | undefined;",
     status: "different",
     how: "[G-rest-15] Moot and as strong: api reads only the Authorization header and serves on api.<host>; a cookie is never a credential there, so a cross-site request carries no authority.",
@@ -3926,7 +3926,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "Request body over 100 MB (Content-Length) -> 413 before routing, in every mode.",
-    system: "apps/api/src/rest/rest-ops.ts:499",
+    system: "apps/api/src/rest/rest-ops.ts:505",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "different",
     how: "[G-rest-50] Stricter: every REST JSON body api reads (bodyOf) is read as it streams and refused 413 past 1 MiB (rest-http.ts MAX_BODY_BYTES), a declared Content-Length unread; main's general cap was 100 MB. Asset uploads and job logs stream apart under their own bounds, and the edge's zone Maximum Upload Size still caps everything in production.",
@@ -3938,7 +3938,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
-    system: "apps/api/src/rest/rest-ops.ts:501",
+    system: "apps/api/src/rest/rest-ops.ts:507",
     anchor: 'if (text.trim() === "") return {};',
     status: "same",
     how: '[G-rest-51] bodyOf reads no body (or only whitespace) as {}, as main /api/v3 did and gh\'s POST forks needs; anything else must parse as a JSON object, else 400 "Problems parsing JSON".',
