@@ -1407,6 +1407,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
     ],
     [
       "DELETE",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      undefined,
+      OrgV3.BOUNDS.deleteTeam,
+    ],
+    [
+      "DELETE",
       "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
       "/api/v3/orgs/acceptance/teams/core/memberships/mona",
       undefined,
@@ -1544,6 +1551,7 @@ const CASES: readonly Case[] = [
         ["GET", "/:id/tables/:table"],
         ["GET", "/:id/collaborators"],
         ["GET", "/:id/teams"],
+        ["GET", "/:id/shut-out"],
         ["GET", "/:id/objects"],
         ["GET", "/:id/object"],
       ] as const
@@ -2952,6 +2960,24 @@ const CASES: readonly Case[] = [
         { amount_usd: 1 },
       ],
       [
+        "GET",
+        "/api/v3/users/:agent/usage",
+        "/api/v3/users/mona/scout/usage",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
         "POST",
         "/api/v3/users/:agent/adopt",
         "/api/v3/users/acceptance/w/adopt",
@@ -3641,6 +3667,7 @@ describe("each route's subrequest bound", () => {
             ["GET " + p + "/:id/tables/:table", 3 + 2],
             ["GET " + p + "/:id/collaborators", 3 + 4],
             ["GET " + p + "/:id/teams", 3 + 3],
+            ["GET " + p + "/:id/shut-out", 3 + 4],
             ["GET " + p + "/:id/objects", 3 + 2],
             ["GET " + p + "/:id/object", 3 + 2],
           ],

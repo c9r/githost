@@ -636,6 +636,7 @@ describe("forks", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -773,8 +774,10 @@ describe("forks", () => {
         instance.context = undefined;
         const context = instance.initContext();
         if (context === undefined) throw new Error("no fork");
+        // One it holds for a deleted head's pull, and lists nowhere.
+        ForksSql.hold(context.sql, 77, ["r990305/h1.pack"]);
         const answers: (number | "done")[] = [];
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 5; i++) {
           const step = await PacksActor.purgeStep(context, 0, Date.now());
           answers.push(step);
           if (step === "done") break;
@@ -782,10 +785,12 @@ describe("forks", () => {
         return {
           answers,
           left: PacksSql.select(context.sql).map((p) => p.key),
+          held: ForksSql.selectHeld(context.sql, 10),
         };
       },
     );
-    expect(steps.answers).toEqual([0, 0, "done"]);
+    expect(steps.answers).toEqual([0, 0, 0, "done"]);
+    expect(steps.held).toEqual([]);
     const parentPrefix = `r${String(parentId)}`;
     expect(forkDeleted).toEqual([
       `${parentPrefix}:${first}`,
@@ -1048,6 +1053,7 @@ describe("forks", () => {
         objects: 10,
         bytes: 1000,
         duplicates,
+        stray: false,
       });
       const marks = (): Record<string, number> =>
         Object.fromEntries(
@@ -1068,7 +1074,13 @@ describe("forks", () => {
       ForksOps.addPacks(sql, [pack("r1/a")], 1);
       listPack(
         sql,
-        { ...pack("r2/own"), agent: "x", cut: null, merged: null },
+        {
+          ...pack("r2/own"),
+          agent: "x",
+          cut: null,
+          merged: null,
+          stray: undefined,
+        },
         2,
       );
       ForksOps.addPacks(sql, [pack("r1/a"), pack("r1/b")], 3);
@@ -1735,6 +1747,9 @@ describe("forks", () => {
     const forkPack = `r${String(forkId)}/f1.pack`;
     // A fork of a fork: it lists a pack of the repository between.
     const betweenPack = "r990304/b1.pack";
+    // One the base borrows too and lists, and one another deleted head's pull still needs.
+    const sharedPack = "r990304/b0.pack";
+    const heldPack = "r990304/b2.pack";
     const feature = oid(0xfade);
     await runInDurableObject(
       domain(forkId),
@@ -1816,16 +1831,19 @@ describe("forks", () => {
         instance.context = undefined;
         const context = instance.initContext();
         if (context === undefined) throw new Error("no base");
+        addPack(context.sql, sharedPack);
+        ForksSql.hold(context.sql, 77, [heldPack]);
         const access = { context, claims: undefined, iss: undefined };
         expect(
           ForksOps.headGone(
             access,
             forkId,
-            [forkPack, betweenPack].map((key) => ({
+            [forkPack, sharedPack, betweenPack, heldPack].map((key) => ({
               key,
               objects: 1,
               bytes: 10,
               duplicates: 0,
+              stray: true,
             })),
             false,
             Date.now(),
@@ -1833,6 +1851,7 @@ describe("forks", () => {
         ).toEqual({ marked: 1, more: false });
         expect(PacksSql.select(context.sql).map((p) => p.key)).toEqual([
           parentPack,
+          sharedPack,
         ]);
         // The adopt chain: the pull, then a release for each owner.
         for (let i = 0; i < 4; i++) {
@@ -1861,18 +1880,20 @@ describe("forks", () => {
     expect(adopted).toEqual([
       {
         source: `r${String(forkId)}`,
-        from: [forkPack, betweenPack],
+        // What the base lists is its own here, and bounds the walk.
+        from: [forkPack, betweenPack, heldPack],
         head: [feature],
         // The pull's base and the default branch's tip: here both main.
         have: [oid(9999)],
-        keys: [parentPack, forkPack, betweenPack],
+        keys: [parentPack, sharedPack, forkPack, betweenPack, heldPack],
       },
     ]);
     // The adopted pack is the base's own; the head's own pack never listed here, and given back.
-    expect(listed).toHaveLength(2);
-    expect(listed[0]).toBe(parentPack);
-    expect(listed[1]?.startsWith(`r${String(parentId)}/`)).toBe(true);
+    expect(listed).toHaveLength(3);
+    expect(listed.slice(0, 2)).toEqual([parentPack, sharedPack]);
+    expect(listed[2]?.startsWith(`r${String(parentId)}/`)).toBe(true);
     expect(listed).not.toContain(forkPack);
+    // Neither the pack it lists itself, nor the one the other head's pull needs.
     expect(released).toEqual([
       { holder: parentId, keys: [forkPack] },
       { deleted: `r${String(forkId)}`, keys: [forkPack] },
@@ -2034,6 +2055,14 @@ describe("forks", () => {
       expect(adopted).toHaveLength(1);
       expect(listed).toEqual([parentPack]);
       expect(released).toEqual([]);
+      // Held on record, for another head's release to leave and the base's own purge to give back.
+      expect(
+        await runInDurableObject(
+          domain(parentId),
+          (_: RepoDomain, state: DurableObjectState) =>
+            ForksSql.selectHeld(state.storage.sql, 10),
+        ),
+      ).toEqual([forkPack]);
       expect(logged.mock.calls.flat().join()).toContain(
         `pull ${String(number)}: its head ${feature}`,
       );

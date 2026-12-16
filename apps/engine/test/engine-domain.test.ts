@@ -1079,9 +1079,10 @@ void describe("engine clients", () => {
     assert.equal(large.tooLarge, true);
     assert.equal(large.objects, 0);
     assert.equal(await bucket.head(`packs/${none}`), null);
-    // A fork of a fork: the source is r4, which lists only REPO's pack.
+    // A fork of a fork that never pushed: the source is r4, which lists only REPO's pack, so the
+    // grant reads that pack's prefix and the target's (repo's readPrefixes), never r4's.
     const forkOfFork: GrantScope = {
-      read: ["r3", "r4"],
+      read: [REPO, "r3"],
       keys: [source],
       forget: [],
     };

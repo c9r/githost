@@ -399,6 +399,25 @@ function firstDispatchOf(
   return row === undefined ? undefined : fromDispatchRow(row);
 }
 
+/** The dispatch that registered attempt `attempt` of run `runId`: two index seeks. */
+function selectRegistering(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): Dispatch.Val | undefined {
+  const row = sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches WHERE dispatch_id = (SELECT dispatch_id FROM ci_registrations " +
+        "WHERE run_id = ? AND attempt = ? ORDER BY created_at LIMIT 1)",
+      runId,
+      attempt,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromDispatchRow(row);
+}
+
 /**
  * Run `runId`'s re-run dispatch that hasn't registered yet, made since the run's last registration
  * (pending, sent and not yet registered, or ended without registering: refused or failed), or
@@ -482,5 +501,6 @@ export {
   countInFlight,
   insertRegistration,
   firstDispatchOf,
+  selectRegistering,
   rerunWaiting,
 };

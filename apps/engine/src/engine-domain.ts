@@ -1198,10 +1198,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (
       typeof source !== "string" ||
       source === repo ||
-      !v.scope.read.includes(source) ||
       !strings(from) ||
-      // A fork of a fork lists packs of every repository above it: any the grant names is the
-      // source's to read, but the target's own, which `have` speaks for.
+      // The grant's keys decide what's read; `source` only names whose cache to look in first. A
+      // fork of a fork lists packs of every repository above it, and may have none of its own.
       !from.every((k) => !k.startsWith(`${repo}/`) && v.scope.keys.includes(k))
     )
       throw new HttpError({

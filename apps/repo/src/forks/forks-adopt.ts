@@ -37,6 +37,7 @@ function enqueueAdopt(
   head: number,
   keys: readonly string[],
 ): void {
+  ForksSql.hold(sql, head, keys);
   QueueSql.enqueue<ForksAdoptMessage>(
     sql,
     { type: "forks/adopt", head, keys, after: 0 },
@@ -71,10 +72,13 @@ async function adoptStep(
   const receive = await ForksUpstream.hold(context);
   // What the engine counts its pack against: the grant names these, read in the same turn.
   const against = PacksSql.select(sql).map((p) => p.key);
+  // What's listed here is the base's own to the engine, and bounds the walk: an ancestor's packs,
+  // which the head lists too, would else be copied whole.
+  const from = m.keys.filter((k) => !against.includes(k));
   const adopted = await context.ports.engine.adopt({
-    ...(await grantWith(context, null, "push", m.keys)),
+    ...(await grantWith(context, null, "push", from)),
     source: storageKey(m.head),
-    from: [...m.keys],
+    from,
     head: [pull.headOid],
     have,
     ancestor: null,
@@ -140,29 +144,38 @@ function enqueueNext(
 }
 
 /**
- * Every pull seen to: the head's packs go back to the ledger, and what no one holds is deleted. One
- * owner's a step, as a purge releases what it borrowed: a fork of a fork lists packs of each
- * repository above it, and a delete's grant names one.
+ * Every pull seen to: the head's packs go back to the ledger, and what no one holds is deleted. Not
+ * those listed here (borrowed for this repository's own history: a fork of a fork and its base list
+ * the same ancestors' packs) or held for another deleted head: the ledger has one borrow for them
+ * all. One owner's a step, as a purge releases what it borrowed: a delete's grant names one.
  */
 async function releaseHead(
   context: Repo.Context,
   m: ForksAdoptMessage,
 ): Promise<void> {
-  // A pull's head may be in them alone, and a release can't be undone: they stay in the ledger as
-  // this repository's. Nothing lists them, so its own purge doesn't give them back either.
+  // A pull's head may be in them alone, and a release can't be undone: they stay held (fork_held)
+  // until this repository's own purge.
   if (m.unadopted === true) return;
-  const networkId = ForksSql.selectNetwork(context.sql);
+  const { sql } = context;
+  const networkId = ForksSql.selectNetwork(sql);
   const [first] = m.keys;
   if (networkId === undefined || first === undefined) return;
   const owner = first.slice(0, first.indexOf("/"));
   const owned = m.keys.filter((k) => k.startsWith(owner + "/"));
   const rest = m.keys.filter((k) => !k.startsWith(owner + "/"));
-  const freed = await context.ports.forks.release(
-    networkId,
-    context.entity.repoId,
-    owned,
-  );
-  if (freed.length > 0) await context.ports.engine.deletePacks(owner, freed);
+  // Read now, not when the adoption was queued: this repository may have come to list one since.
+  const listed = new Set(PacksSql.select(sql).map((p) => p.key));
+  const unheld = context.storage
+    .transactionSync(() => ForksSql.letGo(sql, m.head, owned))
+    .filter((k) => !listed.has(k));
+  if (unheld.length > 0) {
+    const freed = await context.ports.forks.release(
+      networkId,
+      context.entity.repoId,
+      unheld,
+    );
+    if (freed.length > 0) await context.ports.engine.deletePacks(owner, freed);
+  }
   if (rest.length > 0) next(context, { ...m, keys: rest }, m.after);
 }
 
