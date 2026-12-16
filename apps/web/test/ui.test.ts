@@ -4958,7 +4958,11 @@ void describe("server rendering", () => {
       /Through <a href="[^"]*scout"[^>]*>acceptance\/scout<\/a>, which made it/,
     );
     assert.match(page, /aria-label="Shut out acceptance\/lookout"/);
-    assert.match(page, /aria-label="Let acceptance\/courier back in"/);
+    // The visible words lead the name (WCAG 2.5.3); whose is said to screen readers after them.
+    assert.match(
+      page,
+      /Let back in…<span class="sr-only"[^>]*> acceptance\/courier<\/span>/,
+    );
     const shutting = await get(
       "/acceptance/atlas/settings/access?confirm=remove&login=acceptance%2Flookout",
     );

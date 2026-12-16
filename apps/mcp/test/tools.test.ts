@@ -2024,7 +2024,7 @@ describe("each tool", () => {
       dropped,
     });
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      "You no longer say \"Nobody calls it.\" (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know, and name it in that one's answers.",
+      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn\'t already say, say so in your next one, with how you know; if your status tool takes `answers`, name it there too.',
     );
     // A belief named as answered that the status doesn't drop is said back, so a typo shows.
     const answered = await callTool(w, agent, "status", {
