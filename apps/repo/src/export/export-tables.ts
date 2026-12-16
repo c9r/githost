@@ -373,9 +373,6 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
   },
-  commit_pushes: {
-    chain: "array of account ids (an agent's chain, creator first), or null",
-  },
   // ? Payloads differ by type and are untyped (Events.Def payload). Known: {askedBy, holder, from}
   //   on decisions.*, {assignee, handedFrom: {accountId, ownerId}} on *.assigned, {reviewer, team}
   //   on *.review_requested, {sourceRepoId} (repo) on cross-references, {parentId} (repo) on

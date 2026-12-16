@@ -48,6 +48,36 @@ void describe("HttpError across a Domain's edge", () => {
     strictEqual((await fromHttpErrorResponse(res)).planLimit, undefined);
   });
 
+  void it("says which refusal it is: its own code, its plan's, or its type's, and no code it doesn't know", async () => {
+    const over = async (error: HttpError) =>
+      (await fromHttpErrorResponse(toHttpErrorResponse(error))).code;
+    const refusal = { status: 403, message: "no" };
+    deepStrictEqual(
+      [
+        await over(
+          new HttpError({
+            ...refusal,
+            type: "forbidden",
+            code: "role_required",
+          }),
+        ),
+        await over(
+          new HttpError({ ...refusal, type: "over-limit", planLimit }),
+        ),
+        await over(new HttpError({ ...refusal, type: "budget" })),
+        await over(new HttpError({ ...refusal, type: "forbidden" })),
+        (
+          await fromHttpErrorResponse(
+            new Response(JSON.stringify({ message: "no", code: "made_up" }), {
+              status: 403,
+            }),
+          )
+        ).code,
+      ],
+      ["role_required", "storage_limit", "budget_spent", undefined, undefined],
+    );
+  });
+
   void it("drops numbers that aren't a plan's", async () => {
     const got = await fromHttpErrorResponse(
       new Response(

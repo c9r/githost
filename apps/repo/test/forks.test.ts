@@ -1357,6 +1357,7 @@ describe("forks", () => {
     await forks.borrow(net, 778, ["r777/c.pack"]);
     expect(await forks.release(net, 778, ["r777/c.pack"])).toEqual([]);
   });
+
   it("a pull from a fork reads under a grant that borrows the head's packs; one from outside the network is refused", async () => {
     await addAccount(env.directory, { id: 4303, login: "lender" });
     const who = user(4303, "lender");

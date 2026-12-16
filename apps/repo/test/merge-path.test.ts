@@ -1297,7 +1297,8 @@ describe("MergePath", () => {
                   refs: [],
                   paths: [],
                   countsAs: null,
-                  grantVersion: home,
+                  // Its grant has changed since, whatever it says now.
+                  grantVersion: 4,
                   grant: null,
                   teams: [],
                 }),

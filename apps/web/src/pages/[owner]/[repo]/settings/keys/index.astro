@@ -1,7 +1,6 @@
 ---
 // Repository settings, Keys: what its agents can use, and where each key may go; never a key itself.
-// Anyone who may manage the repository's secrets sees it (lib/can.ts "secrets:write"). Served only
-// where KEYS_PAGES is on (lib/repo/keys.ts).
+// Anyone who may manage the repository's secrets sees it (lib/can.ts "secrets:write").
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
@@ -9,11 +8,10 @@ import Who from "../../../../../components/Who.astro";
 import KeysFrame from "../../../../../components/keys/KeysFrame.astro";
 import { viewerCan } from "../../../../../lib/can";
 import { repoParam, repoSettingsPath } from "../../../../../lib/format";
-import { keysList, keysOpen } from "../../../../../lib/repo/keys";
+import { keysList } from "../../../../../lib/repo/keys";
 import { repoPage } from "../../../../../lib/repo/page";
 
 const { services } = Astro.locals;
-if (!(await keysOpen(services))) return Astro.rewrite("/404");
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
 const name = found.detail.name;
