@@ -475,6 +475,14 @@ describe("can: workflows", () => {
     ".github/workflows/x.yml",
     ".githost/workflows/x.yml",
     ".githost/register.ts",
+    ".githost/config",
+  ];
+  /** What each path takes: GitHub's header value. */
+  const TAKES = [
+    "workflows=write",
+    "workflows=write",
+    "workflows=write",
+    "administration=write",
   ];
   /** What can()'s path gate answers for each path, as [ok, code, accepted]. */
   const gated = async (claims: Claims) => {
@@ -508,10 +516,10 @@ describe("can: workflows", () => {
     agentsOrg: null,
   });
 
-  it("holds a token or an agent grant with contents: write and without workflows: write off every workflow and the hooks", async () => {
+  it("holds a token or an agent grant with contents: write alone off every workflow, the hooks and the repository's config", async () => {
     const refusedAs = (code: string) => [
       true,
-      ...PATHS.map(() => [code, "workflows=write"]),
+      ...TAKES.map((accepted) => [code, accepted]),
     ];
     expect(await gated(person(PERSON, token({ contents: "write" })))).toEqual(
       refusedAs("token_limit"),
@@ -519,18 +527,27 @@ describe("can: workflows", () => {
     expect(await gated(agent(grant()))).toEqual(refusedAs("agent_grant"));
   });
 
-  it("lets them through with workflows: write, and a person's full credential or an unrestricted agent as before", async () => {
+  it("lets each through with its permission, and a person's full credential or an unrestricted agent as before", async () => {
     const free = [true, ...PATHS.map(() => "ok")];
+    const both: ClaimsToken["scopes"] = {
+      contents: "write",
+      workflows: "write",
+      administration: "write",
+    };
+    expect(await gated(person(PERSON, token(both)))).toEqual(free);
+    expect(await gated(agent(grant({ scopes: both })))).toEqual(free);
+    // Workflows without administration: the config alone is refused.
     expect(
       await gated(
         person(PERSON, token({ contents: "write", workflows: "write" })),
       ),
-    ).toEqual(free);
-    expect(
-      await gated(
-        agent(grant({ scopes: { contents: "write", workflows: "write" } })),
-      ),
-    ).toEqual(free);
+    ).toEqual([
+      true,
+      "ok",
+      "ok",
+      "ok",
+      ["token_limit", "administration=write"],
+    ]);
     expect(await gated(person(PERSON))).toEqual(free);
     expect(await gated(agent())).toEqual(free);
   });
