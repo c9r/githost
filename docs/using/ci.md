@@ -520,7 +520,11 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 - **One container per dispatch, never shared.** The gateway's Runner Durable Object is named by
   the dispatch id (`ci/runner.ts`, `idFromName(dispatchId)`), so each dispatch gets its own
   container. A re-run is a new dispatch, so a new container. The container sleeps 5 minutes after
-  its last request, and its disk goes with it.
+  its last request, and its disk goes with it. While a step's command runs, the runner reports
+  at least every 30 seconds, so a job runs for as long as its timeout allows, and a deploy of
+  githost doesn't end it. Only reports githost accepts count, so nothing a job leaves behind keeps
+  its container. One thing is missing: the runner doesn't report during its own `actions/checkout`,
+  so one that takes over 5 minutes can be cut off.
 - **The internet, as on GitHub.** A step can install packages, call any service and connect on any
   port. So a job can send out anything its workflow was given, its secrets included, as on GitHub:
   give a workflow only what you'd trust everyone who can change it with. A pull request from a fork
@@ -653,14 +657,11 @@ Once the job is done, `…/actions/jobs/<id>/logs` is the whole log, up to 64 Mi
 so if the runner cut it. `…/actions/runs/<id>/logs` is a ZIP of a run's job logs, for runs of up
 to 8 jobs.
 
-A job's log and its annotations are kept 90 days after the job completes, as on GitHub. A
+A job's log is kept 90 days, as on GitHub. A
 repository can shorten that with `PUT …/actions/permissions/artifact-and-log-retention`
 `{"days"}`, which also caps new artifacts' `retention-days`. After that the log answers `410`,
-the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title
-and summary, with how many annotations it had ([Data retention](../selfhost/retention.md)). Rows for expired artifacts and
-evicted caches go 90 days after they ended. A check run's `output.text`, and a job's `steps` when they're
-over 8 KB, move to R2 90 days after it completes. A `GET` of the job or check run still returns
-them, and lists leave them out.
+the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title,
+summary and annotations ([Data retention](../selfhost/retention.md)).
 
 ### Secrets
 
@@ -672,6 +673,10 @@ another repository runs code its author controls, so its run sees an empty `secr
 and a read-only `GITHUB_TOKEN` (every permission it asks for, at most read). Pull requests from a branch of the same
 repository get the secrets as usual. Agents that need secrets for a fork's change: push it to a
 branch here (a writer can) and open the pull request from that.
+
+**A proposal is judged on all it changes.** A writer limited to some folders may propose any change with
+a push to `refs/for/<branch>`. When it changes something outside their folders, none of its runs gets
+secrets, since its jobs would run that change. One that stays inside them runs as their branch would.
 
 ### Approval for runs from forks
 
@@ -687,7 +692,7 @@ starts and no secrets or token go out.
   pull request's `author_association` (as of its opening) doesn't decide. A writer only through an
   organization or a team waits too, since the repository doesn't see memberships. That's safe; it asks
   more often than needed.
-- **Approving** takes write access (`actions:write`): **Approve and run** on the run's page or next
+- **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
   run then goes to the runner and runs as its next attempt, still as a fork's run: no secrets, a
   read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving it again gets 409 while it
@@ -709,6 +714,8 @@ work, whatever the history.
 
 Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360,
 and the job's log says so in a line.
+
+A push to `ended/…`, where an agent's unfinished work is saved when it's stopped, starts no run.
 
 A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
 tags, it starts none for tags, as GitHub does. Every ref still updates.

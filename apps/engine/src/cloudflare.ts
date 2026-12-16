@@ -6,10 +6,11 @@ import type {
   R2Bucket,
 } from "@cloudflare/workers-types";
 import type { EngineDomain } from "./engine-domain.ts";
+import type { RunnerDomain } from "./runner-domain.ts";
 
 interface EngineEnv {
   readonly EngineDomain: DurableObjectNamespace<EngineDomain>;
-  readonly RunnerDomain: DurableObjectNamespace;
+  readonly RunnerDomain: DurableObjectNamespace<RunnerDomain>;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */
   readonly packs: R2Bucket;
   /** Pack-job reports, to repo's consumer. */

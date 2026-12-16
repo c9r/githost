@@ -43,7 +43,6 @@ const push: Refs.Write = {
   act: actOf(AGENT, OWNER),
   reason: "push",
   session: null,
-  chain: [OWNER],
 };
 
 /** Main at A and `topic` at H1, with an open pull from topic onto main. */
@@ -326,7 +325,7 @@ describe("a push to a pull's head", () => {
         revision: 1,
         commitOid: H1,
         teams: [],
-        chain: [],
+        act: actOf(PERSON),
         delegatedBy: [],
         at: T0 + 1,
         reach: null,

@@ -11,6 +11,11 @@ export interface Page<T> {
   /** The cursor of the next page; null on the last. */
   readonly next: string | null;
   readonly total?: number | undefined;
+  /**
+   * What the caller's token or grant kept out of the list: permissions by GitHub's names, and
+   * "account" for what's in no repository. Absent when nothing is.
+   */
+  readonly withheld?: readonly string[] | undefined;
 }
 
 /** A page request, as api parses it from `?cursor=&per_page=`. */

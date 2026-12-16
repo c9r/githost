@@ -566,7 +566,10 @@ describe("actingOf", () => {
         inside: true,
         subject: subject(accountId),
         pushes: true,
+        withheld: [],
         bypass: null,
+        act: actOf(accountId, null, { role }),
+        refs: [],
         paths: pathGate([], role, () => false, false),
       });
       return [
@@ -592,7 +595,10 @@ describe("actingOf", () => {
             chain: [],
           },
           pushes: true,
+          withheld: [],
           bypass: null,
+          act: Acts.nobody,
+          refs: [],
           paths: pathGate([], "write", () => false, false),
         });
         return "let through";
@@ -1075,7 +1081,8 @@ describe("issues: a comment's reach", () => {
           .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach),
         excerpts: sql
           .exec<{ payload: string }>(
-            "SELECT payload FROM repo_events WHERE type = 'issues.comment_created' ORDER BY seq",
+            "SELECT json_extract(event, '$.payload') AS payload FROM replication_out " +
+              "WHERE json_extract(event, '$.kind') = 'issues.comment_created' ORDER BY seq",
           )
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { excerpt?: unknown }).excerpt),

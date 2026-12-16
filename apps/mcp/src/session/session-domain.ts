@@ -90,7 +90,13 @@ async function callerOf(
     env.SERVICE_PUBLIC_KEYS,
   );
   const service = requireService(
-    await getAuthClaims(request, { keys, self: "mcp", now }),
+    await getAuthClaims(request, {
+      keys,
+      self: "mcp",
+      now,
+      // The connection's own state, which a stopped agent needs to read: it changes nothing else.
+      whileStopped: () => true,
+    }),
     SESSION_ACCEPT,
   );
   const { acting } = service;

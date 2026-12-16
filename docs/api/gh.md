@@ -96,16 +96,16 @@ and the resulting state over REST:
   `--name-only`), `checkout`, `comment`, `review --approve | --comment | --request-changes`,
   `merge --merge | --squash --delete-branch | --auto | --disable-auto` (auto-merge waits on a required
   check), `close`;
-- `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`.
+- `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`;
+- `gh issue create --label --assignee --milestone`,
+  `gh issue edit` (title, body, `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`,
+  `--milestone`/`--remove-milestone`), `gh issue comment --edit-last` / `--delete-last`;
+  `gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, an unchanged `--base`,
+  reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
+  `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
+  as a team slug.
 
-On the split system (`--system`), also: `gh issue create --label --assignee --milestone`,
-`gh issue edit` (title, body, `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`,
-`--milestone`/`--remove-milestone`), `gh issue comment --edit-last` / `--delete-last`;
-`gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, an unchanged `--base`,
-reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
-`gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
-as a team slug. main's gateway doesn't serve these; the suite reports them PENDING there.
-`gh pr update-branch` isn't served on either.
+`gh pr update-branch` isn't served.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends
@@ -124,12 +124,10 @@ depends on something githost doesn't have.
 - `gh search …` and `gh status`: GitHub's search GraphQL (`search(type: …)`) isn't served.
   `gh issue list` / `gh pr list` with `--search`, `--label`, `--author`, `--assignee`,
   `--mention` or `--milestone` go through the same search (`IssueSearch`, `PullRequestSearch`).
-- Metadata on create or edit: `--label`, `--assignee`, `--reviewer`, `--milestone`, `--project`
-  (`RepoMetadata`, `ReplaceActorsForAssignable`, `RequestReviewsByLogin`, `UpdateProjectV2Items`),
-  and `gh issue edit` / `gh pr edit` in general.
+- `--project`, on any command.
 - `gh repo create --template`, `--add-readme`, `--gitignore`, `--license`; `gh repo fork`,
   `gh repo edit`, `gh repo delete`, `gh repo list`, `gh repo sync`.
-- `gh pr ready`, `gh pr reopen`, and PR and issue templates (`Repository_fields`).
+- PR and issue templates (`Repository_fields`).
 - `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
   `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
   Several of these have REST endpoints here, but gh's use of them isn't tested.

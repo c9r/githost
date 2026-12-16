@@ -14,7 +14,7 @@
 // period once it's over, and never gets a bucket of its own.
 
 import type * as Credential from "@githost/auth/credential";
-import { verifiable } from "@githost/auth/credential";
+import { endedAgentMessage, verifiable } from "@githost/auth/credential";
 import { verifyCredential } from "@githost/auth/credential-client";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
@@ -49,7 +49,7 @@ export type Identity =
   /** Over a limit: the page is a 429 with this Retry-After. */
   | { kind: "limited"; retryAfter: number; by: "account" | "address" }
   /** A token in Authorization (a download's) that auth refused: 401, as the API answers it. */
-  | { kind: "refused" };
+  | { kind: "refused"; message: string };
 
 /** auth's Account namespace, as its clients call it. */
 export interface AccountNamespace {
@@ -205,10 +205,10 @@ export async function identify(
   const key = addressKey(request.ip);
   if (isOver(deps.over, key, deps.now))
     return { kind: "limited", retryAfter: ANON_PERIOD_S, by: "address" };
-  const refused = async (): Promise<Identity> =>
+  const refused = async (message = "Bad credentials"): Promise<Identity> =>
     (await chargeAddress(key, deps))
       ? token
-        ? { kind: "refused" }
+        ? { kind: "refused", message }
         : { kind: "anonymous", dropCookie: true }
       : { kind: "limited", retryAfter: ANON_PERIOD_S, by: "address" };
   // A cookie that names no account is refused here, as auth would refuse it, without asking.
@@ -229,7 +229,7 @@ export async function identify(
   } catch (e) {
     if (!(e instanceof HttpError) || e.status !== 401) throw e;
     // Refused: no bucket of its own, so it's charged to the address.
-    return refused();
+    return refused(endedAgentMessage(e));
   }
   // A web page takes only a web session: any other credential in the cookie is dropped, unspent.
   // A download's token may be any the API takes.

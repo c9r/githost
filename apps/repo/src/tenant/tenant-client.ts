@@ -208,6 +208,31 @@ async function tenantGrant(
   ).json<Reach.GrantAnswer>();
 }
 
+const keyQuery = (q: Reach.KeyQuery): string =>
+  query({ repoId: q.repoId, accountId: q.accountId, homeId: q.homeId });
+
+/** `GET /reach/key-standing` (repo `authorize`), at the repository's payer's. */
+async function tenantKeyStanding(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.KeyQuery,
+): Promise<Reach.KeyStanding> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/key-standing" + keyQuery(q))
+  ).json<Reach.KeyStanding>();
+}
+
+/** `GET /reach/key-grant` (repo `authorize`), at the agent's home. */
+async function tenantKeyGrant(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.KeyQuery,
+): Promise<Reach.KeyGrant> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/key-grant" + keyQuery(q))
+  ).json<Reach.KeyGrant>();
+}
+
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
 async function tenantMembersWhich(
   access: Tenant.DomainAccess,
@@ -1032,7 +1057,28 @@ async function listTenantRepoTeams(
   ).json<Reach.RepoTeamsAnswer>();
 }
 
+/** `GET /reach/repos/:repoId/grants` (a repository admin, or S(api, admin)): a page by account id. */
+async function listTenantGrants(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  q?: Reach.PageQuery,
+): Promise<Reach.GrantsAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/repos/" +
+        seg(repoId) +
+        "/grants" +
+        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+    )
+  ).json<Reach.GrantsAnswer>();
+}
+
 export {
+  listTenantGrants as grants,
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
   tenantTeamNamed as teamNamed,
@@ -1082,6 +1128,8 @@ export {
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,
+  tenantKeyGrant as keyGrant,
+  tenantKeyStanding as keyStanding,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
   tenantAssignable as assignable,
