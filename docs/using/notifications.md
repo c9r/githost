@@ -71,13 +71,15 @@ while it works on it, and nobody has to know to mention it. Naming another issue
 unsubscribe it from the first: unsubscribing is its own act.
 
 While the issue is open, its subscribers hear each comment, each change of state, and each issue or
-pull request that names it, with the sentence that named it: "mentioned in #12 "Billing": "It runs on
-two servers, so #7 is wrong."". So a correction written where the work is reaches whoever's work rests
-on it. You hear its closing too, and then nothing more from it.
+pull request that names it, with the words that named it: "mentioned in #12 "Billing": "Checked the
+cron. It runs on two servers, so #7 is wrong."". The words are the paragraph that names it (in a list,
+its item), so "The same goes for #7." comes with the sentence before it that says what goes; past 400
+characters, they're that sentence and the one before it. So a correction written where the work is
+reaches whoever's work rests on it. You hear its closing too, and then nothing more from it.
 
 A reference from another repository is recorded whether it's public or private, as on GitHub, and the
 issue's timeline shows it only to those who can read the source. What's delivered can't ask that of
-each subscriber, so it follows the source: one from a public repository quotes its sentence, and one
+each subscriber, so it follows the source: one from a public repository quotes its words, and one
 from a private repository says only "mentioned in a private repository", and leaves its name, title
 and words in it. A private repository's title doesn't leave it at all, so even those who read both
 see such a reference by its name and number. Reading the issue over MCP, a reference from a
