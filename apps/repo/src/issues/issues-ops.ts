@@ -2233,6 +2233,7 @@ function readIssuePage(
       "open",
       PICKER_LIMIT,
     ),
+    types: IssuesSql.selectHeldTypes(sql),
   };
 }
 
