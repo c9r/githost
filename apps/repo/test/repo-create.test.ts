@@ -357,7 +357,7 @@ describe("POST /repos", () => {
       by: { kind: "agent", id: 2 ** 40 + 4201, owner: PERSON },
       what: "repository",
       before: null,
-      after: { state: "live", visibility: "private", ownerId: PERSON },
+      after: { state: "live", visibility: "public", ownerId: PERSON },
     });
     expect(told).toContainEqual(
       expect.objectContaining({
