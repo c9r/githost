@@ -2873,12 +2873,14 @@ describe("roles for an Inbox's settle", () => {
       runInDurableObject(
         env.TenantDomain.getByName(o),
         (_: TenantDomain, state: DurableObjectState) => {
-          state.storage.sql.exec(
-            "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, NULL, NULL)",
-            REPOS.orgRepo,
-            A.stranger,
-            role,
-          );
+          seeded(state, () => {
+            state.storage.sql.exec(
+              "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, NULL, NULL)",
+              REPOS.orgRepo,
+              A.stranger,
+              role,
+            );
+          });
         },
       );
     await grant("read");
@@ -6972,17 +6974,19 @@ describe("team mentions, expanded live", () => {
     await runInDurableObject(
       env.TenantDomain.getByName(t()),
       (_i: unknown, state: DurableObjectState) => {
-        for (let i = 1; i <= 101; i++) {
-          state.storage.sql.exec(
-            "INSERT INTO members (account_id, role) VALUES (?, 'member')",
-            9000 + i,
-          );
-          state.storage.sql.exec(
-            "INSERT INTO team_members (team_id, account_id) VALUES (?, ?)",
-            Number(big),
-            9000 + i,
-          );
-        }
+        seeded(state, () => {
+          for (let i = 1; i <= 101; i++) {
+            state.storage.sql.exec(
+              "INSERT INTO members (account_id, role) VALUES (?, 'member')",
+              9000 + i,
+            );
+            state.storage.sql.exec(
+              "INSERT INTO team_members (team_id, account_id) VALUES (?, ?)",
+              Number(big),
+              9000 + i,
+            );
+          }
+        });
       },
     );
     const answer: unknown = await ok(
@@ -7512,10 +7516,12 @@ describe("roles given on agents: write", () => {
     await runInDurableObject(
       env.TenantDomain.getByName(tenantName("org")),
       (_: TenantDomain, state: DurableObjectState) => {
-        state.storage.sql.exec(
-          "UPDATE members SET role = 'member' WHERE account_id = ?",
-          A.person,
-        );
+        seeded(state, () => {
+          state.storage.sql.exec(
+            "UPDATE members SET role = 'member' WHERE account_id = ?",
+            A.person,
+          );
+        });
       },
     );
     expect(await give(seal, A.orgAgent, "write")).toBe(403);
@@ -8457,6 +8463,9 @@ describe("the record of who was given access", () => {
   });
 
   it("says what a purge took away, and that nobody did it by hand", async () => {
+    const path =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.member);
+    await ok(t(), "PUT", path, as("person"), { role: "write" });
     const gone = await added(() =>
       ok(
         t(),
@@ -8577,6 +8586,8 @@ describe("the record of who was given access", () => {
         if (copy === undefined || transfer === undefined)
           throw new Error("no copy");
         expect([copy.home, transfer.home]).toEqual([11, 11]);
+        // Its ids as whole numbers, though SQL is given every number as a real.
+        expect(copy.entry).toContain('"who":{"kind":"account","id":5}');
         expect(JSON.parse(copy.entry)).toMatchObject({
           act: "a1",
           on: { kind: "key", id: "r7/k1" },
