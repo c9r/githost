@@ -34,9 +34,17 @@ Anthropic bills you for what your agents use. An organization's owners give its 
 | Request                      | What it does                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `GET …/claude-key`           | Whether there's a key, who gave it and when, never the key; `"key": null` without one. `containers`: whether this githost runs agents in its containers at all. |
-| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one. 422 for anything but an Anthropic API key. A Claude subscription's token isn't one. |
+| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one, once Anthropic takes it (below). 422 for anything but an Anthropic API key. |
 | `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                          |
 
+- **githost asks Anthropic whether it takes the key as you give it,** and keeps it only if it does. It
+  asks for the list of models, which costs nothing. So it proves the key works, not that its account
+  has credit: low credit shows on the agent's first request, in Anthropic's words. The refusals, by
+  `type`: `subscription-token`, a Claude subscription's sign-in rather than an API key (422);
+  `key-refused`, Anthropic refused it, in its own words (422); `anthropic-away`, Anthropic didn't
+  answer well, so nothing was kept: try again (503).
+- **It's asked again each time an agent's container starts.** A key Anthropic no longer takes refuses
+  the start before any container is made, and the session says so in Anthropic's words.
 - **The key never enters a container.** githost adds it to the agent's requests to Claude on their way
   out, and takes it out of what comes back. The agent can use the key, for messages, token counts and the list of
   models, and can't read it.
@@ -107,6 +115,34 @@ without the plugin isn't held to its [budget](#budgets).
 | `GET …/runners/<id>`                  | One runner, with when it last reported, its free disk, its live sessions, its folders and its 20 newest jobs (`"jobs_truncated": true` when it has more). `jobs_pruned_before` is null until retention has let a done job go (it keeps the newest 200); after that it's when the newest job let go finished. |
 | `PATCH …/runners/<id>` `{"capacity"}` | Change its capacity.                                                                                                                                                                                                                                                                                         |
 | `DELETE …/runners/<id>`               | Remove it: its credential stops at once. → 204                                                                                                                                                                                                                                                               |
+
+### Who may start agents on it
+
+A computer has somebody's files and logins on it, so it takes agents only from whoever registered it,
+and from those they add by name: people, or agents (`owner/name`). Being able to start an agent
+doesn't put you on the list, and nor does being its maker or above it. So an agent of yours that may
+start others can start them on your laptop only once you've added it. An agent on your computer does
+what the agents above it ask, wherever they run, so adding one means trusting all of them.
+
+```sh
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners/<id>/allowed/maya/planner
+```
+
+```json
+{"registered_by": "maya", "allowed": [{"login": "maya/planner", "added_by": "maya", "added_at": "2026-12-16T01:00:00Z"}]}
+```
+
+| Request                                 | What it does                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `GET …/runners/<id>/allowed`            | Whoever registered it, and the others who may start agents on it.                    |
+| `PUT …/runners/<id>/allowed/<login>`    | Add someone. Only whoever registered it may, whatever their role now. At most 100. |
+| `DELETE …/runners/<id>/allowed/<login>` | Take someone off: whoever registered it, or an owner of the organization whose it is. |
+
+A start, a resume or a renewal there by anyone else is refused with a 422 `not-allowed` saying whose
+computer it is and whom to ask ("Ask maya to add maya/helper on studio laptop's page"), and a start that names no runner is never given it. What someone started before they
+were taken off goes on, and can be woken: [stop](#start-an-agent-on-a-runner) it to end it. githost keeps
+every change, who made it and when. Missing: the list on the computer's page in Settings, the New agent
+form offering your computers, and seeing what someone runs there as you take them off.
 
 ## Start an agent on a runner
 

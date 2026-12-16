@@ -474,8 +474,14 @@ export function userSettingsNav(
   ];
   return all.filter((l) => l.enabled);
 }
-export type RepoSettingsKey = "general" | "access" | "branches" | "actions";
-/** `detail` is what the viewer may do there: a writer who can't change settings has only the last. */
+export type RepoSettingsKey =
+  | "general"
+  | "access"
+  | "branches"
+  | "actions"
+  | "keys";
+/** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
+ */
 export function repoSettingsNav(
   repo: string,
   detail: RepoDetail | undefined,
@@ -509,6 +515,13 @@ export function repoSettingsNav(
       icon: "lock",
       href: repoSettingsPath(repo, "actions"),
       enabled: detail === undefined || viewerCan(detail, "secrets:write"),
+    },
+    {
+      key: "keys",
+      label: "Keys",
+      icon: "key",
+      href: repoSettingsPath(repo, "keys"),
+      enabled: detail !== undefined && viewerCan(detail, "secrets:write"),
     },
   ];
   return all.filter((l) => l.enabled);

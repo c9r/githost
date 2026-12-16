@@ -444,6 +444,24 @@ const CALLS = {
     const ref = refOf(f);
     return RunnerClient.setRunnerCapacity(access, ref, arg(f, 0), f.body);
   },
+  "GET /runners/:id/allowed": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.listAllowed(account(f, sent), refOf(f), arg(f, 0)),
+  "PUT /runners/:id/allowed/:accountId": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.changeAllowed(
+      account(f, sent),
+      refOf(f),
+      arg(f, 0),
+      Number(arg(f, 1)),
+      "added",
+    ),
+  "DELETE /runners/:id/allowed/:accountId": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.changeAllowed(
+      account(f, sent),
+      refOf(f),
+      arg(f, 0),
+      Number(arg(f, 1)),
+      "removed",
+    ),
   "DELETE /runners/:id": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

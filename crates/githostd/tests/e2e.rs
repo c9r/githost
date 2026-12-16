@@ -666,6 +666,92 @@ fn a_session_with_a_budget_that_woke_without_the_plugin_is_stopped() {
 }
 
 #[test]
+fn a_stop_is_done_only_once_the_session_is_gone() {
+    let fake = Fake::start();
+    fake.agent("dora", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dora/.fake-claude.json"),
+        json!({ "busyMs": 120000 }).to_string(),
+    )
+    .unwrap();
+    let knobs = |k: serde_json::Value| {
+        std::fs::write(r.home.join("claude/fake/knobs.json"), k.to_string()).unwrap();
+    };
+    let job = |id: &str, kind: &str, session: &str| json!({ "id": id, "kind": kind, "agent": { "login": "dora" }, "session": session });
+    let pid = || {
+        let roster: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(r.home.join("claude/fake/roster.json")).unwrap())
+                .unwrap();
+        roster.as_array().unwrap().last().unwrap()["pid"].as_i64()
+    };
+
+    // `claude stop` fails, in the middle of a turn: the session is ended all the same.
+    fake.push_job(job("s1", "start", "s-1"));
+    assert_eq!(ack_of(&fake, "s1", 60)["ok"], true);
+    let p = pid().expect("running") as i32;
+    knobs(json!({ "failStop": true }));
+    fake.push_job(job("s2", "stop", "s-1"));
+    let a = ack_of(&fake, "s2", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(!alive(p), "said stopped, and process {p} is still there");
+
+    // One that can't be ended isn't said to be, and is still this runner's to stop.
+    knobs(json!({}));
+    fake.push_job(job("s3", "start", "s-2"));
+    let a = ack_of(&fake, "s3", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    knobs(json!({ "failStop": true, "neverGone": true }));
+    fake.push_job(job("s4", "stop", "s-2"));
+    let a = ack_of(&fake, "s4", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(
+        a["error"].as_str().unwrap().contains("still running"),
+        "{a}"
+    );
+    knobs(json!({}));
+    fake.push_job(job("s5", "stop", "s-2"));
+    let a = ack_of(&fake, "s5", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(a["note"].is_null(), "it had been let go: {a}");
+
+    // What a session starts as it's ended is stopped too.
+    let work = r.home.join("agents/dora");
+    std::fs::write(
+        work.join(".fake-claude.json"),
+        json!({
+            "stayAlive": true,
+            "lastAct": ["/bin/sh", "-c", "echo $$ > late.tmp; mv late.tmp late.pid; exec sleep 300"],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fake.push_job(job("s6", "start", "s-3"));
+    assert_eq!(ack_of(&fake, "s6", 60)["ok"], true);
+    let idle = || -> Option<bool> {
+        let roster = std::fs::read(r.home.join("claude/fake/roster.json")).ok()?;
+        let rows: serde_json::Value = serde_json::from_slice(&roster).ok()?;
+        Some(rows.as_array()?.last()?["status"] == "idle")
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while idle() != Some(true) {
+        assert!(std::time::Instant::now() < until, "its turn never ended");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    knobs(json!({ "failStop": true }));
+    fake.push_job(job("s7", "stop", "s-3"));
+    let a = ack_of(&fake, "s7", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let late: i32 = std::fs::read_to_string(work.join("late.pid"))
+        .expect("it started something as it ended")
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(!alive(late), "process {late} is still there: {a}");
+}
+
+#[test]
 fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     let fake = Fake::start();
     fake.agent("carol", "x");
