@@ -3398,11 +3398,10 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:149",
     check: "Refresh tokens and OAuth codes are not credentials.",
-    system: "apps/auth/src/credential/credential.ts:41",
-    anchor:
-      'const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set(["p", "s", "u", "a"]);',
+    system: "apps/auth/src/credential/credential.ts:46",
+    anchor: "const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set([",
     status: "same",
-    how: "[G-rest-5] VERIFIED_KINDS is p,s,u,a only.",
+    how: "[G-rest-5] VERIFIED_KINDS is p,s,u,a,w only (w, an agent's browser session, for a page alone); r, c and b (the browser sign-in code) never verify.",
     owner: "plat-retire",
   },
   {

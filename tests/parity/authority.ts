@@ -511,10 +511,9 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/authorize.ts:146",
       check:
-        "A session cookie may carry only a session token (kind s); a personal or other token in the cookie is not a credential.",
-      system: "apps/web/src/lib/services/identity.ts:233",
-      anchor:
-        'if (v.kind !== "s" && !token) return { kind: "anonymous", dropCookie: true };',
+        "A session cookie may carry only a web session (kind s, or an agent's browser session, kind w, which verify passes only for a page); a personal or other token in the cookie is not a credential.",
+      system: "apps/web/src/lib/services/identity.ts:240",
+      anchor: 'if (v.kind !== "s" && v.kind !== "w" && !token)',
       status: "same",
       how: "",
       owner: "plat-web",
