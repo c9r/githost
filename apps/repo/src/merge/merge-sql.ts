@@ -5,7 +5,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge/0001-merge.sql";
 import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
-import migration0003 from "../../migrations/merge/0003-merge-base.sql";
+import migration0004 from "../../migrations/merge/0004-merge-base.sql";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -20,7 +20,7 @@ const mergeMigrations: readonly Migration[] = [
     name: "auto-merge-decision",
     sql: migration0002,
   },
-  { aspect: "merge", version: 3, name: "merge-base", sql: migration0003 },
+  { aspect: "merge", version: 4, name: "merge-base", sql: migration0004 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */

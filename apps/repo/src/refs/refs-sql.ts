@@ -17,7 +17,7 @@ import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
-import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
+import migration0014 from "../../migrations/refs/0014-commit-stands-for.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -56,9 +56,9 @@ const refsMigrations: readonly Migration[] = [
   },
   {
     aspect: "refs",
-    version: 13,
+    version: 14,
     name: "commit-stands-for",
-    sql: migration0013,
+    sql: migration0014,
   },
 ];
 
