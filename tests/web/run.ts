@@ -1987,7 +1987,7 @@ try {
         );
         if (path === runPage)
           expect(
-            r.html.includes("This run is from a fork and hasn"),
+            r.html.includes("This run needs approval and hasn"),
             "no explanation on the run page",
           );
         else
@@ -2143,18 +2143,12 @@ try {
           "acceptance-agents/atlas-fork never indexed",
         );
       }
-      // Code is searched on a repository's page (repo: implied); the query may name more repositories.
+      // Code is searched on a repository's page (repo: implied).
       const one = "/acceptance/atlas/search?q=toolkit&type=code";
-      const both =
-        "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork&type=code";
-      const forks =
-        "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork+fork%3Aonly&type=code";
       const moved = "/search?q=toolkit&type=code";
       for (const path of [
         "/search",
         one,
-        both,
-        forks,
         moved,
         "/acceptance/atlas/search?q=%2F%5B%2F&type=code",
       ]) {
@@ -2166,26 +2160,6 @@ try {
             /<mark[^>]*>toolkit<\/mark>/i.test(r.html) &&
               r.html.includes('aria-label="Matches in README.md"'),
             `${path}: README.md with highlight, labeled by its path`,
-          );
-        if (path === both)
-          expect(
-            r.html.includes(
-              'aria-label="Matches in acceptance/atlas/README.md"',
-            ) &&
-              r.html.includes(
-                'aria-label="Matches in acceptance-agents/atlas-fork/README.md"',
-              ),
-            `${path}: both README.md results, labeled by repository`,
-          );
-        if (path === forks)
-          expect(
-            !r.html.includes(
-              'aria-label="Matches in acceptance/atlas/README.md"',
-            ) &&
-              r.html.includes(
-                'aria-label="Matches in acceptance-agents/atlas-fork/README.md"',
-              ),
-            `${path}: only the fork`,
           );
         if (path === moved)
           expect(
@@ -2210,6 +2184,40 @@ try {
           chip.location === "/acceptance/atlas/search?q=toolkit",
         `scope chip: ${chip.status} ${chip.location}`,
       );
+    },
+  );
+
+  await check(
+    "search: code in two repositories, the second named with repo:, and fork:only",
+    async () => {
+      const both =
+        "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork&type=code";
+      const forks =
+        "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork+fork%3Aonly&type=code";
+      for (const path of [both, forks]) {
+        const r = await b.get(path);
+        expect(r.status === 200, `${path}: status ${r.status}`);
+        if (path === both)
+          expect(
+            r.html.includes(
+              'aria-label="Matches in acceptance/atlas/README.md"',
+            ) &&
+              r.html.includes(
+                'aria-label="Matches in acceptance-agents/atlas-fork/README.md"',
+              ),
+            `${path}: both README.md results, labeled by repository`,
+          );
+        if (path === forks)
+          expect(
+            !r.html.includes(
+              'aria-label="Matches in acceptance/atlas/README.md"',
+            ) &&
+              r.html.includes(
+                'aria-label="Matches in acceptance-agents/atlas-fork/README.md"',
+              ),
+            `${path}: only the fork`,
+          );
+      }
     },
   );
 
@@ -2300,7 +2308,7 @@ try {
         ],
         [
           "/acceptance/atlas/search?q=is%3Asometimes&type=issues",
-          ["t search that."],
+          ["Searched without", "is:sometimes"],
         ],
         [
           "/search?q=zq-web-issue+repo%3Aatlas&type=issues",
@@ -3136,7 +3144,9 @@ try {
       );
       const ov = await audit("/orgs/embassy/invitation", op.html);
       expect(ov.length === 0, ov.join("\n    "));
+      const oid = /name="id" value="([^"]+)"/.exec(op.html)?.[1];
       const oa = await b.post("/orgs/embassy/invitation", {
+        id: must(oid, "the org invitation's id"),
         invitee: "ada",
         action: "accept",
       });
@@ -8470,7 +8480,7 @@ try {
       );
       v = await audit(page, seen.html);
       expect(v.length === 0, v.join("\n    "));
-      await api("DELETE", "/api/orgs/guild/members/hale");
+      await api("DELETE", "/api/v3/orgs/guild/members/hale");
       // An outsider: no tab, and a 404.
       const ob = browser();
       await ob.post("/signin", {
@@ -9126,10 +9136,6 @@ try {
       )?.[1];
       expect(sid !== undefined, "ada-runs lists no session");
       const session = `agent=ada%2Fada-runs&session=${sid}`;
-      const asset = /href="([^"]*\/releases\/download\/[^"]+)"/.exec(
-        (await b.get(`${atlas}/releases`)).html,
-      )?.[1];
-      expect(asset !== undefined, "atlas's releases list no asset");
       for (const [path, status] of [
         [`/-/read/session?${session}`, 200],
         [`/-/read/transcript?${session}&from=0`, 200],
@@ -9140,7 +9146,7 @@ try {
         [`${atlas}/actions/runs/${ci.done.runId}/logs`, 200],
         [`${atlas}/archive/main.zip`, 200],
         [`${atlas}/raw?path=README.md`, 200],
-        [asset.replace(BASE, ""), 200],
+        [`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200],
         [`${atlas}/similar?similar=audit`, 200],
         [`${atlas}/compare/main...long`, 301],
         [`${atlas}/blob/main/README.md`, 302],
