@@ -72,21 +72,23 @@ describe("a rule skipped", () => {
       );
       return skips(access);
     });
-    expect(out).toEqual([
-      expect.objectContaining({
-        at: T0,
-        by: expect.objectContaining({ kind: "user", id: OWNER }),
-        through: { kind: "signed-in", id: null, session: null },
-        who: null,
-        on: { kind: "repository", id: 1001 },
-        before: { ref: "refs/heads/main", oid: ZERO_OID },
-        after: {
+    expect(
+      out.map((e) => [e.at, e.by, e.through, e.who, e.on, e.before, e.after]),
+    ).toEqual([
+      [
+        T0,
+        { kind: "user", id: OWNER, owner: null, chain: [] },
+        { kind: "signed-in", id: null, session: null },
+        null,
+        { kind: "repository", id: 1001 },
+        { ref: "refs/heads/main", oid: ZERO_OID },
+        {
           ref: "refs/heads/main",
           oid: A,
           skipped: ["pull_request"],
           pull: null,
         },
-      }),
+      ],
     ]);
   });
 });

@@ -901,19 +901,21 @@ describe("MergePath", () => {
       return { done, skips: skips(w.access) };
     });
     expect(out.done).toMatchObject({ ok: true, oid: C });
-    expect(out.skips).toEqual([
-      expect.objectContaining({
-        by: expect.objectContaining({ id: OWNER }),
-        who: null,
-        on: { kind: "repository", id: 1001 },
-        before: { ref: "refs/heads/main", oid: A },
-        after: {
+    expect(
+      out.skips.map((e) => [e.by?.id, e.who, e.on, e.before, e.after]),
+    ).toEqual([
+      [
+        OWNER,
+        null,
+        { kind: "repository", id: 1001 },
+        { ref: "refs/heads/main", oid: A },
+        {
           ref: "refs/heads/main",
           oid: C,
           skipped: ["required_status_checks"],
           pull: 1,
         },
-      }),
+      ],
     ]);
     const plain = await withCollab(async (base) => {
       const w = world(base, () => merged());
