@@ -712,7 +712,7 @@ repository. It's a pure read of what's stored, at most 7 subrequests.
 
 ```json
 {"state": "working", "goal": {"repo": "maya/notes", "number": 7, "title": "Write the plan"},
- "owner": "maya", "funder": "maya", "may_now": true, "default": "now", "manage": true}
+ "owner": "maya", "funder": "maya", "may_now": true, "manage": true}
 ```
 
 - **`state`:** `working` (its live session runs, toward a goal in `repo` or none), `elsewhere` (it
@@ -723,9 +723,6 @@ repository. It's a pure read of what's stored, at most 7 subrequests.
 - **`may_now`:** the viewer may interrupt or wake it. That's its tree (its person, or anyone in its
   chain), or a writer to `repo` where the agent can write too. Never for a stopped or exhausted
   agent.
-- **`default`:** what the box starts on. `now` for a working agent the viewer may reach, and for an
-  asleep one only from its tree, since a wake spends someone else's budget. Otherwise `send`, which
-  waits for its next turn.
 - **`owner`** is its person or organization. **`funder`**, whose budget it spends, is the agent that
   made it, or else its owner. **`manage`** says the viewer is its person or in its chain, so they
   may start and fund it.
