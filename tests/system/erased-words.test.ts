@@ -299,15 +299,10 @@ void describe("words taken back, as a stranger reads", () => {
       side: "RIGHT",
       commit_id: head,
     });
-    const review = String(
-      field(
-        await did(bob.token, "POST", `${REPO}/pulls/${String(pull)}/reviews`, {
-          body: secret("review"),
-          event: "COMMENT",
-        }),
-        "id",
-      ),
-    );
+    await did(bob.token, "POST", `${REPO}/pulls/${String(pull)}/reviews`, {
+      body: secret("review"),
+      event: "COMMENT",
+    });
     const all = ["body", "deleted", "edited", "line", "review"];
     deepStrictEqual(await until(all, pull, issue), all);
     // The pages drawn from the feed quote each comment and review (not an issue's own text), so
