@@ -66,6 +66,9 @@ const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchP
       const folded = ticked.slice(shown.length);
       const first = g.agents.filter((a) => !ticked.includes(a));
       const head = `ending-${g.endsAt}`;
+      // One agent is named: by its name where it's the viewer's own, else by its whole login.
+      const one = g.agents[0]?.login ?? "";
+      const only = ownerOf(one) === me.name ? one.slice(one.indexOf("/") + 1) : one;
       const row = (a: (typeof g.agents)[number]) => {
         const yours = mine(a.login);
         const id = `agent-${a.agentId}`;
@@ -90,7 +93,7 @@ const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchP
       };
       return (
         <section class="set-sec" aria-labelledby={head}>
-          <h2 id={head}>{n === 1 ? "The token of 1 agent" : `The tokens of ${n} agents`} {g.ended ? "ended" : n === 1 ? "ends" : "end"} on {endDay(g.endsAt)}</h2>
+          <h2 id={head}>{n === 1 ? `${only}'s token` : `The tokens of ${n} agents`} {g.ended ? "ended" : n === 1 ? "ends" : "end"} on {endDay(g.endsAt)}</h2>
           <form method="post" action={here} class="set-sheet" data-ending data-until={endDay(g.until)} data-left={g.ended ? "paused" : endDay(g.endsAt)}>
             <div class="set-body">
               <p class="ending-ask">{n === 1 ? "Untick it if you don't know it." : "Look through them first, and untick any you don't know."}</p>

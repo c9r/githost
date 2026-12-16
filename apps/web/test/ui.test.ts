@@ -3236,7 +3236,7 @@ void describe("server rendering", () => {
       });
     const page = await get("/settings/tokens/ending");
     // One group for each day they end on: yesterday's, paused, then the rest.
-    assert.match(page, /The token of 1 agent ended on/);
+    assert.match(page, /x-sync(?:'|&#39;)s token ended on/);
     assert.match(page, /The tokens of 10 agents end on/);
     const row = (login: string): string => {
       const of = page.split("<li").find((x) => x.includes(login));
