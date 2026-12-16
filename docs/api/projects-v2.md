@@ -32,8 +32,41 @@ Where githost differs:
   its repository, so `id` alone can't name one.
 - **`q` on items** isn't served yet: filtering comes with views. Pages go forward with `after`; `before`
   isn't served.
-- **Creating, changing and deleting projects** is GraphQL's on GitHub, and comes to githost with its
-  GraphQL.
+- **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
+
+## GraphQL
+
+`gh project` works unchanged: create, list, view, close, delete, field-list, field-create,
+field-delete, item-add, item-create, item-edit, item-list, item-archive, item-delete, link and unlink.
+`POST /api/graphql` answers GitHub's `ProjectV2` and its parts:
+
+- `user(login)`, `organization(login)` and `viewer` each have `projectV2(number)` and `projectsV2`.
+  So does `repository` (its linked projects). `node(id)` takes a project's id or one of its parts'.
+  `resource(url)` takes an issue's or a pull request's URL.
+- `ProjectV2` has `fields`, `field(name)` and `items`. An item has its `content` (`Issue`,
+  `PullRequest` or `DraftIssue`), `fieldValues` and `fieldValueByName`.
+- The mutations are `createProjectV2`, `updateProjectV2` and `deleteProjectV2`; `createProjectV2Field`,
+  `updateProjectV2Field` and `deleteProjectV2Field`; `addProjectV2ItemById`, `addProjectV2DraftIssue`
+  and `updateProjectV2DraftIssue`; `updateProjectV2ItemFieldValue`, `clearProjectV2ItemFieldValue` and
+  `updateProjectV2ItemPosition`; `archiveProjectV2Item`, `unarchiveProjectV2Item` and
+  `deleteProjectV2Item`; and `linkProjectV2ToRepository` and `unlinkProjectV2FromRepository`.
+
+What a request costs doesn't grow with the projects, items or fields it reads:
+
+- A list of projects is one directory read. Each row carries what a list shows, including its items'
+  and fields' `totalCount`, so `gh project list` opens no project.
+- A project by number is one directory read and one call to the project. That call returns its
+  fields too.
+- A page of items is one more call. Each item's issue or pull request is answered from the facts the
+  item keeps: title, body, state, people, labels, milestone, repository.
+- A field that needs more of a project (its fields, a page of its items) isn't served on every project
+  of a list. Ask for one project at a time, as gh does.
+
+Where githost differs:
+
+- `items(query:)` isn't served yet: filtering comes with views.
+- Multi-select fields, team links and a draft's assignees aren't served yet.
+- `projectsV2` lists by number, newest first, whatever `orderBy` asks.
 
 ## Who may
 
