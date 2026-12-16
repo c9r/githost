@@ -520,7 +520,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 3,
     summary:
-      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
+      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a deputy, an organization's agent that may set it (DeputyOps, 2); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
   },
   {
     aspect: "agents",
@@ -774,7 +774,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "The agent's current session: the agent itself, its person owner, its chain or an owner of its organization (the organization's Tenant says, 1; an administrator would cost another).",
   },
@@ -792,7 +792,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/:id",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "One of the agent's sessions by id, with its usage and the session that renewed it (404 no-session): who may read GET /session.",
   },
@@ -801,7 +801,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/list",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "A page of the agent's sessions, newest first, each with its usage and the session that renewed it: who may read GET /session.",
   },
@@ -895,7 +895,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/usage/goals",
     accepts: [principal, service(FRONTS, "usage")],
-    subrequests: 1,
+    subrequests: 8,
     summary:
       "The agent's spend by what its sessions were set on (goalKey): the top `limit` (10 when none is asked), the rest summed, and what it spent with no goal (not said). From each budget it has spent from (GET /budget/used, at most 6). Who may read its budget may read this (2).",
   },
@@ -904,7 +904,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/usage/days",
     accepts: [principal, service(FRONTS, "usage")],
-    subrequests: 1,
+    subrequests: 8,
     summary:
       "What the agent used and spent on each of the last `days` (UTC; 30 when none is asked, at most 92) it used anything, newest first: its tokens by model, and what they cost. From each budget it has spent from (GET /budget/used, at most 6). Who may read its budget may read this (2).",
   },
@@ -942,9 +942,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(FRONTS, "budget"),
       service(["auth"], "budget"),
     ],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner, an account in its chain or an owner of its organization (the organization's Tenant says, 1).",
+      "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner, an account in its chain or an owner of its organization (the organization's Tenant says, 1), or a deputy, an organization's agent that may fund it (DeputyOps: its Tenant and Account, 2).",
   },
   {
     aspect: "budget",
@@ -976,15 +976,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "budget",
     method: "POST",
-    path: "/budget/fund",
-    accepts: [
-      principal,
-      service(["auth"], "budget"),
-      service(FRONTS, "budget"),
-    ],
-    subrequests: 2,
+    path: "/budget/below/ask",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
     summary:
-      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself. It's told on its own Inbox from its queue (budget/tell), after the answer, so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
+      "At the budget an agent below spends from (auth `budget`, for that agent, with its chain): how it stands, or `ask`: who takes its spending instead, when this account spends from another's budget itself, has retired, or gave a share of its own to the asker or to an agent between.",
   },
   {
     aspect: "budget",
@@ -997,12 +993,12 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "budget",
-    method: "PUT",
-    path: "/budget",
-    accepts: [principal, service(FRONTS, "budget")],
-    subrequests: 8,
+    method: "POST",
+    path: "/budget/fundable",
+    accepts: [principal, service(["auth"], "budget")],
+    subrequests: 3,
     summary:
-      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+      "May the agent asking, on its own seal, hand this one money: it made it (or auth says so, for it), or it has agents: write in its organization and isn't under it (DeputyOps: its Tenant and Account, 2, and its chain, 1). Answers whether this one has a budget of its own. 409 when that isn't what the asker saw (`was`).",
   },
   {
     aspect: "budget",
