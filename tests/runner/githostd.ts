@@ -319,8 +319,8 @@ async function main(): Promise<void> {
     "/api/v3/user/agents",
     person.token,
     {
-      login: `pilot-${R}`,
-      name: "Pilot",
+      name: `pilot-${R}`,
+      display_name: "Pilot",
       grant: {
         permissions: { contents: "write", issues: "write", metadata: "read" },
         repositories: [repo.full_name],
