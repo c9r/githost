@@ -22,6 +22,7 @@ const STARTS: ReadonlyMap<string, ReadonlySet<string> | null> = new Map([
   ["schedule", null],
   ["pull_request", new Set(WEBHOOK_EVENTS.pull_request)],
   ["merge_group", new Set(["checks_requested"])],
+  ["release", new Set(WEBHOOK_EVENTS.release)],
   [
     "issues",
     new Set([

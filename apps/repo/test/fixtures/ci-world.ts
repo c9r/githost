@@ -71,6 +71,10 @@ interface World {
   readonly limited: Set<number>;
   /** An agent's grant version at its home, by account; none: unversioned. */
   readonly versions: Map<number, number>;
+  /** What an agent's home answers when it isn't simply going: stopped, retired, or no answer (null). */
+  readonly homes: Map<number, Partial<Reach.GrantAnswer> | null>;
+  /** The homes' reads, by account. */
+  readonly homeReads: number[];
   readonly repoId: number;
   admit: Tenant.Admitted;
   /** The plan's reservations asked (cache entries), and what the Tenant answers next. */
@@ -135,6 +139,8 @@ async function world(): Promise<World> {
     roles: new Map(),
     limited: new Set(),
     versions: new Map(),
+    homes: new Map(),
+    homeReads: [],
     repoId,
     admit: { ok: true },
     reserves: [],
@@ -198,7 +204,22 @@ async function world(): Promise<World> {
                 teams: [],
               })
             : Promise.reject(new Error("no role reads here")),
-        grant: () => Promise.reject(new Error("no grant reads here")),
+        grant: (_home, accountId) => {
+          w.homeReads.push(accountId);
+          const home = w.homes.get(accountId);
+          return home === null
+            ? Promise.reject(new Error("the home didn't answer"))
+            : Promise.resolve({
+                accountId,
+                version: 1,
+                grant: null,
+                stopped: null,
+                stoppedBy: null,
+                resumedAt: null,
+                retiredAt: null,
+                ...home,
+              });
+        },
         reserve: (_t, body) => {
           w.reserves.push(body);
           return Promise.resolve(w.reserve);

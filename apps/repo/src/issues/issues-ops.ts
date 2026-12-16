@@ -499,6 +499,8 @@ interface BoardPlace {
   readonly column?: string | null | undefined;
   /** Its order in the column, a number as text, as a file's rank; null clears it. */
   readonly rank?: string | null | undefined;
+  /** Whom it's for, replacing who was (a move between assignees' lanes), checked by the caller. */
+  readonly assignees?: readonly Repo.AccountId[] | undefined;
 }
 
 /**
@@ -506,8 +508,8 @@ interface BoardPlace {
  * issue's column and rank on the repository's board, kept on the issue as GitHub Projects keeps its
  * Status. Moving into `closed` (the board's closed column) closes it and moving out of it reopens
  * it, as a file's state does, through setState, so its events and the reopen rules are the Close
- * button's; any other column change says so in its timeline. Triage, as labels are. One
- * transaction for them all.
+ * button's; any other column change says so in its timeline; a lane move sets its assignees, as
+ * the issue's own do. Triage, as labels are. One transaction for them all.
  */
 function placeOnBoard(
   access: Repo.ContextAccess,
@@ -563,6 +565,14 @@ function placeOnBoard(
             );
         }
       }
+      if (p.assignees !== undefined)
+        setAssignees(
+          access,
+          acting,
+          mustIssueRow(access, p.number),
+          p.assignees,
+          now,
+        );
       if (p.rank !== undefined) {
         if (p.rank !== null && !Number.isFinite(Number(p.rank)))
           invalid(`a rank is a number: ${p.rank}`);
