@@ -284,8 +284,8 @@ const mergePolicies: Queue.Policies<MergeMessage> = {
   },
   "merge/auto": {
     kind: "may-be-dropped",
-    why: "Queued when a pull with auto-merge may have become mergeable (a check, a review, a compute), coalesced by its mark: a lost attempt waits for the next such cause. can() as the enabler 1, then MergePath's ≤9 (merge-path.ts), or on a queue's base the path check's ≤2 (forks/lend, the dry run).",
-    cost: 10,
+    why: "Queued when a pull with auto-merge may have become mergeable (a check, a review, a compute), coalesced by its mark: a lost attempt waits for the next such cause. can() as the enabler 1, then MergePath's ≤11 (merge-path.ts), or on a queue's base the path check's ≤2 (forks/lend, the dry run).",
+    cost: 12,
   },
   "merge/sweep": {
     kind: "must-not-be-lost",
