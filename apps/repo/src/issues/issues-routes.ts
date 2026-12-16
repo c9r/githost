@@ -112,6 +112,33 @@ const ISSUES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/subscription",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "The caller's subscription to the issue or pull request (issues:read): {number, subscribed, reason, at}; 404 when it has none. A numbered issue's only: an issue file has none yet.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/subscription",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "{subscribed: boolean}: the caller subscribes to the issue or pull request (`manual`), or unsubscribes, which nothing but subscribing again undoes (issues:read). 200 the subscription.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/subscriptions",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "The issues and pull requests here the caller is subscribed to, by number after ?after=, at most ?limit= (100): {subscriptions: [{number, subscribed, reason, at}], next}, `next` the ?after= for more, or null.",
+  },
+  {
+    aspect: "issues",
     method: "PUT",
     path: "/issues/:number(\\d+)/lock",
     accepts: write,

@@ -116,6 +116,8 @@ type CollabEventType =
   | "issues.parent_issue_removed"
   | "issues.restored"
   | "issues.comment_created"
+  // Another issue or pull request named this one (issues-xref.ts): its subscribers hear the sentence.
+  | "issues.cross_referenced"
   | "issues.comment_edited"
   | "issues.comment_deleted"
   | "issues.comment_restored"

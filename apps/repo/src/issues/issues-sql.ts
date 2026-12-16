@@ -16,6 +16,7 @@ import migration0010 from "../../migrations/issues/0010-decision-notes.sql";
 import migration0011 from "../../migrations/issues/0011-board.sql";
 import migration0012 from "../../migrations/issues/0012-assigned-by.sql";
 import migration0013 from "../../migrations/issues/0013-sub-issues.sql";
+import migration0014 from "../../migrations/issues/0014-subscriptions.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -59,6 +60,7 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 11, name: "board", sql: migration0011 },
   { aspect: "issues", version: 12, name: "assigned-by", sql: migration0012 },
   { aspect: "issues", version: 13, name: "sub-issues", sql: migration0013 },
+  { aspect: "issues", version: 14, name: "subscriptions", sql: migration0014 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -480,6 +482,13 @@ function insertIssue(sql: SqlStorage, issue: IssueInsert): void {
       issue.createdAt,
     )
     .toArray();
+  subscribe(
+    sql,
+    issue.number,
+    [issue.author.accountId],
+    "author",
+    issue.createdAt,
+  );
 }
 
 /** The issue row's key within this Domain's tables (the Domain is the repository). */
@@ -1488,6 +1497,7 @@ function insertAssignee(
       act,
     )
     .toArray();
+  subscribe(sql, number, [accountId], "assign", Date.now());
 }
 
 /** An issue's or pull request's assignee, and the act that assigned them. */
@@ -1570,6 +1580,7 @@ function insertMentions(
   accounts: readonly Repo.AccountId[],
 ): Repo.AccountId[] {
   if (accounts.length === 0) return [];
+  subscribe(sql, number, accounts, "mention", Date.now());
   return sql
     .exec<{ accountId: number }>(
       "INSERT OR IGNORE INTO issue_mentions (number, account_id) SELECT ?, value FROM json_each(?) RETURNING account_id AS accountId",
@@ -1625,6 +1636,13 @@ function insertComment(
       IssuesReach.storedReach(comment.reach ?? new Map()),
     )
     .one();
+  subscribe(
+    sql,
+    comment.issue,
+    [comment.author.accountId],
+    "comment",
+    comment.createdAt,
+  );
   return fromCommentRow(repoId, row, noReactions());
 }
 
@@ -1881,6 +1899,143 @@ function selectCommenters(
     )
     .toArray()
     .map((r) => r.accountId);
+}
+
+// ---- subscriptions ----
+
+/**
+ * Subscribe each account to the issue for `reason`, unless it already is, or unsubscribed itself:
+ * the first reason stays, and only the account's own watch undoes its unwatch (watchIssue).
+ */
+function subscribe(
+  sql: SqlStorage,
+  number: number,
+  accounts: readonly number[],
+  reason: Issues.SubscribedBy,
+  at: number,
+): void {
+  if (accounts.length === 0) return;
+  sql.exec(
+    "INSERT OR IGNORE INTO issue_subscriptions (number, account_id, subscribed, reason, at) " +
+      "SELECT ?, value, 1, ?, ? FROM json_each(?)",
+    number,
+    reason,
+    at,
+    JSON.stringify(accounts),
+  );
+}
+
+/** The account's own watch (`manual`) or unwatch of the issue, over whatever subscribed it before. */
+function watchIssue(
+  sql: SqlStorage,
+  number: number,
+  accountId: number,
+  on: boolean,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO issue_subscriptions (number, account_id, subscribed, reason, at) VALUES (?, ?, ?, 'manual', ?) " +
+      "ON CONFLICT (number, account_id) DO UPDATE SET subscribed = excluded.subscribed, reason = excluded.reason, at = excluded.at",
+    number,
+    accountId,
+    on ? 1 : 0,
+    at,
+  );
+}
+
+/** An account's subscription to the issue: subscribed or not, why and since when; undefined: none. */
+function selectSubscription(
+  sql: SqlStorage,
+  number: number,
+  accountId: number,
+): Issues.Subscription | undefined {
+  const row = sql
+    .exec<{ subscribed: number; reason: string; at: number }>(
+      "SELECT subscribed, reason, at FROM issue_subscriptions WHERE number = ? AND account_id = ?",
+      number,
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : subscriptionOf(number, row);
+}
+
+/** A row's subscription; a reason no migration wrote reads as `manual`. */
+function subscriptionOf(
+  number: number,
+  row: { subscribed: number; reason: string; at: number },
+): Issues.Subscription {
+  return {
+    number,
+    subscribed: row.subscribed === 1,
+    reason: Issues.SUBSCRIBED_BY.find((r) => r === row.reason) ?? "manual",
+    at: row.at,
+  };
+}
+
+/** The issues an account is subscribed to here, by number after `after`, at most `limit`. */
+function selectSubscribedBy(
+  sql: SqlStorage,
+  accountId: number,
+  after: number,
+  limit: number,
+): Issues.Subscription[] {
+  return sql
+    .exec<{ number: number; subscribed: number; reason: string; at: number }>(
+      "SELECT number, subscribed, reason, at FROM issue_subscriptions INDEXED BY issue_subscriptions_account " +
+        "WHERE account_id = ? AND subscribed = 1 AND number > ? ORDER BY number LIMIT ?",
+      accountId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => subscriptionOf(r.number, r));
+}
+
+/** Of `accounts`, those who unsubscribed themselves from the issue. */
+function selectUnsubscribed(
+  sql: SqlStorage,
+  number: number,
+  accounts: readonly number[],
+): Set<number> {
+  if (accounts.length === 0) return new Set();
+  return new Set(
+    sql
+      .exec<{ accountId: number }>(
+        "SELECT account_id AS accountId FROM issue_subscriptions WHERE number = ? AND subscribed = 0 " +
+          "AND account_id IN (SELECT value FROM json_each(?))",
+        number,
+        JSON.stringify(accounts),
+      )
+      .toArray()
+      .map((r) => r.accountId),
+  );
+}
+
+/** An issue's subscribers, by account after `after`, at most `limit`: a page of whom it tells. */
+function selectSubscribers(
+  sql: SqlStorage,
+  number: number,
+  after: number,
+  limit: number,
+): { readonly accountId: number; readonly reason: Issues.SubscribedBy }[] {
+  return sql
+    .exec<{
+      accountId: number;
+      subscribed: number;
+      reason: string;
+      at: number;
+    }>(
+      "SELECT account_id AS accountId, subscribed, reason, at FROM issue_subscriptions WHERE number = ? AND subscribed = 1 " +
+        "AND account_id > ? ORDER BY account_id LIMIT ?",
+      number,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({
+      accountId: r.accountId,
+      reason: subscriptionOf(number, r).reason,
+    }));
 }
 
 /** Who has commented on an issue, by account after `after`, at most `limit`: a page of participants. */
@@ -2739,6 +2894,12 @@ export {
   purgeMilestones,
   selectAssignees,
   insertAssignee,
+  selectSubscribedBy,
+  selectSubscribers,
+  selectSubscription,
+  selectUnsubscribed,
+  subscribe,
+  watchIssue,
   selectAssigned,
   deleteAssignee,
   insertMentions,

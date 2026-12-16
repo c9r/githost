@@ -313,16 +313,33 @@ function parsePromotion(body: unknown): {
 }
 
 /** POST /issues/:n/cross-references: the source as another Repo sends it (issues-xref.ts). */
+/** The longest sentence a cross-reference carries (issues-xref.ts MAX_SENTENCE). */
+const MAX_SENTENCE = 300;
+
 function parseCrossReference(body: unknown): CrossRefsPort.Source {
   const b = record(body);
-  const title = str(b["title"], "title");
-  if (title.length > Issues.MAX_TITLE)
-    contract("title is at most " + String(Issues.MAX_TITLE) + " characters");
   return {
     repoId: id(b["repoId"], "repoId"),
     number: id(b["number"], "number"),
-    title,
     isPull: bool(b["isPull"], "isPull"),
+    said:
+      b["said"] === undefined || b["said"] === null
+        ? undefined
+        : parseSaid(b["said"]),
+  };
+}
+
+/** A public source's words (absent from a private one's). */
+function parseSaid(v: unknown): CrossRefsPort.Said {
+  const s = record(v);
+  const title = str(s["title"], "said.title");
+  if (title.length > Issues.MAX_TITLE)
+    contract(
+      "said.title is at most " + String(Issues.MAX_TITLE) + " characters",
+    );
+  return {
+    title,
+    sentence: str(s["sentence"], "said.sentence").slice(0, MAX_SENTENCE),
   };
 }
 
@@ -487,7 +504,24 @@ function parseLinkNumbers(url: URL): number[] {
 }
 
 export type { Body };
+
+/** PUT …/subscription's body: {subscribed: boolean}. */
+function parseSubscribed(body: unknown): boolean {
+  const on: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "subscribed")
+      : undefined;
+  if (typeof on !== "boolean")
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "subscribed is true or false",
+    });
+  return on;
+}
+
 export {
+  parseSubscribed,
   MAX_TEXT,
   MAX_PATH,
   MAX_NAME,

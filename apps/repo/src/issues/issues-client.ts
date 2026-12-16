@@ -178,6 +178,40 @@ async function lockIssue(
   else await callRepo(access, repoId, "DELETE", issuePath(number) + "/lock");
 }
 
+/** `PUT /issues/:n/subscription`: the caller subscribes (`manual`) or unsubscribes itself. */
+async function subscribeIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  subscribed: boolean,
+): Promise<Issues.Subscription> {
+  return (
+    await callRepo(access, repoId, "PUT", issuePath(number) + "/subscription", {
+      subscribed,
+    })
+  ).json<Issues.Subscription>();
+}
+
+/** `GET /subscriptions`: a page of the caller's subscriptions here, by number after `after`. */
+async function listSubscriptions(
+  access: CollabAccess,
+  repoId: number,
+  after: number,
+  limit: number,
+): Promise<{
+  readonly subscriptions: readonly Issues.Subscription[];
+  readonly next: number | null;
+}> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/subscriptions?after=" + String(after) + "&limit=" + String(limit),
+    )
+  ).json();
+}
+
 /** `POST /issues/:n/labels` (add) or `PUT` (replace). */
 async function labelIssue(
   access: CollabAccess,
@@ -739,6 +773,8 @@ async function restoreVersion(
 
 export type { CollabAccess, Mentions, Method };
 export {
+  subscribeIssue,
+  listSubscriptions,
   callRepo,
   listIssues as list,
   openIssue as open,
