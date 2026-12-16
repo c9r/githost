@@ -71,6 +71,11 @@ impl Pack {
     pub(crate) fn new(key: &str, idx: gix_pack::index::File, file: Option<PathBuf>) -> Self {
         Pack { key: key.into(), idx, file, len: OnceLock::new(), last: Mutex::new((u64::MAX, 0)), offsets: OnceLock::new() }
     }
+
+    /// The key it's listed under.
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
 }
 
 type Object = (Kind, Arc<Vec<u8>>);
@@ -126,13 +131,22 @@ impl Cache {
         m.entry(at).or_default().clone()
     }
 
-    /// Blocks `first..=last` of a pack, end to end, when all are held.
-    fn held(&self, key: &Arc<str>, first: u64, last: u64) -> Option<Vec<u8>> {
-        let all: Vec<_> = {
+    /// Bytes `start..end` of a pack, when every block they fall in is held (`end` within the pack).
+    /// Only those bytes are copied: an entry of a few hundred bytes copied its whole 64 KiB block,
+    /// which made a fetch's write, one entry at a time, 20 times slower than the gets it made.
+    fn held(&self, key: &Arc<str>, start: u64, end: u64) -> Option<Vec<u8>> {
+        let (first, last) = (start / BLOCK, (end - 1) / BLOCK);
+        let blocks: Vec<_> = {
             let k = lock(&self.blocks);
             (first..=last).map(|b| k.map.get(&(key.clone(), b)).cloned()).collect::<Option<_>>()?
         };
-        Some(all.iter().flat_map(|b| b.iter().copied()).collect())
+        let mut out = Vec::with_capacity(usize::try_from(end - start).ok()?);
+        for (b, block) in (first..).zip(&blocks) {
+            let from = usize::try_from(start.saturating_sub(b * BLOCK)).ok()?;
+            let to = usize::try_from((end - b * BLOCK).min(BLOCK)).ok()?.min(block.len());
+            out.extend_from_slice(block.get(from..to)?);
+        }
+        (out.len() as u64 == end - start).then_some(out)
     }
 }
 
@@ -199,13 +213,13 @@ impl<'a> Store<'a> {
             let at = |o: u64| usize::try_from(o - from).unwrap_or(usize::MAX).min(bytes.len());
             bytes[at(start)..at(end)].to_vec()
         };
-        if let Some(all) = self.cache.held(&pack.key, first, last) {
-            return Ok(cut(&all, first * BLOCK));
+        if let Some(held) = self.cache.held(&pack.key, start, end) {
+            return Ok(held);
         }
         let reading = self.cache.reading((pack.key.clone(), first));
         let _g = lock(&reading);
-        if let Some(all) = self.cache.held(&pack.key, first, last) {
-            return Ok(cut(&all, first * BLOCK));
+        if let Some(held) = self.cache.held(&pack.key, start, end) {
+            return Ok(held);
         }
         let until = {
             let mut l = lock(&pack.last);
@@ -368,6 +382,26 @@ impl Live for Store<'_> {
     fn header_of(&self, id: &gix::oid) -> gix::Result<Option<gix::objs::Header>> {
         let Some(at) = self.locate(id) else { return Ok(None) };
         Ok(Some(self.header(at).map_err(|e| self.failed(id, &*e))?))
+    }
+}
+
+/// What a fetch's walk reads (main.rs `write_pack`, through `&Store`): the objects as `Live` finds
+/// them, a read that fails an error.
+impl gix::objs::Find for Store<'_> {
+    fn try_find<'b>(&self, id: &gix::oid, buffer: &'b mut Vec<u8>) -> gix::Result<Option<gix::objs::Data<'b>>> {
+        Live::find(self, id, buffer)
+    }
+}
+
+impl gix::objs::FindHeader for Store<'_> {
+    fn try_header(&self, id: &gix::oid) -> gix::Result<Option<gix::objs::Header>> {
+        self.header_of(id)
+    }
+}
+
+impl gix::objs::Exists for Store<'_> {
+    fn exists(&self, id: &gix::oid) -> bool {
+        self.holds(id)
     }
 }
 
