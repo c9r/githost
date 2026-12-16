@@ -1,6 +1,7 @@
 // The ci aspect's typed client (backend-client): one function per route in ci-routes.ts, each one
 // call to the repository's object `r<repoId>`. The caller passes the seal it acts with (a person's,
 // an agent's or a job's, or a front's on one), or none for an anonymous read.
+import type { Meter, State as RateState } from "@githost/lib/ratelimit";
 import { pathSegment as seg, queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -187,6 +188,21 @@ async function createStatus(
   return (
     await callRepo(access, repoId, "POST", "/ci/statuses/" + seg(oid), create)
   ).json<Ci.StatusVal>();
+}
+
+/**
+ * `POST /ci/job/rate`: charge one API request to the job whose token `access` carries. 401 once
+ * the job has ended. `late`: a conditional read's cost, known only once it answered.
+ */
+async function chargeJob(
+  access: CollabAccess,
+  repoId: number,
+  meter: Meter,
+  late = false,
+): Promise<RateState> {
+  return (
+    await callRepo(access, repoId, "POST", "/ci/job/rate", { meter, late })
+  ).json<RateState>();
 }
 
 /** `GET /ci/commits/:oid/statuses`: the newest status per context, by context. */
@@ -1146,6 +1162,22 @@ async function runnerArtifacts(
   }>();
 }
 
+/** `GET /ci/jobs/:id/summary`: where a job's step summary is. */
+async function summaryPlan(
+  access: CollabAccess,
+  repoId: number,
+  jobId: number,
+): Promise<{ readonly key: string; readonly size: number }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/jobs/" + String(jobId) + "/summary",
+    )
+  ).json<{ readonly key: string; readonly size: number }>();
+}
+
 /** `GET /ci/dispatches/:id/artifacts/:artifactId/zip`: where the runner's artifact is. */
 async function runnerArtifactZip(
   access: CollabAccess,
@@ -1203,6 +1235,7 @@ export {
   artifactUpload,
   artifactUploadStarted,
   artifactZip,
+  summaryPlan,
   completeArtifact,
   deleteArtifact,
   getArtifact,
@@ -1236,6 +1269,7 @@ export {
   commitStates,
   createCheck,
   createStatus,
+  chargeJob,
   getCheck,
   getJob,
   getRun,

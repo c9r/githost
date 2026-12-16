@@ -12,7 +12,7 @@
 import type * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
-import type * as Session from "@githost/auth/session";
+import * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
   agentsByLogins,
@@ -61,7 +61,8 @@ const GRANT = {
   properties: {
     permissions: {
       type: "object",
-      description: 'Each permission it has, `"read"` or `"write"`.',
+      description:
+        'Each permission it has, `"read"` or `"write"`. `"agents": "write"` lets it make agents and start them; leave it out and it can\'t. You can give it only if you have it.',
       additionalProperties: { enum: ["read", "write"] },
     },
     repositories: {
@@ -121,6 +122,14 @@ const PROGRAM = {
 /** A login: bare, or an owned agent's `owner/name`. */
 const LOGIN =
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,98}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,98})?$/;
+const REPOS = {
+  type: "array",
+  items: { type: "string" },
+  maxItems: 10,
+  description:
+    'The repositories its runner clones into its folder, each "owner/name". Default: the goal\'s repository alone, so name that one too when it needs it.',
+} as const;
+
 /** A repository's `owner/name`. */
 const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
 /** A session's id. */
@@ -461,6 +470,7 @@ const startAgent: Tool = {
       },
       role: ROLE,
       program: PROGRAM,
+      repos: REPOS,
       fresh: {
         type: "boolean",
         description:
@@ -482,6 +492,8 @@ const startAgent: Tool = {
     if (typeof message === "object") return badArguments(message.bad);
     const role = roleOf(a, goal);
     if (typeof role === "string") return badArguments(role);
+    const repos = Session.parseRepos(a.repos);
+    if (typeof repos === "string") return badArguments(repos);
     const runner = str(a, "runner") ?? null;
     if (a.fresh !== undefined && typeof a.fresh !== "boolean")
       return badArguments("fresh is true or false");
@@ -502,6 +514,7 @@ const startAgent: Tool = {
             goal: goal ?? null,
             message: message ?? null,
             role,
+            repos,
             fresh: false,
             resume: a.fresh !== true,
           },
@@ -670,6 +683,7 @@ const renewAgent: Tool = {
       message: MESSAGE,
       role: ROLE,
       program: PROGRAM,
+      repos: REPOS,
     },
     ["agent"],
   ),
@@ -685,6 +699,8 @@ const renewAgent: Tool = {
     if (typeof message === "object") return badArguments(message.bad);
     const role = roleOf(a, goal);
     if (typeof role === "string") return badArguments(role);
+    const repos = Session.parseRepos(a.repos);
+    if (typeof repos === "string") return badArguments(repos);
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const renewed = await ctx.call("auth", (token) =>
@@ -696,6 +712,7 @@ const renewAgent: Tool = {
           goal: goal ?? null,
           message: message ?? null,
           role,
+          repos,
           fresh: true,
           resume: false,
         },

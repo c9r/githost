@@ -1,8 +1,8 @@
 ---
 // A workflow run: its state, what started it, its jobs as a graph of stages (a job waits for
 // the jobs it `needs`), and for writers re-run / re-run failed / cancel, or approve a fork's run
-// that waits for them. Earlier attempts with ?attempt=<n>. On repo's CI client (lib/ci/read.ts): the repository (2), the run and a page of
-// its jobs (2), the people they name (1). A writer's re-run, cancel or approval is one more call.
+// that waits for them. Earlier attempts with ?attempt=<n>. On repo's CI client (lib/ci/read.ts): the repository (2), the run, a page of
+// its jobs and its artifacts (3), the people they name (1). A writer's re-run, cancel or approval is one more call.
 // Once the attempt shown is complete, its logs as one ZIP (runs/[id]/logs.ts, built on the first
 // download); each job's page links its raw log.
 import Button from "../../../../../components/Button.astro";
@@ -17,7 +17,7 @@ import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import type { CiJob } from "../../../../../lib/api";
-import { actionsPath, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
+import { actionsPath, artifactPath, bytes, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { viewerCan } from "../../../../../lib/can";
 import { flash, load } from "../../../../../lib/page";
 import Counter from "../../../../../components/Counter.astro";
@@ -161,7 +161,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           {stages.map((group, i) => (
             <li class="stage">
               {/* The columns and their arrows show the order: the stage's name is for assistive tech. */}
-              <h3 class="stage-title sr-only">{i === 0 ? "First" : `Then, stage ${i + 1}`}</h3>
+              <h3 class="sr-only">{i === 0 ? "First" : `Then, stage ${i + 1}`}</h3>
               <ul class="stage-jobs">
                 {group.map((j) => {
                   const js = ciState(j.status, j.conclusion);
@@ -175,6 +175,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                         const at = js === "failure" || js === "timed_out" || js === "cancelled" ? settledSteps(j).find((x) => x.conclusion === "failure" || x.conclusion === "timed_out" || x.conclusion === "cancelled") : null;
                         return at ? <span class="small failed-at">{js === "cancelled" ? "stopped" : "failed"} at {at.name}</span> : null;
                       })()}
+                      {j.summary_bytes !== null && j.summary_bytes > 0 && <a class="small job-sum" href={`${jobPath(name, j.id)}#summary-h`}>Summary<span class="sr-only"> of {j.name}</span></a>}
                       {/* The arrow into the card shows what it waits on; words for assistive tech. */}
                       {j.needs.length > 0 && <span class="sr-only">, after {j.needs.join(", ")}</span>}
                     </li>
@@ -187,6 +188,23 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       )}
       {(jobsCursor !== undefined || data.next !== null) && <Pagination label="Job pages" newest={jobsCursor !== undefined ? withParam(Astro.url, "jobs_cursor", null, "jobs-h") : undefined} older={data.next !== null ? withParam(Astro.url, "jobs_cursor", data.next, "jobs-h") : undefined} />}
     </section>
+    {data.artifacts.total > 0 && (
+      <section aria-labelledby="artifacts-h" class="stack">
+        <h2 id="artifacts-h">Artifacts <Counter n={data.artifacts.total} max={999} /></h2>
+        <ul class="artifacts panel">
+          {data.artifacts.listed.map((a) => (
+            <li>
+              <Icon name="download" />
+              {a.expired ? <span class="art-name">{a.name}</span> : <a class="art-name" href={artifactPath(name, id, a.id)} download aria-label={`Download ${a.name} (ZIP)`}>{a.name}</a>}
+              {run.run_attempt > 1 && <span class="small muted">attempt {a.attempt}</span>}
+              <span class="small muted num">{bytes(a.bytes)}</span>
+              <span class="small muted art-end">{a.expired ? "expired" : "kept until"} <Time at={a.expiresAt} format="date" /></span>
+            </li>
+          ))}
+        </ul>
+        {data.artifacts.total > data.artifacts.listed.length && <p class="small muted">The newest {data.artifacts.listed.length}. The rest: <code class="api-call">GET {ciApiPath(name)}/actions/runs/{run.id}/artifacts?page=2</code></p>}
+      </section>
+    )}
     <section aria-labelledby="agents-h" class="for-agents panel">
       {/* The run's id is in the URL, the gh line and the API URL: a field holding one digit said it a fourth time. */}
       <h2 id="agents-h">API</h2>
@@ -200,6 +218,13 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 </Layout>
 <style>
   .run-actions form { display: inline; }
+  .artifacts { list-style: none; margin-bottom: 0; padding: 0 var(--card-pad); }
+  .artifacts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding-block: var(--space-3); }
+  .artifacts li + li { border-top: 1px solid var(--border-muted); }
+  .artifacts li > :global(svg) { align-self: center; color: var(--fg-muted); }
+  .artifacts .num { font-variant-numeric: tabular-nums; }
+  .art-name { flex: 1 1 10rem; font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+  .job-sum { color: var(--fg-muted); }
   /* A long API path breaks anywhere rather than run past the banner on a phone. */
   .api-call { overflow-wrap: anywhere; }
   /* The run at a glance: one row of facts, small labels over values, as GitHub's run summary. */
@@ -229,12 +254,12 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     padding-bottom: var(--space-2);
   }
   /* A connector from one stage to the next: a line with an arrowhead in the gap, in the subtle ink
-     (a border's tone was too faint to read as an arrow). */
+     (a border's tone was too faint to read as an arrow), level with the stage's first job. */
   .stage { position: relative; }
   .stage + .stage::before {
     content: "";
     position: absolute;
-    top: calc(var(--space-2) + 1.25rem + 1.3rem);
+    top: calc(var(--space-2) + 0.75rem);
     left: calc(-1 * var(--space-6) + var(--space-1));
     width: calc(var(--space-6) - var(--space-2));
     border-top: 1px solid var(--fg-subtle);
@@ -242,7 +267,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   .stage + .stage::after {
     content: "";
     position: absolute;
-    top: calc(var(--space-2) + 1.25rem + 1.3rem - 3.5px);
+    top: calc(var(--space-2) + 0.75rem - 3.5px);
     left: calc(-1 * var(--space-1) - 4px);
     border: 4px solid transparent;
     border-left: 6px solid var(--fg-subtle);
@@ -260,7 +285,6 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   }
   .agent-ids .input-group { display: flex; align-items: center; gap: var(--space-2); max-width: 40rem; }
   .run-api { flex: 1 1 auto; min-width: 0; }
-  .stage-title { margin: 0 0 var(--space-2); font-weight: var(--fw-semibold); }
   .stage-jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .job-card {
     display: flex;

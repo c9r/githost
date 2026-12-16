@@ -31,14 +31,28 @@ const ISLANDS = new Map([["/_server-islands/DocsHeader", ISLAND_FILE]]);
 
 /** Each page's ceiling, by its file under apps/web/src/pages. A page not listed fails. */
 export const CEILINGS: Record<string, number> = {
+  // A person's public profile, for a stranger: the page-view limit, the account, its public view and
+  // its Tenant's repositories, plus the edge cache.
+  "-/profile/[...name].astro": 6,
+  // What an open page polls: the shell's 2, then its reads; a tail that's refused reads the head (+1).
+  "-/read/activity/[...name].ts": 7, // the login, then the tail (3)
+  "-/read/events.ts": 6, // the tail (3)
+  "-/read/session.ts": 10, // the agent, its tree, the session, its budget, its activity (4)
+  "-/read/transcript.ts": 4, // the agent, one page of the transcript
   "-/ui.astro": 2,
   "404.astro": 2,
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
   "[org].astro": 5,
-  "[owner]/[repo]/actions/index.astro": 6,
-  "[owner]/[repo]/actions/jobs/[id].astro": 7,
-  "[owner]/[repo]/actions/runs/[id].astro": 7,
+  "[owner]/[repo]/actions/index.astro": 8, // +1 one workflow's file, for Run workflow (writers); a run by hand +1
+  "[owner]/[repo]/actions/jobs/[id].astro": 11, // +4 for a job that wrote a step summary: the summary, then its Markdown rendered as a comment's is (at most 3: link facts, accounts, the render)
+  "[owner]/[repo]/actions/runs/[id].astro": 8, // +1 the run's artifacts (one page)
+  // A download passes through: the shell's 2, the repository's name, the stream.
+  "[owner]/[repo]/actions/jobs/[id]/logs.ts": 4,
+  "[owner]/[repo]/actions/jobs/[id]/summary.ts": 4,
+  "[owner]/[repo]/actions/jobs/[id]/live.ts": 5, // what an open job page polls: the shell's 2, the repository's name, the job, its live log's page
+  "[owner]/[repo]/actions/runs/[id]/logs.ts": 4,
+  "[owner]/[repo]/actions/runs/[id]/artifacts/[artifact].ts": 4,
   "[owner]/[repo]/actions/runs/[id]/job/[job].ts": 2,
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
   "[owner]/[repo]/branches.astro": 8, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name
@@ -77,9 +91,15 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/reviews/[id].astro": 2,
   "[owner]/[repo]/reviews/index.astro": 2,
   "[owner]/[repo]/runs/[id].ts": 3,
+  "[owner]/[repo]/archive/[...file].ts": 3, // the shell's 2, the stream
+  "[owner]/[repo]/compare/[...spec].ts": 2, // a redirect: the shell's
+  "[owner]/[repo]/raw.ts": 3, // the shell's 2, the stream
+  "[owner]/[repo]/releases/download/[...path].ts": 6, // the shell's 2, the repository (2), its release, the stream
+  "[owner]/[repo]/similar.ts": 5, // the shell's 2, the repository (2), the similar issues
   "[owner]/[repo]/invitations.astro": 3, // the caller's pending repository invitations (one call); answering is one more, then a redirect
   "[owner]/[repo]/search.astro": 5, // the repository, the header's open pull request count, one search
   "[owner]/[repo]/settings/access.astro": 9, // +1 pending invitations, to those who manage access
+  "[owner]/[repo]/settings/actions.astro": 7, // the branches page's calls, plus the secrets' names and a page of variables, and the variable being changed or a write
   "[owner]/[repo]/settings/branches/index.astro": 4,
   "[owner]/[repo]/settings/branches/[...pattern].astro": 6, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
   "[owner]/[repo]/settings/index.astro": 6,
@@ -115,8 +135,12 @@ export const CEILINGS: Record<string, number> = {
   "settings/agents.astro": 3,
   // The owner's connector: the shell's 2, then one call (the list, or a revoke that redirects).
   "settings/connections.astro": 3,
-  // The shell's 2, then the sealed request's view, or the consent's one POST (which redirects).
-  "oauth/consent.astro": 3,
+  // The shell's 2, then the sealed request's view; an answer that's refused, then shows it again (+1).
+  "connect.astro": 4,
+  "organizations/new.astro": 4, // making one: the organization, then its base role, plus the shell's 2
+  // The deleted repositories: the shell's 2, your account, the list; a restore instead of the list.
+  "settings/repositories.astro": 4,
+  "orgs/[org]/settings/repositories.astro": 6, // the same, plus the org and who you are in it
   // Sign-in (src/signin/): the shell's 2, then the instance's settings (and a form's one write).
   "settings/instance/sign-in.astro": 4,
   // The shell's 2, the person's identities, the enabled providers.
@@ -152,11 +176,11 @@ export const CEILINGS: Record<string, number> = {
   // calls (who, the unread dot); signed out, none.
   [ISLAND_FILE]: 2,
   "signin.astro": 2,
-  "signin/claim.astro": 1,
-  "signin/link.astro": 1,
-  "signin/refused.astro": 0,
-  "signin/username.astro": 1,
-  "signout.astro": 3,
+  // A provider sign-in's own steps: who's asking (2), then the enabled providers.
+  "join.astro": 3,
+  "join/claim.astro": 3,
+  "join/link.astro": 3,
+  "join/refused.astro": 2,
 };
 
 /** Pages prerendered at build time: served as static assets, never invoking the Worker, so they
@@ -262,6 +286,7 @@ export function budgetRecorder(pagesDir: string) {
         url.startsWith("/_astro/") ||
         /^\/(favicon[^/]*|icon-[^/]*|app-icon-[^/]*)$/.test(url) ||
         url.startsWith("/api/") ||
+        url.startsWith("/signin/") || // auth's: /signin alone is a page
         url.startsWith("/acceptance/agents") ||
         url === "/acceptance/repos"
       )
