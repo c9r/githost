@@ -6,8 +6,11 @@
 //! A path counts when the new tip's entry differs from *every* comparison tree: for a branch
 //! update, the old tip and the default branch's tip. So a rebase onto the default branch, or a
 //! merge of it into the branch, doesn't count the default branch's own changes as the branch's.
-//! A new branch (or a `refs/for` push) compares with the default tip alone; a push to the default
-//! branch with its old tip alone (that answers watches: AGENTS.md changed).
+//! A new branch (or a `refs/for` push) compares with its merge base with the default tip, found
+//! within a fixed budget of commit reads: what it changes since it left the default branch, never
+//! what the default branch changed since. One with no common ancestor (another history, such as an
+//! orphan branch's), or past the budget, is unknown. A push to the default branch compares with its old
+//! tip alone (that answers watches: AGENTS.md changed).
 use gix::ObjectId;
 use gix::bstr::{BString, ByteSlice};
 use gix::objs::{Find, FindExt};
@@ -20,6 +23,8 @@ pub const PATHS: usize = 200;
 pub const TIPS: usize = 21;
 /// Tree reads per push, over every tip.
 pub const BUDGET: usize = 20_000;
+/// Commit reads per push, over every new branch's merge base with the default tip.
+pub const BASE_BUDGET: usize = 20_000;
 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct TipPaths {
@@ -46,6 +51,9 @@ pub struct Want {
     pub new: ObjectId,
     /// Comparison commits (old tip, default tip), those that exist; empty: everything is new.
     pub against: Vec<ObjectId>,
+    /// A new branch's or a `refs/for` push's: the default tip, compared from its merge base with
+    /// `new` (then `against` is empty).
+    pub fork: Option<ObjectId>,
 }
 
 /// Which refs get paths, and against what. `head`: the default branch and its tip, if any.
@@ -74,6 +82,9 @@ pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId
                     Some(o) => vec![o],
                     None => continue,
                 }
+            } else if old.is_none() && base.is_some() {
+                out.push(Want { name: name.clone(), new, against: Vec::new(), fork: base });
+                continue;
             } else {
                 old.into_iter().chain(base).collect()
             }
@@ -82,27 +93,60 @@ pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId
             // known here; better no answer than one against the wrong base.
             let target = target.split('%').next().unwrap_or(target);
             match head {
-                Some((h, t)) if h.strip_prefix("refs/heads/") == Some(target) => vec![t],
+                Some((h, t)) if h.strip_prefix("refs/heads/") == Some(target) => {
+                    out.push(Want { name: name.clone(), new, against: Vec::new(), fork: Some(t) });
+                    continue;
+                }
                 _ => continue,
             }
         } else {
             continue;
         };
-        out.push(Want { name: name.clone(), new, against });
+        out.push(Want { name: name.clone(), new, against, fork: None });
     }
     out
+}
+
+/// The objects, refusing commit reads once `left` runs out: a merge-base walk's bound.
+#[derive(Clone)]
+struct Counted<'a, D> {
+    db: D,
+    left: &'a std::cell::Cell<usize>,
+}
+
+impl<D: Find> Find for Counted<'_, D> {
+    fn try_find<'b>(&self, id: &gix::oid, buffer: &'b mut Vec<u8>) -> gix::Result<Option<gix::objs::Data<'b>>> {
+        let left = self.left.get();
+        if left == 0 {
+            return Err(gix::Error::from_error(std::io::Error::other("overlap: the merge base is past its budget")));
+        }
+        self.left.set(left - 1);
+        self.db.try_find(id, buffer)
+    }
+}
+
+/// `new`'s merge base with `tip`, within `left` commit reads: None when they share no commit, or
+/// past the budget (unknown either way).
+fn merge_base(db: impl Find + Copy, new: ObjectId, tip: ObjectId, left: &std::cell::Cell<usize>) -> Option<ObjectId> {
+    let mut graph = gix::revwalk::Graph::new(Counted { db, left }, None);
+    gix::revision::plumbing::merge_base(new, &[tip], &mut graph).ok().flatten().map(|b| *b.first())
 }
 
 /// Each wanted tip's changed paths, spending from one budget of tree reads.
 pub fn changed(db: impl Find + Copy, wants: Vec<Want>) -> Vec<TipPaths> {
     let mut budget = BUDGET;
+    let commits = std::cell::Cell::new(BASE_BUDGET);
     wants
         .into_iter()
         .map(|w| {
             let mut walk = Walk { db, budget: &mut budget, out: Vec::new(), truncated: false, back: Vec::new(), out_oids: Vec::new(), back_oids: Vec::new() };
             let ok = (|| -> Option<()> {
                 let new = walk.root(w.new)?;
-                let against = w.against.iter().map(|c| walk.root(*c)).collect::<Option<Vec<_>>>()?;
+                let from = match w.fork {
+                    Some(tip) => vec![merge_base(db, w.new, tip, &commits)?],
+                    None => w.against.clone(),
+                };
+                let against = from.iter().map(|c| walk.root(*c)).collect::<Option<Vec<_>>>()?;
                 // Nothing to compare with (the first push to an empty repository): against the
                 // empty tree, so every path is new. The walk always has at least one side.
                 let others: Vec<Option<ObjectId>> = if against.is_empty() { vec![None] } else { against.into_iter().map(Some).collect() };
@@ -234,7 +278,11 @@ mod tests {
         changed(Both { live: &live, new: None }, wants)
     }
     fn want(name: &str, new: ObjectId, against: &[ObjectId]) -> Want {
-        Want { name: name.into(), new, against: against.to_vec() }
+        Want { name: name.into(), new, against: against.to_vec(), fork: None }
+    }
+    /// A new branch's: from its merge base with the default tip `tip`.
+    fn fork(name: &str, new: ObjectId, tip: ObjectId) -> Want {
+        Want { name: name.into(), new, against: Vec::new(), fork: Some(tip) }
     }
     fn list(t: &TipPaths) -> Vec<&str> {
         t.paths.as_ref().unwrap().iter().map(String::as_str).collect()
@@ -261,12 +309,12 @@ mod tests {
             want("refs/heads/fix", fix1, &[base]),
             want("refs/heads/fix", fix2, &[fix1, main2]),
             want("refs/heads/main", main2, &[base]),
-            want("refs/heads/new", fix2, &[main2]),
+            fork("refs/heads/new", fix2, main2),
         ]);
         assert_eq!(list(&got[0]), ["src/a.ts"], "a new commit's file");
         assert_eq!(list(&got[1]), ["src/deep/b.ts", "src/deep/c.ts"], "not main's AGENTS.md, merged in");
         assert_eq!(list(&got[2]), ["AGENTS.md"], "the default branch: what the push changed");
-        assert_eq!(list(&got[3]), ["src/a.ts", "src/deep/b.ts", "src/deep/c.ts"], "a new branch: against the default tip");
+        assert_eq!(list(&got[3]), ["src/a.ts", "src/deep/b.ts", "src/deep/c.ts"], "a new branch: from its merge base with the default tip (main2, merged in)");
         let first = paths(&r, vec![want("refs/heads/first", base, &[])]);
         assert_eq!(list(&first[0]), ["AGENTS.md", "src/a.ts", "src/deep/b.ts"], "nothing to compare with: every path");
         assert!(got.iter().all(|t| !t.truncated));
@@ -345,8 +393,33 @@ mod tests {
         .collect();
         let w = wants(&cmds, Some(("refs/heads/main", head)));
         let got: Vec<_> = w.iter().map(|w| (w.name.as_str(), w.against.len())).collect();
-        assert_eq!(got, [("refs/heads/main", 1), ("refs/heads/topic", 1), ("refs/for/main", 1)]);
+        assert_eq!(got, [("refs/heads/main", 1), ("refs/heads/topic", 0), ("refs/for/main", 0)]);
         assert_eq!(w[0].against[0].to_string(), id('b'), "the default branch against its old tip");
-        assert_eq!(w[1].against[0], head, "a new branch against the default tip");
+        assert!(w[1].against.is_empty() && w[1].fork == Some(head), "a new branch from its merge base with the default tip");
+        assert!(w[2].against.is_empty() && w[2].fork == Some(head), "a refs/for push too");
+    }
+
+    #[test]
+    fn a_new_branch_holds_only_what_it_changed_since_it_left() {
+        let r = Repo::new("overlap-fork");
+        r.write("PRINCIPLES.md", "p");
+        let base = r.commit("src/a.ts", "a", "base");
+        // The default branch moves on after the branch left it.
+        let main2 = r.commit("PRINCIPLES.md", "p2", "principles");
+        r.git(&["checkout", "-q", "-b", "old", &base.to_string()]);
+        let old = r.commit("src/a.ts", "a2", "fix a");
+        // Another history: no commit in common with the default branch.
+        r.git(&["checkout", "-q", "--orphan", "rewritten"]);
+        r.write("PRINCIPLES.md", "p3");
+        let other = r.commit("src/a.ts", "a3", "rewritten");
+
+        let got = paths(&r, vec![fork("refs/heads/old", old, main2), fork("refs/heads/rewritten", other, main2)]);
+        assert_eq!(list(&got[0]), ["src/a.ts"], "not the default branch's PRINCIPLES.md, changed after it left");
+        assert_eq!(got[1].paths, None, "no common ancestor: unknown, not every file");
+        // Out of commit reads: unknown too.
+        let live = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
+        let db = Both { live: &live, new: None };
+        assert_eq!(merge_base(db, old, main2, &std::cell::Cell::new(1)), None);
+        assert_eq!(merge_base(db, old, main2, &std::cell::Cell::new(100)), Some(base));
     }
 }
