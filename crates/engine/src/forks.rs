@@ -20,7 +20,7 @@ use std::io::{BufReader, Write};
 use gix::objs::{Exists, FindHeader, Kind};
 use serde_json::{Value, json};
 
-use super::{Cfg, RemoveOnDrop, Res, commit_parents, ensure_packs, index_into, marker, objects_dir, odb, parse_oids, record, upload, valid_key, valid_repo, write_pack_between};
+use super::{Cfg, View, RemoveOnDrop, Res, commit_parents, ensure_packs, index_into, marker, objects_dir, odb, parse_oids, record, upload, valid_key, valid_repo, write_pack_between};
 
 /// If `key` belongs to another repository whose cache has it, link it into `repo`'s cache.
 pub fn link_from_owner(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
@@ -74,9 +74,9 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     if !valid_repo(&r.source) || r.source == repo || !valid_key(&r.key, repo) {
         return Err("invalid adopt request".into());
     }
-    let _source = ensure_packs(cfg, &r.source, &r.from)?;
+    let source = View::of(cfg, &r.source, &r.from)?;
     let _using = ensure_packs(cfg, repo, &r.packs)?;
-    let db = odb(cfg, &r.source)?;
+    let db = source.odb()?;
     let wants = parse_oids(&r.head);
     if wants.is_empty() || wants.len() != r.head.len() {
         return Err("bad head".into());

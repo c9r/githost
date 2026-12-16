@@ -111,6 +111,28 @@ void describe("search code", () => {
     ]);
   });
 
+  void it("says what its index left out: files matched by path alone, and matching lines not listed", async () => {
+    const { deps } = world(mona);
+    const body = await searchCode(
+      deps,
+      query("wrap repo:mona/kiosk", { textMatch: true }),
+    );
+    assert.equal(body["path_only_files"], 2);
+    const items = body["items"];
+    assert.ok(Array.isArray(items));
+    assert.deepEqual(
+      items.map((it: Readonly<Record<string, unknown>>) => [
+        it["path_only"],
+        it["text_matches_omitted"],
+      ]),
+      [
+        [undefined, undefined],
+        [undefined, 3],
+        [true, undefined],
+      ],
+    );
+  });
+
   void it("merges several repositories by score, pages the merge, and says when one is incomplete", async () => {
     const { deps, counts } = world(mona);
     const all = await searchCode(
