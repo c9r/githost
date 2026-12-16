@@ -3061,6 +3061,11 @@ void describe("server rendering", () => {
     assert.match(people, />Owner</);
     // By login, as main lists them.
     assert.match(people, /acceptance\/scout[\s\S]*>ada<[\s\S]*>grace</);
+    // An owner finds the way to add someone here, as well as in the settings.
+    assert.match(
+      people,
+      /href="\/orgs\/acceptance\/settings#people-h"[\s\S]{0,3000}?Add a person/,
+    );
     const teams = await get("/orgs/acceptance/teams");
     assert.match(teams, /Core/);
     assert.match(teams, /2 members/);
