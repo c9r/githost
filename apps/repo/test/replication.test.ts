@@ -27,6 +27,7 @@ import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as MirrorSql from "../src/mirror/mirror-sql.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import { facts } from "../src/replication/replication-translate.ts";
@@ -91,6 +92,8 @@ async function withRepo<T>(
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...RefsSql.migrations,
+        // The ref-write door tells the mirror (refs-ops.ts, MirrorOps.noteRefs).
+        ...MirrorSql.migrations,
         ...PacksSql.migrations,
         ...StoredSql.migrations,
         ...RepoSql.migrations,

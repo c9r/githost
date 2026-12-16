@@ -37,6 +37,7 @@ import * as MergeQueueSql from "../../src/merge-queue/merge-queue-sql.ts";
 import * as PacksSql from "../../src/packs/packs-sql.ts";
 import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
+import * as MirrorSql from "../../src/mirror/mirror-sql.ts";
 import * as ReplicationSql from "../../src/replication/replication-sql.ts";
 import * as RepoSql from "../../src/repo/repo-sql.ts";
 import * as OverlapSql from "../../src/overlap/overlap-sql.ts";
@@ -166,6 +167,8 @@ async function withCollab<T>(
         ...PullsSql.migrations,
         ...StoredSql.migrations,
         ...RefsSql.migrations,
+        // The ref-write door tells the mirror (refs-ops.ts, MirrorOps.noteRefs).
+        ...MirrorSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
         ...CiSql.migrations,

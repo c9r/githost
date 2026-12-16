@@ -208,6 +208,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   export_pins: "an export in progress: the packs it keeps from collection",
   export_people:
     "an export in progress: whom its rows name, exported as its people page",
+  mirror:
+    "where githost pushes this repository on its own, through a key given to the mirror: a restore never pushes anywhere until someone who holds the key sets it up again there",
   push_hook_registering:
     "push hooks' registrations per day: a rate limit's count, started afresh on the target",
   push_hook_pushed:
