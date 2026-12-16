@@ -928,6 +928,7 @@ function capsView(
     tokens: 500,
     runners: 100,
     repositories: 1_000,
+    requests: 100_000,
   };
   const changes = Object.entries(set).map(([name, cap]) => ({
     name,
