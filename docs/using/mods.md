@@ -77,7 +77,9 @@ Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
   - `partial: true`: the hook can judge part of a push (see "Limits").
   - `name`: the name refusals and records use. Without it, the function's name, else `<event>#<n>`.
   - `start`: the agent the hook may start, by its whole login (`owner/agent`). Any event but
-    `pre-receive` takes it; see `$.start` in "What a hook can do".
+    `pre-receive` takes it. Or `{assignee: "owner/*"}` or `{reviewer: "owner/*"}`: the agent the
+    event's issue or pull request is assigned to, or asked to review, among those the globs match.
+    See `$.start` in "What a hook can do".
 - **A `pre-receive` hook** is `($, e, next)`:
   - `e` is the push, frozen: `{event: "pre-receive", ref, old, new, pusher: {name, kind}, changes,
     truncated}`. Each change is `{path, status, from?, oldOid?, newOid?, old?, new?, binary?,
@@ -235,6 +237,46 @@ an issue, `"issues.labeled"` that one.
   grant (or [later](agents.md#budgets), `POST /api/v3/users/<agent>/budget`).
   `start_agent` (the MCP tool) both makes an agent and starts it, and the mod's start is then
   refused while that session lives.
+
+- **Start whichever agent was assigned.** "Assign an agent and move the card to doing" can set the
+  agent working. The matcher says which agents may be picked, and the event says which one:
+
+  ```ts
+  // A label is the card's column here: "doing" starts whoever it's assigned to.
+  on("issues.labeled", { start: { assignee: "acme/*" } }, ($, e) => {
+    if (e.label.name === "doing")
+      $.start({ goal: e.issue.number, message: "It's yours: go." });
+  });
+  on("pull_request.review_requested", { start: { reviewer: "acme/*" } }, ($, e) => {
+    $.start({ message: `Review #${e.number}.` });
+  });
+  ```
+
+  - `{assignee: globs}` takes the issue's or pull request's assignees (an issue file's are its
+    `assignees:`). `{reviewer: globs}` takes a pull request's requested reviewers, and only events
+    about a pull request take it.
+  - `globs` is one glob or a list of at most 20, each over a whole login: `acme/*`, `acme/fix-*`,
+    `ines/helper`. `*/*` is allowed, but you have to write it, so whoever reviews `register.ts` sees
+    the widest set the hook can start. A bare `start: "assignee"` is refused.
+  - githost reads the assignees or reviewers when it plans the start, just after the hook runs. Of
+    them, an agent the globs match counts only if:
+    - whoever assigned it, or asked it to review, could push here when they did. A triager can assign an
+      agent, and a fork's author can ask one to review their pull request, but neither makes the agent
+      startable;
+    - it wasn't the agent itself, or an agent above or below it in its own chain. Otherwise agents
+      could set each other working in a loop. Two agents made by the same lead aren't each other's
+      chain: one can assign the other, and only the 10-an-hour limit and their budgets bound that;
+    - githost knows who did it. An issue file's assignee, added by a commit githost didn't see pushed,
+      starts nothing: assign the agent again.
+  - Exactly one counts: githost starts it. None: nothing starts, and the run says why. More than
+    one: `$.start({agent: "acme/fixer", message})` picks among them, and without `agent` nothing
+    starts and the run lists them.
+  - Everything else is as for a named agent: the hook still has to be set off by someone who can push
+    here, and every condition above holds for the agent picked. The line githost writes above the
+    message also says who chose the agent, and that the pull request is from a fork when it is.
+  - A refusal reads `didn't start an agent: no agent matching acme/* is assigned to #12`, or names
+    the agent and why: `didn't start an agent: acme/fixer was assigned by sam, who can't push here,
+    and only someone who can picks the agent a mod starts`.
 
 - **A notice or a comment doesn't wake a sleeping agent:** an agent hears them when it next pauses or
   starts.
@@ -518,8 +560,13 @@ What's missing, and meant to come:
 - **A start's limit is the hook's, in one repository.** Nothing yet limits the starts over everything a
   person owns, or refuses an agent whose own helpers have no budget.
 - **A mod's notice or comment wakes no one.** A sleeping agent hears it when it next starts.
-- **A hook can't wake or start whoever set it off.** It starts only the agent its matcher names, so
-  the agent whose push failed a build isn't woken: name a fixer instead, and notify the pusher.
+- **A hook can't wake or start whoever set it off.** It starts only the agent its matcher names, or the
+  one the event's assignment or review request names, so the agent whose push failed a build isn't
+  woken: name a fixer instead, and notify the pusher.
+- **A picked start reads the assignees when it's planned, not as the event saw them.** An agent
+  unassigned in the moment between isn't started.
+- **A team asked to review picks no one.** Only an agent asked by name counts for
+  `start: {reviewer}`.
 - **What a mod writes sets off no mod.**
 - **`register.ts` is one file and imports nothing.**
 - **Only the default branch's copy counts,** and tags aren't judged.
