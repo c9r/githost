@@ -251,6 +251,18 @@ type TreeStopped =
     }
   | { readonly reason: "creator_left"; readonly orgId: number };
 
+/**
+ * That the agent was retired: when, and who did it by login as it was then (null: auth did, for
+ * nobody named). `returned` is what its budget had left, given back when it retired: to its creator
+ * when that's an agent, whose budget holds it again; when a person made it, it's simply not spent. Null when it had
+ * no budget. Its ledger's `return` row says the same.
+ */
+interface TreeRetired {
+  readonly at: number;
+  readonly by: string | null;
+  readonly returned: number | null;
+}
+
 /** Most narrowings one tree answer lists; `narrowedMore` says there are more. */
 const MAX_NARROWED_SHOWN = 50;
 
@@ -266,7 +278,7 @@ interface AgentsTree {
   readonly chain: readonly number[];
   /** Its owner, a person or an organization: a message wakes an agent from one of the same owner's. */
   readonly ownerId: number;
-  readonly retiredAt: number | null;
+  readonly retired: TreeRetired | null;
   readonly cascade: TreeCascade | null;
   readonly stopped: TreeStopped | null;
   readonly grant?: AgentsGrantView | undefined;
@@ -544,6 +556,7 @@ export type {
   TreeNarrowed as Narrowed,
   TreeCascade as Cascade,
   TreeStopped as Stopped,
+  TreeRetired as Retired,
   AgentsCreateBody as CreateBody,
   AgentsCreated as Created,
   AgentsRebuildBody as RebuildBody,

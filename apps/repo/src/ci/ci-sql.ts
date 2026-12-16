@@ -31,6 +31,7 @@ import migration0024 from "../../migrations/ci/0024-workflow-asks.sql";
 import migration0025 from "../../migrations/ci/0025-annotations-gone.sql";
 import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
 import migration0027 from "../../migrations/ci/0027-pull-target.sql";
+import migration0028 from "../../migrations/ci/0028-carried-logs.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -70,6 +71,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 25, name: "annotations-gone", sql: migration0025 },
   { aspect: "ci", version: 26, name: "jobs-apart", sql: migration0026 },
   { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
+  { aspect: "ci", version: 28, name: "carried-logs", sql: migration0028 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -538,6 +540,47 @@ function insertCheck(
   const made = selectCheck(sql, repoId, checkId);
   if (made === undefined) throw new Error("check missing after insert");
   return made;
+}
+
+/**
+ * Check `check` is no longer its name's newest at its head: a re-run superseded the stand-in it was
+ * (`standIn`, the job key every stand-in has). The newest earlier one by its name is again, but never
+ * another stand-in whose run has moved on, which would say approval is still wanted.
+ */
+function withdrawLatest(
+  sql: SqlStorage,
+  check: Ci.CheckVal,
+  standIn: string,
+): void {
+  sql.exec(
+    "DELETE FROM ci_check_latest WHERE head_oid = ? AND name = ? AND check_id = ?",
+    ProvenanceSql.codeOf(sql, check.headOid),
+    check.name,
+    check.checkId,
+  );
+  const before = sql
+    .exec<{
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT c.check_id AS checkId, c.status, c.conclusion FROM ci_checks c LEFT JOIN ci_runs r ON r.run_id = c.run_id " +
+        "WHERE c.head_oid = ? AND c.name = ? AND c.check_id < ? " +
+        "AND NOT (c.job_key IS ? AND r.attempt > c.attempt) ORDER BY c.check_id DESC LIMIT 1",
+      check.headOid,
+      check.name,
+      check.checkId,
+      standIn,
+    )
+    .toArray()[0];
+  if (before !== undefined)
+    keepCheckLatest(
+      sql,
+      check.headOid,
+      check.name,
+      before.checkId,
+      checkRank(before.status, before.conclusion),
+    );
 }
 
 /**
@@ -1616,6 +1659,7 @@ export {
   checkRank,
   insertCheck,
   renameJob,
+  withdrawLatest,
   selectCheck,
   setNeeds,
   updateCheck,
