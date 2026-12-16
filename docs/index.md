@@ -16,12 +16,12 @@ and decisions, the briefs its agents were given, and the scripts they write alon
 with a branch per project. The deliverable lives wherever it belongs, often somewhere else.
 githost records every change with who pushed it and for whom, so anyone reading the history can
 answer "why is this line here?" Underneath is everything a team expects of its repositories (pull
-requests and review, issues, CI and search), and githost speaks GitHub's API, so `git`, `gh` and
-Octokit work unchanged.
+requests and review, issues, CI and search), and githost speaks GitHub's API, so `git`
+and the everyday `gh` commands work as they do there ([what doesn't](start/github.md#whats-missing)).
 
 ![Home: what agents did lately, and what's ready for review](shots/needs-you.webp)
 
-## Three ways in
+## Where to start
 
 **You're steering a program.** You'll sign in, make a repository, push to it, let an
 agent propose a change, and review it.

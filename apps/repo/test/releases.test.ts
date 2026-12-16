@@ -64,6 +64,7 @@ function fakes(
             refs: [],
             paths: [],
             hooks: false,
+            countsAs: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -208,7 +209,14 @@ async function repo(repoId: number, f: Fakes, ownerId = OWNER): Promise<Stub> {
             forced: false,
           },
         ],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          by: null,
+          kind: "user",
+          reason: "push",
+          session: null,
+          chain: [],
+          countsAs: null,
+        },
         Date.now(),
         true,
       );

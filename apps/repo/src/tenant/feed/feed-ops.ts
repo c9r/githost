@@ -9,6 +9,7 @@ import { ZERO_OID } from "../../refs/refs.ts";
 import * as DirectoryOps from "../directory/directory-ops.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import type * as Directory from "../directory/directory.ts";
+import * as MadeOps from "../reach/made-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import type * as Tenant from "../tenant.ts";
@@ -251,20 +252,48 @@ function agents(
   const granted = DirectoryOps.readerGrants(reader, now);
   const sharedOf = (
     agentId: number,
+    made: MadeOps.Made | undefined,
   ): Pick<Feed.AgentStats, "shared" | "sharedMore"> => {
+    const its = made?.repos ?? null;
     const rows = FeedSql.sharedRepos(
       context.sql,
-      agentId,
+      made?.anchorId ?? agentId,
       rank,
-      granted,
+      its === null
+        ? granted
+        : granted === null
+          ? its
+          : its.filter((id) => granted.includes(id)),
       SHARED_LISTED + 1,
     );
+    // An agent another agent made holds what's above it there, less where it's lowered or shut out.
+    const levelOf = (r: FeedSql.SharedRepoRow): number => {
+      if (made === undefined) return r.level;
+      const held = MadeOps.rankOn(context, r.repoId, agentId, {
+        public: false,
+        direct: true,
+      });
+      return held >= ReachSql.rankOf("admin")
+        ? 3
+        : held >= ReachSql.rankOf("write")
+          ? 2
+          : held > 0
+            ? 1
+            : 0;
+    };
     return {
-      shared: rows.slice(0, SHARED_LISTED).map((r) => ({
-        repoId: r.repoId,
-        name: r.owner + "/" + r.name,
-        role: r.level === 3 ? "admin" : r.level === 2 ? "writer" : "reader",
-      })),
+      shared: rows.slice(0, SHARED_LISTED).flatMap((r) => {
+        const level = levelOf(r);
+        return level === 0
+          ? []
+          : [
+              {
+                repoId: r.repoId,
+                name: r.owner + "/" + r.name,
+                role: level === 3 ? "admin" : level === 2 ? "writer" : "reader",
+              },
+            ];
+      }),
       sharedMore: rows.length > SHARED_LISTED,
     };
   };
@@ -275,14 +304,19 @@ function agents(
           (a) => a.kind === "Bot" && a.ownerId === owner,
         );
   return {
-    agents: rows.map((a) => ({
-      agentId: a.accountId,
-      ...ViewsSql.actedSummary(context.sql, a.accountId, AGENT_EVENTS_CAP),
-      repos:
-        FeedSql.grantedRepos(context.sql, a.accountId) +
-        ViewsSql.countGrants(context.sql, a.accountId, AGENT_EVENTS_CAP),
-      ...sharedOf(a.accountId),
-    })),
+    agents: rows.map((a) => {
+      const made = MadeOps.of(context, a.accountId);
+      const from = made?.anchorId ?? a.accountId;
+      const only = made?.repos ?? null;
+      return {
+        agentId: a.accountId,
+        ...ViewsSql.actedSummary(context.sql, a.accountId, AGENT_EVENTS_CAP),
+        repos:
+          FeedSql.grantedRepos(context.sql, from, only) +
+          ViewsSql.countGrants(context.sql, from, only, AGENT_EVENTS_CAP),
+        ...sharedOf(a.accountId, made),
+      };
+    }),
   };
 }
 
@@ -310,14 +344,21 @@ async function signature(
   }
   const { sql } = context;
   if (reader.grant !== null && reader.grant.expiresAt !== null) return NO_SIG;
-  const links: { readonly m: string | null; readonly t: readonly number[] }[] =
-    [];
-  for (const accountId of reader.accounts) {
+  const links: {
+    readonly maker?: true | undefined;
+    readonly m: string | null;
+    readonly t: readonly number[];
+  }[] = [];
+  for (const [i, accountId] of reader.accounts.entries()) {
     if (ReachSql.ownsHere(sql, accountId) || ReachSql.hasAccess(sql, accountId))
       return NO_SIG;
     const teams = ReachSql.teamsOf(sql, accountId);
     if (teams.length >= SIG_TEAMS) return NO_SIG;
+    const maker = ReachSql.inherits(reader.accounts, i);
+    // Shut out of a repository here: a fact about that one, as a direct grant is.
+    if (maker && ReachSql.isShutOutAnywhere(sql, accountId)) return NO_SIG;
     links.push({
+      ...(maker ? { maker } : {}),
       m: ReachSql.selectMember(sql, accountId)?.role ?? null,
       t: teams,
     });

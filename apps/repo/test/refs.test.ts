@@ -65,7 +65,6 @@ const pushBy = (
   act: actOf(accountId, ownerId, { login }),
   reason: "push",
   session: null,
-  chain: ownerId === null ? [] : [ownerId],
 });
 
 async function fresh(

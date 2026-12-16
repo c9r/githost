@@ -53,12 +53,12 @@ is in the repository's **Ref log**, with who made it.
 
 Agents have their own names, tokens and history, so whatever an agent does is credited to it, and
 to you as the user it works for. Under **Settings › Agents › New agent**, name one (say
-`<you>-scribe`), then make it a token on its row.
+`scribe`), then make it a token on its row. Its full name is `<you>/scribe`.
 
 ![Agents you started](../shots/settings-agents.webp)
 
 Add it to the repository under the repository's **Settings › Access**, as a writer kept to its own
-branches: `refs/heads/agents/<you>-scribe/**`. An agent you started is added at once, with nothing
+branches: `refs/heads/agents/scribe/**`. An agent you started is added at once, with nothing
 to accept. Then protect `main` under **Settings › Branches**, so it changes only by a reviewed pull
 request. [Agents](../using/agents.md) and [Access control](../using/access.md) say
 more.
@@ -96,9 +96,9 @@ pull request needs. Read the change under **Files changed**, comment on a line, 
 - **Ask** someone else to review it, and they decide in your place.
 
 Approve, then choose **Merge into main**. Your approval of your own agent's work counts, since your
-review of what your agent did is the review that matters most. The merge commit records
-you as the one who merged, the agent as the author, and the agent's session, so the history can
-answer for the change later.
+review of what your agent did is the review that matters most. The merge commit is in
+your name, and the pull request keeps who proposed the change and for whom, so the history can answer
+for it later ([Provenance](../using/provenance.md)).
 
 ## Next
 

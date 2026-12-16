@@ -115,6 +115,7 @@ function fakes(
             paths: [],
             // Production's answer for an unrestricted agent (and ignored for a person).
             hooks: false,
+            countsAs: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -1812,6 +1813,7 @@ describe("a pull's new base", () => {
             reason: "push",
             session: null,
             chain: [],
+            countsAs: null,
             login: "u11",
           },
           Date.now(),
