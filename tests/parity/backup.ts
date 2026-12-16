@@ -93,7 +93,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:191",
       check:
         "A restore starts from a manifest body of at most 4 MiB that is a JSON object (400); its format and shape are checked before anything is staged.",
-      system: "apps/repo/src/export/restore-ops.ts:68",
+      system: "apps/repo/src/export/restore-ops.ts:73",
       anchor: "const m = RestoreSql.restorable(body, EXPORT_FORMAT);",
       status: "same",
       how: "RepoService reads at most 4 MiB (413 past it); RestoreSql.restorable checks the format first, then the shape, 400 before anything is staged. An export from a newer githost is 409, as is a repository that isn't empty. An older export is carried forward as main's was: the commit rebuilds each aspect that owns an exported table at the export's migrations, puts the rows in, then applies the migrations the export predates over them (test/export.test.ts).",
@@ -168,7 +168,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1898",
       check:
         "POST /api/repos (a restore's empty repository) takes a valid name (400), for the caller or an owner it may create under.",
-      system: "apps/repo/src/repo/repo-ops.ts:84",
+      system: "apps/repo/src/repo/repo-ops.ts:88",
       anchor: "if (!validName(def.name))",
       status: "different",
       how: "backup.ts makes the empty repository through GitHub's POST /api/v3/user/repos (the caller's own) or POST /api/v3/orgs/:org/repos (the org's Tenant decides who may create there, 403 otherwise). The name is checked as every create's (repo-ops.ts validName: 422, as GitHub answers, where main said 400). Main let a site administrator make one in anyone's namespace; GitHub has no way to create a repository in another person's account, so that person restores their own, and backup.ts says so when the create is refused.",

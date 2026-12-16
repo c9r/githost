@@ -8,7 +8,12 @@
 // route's sum in routes.ts.
 import * as Reviews from "@githost/rest/reviews";
 import { numberOf, writing } from "./pulls-ops.ts";
-import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
+import {
+  json,
+  pageQueryOf,
+  pageResponse,
+  tellingLeftOut,
+} from "./rest-http.ts";
 import { READ_METER, depsOf, type RestCall } from "./rest-ops.ts";
 
 const noContent = (): Response => new Response(null, { status: 204 });
@@ -25,7 +30,16 @@ async function postEvent(
 ): Promise<Response> {
   const [n, reviewId] = [numberOf(number), numberOf(id)];
   const { deps, body } = await writing(call);
-  return json(await Reviews.submitReview(deps, owner, name, n, reviewId, body));
+  const review = await Reviews.submitReview(
+    deps,
+    owner,
+    name,
+    n,
+    reviewId,
+    body,
+  );
+  // Its summary's names, given now or kept from the draft; not its line comments'.
+  return tellingLeftOut(json(review), owner + "/" + name, [review.body]);
 }
 
 /**

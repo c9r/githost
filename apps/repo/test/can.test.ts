@@ -223,7 +223,7 @@ async function decideCounted(
               warnings: [],
             }),
           teamIds: async () => [],
-          expandTeams: async () => [],
+          expandTeams: async () => ({ members: [], next: null }),
           owns: async () => false,
           deliver: async (_t, b) => ({
             acked: b.events.at(-1)?.seq ?? 0,
@@ -950,7 +950,7 @@ describe("can: path grants", () => {
                 warnings: [],
               }),
             teamIds: async () => [],
-            expandTeams: async () => [],
+            expandTeams: async () => ({ members: [], next: null }),
             owns: async () => false,
             deliver: async (_t, b) => ({
               acked: b.events.at(-1)?.seq ?? 0,

@@ -11,7 +11,12 @@ import type { Deps } from "@githost/rest/deps";
 import * as Commits from "@githost/rest/commits";
 import * as PullCode from "@githost/rest/pull-code";
 import * as Pulls from "@githost/rest/pulls";
-import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
+import {
+  json,
+  pageQueryOf,
+  pageResponse,
+  tellingLeftOut,
+} from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
@@ -97,7 +102,8 @@ async function patchPull(
 ): Promise<Response> {
   const n = numberOf(number);
   const { deps, body } = await writing(call);
-  return json(await Pulls.editPull(deps, owner, name, n, body));
+  const pull = await Pulls.editPull(deps, owner, name, n, body);
+  return tellingLeftOut(json(pull), owner + "/" + name, [body["body"]]);
 }
 
 /**
@@ -142,7 +148,24 @@ async function postReview(
   const n = numberOf(number);
   const { deps, body } = await writing(call);
   // GitHub answers a review 200, submitted or pending.
-  return json(await Pulls.createReview(deps, owner, name, n, body));
+  const review = await Pulls.createReview(deps, owner, name, n, body);
+  const comments: readonly unknown[] = Array.isArray(body["comments"])
+    ? body["comments"]
+    : [];
+  return tellingLeftOut(
+    json(review),
+    owner + "/" + name,
+    review.state === "PENDING"
+      ? []
+      : [
+          body["body"],
+          ...comments.map((c): unknown =>
+            typeof c === "object" && c !== null
+              ? Reflect.get(c, "body")
+              : undefined,
+          ),
+        ],
+  );
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/pulls/:number/reviews */
@@ -361,7 +384,9 @@ async function postComment(
   const n = numberOf(number);
   const { deps, body } = await writing(call);
   const c = await Pulls.createReviewComment(deps, owner, name, n, body);
-  return json(c, 201, { Location: c.url });
+  return tellingLeftOut(json(c, 201, { Location: c.url }), owner + "/" + name, [
+    body["body"],
+  ]);
 }
 
 /** @route POST /api/v3/repos/:owner/:repo/pulls/:number/comments/:comment_id/replies */
@@ -376,7 +401,9 @@ async function postReply(
   const id = numberOf(commentId);
   const { deps, body } = await writing(call);
   const c = await Pulls.createReply(deps, owner, name, n, id, body);
-  return json(c, 201, { Location: c.url });
+  return tellingLeftOut(json(c, 201, { Location: c.url }), owner + "/" + name, [
+    body["body"],
+  ]);
 }
 
 /** @route PUT /api/v3/repos/:owner/:repo/pulls/:number/queue */

@@ -35,6 +35,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import { FRONTS } from "@githost/lib/route-table";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
@@ -52,6 +53,8 @@ import {
 } from "../tenant/tenant-parse.ts";
 import type { AgentGrant } from "../tenant/reach/reach.ts";
 import * as ChainSql from "./chain/chain-sql.ts";
+import * as HandoffOps from "./heir/handoff-ops.ts";
+import * as HeirOps from "./heir/heir-ops.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
@@ -353,10 +356,21 @@ class InboxDomain extends DurableObject<Env> {
     await this.channelClosed(ws);
   }
 
-  /** The last open channel closed: what waits is judged for a wake once the quiet minute passes. */
+  /**
+   * The last open channel closed: what waits is judged for a wake once the quiet minute passes. Not
+   * one closed because its session went asleep: nothing was listening on it until now, and a minute's
+   * wait would hold up whatever comes just after.
+   */
   async channelClosed(ws: WebSocket): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
+    const attached: unknown = ws.deserializeAttachment();
+    if (
+      typeof attached === "object" &&
+      attached !== null &&
+      Reflect.get(attached, "asleep") === true
+    )
+      return;
     const open = this.ctx.getWebSockets().filter((s) => s !== ws).length;
     if (open === 0) {
       const now = context.ports.now();
@@ -490,12 +504,22 @@ class InboxDomain extends DurableObject<Env> {
       });
     const access: Ctx.ContextAccess = { context, opened, scope };
     switch (route.aspect) {
-      case "inbox":
-        return json(context.entity);
+      case "inbox": {
+        if (key !== "PUT /retired") return json(context.entity);
+        const { at } = await readObject(request);
+        if (!isInt(at)) return contract("at must be a time in milliseconds");
+        context.storage.transactionSync(() => {
+          InboxSql.retire(context.sql, at);
+          HandoffOps.arm(context);
+        });
+        return noContent();
+      }
       case "threads":
         return this.threads(access, key, url, params, request, principal);
       case "stream":
-        return json(StreamOps.deliver(context, await readObject(request)));
+        return this.stream(context, await readObject(request));
+      case "heir":
+        return this.forwarded(context, key, await readObject(request));
       case "decisions":
         return this.decisions(context, key, url, request, scope);
       case "channel":
@@ -519,6 +543,7 @@ class InboxDomain extends DurableObject<Env> {
         // The session's sockets belonged to it: closed, and the plugin reconnects if it lives.
         for (const ws of this.ctx.getWebSockets())
           try {
+            ws.serializeAttachment({ asleep: true });
             ws.close(4000, "asleep");
           } catch {
             // already closing
@@ -555,6 +580,62 @@ class InboxDomain extends DurableObject<Env> {
     const latest = await context.ports.tenant.grant(c.owner, c.id);
     checkGrantVersion(opened.claims, latest.version);
     return latest.grant;
+  }
+
+  /** `POST /replication/deliver`: a retired agent's deliveries go on before the batch is acked. */
+  async stream(context: Ctx.Context, body: Json): Promise<Response> {
+    const batch = StreamOps.parse(body);
+    if (context.entity.retiredAt !== null)
+      await HeirOps.forward(context, StreamOps.unacked(context, batch));
+    return json(StreamOps.deliver(context, batch));
+  }
+
+  /** A message to this account, or to whoever stands in for a retired one. */
+  async message(
+    context: Ctx.Context,
+    sender: Inbox.Sender,
+    body: Inbox.MessageBody,
+    how: ThreadsOps.Reachable,
+    meantFor: number | null,
+    id: string | null = null,
+  ): Promise<Inbox.MessageAnswer> {
+    return context.entity.retiredAt === null
+      ? ThreadsOps.message(context, sender, body, how, meantFor, id)
+      : HeirOps.forwardMessage(context, sender, body, { meantFor, id });
+  }
+
+  /** The heir aspect: what a retired agent's Inbox passes on to this one. */
+  async forwarded(
+    context: Ctx.Context,
+    key: string,
+    body: Json,
+  ): Promise<Response> {
+    switch (key) {
+      case "POST /forwarded/deliveries": {
+        const deliveries = HeirOps.deliveriesOf(body);
+        if (context.entity.retiredAt !== null)
+          await HeirOps.forward(context, deliveries);
+        else HeirOps.take(context, deliveries);
+        return noContent();
+      }
+      case "POST /forwarded/message": {
+        const m = HeirOps.messageOf(body);
+        const how = await ThreadsOps.requireMessageable(context, m.sender);
+        return json(
+          await this.message(
+            context,
+            m.sender,
+            m.message,
+            how,
+            m.meantFor,
+            m.id,
+          ),
+          201,
+        );
+      }
+      default:
+        return notFound();
+    }
   }
 
   /** `POST /`: the body names this object (400 `wrong-inbox`); 409 `constructed` once it exists. */
@@ -613,7 +694,9 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /deliver": {
         const d = deliveryOf(await readObject(request));
         if (typeof d === "string") return contract(d);
-        ThreadsOps.deliver(context, d);
+        if (context.entity.retiredAt !== null)
+          await HeirOps.forward(context, [d]);
+        else ThreadsOps.deliver(context, d);
         return noContent();
       }
       case "GET /threads": {
@@ -627,6 +710,7 @@ class InboxDomain extends DurableObject<Env> {
           reason: reasonParam(url),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
+          skip: skipParam(url),
         };
         const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
           sql,
@@ -694,8 +778,11 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /messages": {
         if (principal === undefined) return notFound();
         const body = ThreadsOps.messageOf(await readObject(request));
-        await ThreadsOps.requireMessageable(context, principal);
-        return json(ThreadsOps.message(context, principal, body), 201);
+        const how = await ThreadsOps.requireMessageable(context, principal);
+        return json(
+          await this.message(context, principal, body, how, null),
+          201,
+        );
       }
       case "POST /marks/:thing": {
         const thing = idParam(params, "thing", THING);
@@ -819,7 +906,7 @@ class InboxDomain extends DurableObject<Env> {
             ? null
             : (WatchesSql.cursorOf(raw) ??
               contract("cursor is not one this list gave"));
-        const watches = WatchesSql.list(sql, after, limit);
+        const watches = WatchesSql.list(sql, after, limit, skipParam(url));
         const last = watches.at(-1);
         const answer: Inbox.WatchesAnswer = {
           // A narrowed token lists only its repositories' watches; a page may come out short.
@@ -897,7 +984,7 @@ class InboxDomain extends DurableObject<Env> {
     const now = context.ports.now();
     switch (key) {
       case "GET /mutes": {
-        const offset = offsetCursor(url);
+        const offset = offsetCursor(url) + skipParam(url);
         const limit = limitParam(url, PAGE);
         const mutes = context.storage.transactionSync(() =>
           MutesSql.list(context.sql, offset, limit, now),

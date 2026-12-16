@@ -219,7 +219,7 @@ async function repository(
             warnings: [],
           }),
         teamIds: async () => [],
-        expandTeams: async () => [],
+        expandTeams: async () => ({ members: [], next: null }),
         owns: async () => false,
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told

@@ -30,7 +30,7 @@ import { namesOf, notFound, credentialed, type Names } from "./names.ts";
 import {
   cursorOf,
   idKeyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -161,12 +161,13 @@ export async function listReleases(
   q: PageQuery,
   html = false,
 ): Promise<Page<Release>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const before = idKeyOf(q);
   const d = await repoNamed(deps, owner, name);
   const page = await listReleasesAt(deps.collab, d.id, {
     before: before === 0 ? undefined : before,
     limit,
+    skip,
   });
   const names = await namesOf(deps, [], page.items.flatMap(peopleOf));
   const s = shapingOf(deps, d, names);

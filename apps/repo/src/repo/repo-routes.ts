@@ -166,7 +166,8 @@ const REPO_ROUTES: readonly Route[] = [
     path: "/refs",
     accepts: [anonymous, principal, job, COLLAB],
     subrequests: 1,
-    summary: "Refs under `prefix`, by name, paged by `after` (contents:read).",
+    summary:
+      "Refs under `prefix`, by name, paged by `after` (contents:read); or, with `leads=<path>`, the branches and tags whose name the path starts with.",
   },
   {
     aspect: "refs",

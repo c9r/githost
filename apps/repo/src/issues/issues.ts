@@ -596,6 +596,11 @@ interface IssueLists {
   };
 }
 
+/** A page of a subject's reactions, oldest first; with `content`, only that one's. */
+interface IssueReactionsQuery extends Repo.PageParams {
+  readonly content?: IssueReaction | undefined;
+}
+
 /** GET /issues/:n/page's parameters. */
 interface IssuePageParams {
   /** A middle slice of the timeline from this cursor (a window's `headNext` or a slice's `next`). */
@@ -698,6 +703,7 @@ export type {
   IssuePageRead as PageRead,
   IssueLists as Lists,
   IssuePageParams as PageParams,
+  IssueReactionsQuery as ReactionsQuery,
   IssueCounts as Counts,
   IssueList as List,
   IssueLinkFacts as LinkFacts,
