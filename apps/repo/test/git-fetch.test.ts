@@ -26,7 +26,7 @@ import { readPrefixes } from "../src/git/git-fetch.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
-import type * as PacksSql from "../src/packs/packs-sql.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -42,6 +42,7 @@ const BASE = "1".repeat(40);
 const MAIN = "2".repeat(40);
 const TAG = "5".repeat(40);
 const TAGGED = "6".repeat(40);
+const KEPT = "7".repeat(40);
 
 const OWNER: Principal = {
   kind: "user",
@@ -318,6 +319,26 @@ beforeAll(async () => {
     [["refs/heads/main", MAIN, null]],
     [pack(922, 1, { bottom: [], heads: [MAIN] })],
   );
+  // Old history set apart in a hidden pack, reached only by a kept tip (clone-carries.md, step 2).
+  await repository(
+    924,
+    "rewritten",
+    "private",
+    [["refs/heads/main", MAIN, null]],
+    [
+      pack(924, 1, { bottom: [], heads: [MAIN] }),
+      { ...pack(924, 2, null), hidden: true },
+    ],
+  );
+  await runInDurableObject(
+    stub(924),
+    (_: RepoDomain, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "INSERT INTO kept_tips (ref, oid, peeled, at) VALUES ('refs/heads/old', ?, NULL, 1)",
+        KEPT,
+      );
+    },
+  );
   await repository(
     923,
     "messy",
@@ -448,6 +469,43 @@ describe("RepoService POST /git/fetch", () => {
       engine,
     );
     expect(calls.uploadPack).toEqual([]);
+  });
+
+  it("grants the engine no hidden pack unless the wants may reach one", async () => {
+    const visible = pack(924, 1, null).key;
+    const hidden = pack(924, 2, null).key;
+    /** The keys of the grant a shallow fetch of `wants` sends the engine. */
+    const granted = async (
+      wants: string[],
+      shallow: string[] = [],
+    ): Promise<readonly string[]> => {
+      const { engine, calls } = fakeEngine();
+      await postFetch(
+        await gitClaim(true),
+        fetchHead("rewritten", { wants, shallow, deepen: 1 }),
+        engine,
+      );
+      const [call] = calls.uploadPack;
+      if (call === undefined) throw new Error("no upload-pack");
+      return call.head.scope.keys;
+    };
+    // A branch's tip: what the hidden pack holds is reached by no visible root, so a cold engine
+    // never downloads it for this fetch.
+    expect(await granted([MAIN])).toEqual([visible]);
+    // A kept tip, or an id the Repo DO can't vouch for, may need what's set apart.
+    expect(await granted([KEPT])).toEqual([visible, hidden]);
+    expect(await granted([MAIN, "9".repeat(40)])).toEqual([visible, hidden]);
+    // A shallow clone made before the rewrite deepens from a commit that's now only set apart.
+    expect(await granted([MAIN], [KEPT])).toEqual([visible, hidden]);
+    expect(await granted([MAIN], [MAIN])).toEqual([visible]);
+    // A ref moved since the scan may reach into the hidden pack (a restore): marked, it's granted.
+    await runInDurableObject(
+      stub(924),
+      (_: RepoDomain, state: DurableObjectState) => {
+        PacksSql.markUnknown(state.storage.sql, "hidden");
+      },
+    );
+    expect(await granted([MAIN])).toEqual([visible, hidden]);
   });
 
   it("passes the engine's whole answer through, bytes unframed", async () => {

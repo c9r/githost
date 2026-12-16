@@ -26,6 +26,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { grantFor, storageKey } from "../git/git-fetch.ts";
+import { packsFor } from "./readable-ops.ts";
 import * as GitSql from "../git/git-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -220,7 +221,8 @@ async function start(
       now + JOB_DEADLINE_MS,
     );
     const job: Job = { kind: "cover", rootsKey, key: cover.key };
-    return { cover, heads, job, packs: PacksSql.select(sql) };
+    // Not the hidden packs, unless a head may reach into one (readable-ops.ts packsFor).
+    return { cover, heads, job, packs: packsFor(context, heads) };
   });
   if (started === undefined) return;
   const { cover, heads, job, packs } = started;
