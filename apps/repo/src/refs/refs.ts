@@ -6,6 +6,12 @@ import type * as Repo from "../repo/repo.ts";
 /** The all-zero id: a ref that doesn't exist (as `old`, a create; as `new`, a delete). */
 const ZERO_OID = "0".repeat(40);
 
+/** Where an agent's unpushed work is saved when its session ends: `ended/<login>/<time>`. */
+const ENDED = "refs/heads/ended/";
+
+/** Saved work: a push of it starts nothing (no workflow, no `pushed` hook), whoever it's read by. */
+const isEnded = (ref: string): boolean => ref.startsWith(ENDED);
+
 interface RefVal {
   readonly name: string;
   readonly oid: Repo.Oid;
@@ -261,4 +267,12 @@ export type {
   KeptRemoved,
   RefDeleted as Deleted,
 };
-export { isRefName, keptName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };
+export {
+  ENDED,
+  isEnded,
+  isRefName,
+  keptName,
+  ZERO_OID,
+  LOG_LIMIT_DEFAULT,
+  LOG_LIMIT_MAX,
+};

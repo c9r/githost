@@ -268,8 +268,9 @@ session. The token works with git (HTTP Basic, the agent's login and the token),
 `/mcp`, with the agent's own reach, and `GET /api/me` says which `session` it is.
 
 It works until the hour is up or the session has ended, whichever is first. While the session is
-`stopping`, it still works, so the agent can push its work before the runner acks the stop. Once
-the session has ended, every use is 401 and minting another is 409. A session token can't create
+`stopping`, it can read, report its usage and push to a new `ended/<agent>/<time>` branch, so the
+runner can save its work before it acks the stop. Anything else is 403, and the message says when it
+was stopped. Once the session has ended, every use is 401 and minting another is 409. A session token can't create
 or rotate the agent's tokens (403): they would outlive the session.
 
 It can create agents (`POST /api/v3/user/agents`): a lead in a session starts workers, and

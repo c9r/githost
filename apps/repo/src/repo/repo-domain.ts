@@ -16,6 +16,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { postPitr, postPitrRestart } from "@githost/lib/pitr";
+import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
@@ -317,6 +318,7 @@ class RepoDomain extends DurableObject<Env> {
     const opened = await getAuthClaims(routing.request, {
       keys,
       self: "repo",
+      whileStopped,
       ...(startedAt === undefined ? {} : { now: startedAt }),
     });
     const [segment, rest] = nextPathSegment(routing.path);
