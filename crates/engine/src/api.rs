@@ -766,18 +766,28 @@ fn carry_capped(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, max: Opti
 /// Store what `tips` reach and `common` don't, as the key `o` names: read from `g`, where a merge's new
 /// objects are, and kept in the repository's cache.
 fn store_pack(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value, tips: &[ObjectId], common: &[ObjectId]) -> Res<Value> {
+    let db = odb_at(g.objects.store_ref().path())?;
+    store(cfg, repo, o, |file| super::write_pack_between(&db, tips, common, file))
+}
+
+/// Store `objects` as a pack of their own, whole, as `store_pack` stores a merge's.
+pub(crate) fn store_objects(cfg: &Cfg, repo: &str, o: &Value, objects: &[githost_commit::Obj]) -> Res<Value> {
+    let pack = githost_commit::pack(objects)?;
+    store(cfg, repo, o, |file| Ok(file.write_all(&pack)?))
+}
+
+fn store(cfg: &Cfg, repo: &str, o: &Value, write: impl FnOnce(&mut dyn std::io::Write) -> Res<()>) -> Res<Value> {
     let key = o.get("key").and_then(Value::as_str).ok_or("key required")?;
     if !super::valid_key(key, repo) {
         return Err("invalid pack key".into());
     }
-    let db = odb_at(g.objects.store_ref().path())?;
     let tmp = cfg.data.join("tmp");
     std::fs::create_dir_all(&tmp)?;
     let path = tmp.join(format!("new-{}.pack", key.replace('/', "_")));
     let _cleanup = super::RemoveOnDrop(path.clone());
     {
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        super::write_pack_between(&db, tips, common, &mut file)?;
+        write(&mut file)?;
         std::io::Write::flush(&mut file)?;
     }
     let bytes = std::fs::metadata(&path)?.len();

@@ -231,7 +231,7 @@ export async function removeArchived(
 }
 
 /**
- * GitHub's `DELETE /repos/:owner/:repo/git/refs/:ref` (`heads/<branch>` or `tags/<tag>`, as gh's
+ * GitHub's `DELETE /repos/:owner/:repo/git/refs/*ref` (`heads/<branch>` or `tags/<tag>`, as gh's
  * `pr merge --delete-branch` sends it): the Repo deletes it as a push of its deletion would be
  * (contents:write on the ref, protection's allow_deletions), and keeps its tip, so
  * archived-refs/restore undoes it. 422 "Reference does not exist" as GitHub answers, and for the
