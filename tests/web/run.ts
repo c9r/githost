@@ -1056,7 +1056,12 @@ try {
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
-    ["/agents", ["builder", "critic"]],
+    // A site administrator's /agents is their own; everyone's is a tab away (plat-git, bfc1199f1).
+    ["/agents", ["Who works in your repositories", "Everyone here"]],
+    [
+      "/agents?everyone=1",
+      ["builder", "critic", "Everyone with an account here"],
+    ],
     ["/agents/acceptance-agents/builder", ['opened <a class="fe-title"']],
     ["/activity", ["builder"]],
     [
@@ -2012,6 +2017,13 @@ try {
       await git(tmp, "clone", "-q", fremote, fw);
       await git(fw, "switch", "-q", "-c", "outside");
       writeFileSync(join(fw, "OUTSIDE.md"), "from a fork\n");
+      // The workflow a pull request starts, in the fork's own commit: the base reads it there, with
+      // the fork's packs borrowed, and sends a runner only for a workflow that starts.
+      mkdirSync(join(fw, ".github/workflows"), { recursive: true });
+      writeFileSync(
+        join(fw, ".github/workflows/ci.yml"),
+        "name: CI\non: pull_request\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n",
+      );
       await git(fw, "add", ".");
       await git(fw, "commit", "-qm", "An outside change");
       await git(fw, "push", "-q", fremote, "outside");

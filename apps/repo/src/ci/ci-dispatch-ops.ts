@@ -31,6 +31,7 @@ import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 import * as CiTriggers from "./ci-triggers.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
 import { overLimitWords } from "../repo/over-limit.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 
@@ -863,7 +864,9 @@ async function placehold(
 /** A queued run, no jobs yet, of the dispatch's workflow: undefined for one made for no one. */
 function insertQueued(
   context: Repo.Context,
-  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId" | "standing">,
+  d: Pick<
+    Dispatch.Def,
+  >,
   workflow: { readonly path: string; readonly name: string | null },
   now: number,
 ): Ci.RunVal | undefined {
@@ -1235,7 +1238,15 @@ function registerInTransaction(
   }
   const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
   if (d.body.rerun !== undefined)
-    return registerRerun(context, ref, d.body, d.body.rerun, reg, actor, now);
+    return registerRerun(
+      context,
+      ref,
+      d.body,
+      d.body.rerun,
+      reg,
+      actor,
+      now,
+    );
   const headBranch = headBranchOf(d.body);
   const workflow = CiRunsSql.registerWorkflow(
     sql,
@@ -1368,7 +1379,6 @@ function registerRerun(
   );
   const attempt = run.attempt + 1;
   const trusted = trustOf(body, run).ok;
-  CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
   const next: Ci.RunVal = {
     ...run,
     attempt,
@@ -1572,6 +1582,7 @@ function messageOf(error: unknown): string {
 }
 
 export {
+  PULL_ACTIONS,
   groupBuilt,
   groupGone,
   APPROVAL_JOB,
