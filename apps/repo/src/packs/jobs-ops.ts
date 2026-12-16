@@ -340,6 +340,11 @@ function swapRepack(
   const cut = mergedCut(live, inputs);
   // A merge drops no object, so it holds every stray tip its inputs did.
   const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
+  // Nor anything the reachable set in force judged unreachable: listed now, the output would vouch
+  // for it to a read by id. So it's one the set alone vouches for, and what it merged from packs
+  // listed since the set waits for the next scan, which is due now.
+  const judged = PacksSql.selectMergeJudged(sql, job.inputs);
+  if (judged.judged && judged.fresh) ReclaimOps.markReclaim(sql, now);
   for (const k of job.inputs) {
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, PacksSql.REPACKED, now);
@@ -361,6 +366,7 @@ function swapRepack(
         cut,
         merged: job.inputs,
         stray,
+        judged: judged.judged,
       },
       {
         kind: "counted",
@@ -515,6 +521,7 @@ function parseResult(v: unknown): JobResult {
           reachable: count(value.reachable) ? value.reachable : 0,
           missing: count(value.missing) ? value.missing : 0,
           ...(value.split === true ? { split: true } : {}),
+          ...(typeof value.reach === "string" ? { reach: value.reach } : {}),
         },
       };
     case "index":

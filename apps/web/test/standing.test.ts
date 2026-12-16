@@ -351,7 +351,15 @@ void test("the first line's words", () => {
   // Nobody has said anything: nothing to count.
   assert.equal(say({ total: 4, silent: 4 }), null);
   assert.equal(say({}), null);
-  assert.equal(say({ total: 1, onFirst: 1 }), "The one agent here is on it.");
+  // One that said so isn't the only one at work.
+  assert.equal(
+    say({ total: 1, onFirst: 1 }),
+    "Only one agent here has said what it's on, and it's this.",
+  );
+  assert.equal(
+    say({ total: 1, other: 1, otherOnBoard: true }, false, true),
+    "Only one of your agents here has said what it's on, and it's another card.",
+  );
 });
 
 void test("who put a card first: the newest commit that set its rank, else who filed it, else nobody", () => {
