@@ -31,6 +31,5 @@ export const resources: ResourcesOf = (mode) => ({
     ...VERIFY_VARS,
     PUBLIC_ORIGIN: LOCAL_ORIGIN,
     VAPID_PUBLIC_KEY: "",
-    KEYS_PAGES: mode === "production" ? "" : "on",
   },
 });

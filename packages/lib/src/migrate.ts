@@ -121,6 +121,22 @@ export function applyAspectMigrations(
   return applied;
 }
 
+/**
+ * Whether this object's storage has table `name`: a read of the schema, which writes nothing. A
+ * Domain asks before migrating, so a request that reaches an object nobody constructed (an id
+ * that names nothing) leaves no storage behind (backend-domain: construction is explicit).
+ */
+export function hasTable(sql: SqlStorage, name: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        name,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** For frozen version-1 entries: a statement that may already have been applied (an ADD COLUMN). */
 export function tryExec(sql: SqlStorage, stmt: string): void {
   try {

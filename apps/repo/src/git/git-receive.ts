@@ -30,7 +30,7 @@ import type {
   Command as EngineCommand,
 } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, type RefusalCode } from "@githost/lib/http-error";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
@@ -162,11 +162,9 @@ function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
   let granted: ReturnType<typeof ports.tenant.grant> | undefined;
   const tenant: typeof ports.tenant = {
     ...ports.tenant,
-    // A push writes, whatever can() is asked first.
-    role: (tenantId, q) =>
-      (asked ??= ports.tenant.role(tenantId, { ...q, writes: true })),
-    grant: (homeId, accountId, writes) =>
-      (granted ??= ports.tenant.grant(homeId, accountId, writes)),
+    role: (tenantId, q) => (asked ??= ports.tenant.role(tenantId, q)),
+    grant: (homeId, accountId) =>
+      (granted ??= ports.tenant.grant(homeId, accountId)),
   };
   return {
     ...access,
@@ -178,7 +176,9 @@ function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
 async function refCheck(
   access: Repo.ContextAccess,
   c: Command,
-): Promise<{ error: string } | { bypass: boolean }> {
+): Promise<
+  { error: string; code?: RefusalCode | undefined } | { bypass: boolean }
+> {
   try {
     const answer = await can(access, "contents:write", {
       ref: c.ref,
@@ -188,7 +188,7 @@ async function refCheck(
     return { bypass: answer.bypass !== null };
   } catch (error) {
     if (error instanceof HttpError && error.status < 500)
-      return { error: error.message };
+      return { error: error.message, code: error.code };
     throw error;
   }
 }
@@ -199,6 +199,7 @@ function refusedAll(
   refused: readonly RefReport[],
   rest: string,
   unpack = "ok",
+  code?: RefusalCode,
 ): Report {
   const own = new Map(refused.map((r) => [r.ref, r]));
   return {
@@ -207,7 +208,7 @@ function refusedAll(
       ...refused,
       ...commands
         .filter((c) => !own.has(c.ref))
-        .map((c) => ({ ref: c.ref, error: rest })),
+        .map((c) => ({ ref: c.ref, error: rest, code })),
     ],
   };
 }
@@ -234,6 +235,7 @@ async function startReceive(
           started.refs,
           STORAGE_LIMIT,
           overLimitWords(started.overLimit),
+          started.overLimit.limit?.code,
         ),
       }
     : started;
@@ -313,7 +315,7 @@ async function openReceive(
             ? { error: NOTHING_TO_DELETE }
             : await refCheck(once, c);
     seen.add(c.ref);
-    if ("error" in checked) refused.push({ ref: c.ref, error: checked.error });
+    if ("error" in checked) refused.push({ ref: c.ref, ...checked });
     else {
       allowed.push({ ref: c.ref, old: c.old, new: c.new });
       if (checked.bypass) bypass.push(c.ref);
@@ -604,7 +606,7 @@ function applyReceive(
         else refusals.push({ ref: c.ref, error: NOT_A_COMMIT });
         continue;
       }
-      const error = updateRefusal(
+      const own = updateRefusal(
         c,
         facts,
         rules,
@@ -613,8 +615,9 @@ function applyReceive(
         req.admin,
       );
       // githost's own policy first, then the hooks (main's order).
-      const refusal = error ?? hookRefused.get(c.ref) ?? null;
-      if (refusal !== null) refusals.push({ ref: c.ref, error: refusal });
+      const hook = hookRefused.get(c.ref);
+      const refusal = own ?? (hook === undefined ? null : { error: hook });
+      if (refusal !== null) refusals.push({ ref: c.ref, ...refusal });
       else
         going.push({
           name: c.ref,
@@ -654,10 +657,6 @@ function applyReceive(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason: "push",
       session,
-      chain: subject.chain,
-      countsAs: req.countsAs,
-      runPeople: runPeopleOf(access),
-      refs: req.refs,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
@@ -789,6 +788,7 @@ function applyReceive(
             now,
           );
     if ((applied.length > 0 || proposed.opened > 0) && o.stored) {
+      // With the pack, not the refs: a push that only opens a pull request brings its files too.
       // One pack for every ref of the push, so it holds the refused ones' commits too.
       const opened = new Set(
         proposed.refs.flatMap((r) => ("ok" in r ? [r.ref] : [])),

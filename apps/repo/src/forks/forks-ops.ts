@@ -115,6 +115,7 @@ async function snapshot(
   const subject = subjectOf(access);
   return context.storage.transactionSync(() => {
     const entity = context.entity;
+    const first = ForksSql.selectNetwork(context.sql) === undefined;
     const networkId = ForksSql.setNetwork(context.sql, entity.repoId);
     ForksSql.insertFork(context.sql, {
       repoId: req.fork.repoId,

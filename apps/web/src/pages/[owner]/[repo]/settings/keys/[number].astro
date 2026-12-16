@@ -17,12 +17,12 @@ import { viewerCan } from "../../../../../lib/can";
 import { accountPath, iso, longDate, repoParam, repoSettingsPath } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { PASTE_AGAIN, callText, firstProblem, headerText, readKey, readTyped, readUntil, readWhere, refusal, samePlace, typedOf, type KeyProblems } from "../../../../../lib/keys-form";
-import { changeKey, giveKey, keyAgents, keyPage, keysOpen, removeKey, takeKey, type KeyAct, type KeyUser } from "../../../../../lib/repo/keys";
+import { changeKey, giveKey, keyAgents, keyPage, removeKey, takeKey, type KeyAct, type KeyUser } from "../../../../../lib/repo/keys";
 import { repoPage } from "../../../../../lib/repo/page";
 
 const { services } = Astro.locals;
 const number = /^[1-9]\d{0,8}$/.test(Astro.params.number ?? "") ? Number(Astro.params.number) : undefined;
-if (number === undefined || !(await keysOpen(services))) return Astro.rewrite("/404");
+if (number === undefined) return Astro.rewrite("/404");
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
 const repo = found.detail.name;
