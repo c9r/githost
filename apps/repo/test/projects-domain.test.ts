@@ -476,6 +476,60 @@ describe("its fields and items", () => {
     expect(after.values.some((v) => v.kind === "option")).toBe(false);
   });
 
+  it("drops a card in one write, says what it was, and refuses a stale one", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Board");
+    const other = await makeProject(OWNER, "p4801", OWNER, "Other");
+    const statusOf = async (id: number) =>
+      (
+        await ok(call<Projects.Framed>(projectOf(id), owner, "GET", "/fields"))
+      ).fields.find((f) => f.name === "Status");
+    const status = await statusOf(p.id);
+    // Each Project's own option ids, as GitHub's.
+    expect(status?.options.map((o) => o.id)).not.toEqual(
+      (await statusOf(other.id))?.options.map((o) => o.id),
+    );
+    const draft = async (title: string) =>
+      (
+        await ok(
+          call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/drafts", {
+            title,
+          }),
+        )
+      ).item;
+    const a = await draft("A");
+    const b = await draft("B");
+    const done = status?.options.find((o) => o.name === "Done");
+    const dropped = await ok(
+      call<Projects.ChangedItem>(
+        projectOf(p.id),
+        owner,
+        "PATCH",
+        "/items/" + String(b.itemId),
+        {
+          values: [{ fieldId: status?.fieldId, value: { optionId: done?.id } }],
+          position: { after: null },
+          expect: b.updatedAt,
+        },
+      ),
+    );
+    expect(dropped.before).toEqual({
+      values: [{ fieldId: status?.fieldId, value: null }],
+      after: a.itemId,
+    });
+    expect(dropped.item.position < a.position).toBe(true);
+    // Read before that drop: told, with the item as it is now.
+    const stale = await call<Projects.FramedItem>(
+      projectOf(p.id),
+      owner,
+      "PUT",
+      "/items/" + String(b.itemId) + "/position",
+      { after: a.itemId, expect: b.updatedAt - 1 },
+    );
+    expect(stale.status).toBe(409);
+    expect(stale.body.item.itemId).toBe(b.itemId);
+  });
+
   it("is deleted by an admin, and the directory forgets it", async () => {
     const p = await makeProject(OWNER, "p4801", OWNER, "Gone");
     await ok(call(projectOf(p.id), await sealOf(OWNER), "DELETE", "/"));

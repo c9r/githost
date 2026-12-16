@@ -2320,10 +2320,10 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             None => upload(cfg, key, o.data_path.as_ref().ok_or("no pack path")?),
         }
     };
-    // Ended before anything below moves the staged index or deletes the two.
-    if let Some(put) = index_put {
-        put.join().ok();
-    }
+    // Ended before anything below moves the staged index or deletes the two. A pack is stored with
+    // its index or not at all: a failed index fails the store below as a failed upload does, once
+    // the upload is joined, so the delete comes after the pack's put.
+    let indexed = index_put.map_or(Ok(()), |h| h.join().unwrap_or_else(|_| Err("index upload thread panicked".into())));
     match (checked, new_pack) {
         (Ok(tips), Some((key, o, put))) if duplicates < o.index.num_objects => {
             // New objects: stored in R2; the pack stays staged until a later request's live pack
@@ -2331,7 +2331,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let data = o.data_path.as_ref().ok_or("no pack path")?;
             res.bytes = std::fs::metadata(data)?.len();
             let t = std::time::Instant::now();
-            if let Err(e) = uploaded(&key, &o, put) {
+            if let Err(e) = uploaded(&key, &o, put).and(indexed) {
                 std::fs::remove_dir_all(&stage).ok();
                 delete_object(cfg, &key);
                 return Err(e);
@@ -3393,15 +3393,17 @@ fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts:
     let name = o.index.data_hash.to_string();
     let pack = pack_dir.join(format!("pack-{name}.pack"));
     let bytes = std::fs::metadata(&pack)?.len();
-    if let Err(e) = upload(cfg, key, &pack) {
+    // Stored with its index, or not at all: a failed index takes the pack back (the delete takes both).
+    let idx = pack_dir.join(format!("pack-{name}.idx"));
+    let stored = upload(cfg, key, &pack).and_then(|()| ranged::store_index(cfg, key, &idx).inspect_err(|_| delete_object(cfg, key)));
+    if let Err(e) = stored {
         let named = std::fs::read_dir(cfg.data.join(repo).join("keys")).into_iter().flatten().flatten().any(|m| std::fs::read_to_string(m.path()).is_ok_and(|n| n.trim() == name));
         if !named {
-            std::fs::remove_file(pack_dir.join(format!("pack-{name}.idx"))).ok();
+            std::fs::remove_file(&idx).ok();
             std::fs::remove_file(&pack).ok();
         }
         return Err(e);
     }
-    ranged::store_index(cfg, key, &pack_dir.join(format!("pack-{name}.idx")));
     record(cfg, repo, key, &o)?;
     Ok((o, bytes, Stored { written, uploaded: at.elapsed(), entries }))
 }
@@ -3458,6 +3460,13 @@ fn drop_merged(cfg: &Cfg, repo: &str, r: &RepackReq, new_name: Option<&str>) -> 
 
 fn parse_oids(list: &[String]) -> Vec<ObjectId> {
     list.iter().filter_map(|h| ObjectId::from_hex(h.as_bytes()).ok()).collect()
+}
+
+/// The client's shallow commits that are here. upload-pack.c's receive_needs skips a shallow line
+/// for an object it doesn't have, never an error: a clone made before a rewrite whose old commits
+/// this request's packs don't list (the hidden ones, unless a want or a shallow may need them).
+fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId> {
+    parse_oids(lines).into_iter().filter(|id| db.exists(id)).collect()
 }
 
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
@@ -3549,7 +3558,7 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
     let spec = FetchSpec {
         wants,
         common: parse_oids(&parsed.haves).into_iter().filter(|id| db.exists(id)).collect(),
-        client_shallow: parse_oids(&parsed.shallow).into_iter().collect(),
+        client_shallow: client_shallows(&db, &parsed.shallow),
         deepen,
         filter,
         tags,
@@ -4892,6 +4901,33 @@ mod merge_fetch_tests {
         // Holding only main's side: the side's commit, its trees and the large file come too.
         let (objects, bytes) = pack(&[a]);
         assert!(objects >= 5 && bytes > 20_000, "{objects} objects, {bytes} bytes");
+    }
+
+    /// A shallow clone deepened after a rewrite set its old boundary apart: the boundary isn't in the
+    /// packs this request lists, and git's upload-pack skips such a line, so the deepen goes on from
+    /// the wants as if the client weren't shallow there.
+    #[test]
+    fn a_deepen_from_a_shallow_commit_not_here_skips_it() {
+        let r = crate::merge::tests::Repo::new("deepen-gone");
+        r.commit("README.md", "hi\n", "one");
+        r.commit("README.md", "hi again\n", "two");
+        let tip = r.head();
+        let db = crate::odb_at(&r.dir.join(".git/objects")).unwrap();
+        let gone = "9".repeat(40);
+        let spec = |client_shallow: HashSet<ObjectId>| FetchSpec {
+            wants: vec![tip],
+            common: Vec::new(),
+            client_shallow,
+            deepen: None,
+            filter: filter::Filter::default(),
+            tags: Vec::new(),
+        };
+        let raw: HashSet<ObjectId> = parse_oids(std::slice::from_ref(&gone)).into_iter().collect();
+        assert!(shallow_walk(&db, &spec(raw), &Deepen::Relative(1)).is_err(), "walking from it fails");
+        let known = client_shallows(&db, &[gone, tip.to_string()]);
+        assert_eq!(known, HashSet::from([tip]), "only what's here");
+        let walked = shallow_walk(&db, &spec(client_shallows(&db, &["9".repeat(40)])), &Deepen::Relative(1)).unwrap();
+        assert_eq!(walked.commits.len(), 2, "the history from the wants");
     }
 
     /// 150's shape (reclaim.rs `reach_tests`): `entries/` is just `.keep`, then `.keep` and `foo`,

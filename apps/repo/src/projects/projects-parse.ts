@@ -206,6 +206,17 @@ function value(v: unknown): Projects.ValueSet["value"] {
   }
 }
 
+/** githost's web's `expect`: an item's updatedAt, or null. */
+function expectOf(v: unknown): number | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "number" && Number.isSafeInteger(v)
+    ? v
+    : contract("expect must be an updatedAt");
+}
+
+const afterOf = (v: unknown): number | null =>
+  v === null || v === undefined ? null : id(v, "after");
+
 function parseItemPatch(b: Json): Projects.ItemPatch {
   const vs = b["values"] ?? [];
   if (!Array.isArray(vs) || vs.length > 50)
@@ -226,13 +237,20 @@ function parseItemPatch(b: Json): Projects.ItemPatch {
             title: strOrNull(draft["title"], "draft title"),
             body: strOrNull(draft["body"], "draft body"),
           },
+    position: positionOf(b["position"]),
+    expect: expectOf(b["expect"]),
   };
 }
 
+function positionOf(v: unknown): Projects.ItemPatch["position"] {
+  if (v === undefined || v === null) return null;
+  if (!isObject(v)) return contract("position must be an object");
+  return { after: afterOf(v["after"]) };
+}
+
 /** PUT /items/:id/position: `after` an item id, or null for the top. */
-function parsePosition(b: Json): number | undefined {
-  const after = b["after"];
-  return after === null || after === undefined ? undefined : id(after, "after");
+function parsePosition(b: Json): Projects.ItemMove {
+  return { after: afterOf(b["after"]), expect: expectOf(b["expect"]) };
 }
 
 export {
