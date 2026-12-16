@@ -20,6 +20,7 @@ import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -83,6 +84,7 @@ async function withRepo<T>(
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...RefsSql.migrations,
+        ...PacksSql.migrations,
         ...StoredSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,

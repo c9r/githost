@@ -71,12 +71,10 @@ function noteInsert(sql: SqlStorage, now: number): void {
   // scan measures the overlap on its cadence (reclaimPick's rule 3), which no deletion may ever mark.
   if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
     ReclaimOps.markReclaim(sql, now);
-  else if (
-    PacksSql.selectUnsettled(sql, 0) ||
-    // What no ref reaches goes on the same cadence. A borrowed pack's is its owner's to drop.
-    ownPacks(sql).some((p) => p.stray !== undefined)
-  )
-    ReclaimOps.noteReclaim(sql, now);
+  else if (PacksSql.selectUnsettled(sql, 0)) ReclaimOps.noteReclaim(sql, now);
+  // A borrowed pack's is its owner's to drop.
+  if (ownPacks(sql).some((p) => p.stray !== undefined))
+    ReclaimOps.noteStray(sql, now);
   noteRepack(sql, now);
 }
 

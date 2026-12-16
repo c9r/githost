@@ -762,6 +762,18 @@ describe("reclaim", () => {
       expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(
         ReclaimOps.RECLAIM_EVERY_MS,
       );
+      // One holding a refused ref's commits: sooner, since every clone waits on the engine till then.
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          { ...pack("r9210/4-refused.pack", 0), stray: [oid(7)] },
+          4,
+        );
+        JobsOps.noteInsert(c.sql, 4);
+      });
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(
+        ReclaimOps.RECLAIM_STRAY_MS,
+      );
     });
   });
 
