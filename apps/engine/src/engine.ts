@@ -1409,6 +1409,13 @@ export type Job =
    */
   | { kind: "check"; rootsKey: string }
   /**
+   * What still holds `commit`, of the roots stored at `rootsKey` (reaches.rs): read-only, for
+   * removing a commit for good. With `files`, also exact copies of the files it brought in, held by
+   * roots that don't reach it: that costs a scan's walk, and without it the answer is one walk over
+   * the commits (git/git: 1.4 s, against 27 s).
+   */
+  | { kind: "reaches"; rootsKey: string; commit: string; files: boolean }
+  /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
    * when given, adding what changed since, else whole. New segments go to R2 under `prefix`
    * (`search/<repo>/<id>`), at most SEARCH_MAX_SEGMENTS in all, merged geometrically, so a query
@@ -1495,6 +1502,41 @@ export interface CheckResult {
   complete: boolean;
   /** The first missing objects, each with the root it hangs from (`is_root`: the root itself). */
   missing: { id: string; root: string; is_root: boolean }[];
+}
+/** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
+export type ReachesResult = HoldsResult | NotCommitResult;
+/** The id asked about is a tag's, a tree's or a file's: nothing here says what holds it. */
+export interface NotCommitResult {
+  commit: string;
+  kind: "tag" | "tree" | "blob";
+  stored: boolean;
+  /** The commit a tag names. */
+  names: string | null;
+}
+/** The lists are cut to fit a queue message; the totals aren't. */
+export interface HoldsResult {
+  commit: string;
+  /** Null when the engine has no such object: a commit gone for good, or one that never was. */
+  kind: "commit" | null;
+  /** Whether a listed pack has it: false once it's gone from storage, not only unreachable. */
+  stored: boolean;
+  roots: number;
+  /** The roots that reach it. */
+  holding: string[];
+  holding_total: number;
+  /** Roots whose history isn't all stored: whether they reach it can't be known. */
+  broken: string[];
+  broken_total: number;
+  /** Files it brought in, and how many of them were looked for elsewhere (0 unless `files`). */
+  files_total: number;
+  files_checked: number;
+  /** Its own trees that aren't stored: above 0, it brought in files nobody could look for. */
+  files_unread: number;
+  copies_total: number;
+  /** Trees and commits of the other roots that aren't stored: above 0, there may be copies nobody could see. */
+  copies_unread: number;
+  /** Each copy's blob id, its path, and one root that holds it there without reaching the commit. */
+  copies: { id: string; path: string; root: string }[];
 }
 export interface RepackResult {
   key: string;
@@ -1773,6 +1815,7 @@ export interface PackJobReport {
     | { ok: true; kind: "rewrite"; value: RewriteResult }
     | { ok: true; kind: "index"; value: IndexResult }
     | { ok: true; kind: "check"; value: CheckResult }
+    | { ok: true; kind: "reaches"; value: ReachesResult }
     | { ok: false; error: string };
 }
 

@@ -475,6 +475,17 @@ async function workflowDispatch(
   ).json<Ci.WorkflowDispatched>();
 }
 
+/** `PUT /ci/workflows/enabled`: a workflow on or off. */
+async function enableWorkflow(
+  access: CollabAccess,
+  repoId: number,
+  ask: Ci.WorkflowEnable,
+): Promise<Ci.WorkflowVal> {
+  return (
+    await callRepo(access, repoId, "PUT", "/ci/workflows/enabled", ask)
+  ).json<Ci.WorkflowVal>();
+}
+
 /** `POST /ci/runs/:id/cancel`: its runner stops at its next report. */
 async function cancelRun(
   access: CollabAccess,
@@ -1269,6 +1280,7 @@ export {
   commitAnnotations,
   listCheckAnnotations,
   dispatchWorkflows,
+  enableWorkflow,
   registerRun,
   reportJob,
   commitStates,

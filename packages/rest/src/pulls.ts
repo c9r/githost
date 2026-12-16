@@ -55,6 +55,7 @@ import {
   notFound,
   reachAsked,
   repoAndMentions,
+  type MentionsIn,
   type Names,
   type ReachAsked,
 } from "./names.ts";
@@ -727,6 +728,8 @@ export async function createReview(
     body,
     ...comments.map((c) => c.body),
   ]);
+  // A pending one tells nobody until it's submitted: the Repo refuses mentions.
+  const told: MentionsIn = pending ? () => ({}) : mentionsIn;
   // GitHub leaves the event out for a pending review; its name is taken too.
   const review: WireReview = {
     event: pending ? undefined : event,
@@ -735,8 +738,8 @@ export async function createReview(
     comments:
       comments.length === 0
         ? undefined
-        : comments.map((c) => ({ ...c, ...mentionsIn(c.body, reach) })),
-    ...mentionsIn(body, reach),
+        : comments.map((c) => ({ ...c, ...told(c.body, reach) })),
+    ...told(body, reach),
   };
   const v = await submitReview(deps.collab, d.id, number, review);
   const names = await namesOf(deps, [], saidIds(v));
