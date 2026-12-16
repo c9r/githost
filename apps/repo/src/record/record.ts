@@ -823,6 +823,8 @@ interface ListCard {
   readonly movable: boolean;
   /** Why not, as a sentence to show, where the viewer writes here but not to this file: its branch is locked, protected or gone, or their access doesn't reach it. */
   readonly held: string | null;
+  /** A numbered issue's assignees as account ids, which the route names into `assignees` (Card's). */
+  readonly accounts?: readonly number[];
 }
 
 /** GET /record/board?layout=list: dated cards by start, then due, then path; then, with include=undated, open undated cards by path. */

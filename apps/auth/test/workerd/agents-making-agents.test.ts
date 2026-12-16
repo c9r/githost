@@ -1489,6 +1489,87 @@ describe("handing an agent on", () => {
     expect(await within(worker.id, (c) => AuditSql.drained(c.sql))).toBe(true);
   });
 
+  it("a pass up records what the creator above took on when people had raised the stopped agent's budget past it", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT, 5_000_000),
+      ),
+    );
+    const middle = madeOf(await makes(lead, body("middle", GRANT, 1_000_000)));
+    // The person gives the middle two dollars more than the lead allotted it.
+    const funded = await send(
+      middle.id,
+      await principalSeal("person", "session"),
+      "POST",
+      "/budget/fund",
+      { amount: 2_000_000 },
+    );
+    expect(funded.status).toBe(200);
+    const worker = madeOf(await makes(middle, body("worker", READ, 2_500_000)));
+    const all = [lead, middle, worker];
+    const stopped = await send(
+      middle.id,
+      await principalSeal("person", "session"),
+      "PUT",
+      "/stop",
+    );
+    expect(stopped.status).toBe(200);
+    await settle(all);
+    expect((await treeOf(worker.id))?.creatorId).toBe(lead.id);
+    // The lead holds for the worker only the dollar it had allotted the middle.
+    expect(await rowsOf(lead.id)).toEqual([
+      { childId: middle.id, allotted: 0, returned: 0 },
+      { childId: worker.id, allotted: 1_000_000, returned: 0 },
+    ]);
+    const entries = await within(worker.id, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry),
+    );
+    expect(
+      entries.filter((e) => e.what === "funds").map((e) => [e.before, e.after]),
+    ).toEqual([
+      [
+        { allotted: 2_500_000, heldBy: middle.id },
+        { allotted: 1_000_000, heldBy: lead.id },
+      ],
+    ]);
+    // Asked again, the lead answers the same amount.
+    const again = await send(
+      lead.id,
+      await serviceSeal("auth", "tree", { for: lead.id }),
+      "POST",
+      "/tree/children",
+      {
+        childId: worker.id,
+        tokenId: null,
+        moved: { from: middle.id, allotted: 2_500_000, kind: "passed" },
+      },
+    );
+    expect(again).toEqual({ status: 200, body: { held: 1_000_000 } });
+    // Every ledger balances: each one's allotted is what its rows hold.
+    for (const { id } of all) {
+      const rows = await rowsOf(id);
+      expect((await budgetOf(id)).allotted).toBe(
+        rows.reduce((sum, r) => sum + r.allotted, 0),
+      );
+    }
+    expect(await budgetOf(lead.id)).toEqual({
+      budget: 5_000_000,
+      spent: 0,
+      allotted: 1_000_000,
+    });
+    expect(await budgetOf(middle.id)).toEqual({
+      budget: 500_000,
+      spent: 0,
+      allotted: 0,
+    });
+    expect(await budgetOf(worker.id)).toMatchObject({ budget: 2_500_000 });
+  });
+
   it("a reassign its report refuses to be narrowed for, for good, is undone, the budget back where it was", async () => {
     await world();
     const lead = madeOf(

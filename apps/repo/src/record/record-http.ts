@@ -1,5 +1,6 @@
 // The record aspect's HTTP surface: can() once at the edge, then RecordOps' reads.
 import { HttpError } from "@githost/lib/http-error";
+import * as ViewQuery from "@githost/lib/view-query";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import {
@@ -15,6 +16,7 @@ import * as Parse from "../issues/issues-parse.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as IssuesHttp from "../issues/issues-http.ts";
 import { actingOf } from "../repo/acting.ts";
 import { rank } from "../repo/actions.ts";
 import { can, type Answer as CanAnswer } from "../repo/can.ts";
@@ -28,6 +30,7 @@ import * as RecordCounts from "./record-counts.ts";
 import * as RecordGuide from "./record-guide.ts";
 import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
+import * as RecordPeople from "./record-people.ts";
 import * as RecordViews from "./record-views.ts";
 import * as ViewsFile from "./record-views-file.ts";
 import * as RecordWrites from "./record-writes.ts";
@@ -358,13 +361,81 @@ function numberedOf(path: string): number | null {
 
 /**
  * A move's numbered issues: each one's column, checked against the root board's columns (the issue
- * folder's schema, else the default), and rank, through IssuesOps.placeOnBoard. Dates and assignees
- * are an issue file's front matter: a numbered issue's assignees are set on the issue.
+ * folder's schema, else the default), rank and assignees (`lanes`, laneAccounts'), through
+ * IssuesOps.placeOnBoard. Dates are an issue file's front matter: a numbered issue has none.
  */
+/**
+ * The accounts a view's `assignee:` terms name, by id, for the board's numbered issues, whose
+ * assignees are accounts: the viewer's own for `@me`, and the rest as an issue file's names read
+ * (RecordPeople, ≤ 2, none when the query names nobody). A name that's no account matches no
+ * numbered issue.
+ */
+async function queryAccounts(
+  access: Repo.ContextAccess,
+  q: string,
+  me: {
+    readonly id: Repo.AccountId | null;
+    readonly login: string | undefined;
+  },
+): Promise<ReadonlyMap<number, string>> {
+  const said = ViewQuery.tokenize(q)
+    .filter((t) => t.key === "assignee")
+    .flatMap((t) => ViewQuery.splitValues(t.value))
+    .map((n) => n.replace(/^@(?!me$)/i, "").toLowerCase());
+  const ids = new Map<number, string>();
+  if (me.id !== null && me.login !== undefined && said.includes("@me"))
+    ids.set(me.id, me.login);
+  const names = [...new Set(said.filter((n) => n !== "@me" && n !== ""))];
+  if (names.length === 0) return ids;
+  const people = await RecordPeople.people(access.context, [], names);
+  for (const n of names) {
+    const id = people.account(n);
+    if (id !== null && !ids.has(id)) ids.set(id, n);
+  }
+  return ids;
+}
+
+/**
+ * The accounts a move's numbered cards are put in the lanes of: their names (a lane's, as an issue
+ * file writes them) as RecordPeople reads them (≤ 2), then main's check of whom an assignee may be
+ * (one Tenant read), as the issue's own assignees are. None read when no card changes lanes.
+ */
+async function laneAccounts(
+  access: Repo.ContextAccess,
+  cards: readonly Record_.CardMove[],
+): Promise<ReadonlyMap<string, Repo.AccountId>> {
+  const names = [
+    ...new Set(
+      cards.flatMap((c) =>
+        (c.assignees ?? []).map((n) => n.replace(/^@/, "").toLowerCase()),
+      ),
+    ),
+  ];
+  if (names.length === 0) return new Map();
+  // As an issue file names them: a bare name is the owner's agent of that name first, then the login.
+  const people = await RecordPeople.people(access.context, [], names);
+  const ids = new Map(
+    names.flatMap((n) => {
+      const id = people.account(n);
+      return id === null ? [] : [[n, id] as const];
+    }),
+  );
+  const missing = names.filter((n) => !ids.has(n));
+  if (missing.length > 0)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `no account named ${missing.join(", ")}`,
+    });
+  await IssuesHttp.mustAssign(access, "assignees", [...ids.values()]);
+  return ids;
+}
+
 function placeNumbered(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   cards: readonly Record_.CardMove[],
+  lanes: ReadonlyMap<string, Repo.AccountId>,
   now: number,
 ): void {
   const schema = RecordSchema.effectiveSchema(
@@ -382,12 +453,6 @@ function placeNumbered(
           type: "validation",
           message: `${c.path} is a numbered issue, which has no dates`,
         });
-      if (c.assignees !== undefined)
-        throw new HttpError({
-          status: 422,
-          type: "validation",
-          message: `${c.path} is a numbered issue: assign it on the issue (update_issue)`,
-        });
       if (
         typeof c.column === "string" &&
         !schema.state.values.includes(c.column)
@@ -401,6 +466,9 @@ function placeNumbered(
         number: numberedOf(c.path) ?? 0,
         column: c.column,
         rank: c.rank,
+        assignees: c.assignees?.flatMap(
+          (n) => lanes.get(n.replace(/^@/, "").toLowerCase()) ?? [],
+        ),
       };
     }),
     {
@@ -591,15 +659,23 @@ async function routeRecord(
         (reader.inside && rank(reader.role) >= rank("triage"))
           ? heldOn(access.context)
           : null;
+      const accounts =
+        q.trim() === ""
+          ? new Map<number, string>()
+          : await queryAccounts(access, q, { id, login: me ?? undefined });
       if (url.searchParams.get("layout") === "list") {
         return json(
-          RecordOps.list(access, projectParam(url), Date.now(), {
-            q,
-            me: me ?? undefined,
-            undated: url.searchParams.get("include") === "undated",
-            after: url.searchParams.get("after"),
-            writes,
-          }),
+          await namedList(
+            access.context,
+            RecordOps.list(access, projectParam(url), Date.now(), {
+              q,
+              me: me ?? undefined,
+              undated: url.searchParams.get("include") === "undated",
+              after: url.searchParams.get("after"),
+              writes,
+              accounts,
+            }),
+          ),
         );
       }
       return json(
@@ -610,7 +686,13 @@ async function routeRecord(
             projectParam(url),
             due === null || due === "" ? null : due,
             Date.now(),
-            q.trim() === "" ? null : { q, me: me ?? undefined },
+            q.trim() === ""
+              ? null
+              : {
+                  q,
+                  me: me ?? undefined,
+                  accounts,
+                },
             writes,
             answer === null ? null : pushesTo(access.context, answer),
             columnPage(url),
@@ -677,29 +759,50 @@ async function namedCards(
   context: Repo.Context,
   board: Record_.Board,
 ): Promise<Record_.Board> {
-  const ids = [
-    ...new Set(
-      board.columns.flatMap((c) => c.cards.flatMap((k) => k.accounts ?? [])),
-    ),
-  ];
+  const name = await namer(
+    context,
+    board.columns.flatMap((c) => c.cards),
+  );
+  return {
+    ...board,
+    columns: board.columns.map((c) => ({ ...c, cards: c.cards.map(name) })),
+  };
+}
+
+/** A roadmap's list with its numbered issues' assignees named, as namedCards does a board's. */
+async function namedList(
+  context: Repo.Context,
+  list: Record_.BoardList,
+): Promise<Record_.BoardList> {
+  return { ...list, cards: list.cards.map(await namer(context, list.cards)) };
+}
+
+/** Names cards' `accounts` into their `assignees` (one directory read, none when no card has any). */
+async function namer(
+  context: Repo.Context,
+  cards: readonly { readonly accounts?: readonly number[] }[],
+): Promise<
+  <
+    C extends {
+      readonly accounts?: readonly number[];
+      readonly assignees: readonly string[];
+    },
+  >(
+    card: C,
+  ) => Omit<C, "accounts">
+> {
+  const ids = [...new Set(cards.flatMap((k) => k.accounts ?? []))];
   const logins =
     ids.length === 0
       ? new Map<number, string>()
       : await context.ports.directory.logins(ids);
-  return {
-    ...board,
-    columns: board.columns.map((c) => ({
-      ...c,
-      cards: c.cards.map(({ accounts, ...card }) =>
-        accounts === undefined
-          ? card
-          : {
-              ...card,
-              assignees: accounts.flatMap((id) => logins.get(id) ?? []),
-            },
-      ),
-    })),
-  };
+  return ({ accounts, ...card }) =>
+    accounts === undefined
+      ? card
+      : {
+          ...card,
+          assignees: accounts.flatMap((id) => logins.get(id) ?? []),
+        };
 }
 
 function heldOn(context: Repo.Context): RecordBoard.Writes {
@@ -830,6 +933,7 @@ async function routeWrite(
           access,
           actingOf(access, await can(access, "issues:write")),
           numbered,
+          await laneAccounts(access, numbered),
           now,
         );
       const [file] = files;

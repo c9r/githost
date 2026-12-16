@@ -35,6 +35,7 @@ import * as ClaudeDomain from "../claude/claude-domain.ts";
 import * as ClaudeSql from "../claude/claude-sql.ts";
 import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
+import * as DeviceDomain from "../device/device-domain.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import * as NoticeOps from "../notice/notice-ops.ts";
@@ -225,6 +226,12 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postTokens(access, request);
       case "POST /tokens/full":
         return await CredentialDomain.postTokensFull(access, request);
+      case "POST /device/look":
+        return await DeviceDomain.postLook(access, request);
+      case "POST /device/approve":
+        return await DeviceDomain.postApprove(access, request);
+      case "POST /device/deny":
+        return await DeviceDomain.postDeny(access, request);
       case "DELETE /tokens/:tokenId":
         return await CredentialDomain.deleteToken(
           access,

@@ -1460,6 +1460,7 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
 
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
+  ["/api/v3", "/api/v3"],
   ["/api/v3/agents/:owner/:name/grant", "/api/v3/agents/acceptance/w/grant"],
   ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/user/plan", "/api/v3/user/plan"],
@@ -2984,25 +2985,28 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
-  ...["/api/runner/claude", "/api/runner/claude/used", "/api/runner/ended"].map(
-    (path): Case => ({
-      method: "POST",
-      route: path,
-      name: "a container's claim that doesn't verify",
-      exact: true,
-      async run() {
-        const w = fakeWorld({
-          account: () => ({ status: 401, body: { message: "no" } }),
-        });
-        await call(w, "POST", path, {
-          auth: "Bearer v2.forged.signature",
-          headers: { "x-githost-owner": "9" },
-          body: { agent: 9 },
-        });
-        return w;
-      },
-    }),
-  ),
+  ...[
+    "/api/runner/claude",
+    "/api/runner/claude/used",
+    "/api/runner/ended",
+    "/api/runner/ran",
+  ].map((path): Case => ({
+    method: "POST",
+    route: path,
+    name: "a container's claim that doesn't verify",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        account: () => ({ status: 401, body: { message: "no" } }),
+      });
+      await call(w, "POST", path, {
+        auth: "Bearer v2.forged.signature",
+        headers: { "x-githost-owner": "9" },
+        body: { agent: 9 },
+      });
+      return w;
+    },
+  })),
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3567,6 +3571,7 @@ describe("each route's subrequest bound", () => {
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
+      "/api/v3": 3,
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
@@ -4040,6 +4045,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/signin": 4,
       "POST /api/admin/signin/invites": 5,
       "GET /api/instance": 2,
+      "GET /api/v3": 3,
       "GET /api/me": 3 + Me.BOUNDS.viewerMe,
       "GET /api/signin": 2,
       "PUT /api/admin/instance": 4,

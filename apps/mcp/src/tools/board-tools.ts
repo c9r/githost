@@ -70,11 +70,37 @@ const brief = (c: Record_.Card) => ({
   ...(c.branch === null ? {} : { branch: c.branch }),
 });
 
+/** A roadmap's card as the board tool lists it: brief, with its dates and its family. */
+const dated = (c: Record_.ListCard) => ({
+  ...(/^#\d+$/.test(c.path) ? {} : { path: c.path }),
+  number: c.number,
+  title: c.title,
+  column: c.column,
+  start: c.start,
+  due: c.due,
+  ...(c.pastDue ? { past_due: true } : {}),
+  assignees: c.assignees,
+  labels: c.labels,
+  ...(c.parent === null ? {} : { parent: c.parent.title ?? c.parent.path }),
+  ...(c.children.total === 0 ? {} : { children: c.children }),
+});
+
+/** A view's query as the board applied it: how many cards it matched, and what in it didn't parse. */
+const applied = (q: Record_.BoardQuery | null) =>
+  q === null || q.text === ""
+    ? {}
+    : {
+        matched: q.matched,
+        ...(q.errors.length === 0
+          ? {}
+          : { query_errors: q.errors.map((e) => e.message) }),
+      };
+
 const board: Tool = {
   name: "board",
   title: "A board",
   description:
-    "A project's board: its issue files (and those of the projects below it) in columns by state; the root board has the repository's numbered issues too, each named by its number alone (no path), an open one with no column in the first, a closed one in the last, ranked ones first by rank, then the rest newest first. Without `column`, a summary: each column's count and its top 5 cards. With `column` (a state; \"\" for cards with none), that column's cards, 50 at a time from `offset` (each answer's `next`, null at the end). A card here is brief; `issue` reads one whole. `rest` links a column's table on the web. `updating` is true while the board hasn't read the latest push yet: a file just pushed with git may not be on it until that's false (seconds, usually). The columns are the issue folder's schema's state values (see schema); issues with no state or one the schema doesn't list are counted in `outside`. Move any card, a file or not, with update_issue's `column` and `rank`.",
+    "A project's board: its issue files (and those of the projects below it) in columns by state; the root board has the repository's numbered issues too, each named by its number alone (no path), an open one with no column in the first, a closed one in the last, ranked ones first by rank, then the rest newest first. Without `column`, a summary: each column's count and its top 5 cards. With `column` (a state; \"\" for cards with none), that column's cards, 50 at a time from `offset` (each answer's `next`, null at the end). A card here is brief; `issue` reads one whole. `rest` links a column's table on the web. `updating` is true while the board hasn't read the latest push yet: a file just pushed with git may not be on it until that's false (seconds, usually). The columns are the issue folder's schema's state values (see schema); issues with no state or one the schema doesn't list are counted in `outside`. Move any card, a file or not, with update_issue's `column` and `rank`. `q` filters it as a view on the web does (`is:open assignee:@me label:bug -label:wontfix due:<@today`, `has:due`, `parent:issues/epic.md`, words in the title). With `layout: \"roadmap\"`, the roadmap instead: one list of the cards with dates, by where they begin (start, else due), then due, then the open cards with neither (a numbered issue has none), 200 at a time from `after` (each answer's `next`).",
   inputSchema: object(
     {
       repo: S.repo,
@@ -89,6 +115,21 @@ const board: Tool = {
         minimum: 0,
         maximum: 2000,
         description: "Where in the column to start: the last answer's `next`.",
+      },
+      q: {
+        type: "string",
+        maxLength: 1024,
+        description:
+          "A view's query, as written in the web's filter box: only the cards it matches.",
+      },
+      layout: {
+        type: "string",
+        enum: ["board", "roadmap"],
+        description: "board (the default): columns; roadmap: one list by date.",
+      },
+      after: {
+        type: "string",
+        description: "The roadmap's next page: the last answer's `next`.",
       },
     },
     ["repo"],
@@ -108,23 +149,55 @@ const board: Tool = {
     if (typeof offset === "string") return badArguments(offset);
     if (offset !== undefined && column === undefined)
       return badArguments("offset pages a column: give column too");
+    const q = (str(a, "q") ?? "").trim();
+    const layout = str(a, "layout") ?? "board";
+    if (layout !== "board" && layout !== "roadmap")
+      return badArguments("layout is board or roadmap");
+    const after = str(a, "after");
+    if (layout === "roadmap" && column !== undefined)
+      return badArguments("column pages a board: the roadmap has none");
+    if (after !== undefined && layout !== "roadmap")
+      return badArguments("after pages the roadmap: give layout roadmap too");
     const names = await resolve(ctx, r.owner, r.name, []);
     if (isResult(names)) return names;
     const repoId = names.repo.id;
-    const read = await ctx.call("repo", (token) =>
-      RecordClient.readBoard(collab(ctx, token), repoId, {
-        project,
-        ...(column === undefined ? {} : { column, offset: offset ?? 0 }),
-      }),
-    );
     const page =
       repoPage(ctx, names) +
       "/board" +
       (project === "" ? "" : "/" + segments(project));
-    const rest = (value: string | null) =>
+    const viewed = (layout: string) =>
       page +
-      "?layout=table" +
-      (value === null ? "" : "#" + encodeURIComponent(value));
+      "?layout=" +
+      layout +
+      (q === "" ? "" : "&q=" + encodeURIComponent(q));
+    if (layout === "roadmap") {
+      const list = await ctx.call("repo", (token) =>
+        RecordClient.readBoardList(collab(ctx, token), repoId, {
+          project,
+          ...(q === "" ? {} : { q }),
+          undated: true,
+          ...(after === undefined ? {} : { after }),
+        }),
+      );
+      return toolResult(false, {
+        project: list.project,
+        cards: list.cards.map(dated),
+        next: list.next,
+        ...applied(list.query),
+        truncated: list.truncated,
+        updating: list.pending,
+        page: viewed("roadmap"),
+      });
+    }
+    const read = await ctx.call("repo", (token) =>
+      RecordClient.readBoard(collab(ctx, token), repoId, {
+        project,
+        ...(q === "" ? {} : { q }),
+        ...(column === undefined ? {} : { column, offset: offset ?? 0 }),
+      }),
+    );
+    const rest = (value: string | null) =>
+      viewed("table") + (value === null ? "" : "#" + encodeURIComponent(value));
     if (column !== undefined) {
       const want = column === "" ? null : column;
       const c = read.columns.find((x) => x.value === want);
@@ -139,6 +212,7 @@ const board: Tool = {
         cards: cards.map(brief),
         next: c !== undefined && end < c.count ? end : null,
         rest: rest(want),
+        ...applied(read.query),
         updating: read.pending,
         page,
       });
@@ -161,6 +235,7 @@ const board: Tool = {
           : {}),
       })),
       outside: read.outside,
+      ...applied(read.query),
       truncated: read.truncated,
       updating: read.pending,
       page,

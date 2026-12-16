@@ -59,6 +59,14 @@ interface AgentsGrantView {
   readonly version: number;
 }
 
+/**
+ * GET /grant's answer: the grant, and what it covers wherever auth judges one grant within another
+ * (AgentsOps.coverOf): the grant itself, or for an organization's agent with none, ORG_NO_GRANT.
+ */
+interface AgentsGrantAnswer extends AgentsGrantView {
+  readonly covers: AgentsGrant | null;
+}
+
 /** PUT /grant: replace the agent's grant, wider or narrower. */
 interface AgentsGrantBody {
   /** Null: no grant, the agent's whole reach. */
@@ -128,6 +136,22 @@ interface AgentsRebuilt {
 const EMPTY_GRANT: AgentsGrant = {
   scopes: {},
   repos: [],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  makesRepos: false,
+};
+
+/**
+ * What an organization's agent with no grant covers: metadata and contents read, as Repo ranks it
+ * (reach-sql GRANT_RANK: read, where the organization's base gives its members read). Repo's base
+ * condition needn't be judged here: whatever such an agent makes or steers has it in its chain,
+ * which caps it to the same. A person's agent with no grant is limited by the person's role instead,
+ * so null keeps that meaning there (product-head; one meaning, AgentsOps.coverOf).
+ */
+const ORG_NO_GRANT: AgentsGrant = {
+  scopes: { metadata: "read", contents: "read" },
+  repos: "all",
   refs: null,
   paths: null,
   expiresAt: null,
@@ -268,11 +292,6 @@ interface TreeRechainMove {
   readonly byId: number | null;
   /** Its creator until now. */
   readonly from: number;
-  /**
-   * What `from` held allotted to it (TreeMove.allotted, micro-dollars), which its new creator holds
-   * now; 0: none.
-   */
-  readonly allotted: number;
   /** The act that moved it, which its audit entries for the move are part of; null: not known. */
   readonly cause: Audit.Cause | null;
 }
@@ -543,6 +562,7 @@ export type {
   AgentsKey as Key,
   AgentsGrant as Grant,
   AgentsGrantView as GrantView,
+  AgentsGrantAnswer as GrantAnswer,
   AgentsGrantBody as GrantBody,
   AgentsRole as Role,
   AgentsTree as Tree,
@@ -577,6 +597,7 @@ export type {
 };
 export {
   EMPTY_GRANT,
+  ORG_NO_GRANT,
   isEmptyGrant,
   MAX_NARROWED_SHOWN,
   decodeGrant,

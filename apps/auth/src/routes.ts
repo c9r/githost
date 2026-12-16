@@ -187,6 +187,33 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "A person's full-access token, shown once, on their web session's own text: {name, expires}. 403 for any token, and for a session a token opened; it always ends (422 for never).",
   },
   {
+    aspect: "device",
+    method: "POST",
+    path: "/device/look",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "web's /login/device: the pending grant a typed code names (signin D1, 1), with where and when it was asked for, on the person's own web session's text; charged to the person (CredentialLimiter, 1). 404 \"No such code\" for anything else.",
+  },
+  {
+    aspect: "device",
+    method: "POST",
+    path: "/device/approve",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "web's /login/device approves a code {code, repositories}: on a session the person signed in to themselves (never a token, nor a session a token opened: 403), gh's token is made here (DEVICE_PERMISSIONS, 90 days) and held sealed in the grant (signin D1: the read and the approval, 2) for the poll to take once; charged to the person (1). A grant gone meanwhile revokes the token and is 404.",
+  },
+  {
+    aspect: "device",
+    method: "POST",
+    path: "/device/deny",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "web's /login/device denies a code {code}: the client's next poll is access_denied (signin D1, 2); charged to the person (1).",
+  },
+  {
     aspect: "credential",
     method: "POST",
     path: "/tokens/:tokenId/agents",
@@ -415,7 +442,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 0,
     summary:
-      "A creator records a child (a saga's step); one moving up from an agent that retired brings what that agent allotted it, and once it's rechained (`arrived`) hears this account's grant.",
+      "A creator records a child (a saga's step); one moving here from another creator (retired, stopped, or handing it on) brings what that one allotted it, and the answer (200) is what this account took on holding allotted to it, the same on a repeat: less on a pass up when the stopped one's budget was raised past what this account allotted it. Once it's rechained (`arrived`) it hears this account's grant (204).",
   },
   {
     aspect: "tree",
@@ -1212,6 +1239,8 @@ const PUBLIC_PATTERNS: readonly string[] = [
   "/oauth/*",
   "/.well-known/oauth-authorization-server*",
   "/billing/*",
+  "/login/device/code*",
+  "/login/oauth/access_token*",
 ];
 
 /** How a public route sheds before any object is called (config/resources.ts limiters). */
@@ -1315,6 +1344,24 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     redirects: [],
     summary:
       "A code or refresh token to an access token, JSON: the account its tail names (/connector/token).",
+  },
+  {
+    method: "POST",
+    path: "/login/device/code",
+    shed: "address",
+    subrequests: 5,
+    redirects: [],
+    summary:
+      "gh's device flow starts (src/device/device-public.ts): a grant in signin's device_grants under a user code drawn until one is free (each draw one D1 write that also deletes a page of expired grants; at most 4), and GitHub's {device_code, user_code, verification_uri, expires_in, interval}. Nothing approves here: only web's /login/device form does.",
+  },
+  {
+    method: "POST",
+    path: "/login/oauth/access_token",
+    shed: "address",
+    subrequests: 3,
+    redirects: [],
+    summary:
+      "gh's device-flow poll: the grant by its user code (D1, 1), its secret compared in constant time, then one write (D1, 1): a pending grant stamped (slow_down when polled sooner than its interval), a denied one deleted, an approved one's token taken once. GitHub's 200 errors: authorization_pending, slow_down, expired_token, access_denied, incorrect_device_code, unsupported_grant_type.",
   },
   {
     method: "GET",

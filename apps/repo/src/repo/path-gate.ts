@@ -47,23 +47,23 @@ const WORKFLOW_PATHS: readonly string[] = [
 ];
 
 /**
- * A job's limit: as GitHub's GITHUB_TOKEN, it can't create or change a workflow, whatever its
- * `permissions`, so a run can't leave behind a workflow that outlives it. Nor, ours, the hooks that
- * judge pushes, on any branch.
- */
-const JOB_SCOPE: PathScope = {
-  source: "a workflow's GITHUB_TOKEN",
-  paths: WORKFLOW_PATHS,
-  except: true,
-};
-
-/** The limit on a token or an agent grant without `workflows: write` (`source` names which). */
-/**
  * A repository's own settings in a file: `.githost/config` switches on and off the built-in rules
  * that judge pushes, so it's policy, as a ruleset is on GitHub. Changing it takes
  * `administration: write` on a token or an agent's grant.
  */
 const CONFIG_PATH = ".githost/config";
+
+/**
+ * A job's limit: as GitHub's GITHUB_TOKEN, it can't create or change a workflow, whatever its
+ * `permissions`, so a run can't leave behind a workflow that outlives it. Nor, ours, the hooks that
+ * judge pushes, on any branch, nor the config that switches the built-in rules: a job's token
+ * never carries `administration`, as GitHub's can't edit a ruleset.
+ */
+const JOB_SCOPE: PathScope = {
+  source: "a workflow's GITHUB_TOKEN",
+  paths: [...WORKFLOW_PATHS, CONFIG_PATH],
+  except: true,
+};
 
 /** The permissions a narrowed credential needs to change some paths, and those paths. */
 type HeldBy = "workflows" | "administration";

@@ -9,6 +9,11 @@
 //
 // start_agent with a `grant` makes the agent first, at its owner's Account (S(mcp, agents)): the
 // maker's own Account holds the new one to its grant and budget before it exists.
+import {
+  AGENT_SIZES,
+  agentSizesSaid,
+  isAgentSize,
+} from "@githost/lib/agent-size";
 import type * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
@@ -571,6 +576,13 @@ const startAgent: Tool = {
         description:
           "true: start it fresh from its record rather than resume its last conversation.",
       },
+      size: {
+        enum: AGENT_SIZES,
+        description:
+          "In githost's own container, how big it is from this start on: " +
+          agentSizesSaid() +
+          ". Left out, it keeps the size it has; a new agent gets the smallest. Ask for more only for work that needs it, such as building a large project.",
+      },
     },
     ["agent"],
   ),
@@ -592,6 +604,9 @@ const startAgent: Tool = {
     const runner = str(a, "runner") ?? null;
     if (a.fresh !== undefined && typeof a.fresh !== "boolean")
       return badArguments("fresh is true or false");
+    const size = a.size;
+    if (size !== undefined && !isAgentSize(size))
+      return badArguments("size is one of " + agentSizesSaid());
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
@@ -612,6 +627,7 @@ const startAgent: Tool = {
             repos,
             fresh: false,
             resume: a.fresh !== true,
+            ...(size === undefined ? {} : { size }),
           },
         ),
       );

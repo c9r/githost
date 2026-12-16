@@ -260,7 +260,7 @@ try {
       const r = await push(110, join(work, "b110"));
       if (r.code === 0)
         throw new Error("accepted: the edge's 100 MB cap didn't apply");
-      if (!/413|too large/i.test(r.text))
+      if (!/413|too large|at most \d+ MB in one push/i.test(r.text))
         return {
           ok: null,
           detail: `refused, but not with 413: ${r.text.slice(0, 400)}`,

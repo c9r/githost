@@ -398,11 +398,7 @@ async function retire(
     await AgentsOps.deliverGrantChange(access, "The agent is retired");
 }
 
-/**
- * A move's audit entries at the child (@githost/lib/audit), under the act in force: its creator, and
- * the allotment it brings, held by its new creator now instead of its old one. Ids and micro-dollars
- * only. Its own allotment is the same before and after: what moves is whose ledger row holds it.
- */
+/** A move's audit entry at the child (@githost/lib/audit), under the act in force: its creator, by id. */
 function auditMove(
   context: Account.Context,
   move: Agents.RechainMove,
@@ -416,14 +412,6 @@ function auditMove(
     before: { creator: move.from },
     after: { creator: to },
   });
-  if (move.allotted > 0)
-    AuditSql.entry(context.sql, {
-      what: "funds",
-      who,
-      on,
-      before: { allotted: move.allotted, heldBy: move.from },
-      after: { allotted: move.allotted, heldBy: to },
-    });
 }
 
 /** Why a move followed, as the child's audit log says it: its creator's reassign, or its stop. */
@@ -795,22 +783,18 @@ function parseRechain(body: unknown): Agents.RechainBody {
   const kind = AccountOps.isRecord(move) ? move["kind"] : undefined;
   const byId = AccountOps.isRecord(move) ? move["byId"] : undefined;
   const from = AccountOps.isRecord(move) ? move["from"] : undefined;
-  const allotted = AccountOps.isRecord(move) ? move["allotted"] : undefined;
   if (
     (kind !== "reassigned" && kind !== "passed") ||
     !(byId === null || isId(byId)) ||
-    !isId(from) ||
-    typeof allotted !== "number" ||
-    !Number.isSafeInteger(allotted) ||
-    allotted < 0
+    !isId(from)
   )
     throw invalid(
-      'move: {kind: "reassigned" or "passed", byId: an id or null, from: an id, allotted: micro-dollars, cause}, or absent',
+      'move: {kind: "reassigned" or "passed", byId: an id or null, from: an id, cause}, or absent',
     );
   const cause = AccountOps.isRecord(move)
     ? Audit.parseCause(move["cause"])
     : null;
-  return { to, chain: ids, move: { kind, byId, from, allotted, cause } };
+  return { to, chain: ids, move: { kind, byId, from, cause } };
 }
 
 /** The creator is auth acting for this account, for the tree. 403 otherwise. */
@@ -840,11 +824,16 @@ function addChild(
     }
     if (tokenId !== null)
       CredentialSql.insertTokenAgent(context.sql, tokenId, childId, now);
-    recordChild(context, body, now);
+    recordChild(context, childId, now);
     // Its grant was checked against an older one of this agent's: it hears the one that stands.
-    if (grantVersion === undefined) return;
-    const held = AgentsSql.selectGrant(context.sql, context.entity.accountId);
-    if (held?.version !== grantVersion) queueNarrow(context, childId - 1, now);
+    if (grantVersion !== undefined) {
+      const grant = AgentsSql.selectGrant(
+        context.sql,
+        context.entity.accountId,
+      );
+      if (grant?.version !== grantVersion)
+        queueNarrow(context, childId - 1, now);
+    }
   });
 }
 
@@ -951,7 +940,8 @@ async function startMaking(
       throw forbidden("Only an agent makes an agent here");
     if (entity.revokedAt !== null || entity.retiredAt !== null)
       throw forbidden("A revoked or retired agent makes no agents");
-    const own = held.grant;
+    // What its grant covers: an organization's agent with none makes only what reads (coverOf).
+    const own = AgentsOps.coverOf(context, held.grant);
     AgentsOps.requireAgentsWrite(entity.login, own, now);
     const excess = own === null ? [] : excessOf(own, body.grant);
     if (excess.length > 0)
@@ -1133,19 +1123,21 @@ interface ChildMove {
 }
 
 /** The rechain a move sends the child. */
-function rechainBodyOf(move: ChildMove): Agents.RechainBody {
-  return {
-    to: move.toId,
-    chain: move.chain,
-    ...(move.move === undefined ? {} : { move: move.move }),
-  };
-}
+const rechainBodyOf = ({
+  toId,
+  chain,
+  move,
+}: ChildMove): Agents.RechainBody => ({
+  to: toId,
+  chain,
+  ...(move === undefined ? {} : { move }),
+});
 
 /**
  * Move one child of this account to another creator (3): recorded there first, so it's never without
- * a parent that cascades to it; then rechained; then the creator hears it has arrived. Until it's
- * rechained it refuses what its new creator tells it, for good, so the creator tells it again after.
- * True when done, or refused for good.
+ * a parent that cascades to it; then rechained; then the creator hears it has arrived.
+ * Until it's rechained it refuses what its new creator tells it, for good, so the creator tells it
+ * again after. True when done, or refused for good.
  */
 async function moveChild(
   context: Account.Context,
@@ -1577,8 +1569,8 @@ async function narrowPage(
 ): Promise<boolean> {
   const { sql, entity, env } = context;
   const held = AgentsSql.selectGrant(sql, entity.accountId);
-  const grant = held?.grant ?? null;
-  // No grant bounds nothing.
+  const grant = AgentsOps.coverOf(context, held?.grant ?? null);
+  // No grant bounds nothing, for a person's agent: the person's role bounds its children.
   if (held === undefined || grant === null) {
     TreeSql.advanceNarrow(sql, gen, Number.MAX_SAFE_INTEGER);
     return false;
