@@ -25,6 +25,7 @@ import { leafOf } from "../pushhooks/pushhooks-write.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { can } from "../repo/can.ts";
+import { overLimit } from "../repo/over-limit.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Objects from "./objects.ts";
 import { MAX_UNUSED_BYTES, MAX_UNUSED_OBJECTS } from "./objects.ts";
@@ -137,7 +138,7 @@ async function make(
     bytes: Math.max(MIN_RESERVE, bytes),
     use: "push",
   });
-  if (!held.ok) fail(403, "over-limit", held.message);
+  if (!held.ok) throw overLimit(held);
   let receive: PacksSql.Receive | undefined;
   try {
     for (let attempt = 0; attempt < TRIES; attempt++) {
@@ -305,7 +306,8 @@ async function push(
     declared: EMPTY_PACK_BYTES,
     hooksOption: null,
   });
-  if ("refused" in opened) return fail(403, "over-limit", opened.message);
+  if ("overLimit" in opened) throw overLimit(opened.overLimit);
+  if ("refused" in opened) return fail(403, "forbidden", opened.message);
   if ("report" in opened) return refusalIn(opened.report);
   const s = opened.started;
   const answer = await context.ports.engine.receiveNothing(s.engine);

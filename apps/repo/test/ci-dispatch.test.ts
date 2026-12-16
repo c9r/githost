@@ -224,6 +224,7 @@ async function world(): Promise<World> {
           }),
         teamIds: () => Promise.resolve([]),
         expandTeams: () => Promise.resolve({ members: [], next: null }),
+        owns: async () => false,
       },
       directory: {
         ...unusedDirectory,
@@ -546,6 +547,15 @@ describe("ci/dispatch", () => {
     expect(await rows(w)).toMatchObject([
       { state: "refused", error: "acme has used 2,000 CI minutes" },
     ]);
+    // Never silent: the run it would have started is there, failed, with the plan's words.
+    const ended = await runInDurableObject(
+      w.stub,
+      (_instance: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec("SELECT status, conclusion FROM ci_runs WHERE attempt = 1")
+          .toArray(),
+    );
+    expect(ended).toEqual([{ status: "completed", conclusion: "failure" }]);
   });
 
   it("tries again with backoff while no runner takes it, then fails it past the horizon", async () => {

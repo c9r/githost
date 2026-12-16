@@ -31,6 +31,7 @@ import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 import * as CiTriggers from "./ci-triggers.ts";
+import { overLimitWords } from "../repo/over-limit.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 
 /**
@@ -537,12 +538,20 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
           repoId: repo.repoId,
         });
         if (!admitted.ok) {
-          CiDispatchSql.markEnded(sql, d, "refused", admitted.message);
-          // Placeholders from a try it was admitted on, when one was made.
+          // Never silent: each run it would have started shows, failed, saying why. Their workflows
+          // are read as for a dispatch that's sent, and again on the next try when they can't be.
+          if (!CiPlaceholderSql.isPlaced(sql, d))
+            await placehold(context, d, now);
+          if (!CiPlaceholderSql.isPlaced(sql, d)) {
+            retry(sql, d, now, "the commit's workflows couldn't be read");
+            continue;
+          }
+          const why = overLimitWords(admitted);
+          CiDispatchSql.markEnded(sql, d, "refused", why);
           endPlaceholders(
             context,
             d,
-            { title: "Not started", why: admitted.message },
+            { title: "Not started: CI minutes used up", why },
             now,
           );
           continue;

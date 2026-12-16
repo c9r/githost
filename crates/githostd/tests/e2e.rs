@@ -578,6 +578,94 @@ fn a_finished_session_sleeps_once_idle_but_not_during_a_long_tool_call() {
 }
 
 #[test]
+fn a_woken_session_isnt_put_back_to_sleep_for_how_long_it_slept() {
+    let fake = Fake::start();
+    fake.agent("dora", "x");
+    let r = start_runner(&fake, json!({ "idle_sleep_secs": 12 }), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dora/.fake-claude.json"),
+        json!({ "stayAlive": true }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "d1", "kind": "start", "agent": { "login": "dora" }, "session": "s-dora-1" }),
+    );
+    assert_eq!(ack_of(&fake, "d1", 60)["ok"], true);
+    let slept = |fake: &Fake| {
+        fake.calls("/api/runner/sessions/s-dora-1/state")
+            .iter()
+            .filter(|c| c.2["state"] == "asleep")
+            .count()
+    };
+    let wait_slept = |n: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+        while slept(&fake) < n {
+            assert!(std::time::Instant::now() < deadline, "it didn't sleep");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    wait_slept(1);
+    // Its conversation was last written before it slept. Woken, it has as long as any to begin.
+    std::fs::write(
+        r.home.join("claude/fake/knobs.json"),
+        json!({ "resumeQuiet": true }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "d2", "kind": "wake", "agent": { "login": "dora" }, "session": "s-dora-1" }),
+    );
+    assert_eq!(ack_of(&fake, "d2", 60)["ok"], true);
+    let woke = std::time::Instant::now();
+    wait_slept(2);
+    assert!(
+        woke.elapsed() >= std::time::Duration::from_secs(11),
+        "put back to sleep {:?} after it woke",
+        woke.elapsed()
+    );
+}
+
+/// Claude Code keeps a background session's options in a record of its own. Should that be lost, a
+/// resume brings back neither githost's MCP server nor the plugin, so nothing keeps the budget.
+#[test]
+fn a_session_with_a_budget_that_woke_without_the_plugin_is_stopped() {
+    let fake = Fake::start();
+    fake.agent("dora", "x");
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/githost");
+    let r = start_runner(
+        &fake,
+        json!({ "plugin_dir": plugin, "wake_check_secs": 3 }),
+        json!({}),
+    );
+    std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
+    let script = r.home.join("agents/dora/.fake-claude.json");
+    std::fs::write(&script, json!({ "idleMs": 500 }).to_string()).unwrap();
+    let job = |id: &str, kind: &str| json!({ "id": id, "kind": kind, "agent": { "login": "dora", "budget": true }, "session": "s-dora-1" });
+    let asleep = |c: &(String, String, serde_json::Value)| {
+        c.1 == "/api/runner/sessions/s-dora-1/state" && c.2["state"] == "asleep"
+    };
+    fake.push_job(job("d1", "start"));
+    assert_eq!(ack_of(&fake, "d1", 60)["ok"], true);
+    fake.wait_call(30, asleep);
+
+    std::fs::write(
+        r.home.join("claude/fake/knobs.json"),
+        json!({ "skipMcp": true }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(&script, json!({ "busyMs": 60000 }).to_string()).unwrap();
+    fake.state.0.lock().unwrap().calls.clear();
+    fake.push_job(job("d2", "wake"));
+    assert_eq!(ack_of(&fake, "d2", 60)["ok"], true);
+    // Stopped though it's in the middle of a turn, and not woken into the same again.
+    fake.wait_call(30, asleep);
+    fake.push_job(job("d3", "wake"));
+    let a = ack_of(&fake, "d3", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(a["error"].as_str().unwrap().contains("Renew it"), "{a}");
+}
+
+#[test]
 fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     let fake = Fake::start();
     fake.agent("carol", "x");
@@ -596,6 +684,130 @@ fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     fake.push_job(json!({ "id": "c2", "kind": "start", "agent": { "login": "../escape" }, "session": "s-carol-2" }));
     let a = ack_of(&fake, "c2", 60);
     assert_eq!(a["ok"], false, "{a}");
+    drop(r);
+}
+
+/// Without githost's plugin nothing counts what a session spends or stops it, so an agent that has
+/// a budget isn't run at all, and the job says what to do about it. One without a budget is.
+#[test]
+fn an_agent_with_a_budget_runs_only_with_the_plugin() {
+    let start = |id: &str, budget: bool| json!({ "id": id, "kind": "start", "agent": { "login": "dora", "budget": budget }, "session": format!("s-{id}") });
+    let refused = |a: &serde_json::Value, why: &str| {
+        assert_eq!(a["ok"], false, "{a}");
+        let e = a["error"].as_str().unwrap();
+        assert!(e.contains("dora has a budget") && e.contains(why), "{e}");
+    };
+    let keeps =
+        |fake: &Fake| fake.wait_call(30, |c| c.1 == "/api/runner/report").2["budgets"].clone();
+
+    // Without the plugin, githost hears at once that this runner can't keep a budget.
+    let fake = Fake::start();
+    fake.agent("dora", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    assert_eq!(keeps(&fake), false);
+    fake.push_job(start("d1", true));
+    refused(&ack_of(&fake, "d1", 60), "has no `plugin_dir`");
+    drop(r);
+
+    // Nor does a folder with no plugin in it, another plugin's, or a relative path, which Claude
+    // Code would look for in the agent's folder.
+    let other = home();
+    std::fs::create_dir_all(other.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        other.join(".claude-plugin/plugin.json"),
+        r#"{ "name": "other" }"#,
+    )
+    .unwrap();
+    for (id, dir, why) in [
+        ("d2", json!(home()), "has no plugin in it"),
+        ("d3", json!(other), "isn't githost's plugin"),
+        ("d4", json!("plugins/githost"), "isn't an absolute path"),
+    ] {
+        let r = start_runner(&fake, json!({ "plugin_dir": dir }), json!({}));
+        fake.push_job(start(id, true));
+        refused(&ack_of(&fake, id, 60), why);
+        drop(r);
+    }
+
+    fake.state.0.lock().unwrap().calls.clear();
+    let r = start_runner(&fake, json!({ "plugin_dir": plugin() }), json!({}));
+    assert_eq!(keeps(&fake), true);
+    fake.push_job(start("d5", true));
+    let a = ack_of(&fake, "d5", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    drop(r);
+}
+
+fn plugin() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/githost")
+}
+
+/// A session started without the plugin doesn't get it by being resumed, so setting `plugin_dir`
+/// afterwards isn't enough for an agent with a budget: its session has to be a new one.
+#[test]
+fn a_session_started_without_the_plugin_isnt_woken_once_its_agent_has_a_budget() {
+    let fake = Fake::start();
+    fake.agent("dora", "x");
+    let job = |id: &str, kind: &str, session: &str, budget: bool| json!({ "id": id, "kind": kind, "agent": { "login": "dora", "budget": budget }, "session": session });
+    let asleep = |fake: &Fake, session: &str| {
+        let path = format!("/api/runner/sessions/{session}/state");
+        fake.wait_call(30, |c| c.1 == path && c.2["state"] == "asleep");
+    };
+    let mut r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dora/.fake-claude.json"),
+        json!({ "idleMs": 500 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(job("w1", "start", "s-w1", false));
+    let native = ack_of(&fake, "w1", 60)["native_id"].clone();
+    asleep(&fake, "s-w1");
+
+    // The runner is given the plugin, and the agent a budget.
+    unsafe { libc::kill(r.child.id() as i32, libc::SIGTERM) };
+    let _ = r.child.wait();
+    let home = r.home.clone();
+    r.home = PathBuf::from("/nonexistent-kept-for-the-restart");
+    let r = start_runner_in(home, &fake, json!({ "plugin_dir": plugin() }), json!({}));
+    fake.push_job(job("w2", "wake", "s-w1", true));
+    let a = ack_of(&fake, "w2", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(a["error"].as_str().unwrap().contains("Renew it"), "{a}");
+
+    // Stopped and started again: the same conversation would come back without the plugin, so it
+    // starts fresh in its folder, and says why.
+    fake.push_job(job("w3", "stop", "s-w1", true));
+    assert_eq!(ack_of(&fake, "w3", 60)["ok"], true);
+    let mut again = job("w4", "resume", "s-w4", true);
+    again["resumes"] = json!("s-w1");
+    again["native_id"] = native.clone();
+    fake.push_job(again);
+    let a = ack_of(&fake, "w4", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(a["resumed"], false, "{a}");
+    assert!(
+        a["why"]
+            .as_str()
+            .unwrap()
+            .contains("without githost's plugin"),
+        "{a}"
+    );
+    assert_ne!(a["native_id"], native, "{a}");
+
+    // That one has the plugin, so it sleeps and wakes as any other, and resumes after a stop.
+    asleep(&fake, "s-w4");
+    fake.push_job(job("w5", "wake", "s-w4", true));
+    let a = ack_of(&fake, "w5", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    fake.push_job(job("w6", "stop", "s-w4", true));
+    assert_eq!(ack_of(&fake, "w6", 60)["ok"], true);
+    let mut last = job("w7", "resume", "s-w7", true);
+    last["resumes"] = json!("s-w4");
+    last["native_id"] = a["native_id"].clone();
+    fake.push_job(last);
+    let a = ack_of(&fake, "w7", 60);
+    assert_eq!(a["resumed"], true, "{a}");
     drop(r);
 }
 

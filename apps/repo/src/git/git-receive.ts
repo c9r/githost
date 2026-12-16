@@ -57,6 +57,7 @@ import * as PushHooksLanding from "../pushhooks/pushhooks-landing.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
+import { pusherOf } from "../repo/acting.ts";
 import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
@@ -79,6 +80,8 @@ import {
   type Report,
   refusalOf,
 } from "./git.ts";
+import { overLimitWords } from "../repo/over-limit.ts";
+import type * as TenantPort from "../repo/tenant-port.ts";
 
 /** An import's refs/for refs: an import brings history, and opens no pull request (G-89). */
 const REVIEWS_NOT_YET =
@@ -212,8 +215,29 @@ async function startReceive(
     if (refusal === undefined) throw error;
     return refusal;
   }
-  return await openReceive(access, req);
+  const started = await openReceive(access, req);
+  // Reported as a pack bigger than the storage left is: git prints a report's words, and nothing of
+  // a 403 to the push itself.
+  return "overLimit" in started
+    ? {
+        report: refusedAll(
+          req.commands,
+          started.refs,
+          STORAGE_LIMIT,
+          overLimitWords(started.overLimit),
+        ),
+      }
+    : started;
 }
+
+/** What opening a receive answers: as git's push is told, but a plan's refusal as the Tenant gave it. */
+type ReceiveOpened =
+  | ReceiveStarted
+  | {
+      readonly overLimit: TenantPort.OverLimit;
+      /** The refs refused before storage was asked for. */
+      readonly refs: readonly RefReport[];
+    };
 
 /**
  * A receive's start, its caller's claim already checked: git's push (startReceive), or a ref pointed
@@ -222,7 +246,7 @@ async function startReceive(
 async function openReceive(
   access: Repo.ContextAccess,
   req: ReceiveStart,
-): Promise<ReceiveStarted> {
+): Promise<ReceiveOpened> {
   const once = roleOnce(access);
   let paths;
   let admin;
@@ -293,13 +317,16 @@ async function openReceive(
 
   const { context } = access;
   const repo = context.entity;
+  // Deleting refs sends no pack, and an account past its limit may still do it, to free space.
+  const deletes = req.commands.every((c) => c.new === ZERO_OID);
+  const reserved = deletes ? 0 : pushReservation(req.declared);
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
-    bytes: pushReservation(req.declared),
+    bytes: reserved,
     use: "push",
+    deletes,
   });
-  if (!held.ok) return { refused: "forbidden", message: held.message };
-  const reserved = pushReservation(req.declared);
+  if (!held.ok) return { overLimit: held, refs: refused };
 
   const now = Date.now();
   const id = crypto.randomUUID();
@@ -363,6 +390,7 @@ async function openReceive(
   return {
     started: {
       id,
+      notice: held.notice,
       engine: {
         grant,
         scope,
@@ -413,7 +441,7 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, more.message);
+  if (!more.ok) return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
@@ -726,6 +754,7 @@ function applyReceive(
             },
           },
           now,
+          { act },
         );
     if (applied.some((u) => fanout.quiet.has(u.name) && RefsSql.keeps(u)))
       ReplicationOps.recordTagsReplaced(context, context.entity, now);

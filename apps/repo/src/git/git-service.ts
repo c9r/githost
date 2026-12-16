@@ -273,7 +273,18 @@ async function postReceive(
       propose: proposeOptions(head.options.pushOptions),
     })
   ).json<{ report: Report }>();
-  return answer([line({ report: inOrder(head.commands, committed.report) })]);
+  const report = inOrder(head.commands, committed.report);
+  return answer([
+    line({
+      report:
+        s.notice === undefined
+          ? report
+          : {
+              ...report,
+              messages: [...(report.messages ?? []), "githost: " + s.notice],
+            },
+    }),
+  ]);
 }
 
 /**

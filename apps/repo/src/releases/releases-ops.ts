@@ -33,6 +33,7 @@ import {
   MAX_TAGS_ASKED,
   STALE_UPLOAD_MS,
 } from "./releases.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 const TAGS = "refs/tags/";
 const HEADS = "refs/heads/";
@@ -628,12 +629,7 @@ async function reserveAsset(
     bytes: reserve.bytes,
     use: "release-asset",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   return context.storage.transactionSync(() => {
     const release =
       ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");

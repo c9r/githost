@@ -179,7 +179,7 @@ async function repository(
         grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async (_t, r) => {
           tenant.reserved.push(r.bytes);
-          return tenant.overLimit
+          return tenant.overLimit && r.deletes !== true
             ? {
                 ok: false,
                 reason: "over-limit",
@@ -218,6 +218,7 @@ async function repository(
           }),
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
+        owns: async () => false,
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.
@@ -2428,11 +2429,44 @@ describe("RepoService POST /git/receive", () => {
       refused: "forbidden",
     });
     r.tenant.overLimit = true;
+    // As a report, whose words git prints: it shows only the number of a push's own 403.
     expect(await push(await pushClaim(OWNER), r.name, main, engine)).toEqual({
-      refused: "forbidden",
-      message: "acme is over its storage limit",
+      report: {
+        unpack: "acme is over its storage limit",
+        refs: [{ ref: "refs/heads/main", error: "storage limit" }],
+      },
     });
     expect(calls).toEqual([]);
+  });
+
+  it("lets a payer over its limit delete a branch, and refuses a push that also writes one", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/old", A],
+    ]);
+    r.tenant.overLimit = true;
+    const { engine } = fakeEngine((h) =>
+      h.commands.every((c) => c.new === ZERO_OID)
+        ? stored(h, { stored: false, objects: 0, bytes: 0 })
+        : stored(h),
+    );
+    const gone = { ref: "refs/heads/old", old: A, new: ZERO_OID };
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [gone, { ref: "refs/heads/more", old: ZERO_OID, new: B }],
+        engine,
+      ),
+    ).toMatchObject({
+      report: {
+        refs: [{ error: "storage limit" }, { error: "storage limit" }],
+      },
+    });
+    expect(
+      await push(await pushClaim(OWNER), r.name, [gone], engine),
+    ).toMatchObject({ report: { refs: [{ ref: gone.ref, ok: true }] } });
+    expect(r.tenant.reserved.at(-1)).toBe(0);
   });
 
   it("hands a path-limited writer's scopes to the engine and refuses a branch that leaves them", async () => {

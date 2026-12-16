@@ -224,6 +224,8 @@ function applyRefs(
             after: c.new,
             // Unknown counts as a rewrite (protect.rs's check): the outdate then reads both sides.
             forced: c.forced !== false,
+            act: write.act,
+            quiet: write.standsFor !== undefined,
           },
           now,
         );
