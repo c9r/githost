@@ -1445,7 +1445,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:56",
       check:
         "GET /api/instance (/api/signin) from outside is limited per client address (AnonLimiter), since it reads D1.",
-      system: "apps/api/src/rest/instance-ops.ts:29",
+      system: "apps/api/src/rest/instance-ops.ts:33",
       anchor: "!(await chargeAddress(",
       status: "same",
       how: "api's GET /api/instance (and /api/signin) charges the client address's limit (AnonLimiter) before it asks auth, 429 with Retry-After past it, failing closed (chargeAddress), whoever asks. The web's sign-in pages read auth's sign-in info themselves: a stranger's GET of one (/signin, /join/*) is charged to the same limit (apps/web/src/middleware.ts signInRead), and signed in, to the account's web bucket at verify.",
