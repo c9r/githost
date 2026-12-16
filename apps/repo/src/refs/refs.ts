@@ -1,6 +1,7 @@
 // The refs aspect's types: a repository's refs, the commands a push, merge or commit runs against
 // them, and their results. The compare-and-swap runs inside the caller's transactionSync, with the
 // pack row (plat-pack's receive) or the merge's commit, so refs never point at objects not listed.
+import type { Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** The all-zero id: a ref that doesn't exist (as `old`, a create; as `new`, a delete). */
@@ -119,8 +120,17 @@ interface RefWrite {
   readonly refs?: readonly (readonly string[])[] | null | undefined;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
+  /**
+   * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
+   * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
+   */
+  readonly choosesDefault?: boolean | undefined;
   /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
   readonly hook?: string | undefined;
+  /**
+   * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
+  readonly as?: "issue" | undefined;
+   */
 }
 
 /**

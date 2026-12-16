@@ -1136,6 +1136,15 @@ class TenantDomain extends DurableObject<Env> {
             limitParam(url, PAGE),
           ),
         );
+      case "GET /reach/repos/:repoId/shut-out":
+        return json(
+          ReachOps.shutOutOf(
+            access,
+            param(params, "repoId"),
+            intParam(url, "after", 0),
+            limitParam(url, PAGE),
+          ),
+        );
       case "POST /reach/access/:repoId": {
         const repoId = param(params, "repoId");
         const body = await readObject(request);
@@ -1168,6 +1177,14 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "PUT /reach/restore/:repoId/:accountId": {
         const body = await readObject(request);
+        if (body.role === null) {
+          ReachOps.restoreShutOut(
+            context,
+            param(params, "repoId"),
+            param(params, "accountId"),
+          );
+          return noContent();
+        }
         await ReachOps.restoreAccess(
           context,
           param(params, "repoId"),

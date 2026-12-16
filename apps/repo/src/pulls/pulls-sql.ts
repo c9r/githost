@@ -769,6 +769,39 @@ function selectOpenPullsForHeads(
   });
 }
 
+/** A pull that merged as one of the commits asked about (pulls_merged_oid). */
+interface MergedAs {
+  readonly number: number;
+  readonly mergedOid: Repo.Oid;
+  readonly headOid: Repo.Oid;
+  readonly headRepoId: number | null;
+  readonly authorId: Repo.AccountId;
+  readonly authorOwnerId: Repo.AccountId | null;
+}
+
+/** The pulls that merged as one of `oids`, with their own heads and who opened them. */
+function selectMergedAs(
+  sql: SqlStorage,
+  oids: readonly Repo.Oid[],
+): MergedAs[] {
+  return sql
+    .exec<{
+      number: number;
+      mergedOid: string;
+      headOid: string;
+      headRepoId: number | null;
+      authorId: number;
+      authorOwnerId: number | null;
+    }>(
+      "SELECT p.number, p.merged_oid AS mergedOid, p.head_oid AS headOid, p.head_repo_id AS headRepoId, " +
+        "i.author_id AS authorId, i.author_owner_id AS authorOwnerId " +
+        "FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.merged_oid IN (SELECT value FROM json_each(?)) ORDER BY p.number",
+      JSON.stringify(oids),
+    )
+    .toArray();
+}
+
 /** The pulls that had `oid` as a head or merged as it: the commit page's pulls. */
 function selectCommitPulls(
   sql: SqlStorage,
@@ -2122,6 +2155,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  MergedAs,
   PullRow,
   ReviewRow,
   ReviewCommentRow,
@@ -2223,6 +2257,7 @@ export {
   selectGoneHeadedIn,
   selectOpenPullsForHeads,
   selectCommitPulls,
+  selectMergedAs,
   insertRevision,
   selectLastPushAt,
   selectReviewers,
