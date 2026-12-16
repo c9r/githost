@@ -55,9 +55,11 @@ import {
   type RunOptions,
 } from "./selfhost/cf.ts";
 import { loadConfig, validHost } from "./selfhost/config.ts";
+import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
+import { takeCheckout } from "./selfhost/one-at-a-time.ts";
 import { zoneOf, type Zone } from "./selfhost/zone.ts";
 import {
   defaultSecretsDir,
@@ -144,6 +146,15 @@ if (inside(secretsDir, root))
 const keptFile = join(secretsDir, envFileName("system", env));
 const authFile = join(secretsDir, envFileName("auth", env));
 
+const busy = takeCheckout(
+  join(root, ".cloudflare", "selfhost-system.lock"),
+  `the ${plan ? "plan" : "deploy"} of ${host}`,
+);
+if (busy !== null)
+  fail(
+    `this checkout is busy with ${busy}. Two runs would mix their builds: wait for it, or use another checkout.`,
+  );
+
 // Read before anything is created: an instance with no way to sign in can't be claimed.
 const creds = providerCredentials(authFile);
 if ("error" in creds) fail(creds.error);
@@ -229,6 +240,30 @@ for (const w of WORKERS)
       name: rn(d.name),
       migrations: resolve(roleDir(w.role), d.migrationsDir),
     });
+// The first deploy (no database yet) must not take over a name something else answers at.
+const anyD1 = d1s[0]?.name ?? fail("no Worker declares a database");
+const first = !(
+  await mustJson<{ name: string }[]>(["d1", "list", "--name", anyD1])
+).some((x) => x.name === anyD1);
+if (first) {
+  const taken = await takenHosts(
+    [host, `www.${host}`, `api.${host}`, `mcp.${host}`],
+    (name) =>
+      mustJson<DnsRecord[]>([
+        "dns",
+        "records",
+        "list",
+        "--zone",
+        zoneName,
+        "--name-exact",
+        name,
+      ]),
+  );
+  if (taken.length > 0)
+    fail(
+      `these names already have DNS records, and a deploy would replace them:\n  ${taken.join("\n  ")}\nChoose another --host, or, if nothing needs them, delete them in the Cloudflare dashboard (${zoneName} › DNS › Records) and rerun.`,
+    );
+}
 for (const d of d1s) {
   const have = (
     await mustJson<{ uuid: string; name: string }[]>([
@@ -789,6 +824,14 @@ rmSync(uploadDir, { recursive: true, force: true });
 step("Done");
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
 say(`  https://${host} (api.${host}, mcp.${host})`);
+// Once someone has claimed the instance, the page says so (410) and the link does nothing. A page that
+// can't be reached yet (a new hostname's certificate takes minutes) is a new instance's.
+const claimPage = `https://${host}/join/claim`;
+const claimed = await fetch(claimPage, { signal: AbortSignal.timeout(20_000) })
+  .then((r) => r.status === 410)
+  .catch(() => false);
 say(
-  `\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  https://${host}/join/claim?code=${own.ADMIN_CLAIM}`,
+  claimed
+    ? "  it has its administrator"
+    : `\n  Claim the first administrator account (one use; anyone with this link can claim it). A new hostname\n  can take some minutes to answer, while Cloudflare makes its certificate:\n  ${claimPage}?code=${own.ADMIN_CLAIM}`,
 );
