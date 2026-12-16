@@ -233,6 +233,29 @@ async function tenantKeyGrant(
   ).json<Reach.KeyGrant>();
 }
 
+/** `PUT /reach/agent-keys/:accountId` (repo `authorize`), at the agent's home. */
+async function tenantNoteAgentKeys(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  repoId: number,
+): Promise<void> {
+  await callTenant(access, ref, "PUT", "/reach/agent-keys/" + seg(accountId), {
+    repoId,
+  });
+}
+
+/** `GET /reach/agent-keys/:accountId` (a front's or auth's `reach`), at the agent's home. */
+async function tenantAgentKeys(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Reach.AgentKeys> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/agent-keys/" + seg(accountId))
+  ).json<Reach.AgentKeys>();
+}
+
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
 async function tenantMembersWhich(
   access: Tenant.DomainAccess,
@@ -1128,7 +1151,9 @@ export {
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,
+  tenantAgentKeys as agentKeys,
   tenantKeyGrant as keyGrant,
+  tenantNoteAgentKeys as noteAgentKeys,
   tenantKeyStanding as keyStanding,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,

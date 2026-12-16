@@ -9,9 +9,11 @@
 // read again after it, and the write or the answer follows in the same synchronous stretch.
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
+import { keyShapeOf } from "@githost/lib/known-keys";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
+import type * as Tenant from "../tenant/tenant.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import * as Keys from "./keys.ts";
 import * as KeysSql from "./keys-sql.ts";
@@ -210,6 +212,7 @@ async function save(
       about: body.about,
       box,
       place: body.where,
+      shape: keyShapeOf(body.value, body.where.hosts),
       savedBy: by,
       savedAt: now,
     });
@@ -273,7 +276,13 @@ async function change(
       about: body.about ?? current.about,
       box,
       place,
-      ...(body.value === null ? {} : { savedBy: by, savedAt: now }),
+      ...(body.value === null
+        ? {}
+        : {
+            shape: keyShapeOf(body.value, place.hosts),
+            savedBy: by,
+            savedAt: now,
+          }),
       // Only what decides where the key goes: its page says who to ask about that.
       ...(body.value === null && body.where === null
         ? {}
@@ -290,18 +299,28 @@ function remove(access: Keys.ContextAccess, ref: Keys.Ref): void {
     throw notFound();
 }
 
+/** A call of this object's to a Tenant, about `agentId`. */
+async function tenantAccess(
+  context: Keys.Context,
+  agentId: number,
+): Promise<Tenant.DomainAccess> {
+  return {
+    TenantDomain: context.env.TenantDomain,
+    token: await mintRepoSeal(context.env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "authorize", for: agentId },
+      rid: crypto.randomUUID(),
+    }),
+  };
+}
+
 /** What the repository's payer's Tenant says the agent may do here now (1, and at most 1 more there). */
-async function standing(
+const standing = async (
   context: Keys.Context,
   tenantId: number,
   user: { readonly agentId: number; readonly ownerId: number },
-): Promise<Reach.KeyStanding> {
-  const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
-    sub: { kind: "service", purpose: "authorize", for: user.agentId },
-    rid: crypto.randomUUID(),
-  });
-  return await TenantClient.keyStanding(
-    { TenantDomain: context.env.TenantDomain, token },
+): Promise<Reach.KeyStanding> =>
+  await TenantClient.keyStanding(
+    await tenantAccess(context, user.agentId),
     { tenantId },
     {
       repoId: context.ref.repoId,
@@ -309,11 +328,21 @@ async function standing(
       homeId: user.ownerId,
     },
   );
-}
+
+/** What giving a key to such an agent is refused with. */
+const CANT: Readonly<Record<Reach.KeyRefusal, string>> = {
+  agent: "agent-ended",
+  stopped: "agent-stopped",
+  repository: "agent-no-access",
+};
+
+/** Whether the agent was cut off entirely since it was given this: restoring it doesn't give it back. */
+const isOver = (user: Keys.UserVal, endedAt: number | null): boolean =>
+  endedAt !== null && user.givenAt <= endedAt;
 
 const CUT_OFF: Readonly<Record<Reach.KeyRefusal, string>> = {
-  agent:
-    "this agent, or one above it, was stopped or cut off, or its access has ended",
+  agent: "this agent, or one above it, was cut off, or its access has ended",
+  stopped: "this agent is stopped, and can use it again once it's started",
   repository: "this agent doesn't have access to the key's repository",
 };
 
@@ -340,9 +369,16 @@ async function give(
   if (!stands.may)
     throw new HttpError({
       status: 422,
-      type: stands.why === "agent" ? "agent-stopped" : "agent-no-access",
+      type: CANT[stands.why],
       message: "It can't use this key: " + CUT_OFF[stands.why],
     });
+  // Its home hears first (1), so its list of where the agent has keys is never one short.
+  await TenantClient.noteAgentKeys(
+    await tenantAccess(context, agentId),
+    { tenantId: body.ownerId },
+    agentId,
+    context.ref.repoId,
+  );
   return storage.transactionSync(() => {
     settle(context, body);
     const key = KeysSql.selectKey(sql, ref);
@@ -377,6 +413,42 @@ function takeAway(
 ): void {
   if (!KeysSql.deleteUser(access.context.sql, { ...ref, agentId }))
     throw notFound();
+}
+
+/**
+ * GET /held, from the engine as it starts the agent's container: what the agent may use now, so each can
+ * have a stand-in there. It's never taken as leave: every use is asked again. One call to the Tenant,
+ * and none for an agent given nothing.
+ */
+async function held(access: Keys.ContextAccess): Promise<Keys.HeldAnswer> {
+  const { context } = access;
+  const { sql } = context;
+  const agentId = actingFor(access);
+  const given = (): readonly Keys.UserVal[] =>
+    KeysSql.selectUsesOf(sql, agentId, Date.now(), Keys.MAX_HELD + 1);
+  const owner = KeysSql.selectOwner(sql);
+  const [first] = given();
+  if (owner === undefined || first === undefined)
+    return { keys: [], more: false };
+  const stands = await standing(context, owner.tenantId, first);
+  if (!stands.may) return { keys: [], more: false };
+  const users = given().filter((user) => !isOver(user, stands.endedAt));
+  return {
+    keys: users.slice(0, Keys.MAX_HELD).flatMap((user) => {
+      const key = KeysSql.selectKey(sql, user);
+      return key === undefined
+        ? []
+        : [
+            {
+              key: idOf(context, key.number),
+              name: key.name,
+              shape: key.shape,
+              hosts: key.place.hosts,
+            },
+          ];
+    }),
+    more: users.length > Keys.MAX_HELD,
+  };
 }
 
 const refused = (message: string): Keys.UseAnswer => ({ may: false, message });
@@ -449,6 +521,7 @@ async function use(
   if (before === undefined || owner === undefined) return none;
   const stands = await standing(context, owner.tenantId, before.user);
   if (!stands.may) return refused(CUT_OFF[stands.why]);
+  if (isOver(before.user, stands.endedAt)) return none;
   const now = given();
   if (
     now === undefined ||
@@ -461,4 +534,4 @@ async function use(
   return { may: true, box: now.key.box, where: { hosts, headers } };
 }
 
-export { change, give, list, moved, remove, save, takeAway, use, view };
+export { change, give, held, list, moved, remove, save, takeAway, use, view };

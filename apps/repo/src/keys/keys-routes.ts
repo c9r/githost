@@ -69,9 +69,9 @@ const KEYS_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [MANAGE],
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped or agent-no-access when the Tenant (1) says it couldn't.",
+      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped, agent-ended or agent-no-access when the Tenant (1) says it couldn't. Its home notes the repository first (1).",
   },
   {
     aspect: "keys",
@@ -80,6 +80,15 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [MANAGE],
     subrequests: 0,
     summary: "Take the use away: the next one fails. 204.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/held",
+    accepts: [service(["engine"], "key")],
+    subrequests: 1,
+    summary:
+      "The keys this agent may use now, for its container's stand-ins: Keys.HeldAnswer. Asks the Tenant (1).",
   },
   {
     aspect: "keys",

@@ -3,7 +3,7 @@
 //
 // - its home (its owner's Tenant): it and every agent above it have a live grant that names the
 //   repository. A lead cut off stops those below it here at once, while its revocation is still working
-//   its way down to them;
+//   its way down to them. A stop is the agent's own: those under a stopped one carry on;
 // - the repository's payer's Tenant: it and everyone above it still has a role there. A public
 //   repository's openness isn't one.
 //
@@ -14,7 +14,7 @@ import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantClient from "../tenant-client.ts";
 import type * as Tenant from "../tenant.ts";
-import { storedGrant } from "./reach-grant.ts";
+import { isNoGrant, storedGrant } from "./reach-grant.ts";
 import * as ReachSql from "./reach-sql.ts";
 import type * as Reach from "./reach.ts";
 
@@ -33,10 +33,7 @@ function grantStands(
   if (grant.expiresAt !== null && grant.expiresAt <= now) return "agent";
   if (grant.repos === "all") return null;
   if (grant.repos.includes(repoId)) return null;
-  // What auth tells the home of an agent revoked or retired: a grant of nothing.
-  return grant.repos.length === 0 && Object.keys(grant.scopes).length === 0
-    ? "agent"
-    : "repository";
+  return isNoGrant(grant) ? "agent" : "repository";
 }
 
 /** `GET /reach/key-grant`, at the agent's home: its half, and the chain the other half needs. */
@@ -58,7 +55,45 @@ function keyGrant(
     const why = grantStands(context, id, repoId, now);
     if (why !== null) return { may: false, why };
   }
-  return { may: true, chain };
+  const own = ReachSql.selectGrant(context.sql, accountId);
+  if (own === undefined) return { may: false, why: "agent" };
+  if (own.stopped !== null) return { may: false, why: "stopped" };
+  return { may: true, chain, endedAt: own.endedAt };
+}
+
+/** Most repositories answered for one agent: past it the answer says there are more. */
+const MAX_AGENT_KEYS = 100;
+
+/** `PUT /reach/agent-keys/:accountId`, at the agent's home: it's about to be given a key of a repository. */
+function noteAgentKeys(
+  context: Tenant.Context,
+  accountId: number,
+  repoId: number,
+): void {
+  if (DirectorySql.selectAccount(context.sql, accountId)?.kind !== "Bot")
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such agent here",
+    });
+  ReachSql.insertAgentKeys(context.sql, accountId, repoId);
+}
+
+/** `GET /reach/agent-keys/:accountId`, at the agent's home: where it may have a key. */
+function agentKeys(
+  context: Tenant.Context,
+  accountId: number,
+): Reach.AgentKeys {
+  const repoIds = ReachSql.selectAgentKeys(
+    context.sql,
+    accountId,
+    MAX_AGENT_KEYS + 1,
+  );
+  return {
+    repoIds: repoIds.slice(0, MAX_AGENT_KEYS),
+    more: repoIds.length > MAX_AGENT_KEYS,
+    below: ReachSql.hasAgentKeysBelow(context.sql, accountId),
+  };
 }
 
 async function homeKeyGrant(
@@ -99,7 +134,9 @@ async function keyStanding(
         direct: true,
       }) > 0,
   );
-  return everyone ? { may: true } : { may: false, why: "repository" };
+  return everyone
+    ? { may: true, endedAt: held.endedAt }
+    : { may: false, why: "repository" };
 }
 
-export { keyGrant, keyStanding };
+export { agentKeys, keyGrant, keyStanding, noteAgentKeys };

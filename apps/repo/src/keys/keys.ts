@@ -7,6 +7,7 @@ import type {
   DurableObjectStorage,
 } from "@cloudflare/workers-types";
 import type * as KeyPlace from "@githost/lib/key-place";
+import type * as KnownKeys from "@githost/lib/known-keys";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type { Env } from "../cloudflare.ts";
 
@@ -16,6 +17,8 @@ const MAX_KEYS = 100;
 const MAX_USERS = 100;
 /** A key's value, at most, in characters: it travels in one header. */
 const MAX_VALUE = 8 * 1024;
+/** Most keys one agent is told of as it starts. */
+const MAX_HELD = 32;
 /** What a key is for, in a person's sentence: at most, in characters. */
 const MAX_ABOUT = 200;
 /** How many of a key's agents the list names; the key's own page has them all. */
@@ -42,6 +45,7 @@ interface KeyDef extends KeyRef {
   /** Sealed to the engine: nothing in this Worker opens it. */
   readonly box: string;
   readonly place: KeyPlace.Place;
+  readonly shape: KnownKeys.Shape;
   readonly savedBy: number;
   readonly savedAt: number;
 }
@@ -171,6 +175,25 @@ type UseAnswer =
     }
   | { readonly may: false; readonly message: string };
 
+/** A key an agent may use, for the engine to put a stand-in in its container as it starts. */
+interface KeyHeld {
+  /** Its id. */
+  readonly key: string;
+  /** The variable its programs look for. */
+  readonly name: string;
+  readonly shape: KnownKeys.Shape;
+  readonly hosts: readonly string[];
+}
+
+/**
+ * GET /held: the keys the claim's agent may use now. None for an agent that may use none, whatever the
+ * reason. `more`: it has been given others, past MAX_HELD, that it isn't told of.
+ */
+interface KeysHeldAnswer {
+  readonly keys: readonly KeyHeld[];
+  readonly more: boolean;
+}
+
 interface KeysContext {
   readonly env: Env;
   readonly storage: DurableObjectStorage;
@@ -187,6 +210,8 @@ export type {
   ChangeBody,
   GiveBody,
   KeyDef as Def,
+  KeyHeld as Held,
+  KeysHeldAnswer as HeldAnswer,
   KeyRef as Ref,
   KeyRow as Row,
   KeyVal as Val,
@@ -207,6 +232,7 @@ export {
   CLAUDE_HOST,
   LISTED_USERS,
   MAX_ABOUT,
+  MAX_HELD,
   MAX_KEYS,
   MAX_USERS,
   MAX_VALUE,

@@ -3,11 +3,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import * as KeyPlace from "@githost/lib/key-place";
 import migration0001 from "../../migrations/keys/0001-initial.sql";
+import { UNKNOWN_SHAPE, type Shape } from "@githost/lib/known-keys";
+import migration0002 from "../../migrations/keys/0002-shape.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
 const migrations: readonly Migration[] = [
   { aspect: "keys", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "keys", version: 2, name: "shape", sql: migration0002 },
 ];
 
 type KeyRow = {
@@ -16,6 +19,7 @@ type KeyRow = {
   readonly about: string;
   readonly box: string;
   readonly place: string;
+  readonly shape: string;
   readonly version: number;
   readonly savedBy: number;
   readonly savedAt: number;
@@ -35,7 +39,7 @@ type UserRow = {
 };
 
 const KEY_COLUMNS =
-  "number, name, about, box, place, version, saved_by AS savedBy, saved_at AS savedAt, " +
+  "number, name, about, box, place, shape, version, saved_by AS savedBy, saved_at AS savedAt, " +
   "changed_by AS changedBy, changed_at AS changedAt";
 const USER_COLUMNS =
   "number, agent_id AS agentId, from_id AS fromId, owner_id AS ownerId, " +
@@ -45,7 +49,11 @@ const USER_COLUMNS =
 function fromKeyRow(row: KeyRow): Keys.Val {
   const place = KeyPlace.readPlace(JSON.parse(row.place));
   if (typeof place === "string") throw new Error("key row: " + place);
-  return { ...row, place };
+  return {
+    ...row,
+    place,
+    shape: row.shape === "" ? UNKNOWN_SHAPE : (JSON.parse(row.shape) as Shape),
+  };
 }
 
 const fromUserRow = (row: UserRow): Keys.UserVal => ({
@@ -119,14 +127,15 @@ function insertKey(sql: SqlStorage, key: Keys.Def): Keys.Val {
   return fromKeyRow(
     sql
       .exec<KeyRow>(
-        "INSERT INTO keys_saved (number, name, about, box, place, version, saved_by, saved_at, " +
-          "changed_by, changed_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?) RETURNING " +
+        "INSERT INTO keys_saved (number, name, about, box, place, shape, version, saved_by, saved_at, " +
+          "changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?) RETURNING " +
           KEY_COLUMNS,
         key.number,
         key.name,
         key.about,
         key.box,
         JSON.stringify(key.place),
+        JSON.stringify(key.shape),
         key.savedBy,
         key.savedAt,
         key.savedBy,
@@ -141,12 +150,13 @@ function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
   return fromKeyRow(
     sql
       .exec<KeyRow>(
-        "UPDATE keys_saved SET about = ?, box = ?, place = ?, version = version + 1, saved_by = ?, " +
+        "UPDATE keys_saved SET about = ?, box = ?, place = ?, shape = ?, version = version + 1, saved_by = ?, " +
           "saved_at = ?, changed_by = ?, changed_at = ? WHERE number = ? RETURNING " +
           KEY_COLUMNS,
         key.about,
         key.box,
         JSON.stringify(key.place),
+        JSON.stringify(key.shape),
         key.savedBy,
         key.savedAt,
         key.changedBy,
@@ -183,6 +193,27 @@ function selectUsers(sql: SqlStorage, ref: Keys.Ref): readonly Keys.UserVal[] {
         USER_COLUMNS +
         " FROM keys_users WHERE number = ? ORDER BY given_at, agent_id",
       ref.number,
+    )
+    .toArray()
+    .map(fromUserRow);
+}
+
+/** What one agent was given by a person, and hasn't run out: `limit` at most, by the key's number. */
+function selectUsesOf(
+  sql: SqlStorage,
+  agentId: number,
+  now: number,
+  limit: number,
+): readonly Keys.UserVal[] {
+  return sql
+    .exec<UserRow>(
+      "SELECT " +
+        USER_COLUMNS +
+        " FROM keys_users WHERE agent_id = ? AND from_id = 0 AND (until IS NULL OR until > ?) " +
+        "ORDER BY number LIMIT ?",
+      agentId,
+      now,
+      limit,
     )
     .toArray()
     .map(fromUserRow);
@@ -282,6 +313,7 @@ export {
   selectOwner,
   selectUser,
   selectUsers,
+  selectUsesOf,
   takeNumber,
   updateKey,
   upsertUser,

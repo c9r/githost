@@ -144,7 +144,25 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "authorize")],
     subrequests: 0,
     summary:
-      "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or with no grant or chain kept, may not.",
+      "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or stopped, or with no grant or chain kept, may not.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/agent-keys/:accountId",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "At the agent's home, before a person's letting it use a key is written: {repoId}. 204; 404 when it isn't homed here.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/agent-keys/:accountId",
+    accepts: [service(["auth", "api", "web"], "reach")],
+    subrequests: 0,
+    summary:
+      "At the agent's home: the repositories where it may have a saved key, Reach.AgentKeys, and whether an agent below it may have one. Never too few; each repository says whether it still has one.",
   },
   {
     aspect: "reach",

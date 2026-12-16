@@ -120,6 +120,12 @@ async function takeAway(
   );
 }
 
+const held = async (
+  access: KeysAccess,
+  home: Keys.Home,
+): Promise<Keys.HeldAnswer> =>
+  (await call(access, home, "GET", "/held")).json<Keys.HeldAnswer>();
+
 const use = async (
   access: KeysAccess,
   home: Keys.Home,
@@ -128,4 +134,16 @@ const use = async (
   (await call(access, home, "POST", "/use", body)).json<Keys.UseAnswer>();
 
 export type { KeysAccess as Access };
-export { change, forget, give, list, moved, remove, save, takeAway, use, view };
+export {
+  change,
+  forget,
+  give,
+  held,
+  list,
+  moved,
+  remove,
+  save,
+  takeAway,
+  use,
+  view,
+};

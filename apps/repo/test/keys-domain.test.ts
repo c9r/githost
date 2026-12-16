@@ -153,6 +153,7 @@ const versions = new Map<number, number>();
 async function setGrant(
   agent: Agent,
   grant: Reach.AgentGrant | null,
+  stopped: Reach.AgentStop | null = null,
 ): Promise<void> {
   const version = (versions.get(agent.id) ?? -1) + 1;
   versions.set(agent.id, version);
@@ -160,6 +161,7 @@ async function setGrant(
     type: "account/grant",
     version,
     grant,
+    stopped,
   });
 }
 
@@ -371,6 +373,21 @@ async function transfer(
   await settleRepo(repoId);
 }
 
+/** What the engine would put in the agent's container as it starts. */
+async function held(
+  repoId: number,
+  agent: Agent,
+): Promise<readonly Keys.Held[]> {
+  const token = await testSeal({
+    iss: "engine",
+    key: TEST_KEYS.enginePrivate,
+    sub: { kind: "service", purpose: "key", for: agent.id },
+  });
+  return (
+    await ok(call<Keys.HeldAnswer>(keysOf(repoId), token, "GET", "/held"))
+  ).keys;
+}
+
 /** A repository with a key that an agent may use. */
 async function ready(given: Parameters<typeof makeAgent>[1] = {}) {
   const repoId = await makeRepo();
@@ -526,7 +543,37 @@ describe("the next use is refused once", () => {
     expect(await use(key, agent)).toMatchObject({ may: false });
   });
 
-  it("the agent is revoked", async () => {
+  it("the agent is stopped, and it has its keys again once it's started; those under it carry on", async () => {
+    const { repoId, agent, key } = await ready();
+    const child = await makeAgent(repoId, { maker: agent });
+    await ok(give(repoId, key, child));
+    await setGrant(agent, null, { at: 1, by: "p4701" });
+    const refused = await use(key, agent);
+    expect(refused.may ? "" : refused.message).toContain("stopped");
+    expect(await held(repoId, agent)).toEqual([]);
+    expect(await use(key, child)).toMatchObject({ may: true });
+    expect(await give(repoId, key, agent)).toMatchObject({
+      status: 422,
+      body: { type: "agent-stopped" },
+    });
+    await setGrant(agent, null);
+    expect(await use(key, agent)).toMatchObject({ may: true });
+  });
+
+  it("the agent is revoked, and restoring it doesn't bring its keys back", async () => {
+    const { repoId, agent, key } = await ready();
+    await setGrant(agent, NO_GRANT);
+    expect(await use(key, agent)).toMatchObject({ may: false });
+    await setGrant(agent, grantOn("all"));
+    expect(await use(key, agent)).toMatchObject({ may: false });
+    expect(await held(repoId, agent)).toEqual([]);
+    // Nothing but a person's giving it again does. (In another millisecond than the revoke.)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await ok(give(repoId, key, agent));
+    expect(await use(key, agent)).toMatchObject({ may: true });
+  });
+
+  it("the agent is revoked, before anything else", async () => {
     const { agent, key } = await ready();
     await setGrant(agent, NO_GRANT);
     expect(await use(key, agent)).toMatchObject({ may: false });
@@ -585,6 +632,11 @@ describe("the next use is refused once", () => {
       chain: "damaged",
     });
     expect(await use(key, agent)).toMatchObject({ may: false });
+    await tell(agent.id, agent.ownerId, {
+      type: "account/chain",
+      chain: agent.chain,
+    });
+    expect(await use(key, agent)).toMatchObject({ may: true });
   });
 
   it("the repository changes hands: every use ends, and isn't back if it returns", async () => {
@@ -856,6 +908,76 @@ describe("the list", () => {
   });
 });
 
+describe("what an agent has", () => {
+  it("is told to the engine as its container starts: the key's name, where it goes and its kind, never the key", async () => {
+    const repoId = await makeRepo();
+    const [agent, other] = [await makeAgent(repoId), await makeAgent(repoId)];
+    const token = "cfut_" + "Ab1".repeat(15);
+    const known = await save(repoId, {
+      name: "CLOUDFLARE_API_TOKEN",
+      value: token,
+      where: { ...WHERE, hosts: ["api.cloudflare.com"] },
+    });
+    const plain = await save(repoId);
+    await save(repoId, { name: "NOT_GIVEN" });
+    expect(await held(repoId, agent)).toEqual([]);
+    for (const key of [known, plain]) await ok(give(repoId, key, agent));
+    expect(await held(repoId, agent)).toEqual([
+      {
+        key: known.id,
+        name: "CLOUDFLARE_API_TOKEN",
+        shape: { prefix: "cfut_", length: token.length, alphabet: "base62" },
+        hosts: ["api.cloudflare.com"],
+      },
+      {
+        key: plain.id,
+        name: "SITE_TOKEN",
+        shape: { prefix: "", length: 40, alphabet: "base62" },
+        hosts: [HOST],
+      },
+    ]);
+    expect(await held(repoId, other)).toEqual([]);
+    await ok(asPerson(repoId, "DELETE", "/keys/" + String(known.number)));
+    expect((await held(repoId, agent)).map((k) => k.key)).toEqual([plain.id]);
+  });
+
+  it("is kept at its home by repository, with whether an agent below it has any, and never one short", async () => {
+    const [here, there] = [await makeRepo(), await makeRepo(ORG)];
+    const lead = await makeAgent(here);
+    const agent = await makeAgent(here, { maker: lead });
+    const beside = await makeAgent(here);
+    const kept = async (a: Agent) => {
+      const token = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: { kind: "service", purpose: "reach", for: a.id },
+      });
+      const path = "/reach/agent-keys/" + String(a.id);
+      return ok(call<Reach.AgentKeys>(tenantOf(OWNER), token, "GET", path));
+    };
+    const none = { repoIds: [], more: false };
+    expect(await kept(agent)).toMatchObject(none);
+    expect(await kept(lead)).toMatchObject({ ...none, below: false });
+    const key = await save(here);
+    await ok(give(here, key, agent));
+    expect(await kept(agent)).toEqual({
+      repoIds: [here],
+      more: false,
+      below: false,
+    });
+    expect(await kept(lead)).toEqual({ ...none, below: true });
+    expect(await kept(beside)).toEqual({ ...none, below: false });
+    // Another owner's repository tells the agent's home, not its own.
+    const visitor = await makeAgent(there);
+    await ok(give(there, await save(there), visitor));
+    expect(await kept(visitor)).toMatchObject({ repoIds: [there] });
+    // Taken away, it stays listed: the repository is who says it has none.
+    const path = "/keys/" + String(key.number) + "/users/" + String(agent.id);
+    await ok(asPerson(here, "DELETE", path));
+    expect(await kept(agent)).toMatchObject({ repoIds: [here] });
+  });
+});
+
 describe("what's refused", () => {
   it("an address that has a key of its own, and githost's", async () => {
     const repoId = await makeRepo();
@@ -924,8 +1046,8 @@ describe("what's refused", () => {
     const cut = await makeAgent(repoId, { grant: NO_GRANT });
     for (const [agent, type] of [
       [outside, "agent-no-access"],
-      [cut, "agent-stopped"],
-      [{ ...cut, id: 2 ** 40 + 999_999 }, "agent-stopped"],
+      [cut, "agent-ended"],
+      [{ ...cut, id: 2 ** 40 + 999_999 }, "agent-ended"],
     ] as const)
       expect(await give(repoId, key, agent)).toMatchObject({
         status: 422,

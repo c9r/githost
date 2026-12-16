@@ -133,17 +133,30 @@ interface KeyQuery {
   readonly homeId: number;
 }
 
-/** Cut off, itself or an agent above it; or without access to the repository. */
-type KeyRefusal = "agent" | "repository";
+/** Cut off, itself or an agent above it; stopped for now; or without access to the repository. */
+type KeyRefusal = "agent" | "stopped" | "repository";
 
+/** `endedAt`: when the agent last had no grant at all. What it was given before then isn't its any more. */
 type KeyStanding =
-  | { readonly may: true }
+  | { readonly may: true; readonly endedAt: number | null }
   | { readonly may: false; readonly why: KeyRefusal };
 
 /** `GET /reach/key-grant`, at the agent's home: its half of that, with who is above it. */
 type KeyGrant =
-  | { readonly may: true; readonly chain: readonly number[] }
+  | {
+      readonly may: true;
+      readonly chain: readonly number[];
+      readonly endedAt: number | null;
+    }
   | { readonly may: false; readonly why: KeyRefusal };
+
+/** `GET /reach/agent-keys/:accountId`: every repository where the agent may have a key, and maybe others. */
+interface AgentKeys {
+  readonly repoIds: readonly number[];
+  readonly more: boolean;
+  /** Whether an agent below it may have one: it can start those, and tell them what to do with it. */
+  readonly below: boolean;
+}
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
 interface WhichBody {
@@ -619,6 +632,7 @@ const countedAs = (
 export type {
   KeyGrant,
   KeyQuery,
+  AgentKeys,
   KeyRefusal,
   KeyStanding,
   TeamRepo,
