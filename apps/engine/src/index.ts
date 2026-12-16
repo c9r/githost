@@ -146,10 +146,19 @@ export class KeyDoor extends WorkerEntrypoint<
       await req.body?.cancel();
       return new Response("githost: no container calls this", { status: 403 });
     }
+    // A door closed (a mirror's, after its push): the host is refused, since an intercept can't be removed.
+    if (standIns.length === 0) {
+      await req.body?.cancel();
+      return new Response(
+        `githost: this container's calls to ${host} are closed`,
+        { status: 403 },
+      );
+    }
     const githost = githostOf(this.env);
     // The mirror's plain HTTP, on the same machine, goes on as HTTPS; nothing else is upgraded.
     const url = new URL(req.url);
-    const sent = upgrade === true && url.protocol === "http:" ? https(url, req) : req;
+    const sent =
+      upgrade === true && url.protocol === "http:" ? https(url, req) : req;
     return await keyEgress(sent, {
       who: AgentKeys.whoOf(caller),
       host,

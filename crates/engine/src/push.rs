@@ -3,6 +3,7 @@
 //!
 //! - Body: `{packs: [key], remote: "http://github.com/owner/name.git", standIn, refs: [[name, oid]]}`.
 //!   `remote` is plain HTTP on purpose: EngineDomain intercepts the host
+//!   on this machine and the key door sends it on as HTTPS, putting the real key in place of `standIn`
 //!   (never in this container).
 //! - Discovery (`GET info/refs?service=git-receive-pack`), then each ref whose remote tip differs is
 //!   a command. A remote tip that isn't an ancestor of ours is refused here (`not a fast-forward`):
