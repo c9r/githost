@@ -59,8 +59,8 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/index.ts:424",
     check:
       "Every /api request is metered, 1 per request, writes toward the secondary limit; 429 past it.",
-    system: "apps/api/src/admin/admin-ops.ts:85",
-    anchor: "meter: ADMIN_METER,",
+    system: "apps/api/src/admin/admin-ops.ts:93",
+    anchor: "? ADMIN_READ_METER",
     status: "same",
     how: "",
     owner: "plat-fetch",
