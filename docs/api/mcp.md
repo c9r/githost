@@ -186,7 +186,8 @@ decision's, where whoever it asks decides in one tap.
   `initialize` handshake. Any other version is 400, `-32022`, with the supported list.
 - **Auth.** No token, or one that doesn't verify: 401 with `WWW-Authenticate: Bearer`.
 - **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error",
-  "type"}`. An unknown tool is JSON-RPC `-32602`.
+  "type"}`. An unknown tool is JSON-RPC `-32602`. An argument a tool doesn't take is refused, with the closest one it
+  does, rather than dropped.
 
 | Tool                                                                                                       | What it reads or writes, with the API route where there is one                                                                                                                                                                                                                                                                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
