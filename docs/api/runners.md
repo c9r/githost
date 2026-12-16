@@ -29,7 +29,8 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/claude-key
 ```
 
 Anthropic bills you for what your agents use. An organization's owners give its key at
-`/api/v3/orgs/<org>/claude-key`, and its agents run on that one.
+`/api/v3/orgs/<org>/claude-key`, and its agents run on that one. On the web, it's **On githost** under **Settings › Where agents run**,
+or the organization's.
 
 | Request                      | What it does                                                                                                                                                    |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
