@@ -63,6 +63,18 @@ const workflowsView = (
         lastUsedAt: lastUsedAt ?? null,
       };
 
+const mirrorView = (
+  row: KeysSql.MirrorRow | undefined,
+  lastUsedAt: number | undefined,
+): Keys.MirrorView | null =>
+  row === undefined
+    ? null
+    : {
+        givenBy: row.givenBy,
+        givenAt: row.givenAt,
+        lastUsedAt: lastUsedAt ?? null,
+      };
+
 const viewOf = (
   context: Keys.Context,
   key: Keys.Val,
@@ -71,7 +83,11 @@ const viewOf = (
   const lastSent = KeysSql.selectLastSent(context.sql, key.number);
   const workflows = workflowsView(
     KeysSql.selectWorkflows(context.sql, key.number).get(key.number),
-    KeysSql.selectJobsLastSent(context.sql, key.number).get(key.number),
+    KeysSql.selectLastSentBy(context.sql, "job", key.number).get(key.number),
+  );
+  const mirror = mirrorView(
+    KeysSql.selectMirror(context.sql, key.number).get(key.number),
+    KeysSql.selectLastSentBy(context.sql, "mirror", key.number).get(key.number),
   );
   return {
     id: idOf(context, key.number),
@@ -89,6 +105,7 @@ const viewOf = (
       null,
     users: users.map(userView(lastSent)),
     workflows,
+    mirror,
     taken: takenOf(context, key.number),
     restored: key.sealedAs !== undefined,
   };
@@ -105,9 +122,11 @@ function takenOf(context: Keys.Context, number: number): Keys.TakenView | null {
   const who: Keys.TakenView["who"] | null =
     entry.who.kind === "workflows"
       ? { kind: "workflows" }
-      : typeof entry.who.id === "number"
-        ? { kind: "agent", id: entry.who.id }
-        : null;
+      : entry.who.kind === "mirror"
+        ? { kind: "mirror" }
+        : typeof entry.who.id === "number"
+          ? { kind: "agent", id: entry.who.id }
+          : null;
   if (who === null) return null;
   return {
     who,
@@ -177,6 +196,8 @@ function settled(
         KeysSql.deleteUsers(sql);
         // Given to the last owner's workflows, by its people.
         KeysSql.deleteAllWorkflows(sql);
+        // Given to the last owner's mirror, by its people: whoever has it now sets up their own.
+        KeysSql.deleteAllMirror(sql);
         // A job started under the last owner was given what that owner chose.
         KeysSql.deleteJobs(sql);
         // Asked of the last owner, by agents whoever has it now didn't choose.
@@ -314,7 +335,9 @@ function list(access: Keys.ContextAccess): Keys.Answer {
   const users = KeysSql.selectFirstUsers(context.sql, Keys.LISTED_USERS);
   const lastSent = KeysSql.selectKeysLastSent(context.sql);
   const workflows = KeysSql.selectWorkflows(context.sql);
-  const jobsSent = KeysSql.selectJobsLastSent(context.sql);
+  const jobsSent = KeysSql.selectLastSentBy(context.sql, "job");
+  const mirror = KeysSql.selectMirror(context.sql);
+  const mirrorSent = KeysSql.selectLastSentBy(context.sql, "mirror");
   return {
     canSave: canSeal(context.env.KEYS_PUBLIC_KEYS),
     keys: KeysSql.selectKeys(context.sql).map((key) => {
@@ -334,6 +357,7 @@ function list(access: Keys.ContextAccess): Keys.Answer {
           workflows.get(key.number),
           jobsSent.get(key.number),
         ),
+        mirror: mirrorView(mirror.get(key.number), mirrorSent.get(key.number)),
       };
     }),
   };
@@ -677,6 +701,59 @@ function takeWorkflows(
     !write(access, body, now, () => KeysSql.deleteWorkflows(context.sql, ref))
   )
     throw notFound();
+}
+
+/**
+ * PUT /keys/:number/mirror: the repository's mirror may push with it, from its next push. Repo lets only someone
+ * who may give a key give this (requireChosen), as for an agent. Given again, it's the new giver's.
+ */
+function giveMirror(
+  access: Keys.ContextAccess,
+  ref: Keys.Ref,
+  body: Keys.MirrorBody,
+  now: number,
+): Keys.View {
+  const { context } = access;
+  const { sql } = context;
+  const givenBy = actingFor(access);
+  return write(access, body, now, () => {
+    const key = KeysSql.selectKey(sql, ref);
+    if (key === undefined) throw notFound();
+    KeysSql.putMirror(sql, { number: ref.number, givenBy, givenAt: now });
+    return viewOf(context, key, KeysSql.selectUsers(sql, ref));
+  });
+}
+
+/** DELETE /keys/:number/mirror: the mirror's next request with it is refused, and no push starts with it. */
+function takeMirror(
+  access: Keys.ContextAccess,
+  ref: Keys.Ref,
+  body: Keys.Write,
+  now: number,
+): void {
+  const { context } = access;
+  if (!write(access, body, now, () => KeysSql.deleteMirror(context.sql, ref)))
+    throw notFound();
+}
+
+/**
+ * GET /mirror/:name, from Repo's mirror as it's set up and as each push starts: this repository's key `name`, as
+ * a stand-in takes it, and who gave it to the mirror; both null unless it's given to the mirror now.
+ */
+function mirrorKey(
+  access: Keys.ContextAccess,
+  name: string,
+): Keys.MirrorKeyAnswer {
+  const { context } = access;
+  const { sql } = context;
+  const key = KeysSql.selectKeys(sql).find((k) => k.name === name);
+  const given =
+    key === undefined
+      ? undefined
+      : KeysSql.selectMirror(sql, key.number).get(key.number);
+  return key === undefined || given === undefined
+    ? { key: null, givenBy: null }
+    : { key: heldOf(context, key), givenBy: given.givenBy };
 }
 
 /** DELETE /keys/:number/users/:agentId: its next request with the key is refused. */
@@ -1069,6 +1146,57 @@ function answerJobUses(
 }
 
 /**
+ * POST /use for the repository's mirror (the engine's `mirror-key` claim): each use alone, answered only for a
+ * key of this object's own repository that's given to the mirror as it's asked, and by where the key may go. A
+ * key of another repository's is never answered here, whatever its id says. No Tenant is asked: Repo's
+ * mirror checked who set it up as the push started, and taking the key away refuses the next request.
+ */
+function mirrorUse(
+  access: Keys.ContextAccess,
+  body: Keys.MirrorUseBody,
+  now: number,
+): Keys.UseAnswer {
+  const { context } = access;
+  const answer = answerMirrorUses(access, body);
+  record(
+    context,
+    { kind: "mirror", id: context.ref.repoId },
+    body.uses,
+    answer,
+    now,
+  );
+  return answer;
+}
+
+function answerMirrorUses(
+  access: Keys.ContextAccess,
+  { uses }: Keys.MirrorUseBody,
+): Keys.UseAnswer {
+  const { context } = access;
+  const { sql } = context;
+  const given = KeysSql.selectMirror(sql);
+  const none = refused("this key isn't given to this repository's mirror");
+  return {
+    answers: uses.map((asked) => {
+      const id = KeyPlace.parseKeyId(asked.key);
+      if (
+        id === undefined ||
+        id.scope !== Keys.keysName(context.ref) ||
+        !given.has(id.number)
+      )
+        return none;
+      const key = KeysSql.selectKey(sql, { number: id.number });
+      if (key === undefined) return none;
+      const { hosts, headers } = key.place;
+      const verdict = KeyPlace.judge(key.place, asked);
+      return verdict.may
+        ? { may: true, box: key.box, where: { hosts, headers } }
+        : refused(misplaced(key, asked, verdict.why));
+    }),
+  };
+}
+
+/**
  * POST /asks: the agent the claim is for asks for a key it lacks. One open ask an agent and name (asked again,
  * it replaces the last), at most MAX_ASKS here. 409 when it may use a key of that name already.
  */
@@ -1257,15 +1385,19 @@ export {
   startJob,
   give,
   giveWorkflows,
+  giveMirror,
   givenTo,
   held,
   list,
+  mirrorKey,
+  mirrorUse,
   moved,
   purged,
   remove,
   save,
   takeAway,
   takeWorkflows,
+  takeMirror,
   use,
   view,
   write,
