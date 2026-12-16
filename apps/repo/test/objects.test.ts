@@ -497,7 +497,7 @@ describe("POST /objects/ref", () => {
     await withCollab(async (base) => {
       const w = world(base);
       await expect(point(w, "refs/archive/x", MAIN)).rejects.toMatchObject({
-        status: 422,
+        status: 403,
         code: "ref_reserved",
       });
     });

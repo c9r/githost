@@ -993,8 +993,10 @@ describe("RepoService POST /git/receive", () => {
           {
             ref: "refs/heads/ended/builder-7/20261213T2315Z",
             error: "refs/heads/ended/* takes only an agent's own ended work",
+            code: "ref_reserved",
           },
         ],
+        messages: ["githost: refusal code: ref_reserved"],
       },
     });
     // A job that asked only to read may fetch but not push.

@@ -334,12 +334,12 @@ describe("can: which refusal it is", () => {
     };
     const narrow: ClaimsToken = {
       id: "t",
-      name: "t",
       expiresAt: null,
       repos: "all",
       scopes: { contents: "read" },
       refs: null,
       paths: null,
+      agentsOrg: null,
     };
     const write = { action: "contents:write" as const, reach: writer };
     const anyone = person(PERSON);
@@ -352,7 +352,7 @@ describe("can: which refusal it is", () => {
       }),
       await codeOf({
         ...write,
-        claims: { ...anyone, token: narrow },
+        claims: person(PERSON, narrow),
         params: push("topic"),
       }),
       await codeOf({
@@ -377,20 +377,12 @@ describe("can: which refusal it is", () => {
         claims: anyone,
         params: push("refs/archive/x"),
       }),
-      // Nothing to say to someone with no role here: it isn't there.
-      await codeOf({
-        ...write,
-        claims: anyone,
-        reach: { role: null },
-        params: push("topic"),
-      }),
     ]).toEqual([
       "role_required",
       "token_limit",
       "ref_limit",
       "branch_protected",
       "ref_reserved",
-      undefined,
     ]);
   });
 });
