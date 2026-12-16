@@ -138,7 +138,11 @@ function prepare(
       "not-mergeable",
       "Merge method " + req.method + " is not allowed on this repository",
     );
-  if (req.sha !== undefined && req.sha !== pull.headOid)
+  // The head the caller saw, or that with comments on an issue since: the code they saw either way.
+  if (
+    req.sha !== undefined &&
+    !ProvenanceSql.sameCode(sql, req.sha, pull.headOid)
+  )
     return refused(409, "conflict", HEAD_MOVED);
   return {
     baseRef: pull.baseRef,
