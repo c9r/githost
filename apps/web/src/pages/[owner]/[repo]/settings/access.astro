@@ -105,7 +105,7 @@ const editLogin = formError && failed === "change" ? typed.login : q.get("edit")
 const readmit = view.shutOut.find((a) => a.login === editLogin);
 const editing = !manage
   ? undefined
-  : (collaborators.find((c) => c.login === editLogin) ?? (readmit && { login: readmit.login, permission: "push" as Permission, refPatterns: null }));
+  : (collaborators.find((c) => c.login === editLogin) ?? (readmit && { login: readmit.login, permission: "push" as Permission, refPatterns: null, paths: null }));
 const adding = manage && !editing && (q.get("add") === "1" || (formError !== null && failed === "add"));
 const removing = manage && q.get("confirm") === "remove" ? collaborators.find((c) => c.login === q.get("login")) : undefined;
 const canceling = manage && q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
