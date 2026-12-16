@@ -7,8 +7,7 @@ order: 6
 # GitHub CLI
 
 The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
-its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`; with
-`--system`, against the split system (`pnpm serve:system`), which serves gh's local hosts the same way.
+its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm serve:system`.
 
 **Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.ts` downloads it from GitHub's release
 downloads, checks its SHA-256, and prints the binary's path. It is cached in `$GITHOST_GH_CACHE`,
@@ -37,7 +36,7 @@ gh's git credential helper sends HTTP Basic `x-access-token:<token>`. githost ac
 token's own principal, as GitHub does; `x-access-token` is a reserved login. Basic
 `<name>:<token>` still has to name the token's own principal.
 
-**Local (`pnpm acceptance:serve`, plain http):** gh has no setting for an http enterprise host.
+**Local (`pnpm serve:system`, plain http):** gh has no setting for an http enterprise host.
 Its one http exception is the host name `github.localhost`, which it maps to
 `http://api.github.localhost/<path>` (REST, without `/api/v3`) and
 `http://api.github.localhost/graphql`, with git at `http://github.localhost/<owner>/<repo>.git`.
@@ -61,13 +60,13 @@ proxy). Serve's `$PORT` is workerd itself, which takes those absolute-form reque
 whole, and routes exactly these two host names to a small Worker of serve's own
 (`scripts/gh-local.ts`, never deployed), which rewrites them onto the production paths:
 
-| gh sends | the gateway gets |
+| gh sends | githost gets |
 |---|---|
 | `http://api.github.localhost/graphql` | `/api/graphql` |
 | `http://api.github.localhost/<path>` | `/api/v3/<path>` |
 | `http://github.localhost/<path>` | `/<path>` (git, the UI) |
 
-Another port on those hosts gets `403`. Any other absolute-form target goes to the gateway, which
+Another port on those hosts gets `403`. Any other absolute-form target goes to githost, which
 answers it as itself and forwards nothing, and workerd refuses `CONNECT`: serve is not an open proxy.
 gh follows the URLs githost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
 `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT`). Go doesn't proxy loopback addresses, so gh reaches them
@@ -97,16 +96,16 @@ and the resulting state over REST:
   `--name-only`), `checkout`, `comment`, `review --approve | --comment | --request-changes`,
   `merge --merge | --squash --delete-branch | --auto | --disable-auto` (auto-merge waits on a required
   check), `close`;
-- `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`.
+- `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`;
+- `gh issue create --label --assignee --milestone`,
+  `gh issue edit` (title, body, `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`,
+  `--milestone`/`--remove-milestone`), `gh issue comment --edit-last` / `--delete-last`;
+  `gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, an unchanged `--base`,
+  reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
+  `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
+  as a team slug.
 
-On the split system (`--system`), also: `gh issue create --label --assignee --milestone`,
-`gh issue edit` (title, body, `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`,
-`--milestone`/`--remove-milestone`), `gh issue comment --edit-last` / `--delete-last`;
-`gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, an unchanged `--base`,
-reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
-`gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
-as a team slug. main's gateway doesn't serve these; the suite reports them PENDING there.
-`gh pr update-branch` isn't served on either.
+`gh pr update-branch` isn't served.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends
@@ -125,12 +124,10 @@ depends on something githost doesn't have.
 - `gh search …` and `gh status`: GitHub's search GraphQL (`search(type: …)`) isn't served.
   `gh issue list` / `gh pr list` with `--search`, `--label`, `--author`, `--assignee`,
   `--mention` or `--milestone` go through the same search (`IssueSearch`, `PullRequestSearch`).
-- Metadata on create or edit: `--label`, `--assignee`, `--reviewer`, `--milestone`, `--project`
-  (`RepoMetadata`, `ReplaceActorsForAssignable`, `RequestReviewsByLogin`, `UpdateProjectV2Items`),
-  and `gh issue edit` / `gh pr edit` in general.
+- `--project`, on any command.
 - `gh repo create --template`, `--add-readme`, `--gitignore`, `--license`; `gh repo fork`,
   `gh repo edit`, `gh repo delete`, `gh repo list`, `gh repo sync`.
-- `gh pr ready`, `gh pr reopen`, and PR and issue templates (`Repository_fields`).
+- PR and issue templates (`Repository_fields`).
 - `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
   `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
   Several of these have REST endpoints here, but gh's use of them isn't tested.

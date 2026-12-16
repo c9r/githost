@@ -23,7 +23,6 @@ import {
   labelShape,
   milestoneShape,
 } from "@githost/github-shapes/issues";
-import { teamId } from "@githost/github-shapes/orgs";
 import { person } from "@githost/github-shapes/people";
 import {
   pullShape,
@@ -362,9 +361,7 @@ function detail(
           ? {}
           : { requested_reviewer: person(s, reviewer) }),
         // Its name is the organization's, which the Repo doesn't keep: GitHub's id alone.
-        ...(team === undefined
-          ? {}
-          : { requested_team: { id: teamId(entity.ownerId, team) } }),
+        ...(team === undefined ? {} : { requested_team: { id: team } }),
       });
     }
     case "synchronize":
