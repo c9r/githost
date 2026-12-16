@@ -22,6 +22,13 @@ void describe("queueListAnswer", () => {
     };
     assert.deepEqual(a.result, [{ queue_id: "w1", queue_name: "g-wake" }]);
   });
+  void it("finds several names asked at once", () => {
+    const a = queueListAnswer(
+      queues,
+      new URLSearchParams("name=g-wake&name=g-dead&page=1"),
+    ) as { result: QueueEntry[] };
+    assert.deepEqual(a.result.map((q) => q.queue_id).sort(), ["d1", "w1"]);
+  });
   void it("answers none for a queue no Worker consumes", () => {
     const a = queueListAnswer(queues, new URLSearchParams("name=g-new")) as {
       result: QueueEntry[];

@@ -52,16 +52,19 @@ export async function consumedQueues(
   return queues;
 }
 
-/** The list's answer for `search` (`name`, `page`) from `queues`, in the API's envelope. */
+/**
+ * The list's answer for `search` from `queues`, in the API's envelope: `name` (cf deploy asks for all
+ * a Worker consumes at once, `name=a&name=b`) and `page`.
+ */
 export function queueListAnswer(
   queues: Map<string, QueueEntry>,
   search: URLSearchParams,
 ): unknown {
-  const name = search.get("name");
+  const names = new Set(search.getAll("name"));
   const page = Number(search.get("page") ?? "1");
   const all =
-    name !== null
-      ? [...queues.values()].filter((q) => q.queue_name === name)
+    names.size > 0
+      ? [...queues.values()].filter((q) => names.has(q.queue_name))
       : [...queues.values()];
   const result = page === 1 ? all : [];
   return {
