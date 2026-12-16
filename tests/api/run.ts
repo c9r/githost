@@ -2516,10 +2516,18 @@ async function main() {
   runner.close();
   const t = h;
   if (part("collab")) {
-    const collabRepo = await collab(t).catch((e) => {
-      failures++;
-      console.log(`FAIL collab setup: ${(e as Error).message}`);
-    });
+    // COLLAB_ONLY=overlap,watches runs just those of the independent sections (and not the first three
+    // chained ones); a scratch aid for iterating, unset in a real run.
+    const only = (process.env["COLLAB_ONLY"] ?? "").split(",").filter(Boolean);
+    const on = (k: string) => only.length === 0 || only.includes(k);
+    if (process.env["COLLAB_PROBE"])
+      await (await import(process.env["COLLAB_PROBE"])).run(t);
+    const collabRepo = !on("collab")
+      ? undefined
+      : await collab(t).catch((e) => {
+          failures++;
+          console.log(`FAIL collab setup: ${(e as Error).message}`);
+        });
     if (collabRepo !== undefined)
       await pullsEngine(t, collabRepo).catch((e) => {
         failures++;
@@ -2531,40 +2539,47 @@ async function main() {
         console.log(`FAIL protection setup: ${(e as Error).message}`);
       });
     // The merge queue end to end, on a repository of its own (tests/api/queue.ts).
-    await mergeQueue(t).catch((e) => {
-      failures++;
-      console.log(`FAIL merge queue setup: ${(e as Error).message}`);
-    });
+    if (on("queue"))
+      await mergeQueue(t).catch((e) => {
+        failures++;
+        console.log(`FAIL merge queue setup: ${(e as Error).message}`);
+      });
     // Pending reviews, on a repository of its own (tests/api/pending.ts).
-    await pendingReviews(t).catch((e) => {
-      failures++;
-      console.log(`FAIL pending reviews setup: ${(e as Error).message}`);
-    });
+    if (on("pending"))
+      await pendingReviews(t).catch((e) => {
+        failures++;
+        console.log(`FAIL pending reviews setup: ${(e as Error).message}`);
+      });
     // Branch protection's bypass teams, on an organization of its own (tests/api/bypass-teams.ts).
-    await bypassTeams(t).catch((e) => {
-      failures++;
-      console.log(`FAIL bypass teams setup: ${(e as Error).message}`);
-    });
+    if (on("bypass"))
+      await bypassTeams(t).catch((e) => {
+        failures++;
+        console.log(`FAIL bypass teams setup: ${(e as Error).message}`);
+      });
     // Overlap and watches (V3) end to end, on a repository of its own (tests/api/overlap.ts).
-    await overlap(t).catch((e) => {
-      failures++;
-      console.log(`FAIL overlap setup: ${(e as Error).message}`);
-    });
+    if (on("overlap"))
+      await overlap(t).catch((e) => {
+        failures++;
+        console.log(`FAIL overlap setup: ${(e as Error).message}`);
+      });
     // Watches: ring once, hold until read, on a repository of its own (tests/api/watches.ts).
-    await (await import("./watches.ts")).run(t).catch((e) => {
-      failures++;
-      console.log(`FAIL watches setup: ${(e as Error).message}`);
-    });
+    if (on("watches"))
+      await (await import("./watches.ts")).run(t).catch((e) => {
+        failures++;
+        console.log(`FAIL watches setup: ${(e as Error).message}`);
+      });
     // Decisions asked of you across repositories (tests/api/decisions-feed.ts).
-    await (await import("./decisions-feed.ts")).run(t).catch((e) => {
-      failures++;
-      console.log(`FAIL decisions feed setup: ${(e as Error).message}`);
-    });
+    if (on("decisions"))
+      await (await import("./decisions-feed.ts")).run(t).catch((e) => {
+        failures++;
+        console.log(`FAIL decisions feed setup: ${(e as Error).message}`);
+      });
     // Mergeability and size kept current on write (tests/api/mergeable.ts).
-    await (await import("./mergeable.ts")).run(t).catch((e) => {
-      failures++;
-      console.log(`FAIL mergeable setup: ${(e as Error).message}`);
-    });
+    if (on("mergeable"))
+      await (await import("./mergeable.ts")).run(t).catch((e) => {
+        failures++;
+        console.log(`FAIL mergeable setup: ${(e as Error).message}`);
+      });
     // collab-audit.ts (worst cases for the subrequest audit) is retired: it only drove routes for the
     // gateway's x-githost-subrequests counter, which serve:system doesn't have.
   } // part "collab"

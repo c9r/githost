@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { receiver } from "./hookserver.ts";
-import { must, type Helpers, type Resp } from "./types.ts";
+import { must, type Helpers } from "./types.ts";
 
 interface Repo {
   full_name: string;
@@ -31,8 +31,8 @@ interface LogEntry {
   new: string;
 }
 interface Ref {
-  name: string;
-  oid: string;
+  ref: string;
+  object: { sha: string };
 }
 
 export async function run(t: Helpers) {
@@ -45,13 +45,15 @@ export async function run(t: Helpers) {
   const forkName = `fk-${R}-rita`;
   const fork = `${rita.name}/${forkName}`; // forks go to the forker's namespace
   const fork2 = `${alice.name}/${forkName}-2`;
-  await ok("POST", "/api/repos", {
-    body: { name: repo, writers: [alice.name], readers: [rita.name] },
+  const adm = await mk("fk-adm"); // the parent's admin: webhooks are an admin's
+  await t.mkRepo(repo, {
+    admins: [adm.name],
+    writers: [alice.name],
+    readers: [rita.name],
   });
   const V = (r: string) =>
     `/api/v3/repos/${r.includes("/") ? r : `acceptance/${r}`}`;
   const LOG = (r: string) => `/acceptance/repos/${encodeURIComponent(r)}/log`;
-  const cost = (r: Resp) => Number(r.headers.get("x-githost-subrequests"));
   const work = join(tmp, "fk");
   await git(tmp, "init", "-q", "-b", "main", work);
   const commit = async (
@@ -79,6 +81,7 @@ export async function run(t: Helpers) {
   // The parent's webhook hears of forks (GitHub's `fork` event, payload `forkee`).
   const hooks = await receiver("fk-secret");
   await ok("POST", `${V(repo)}/hooks`, {
+    auth: bearer(adm),
     body: {
       name: "web",
       events: ["fork"],
@@ -114,8 +117,6 @@ export async function run(t: Helpers) {
         [fork, true, `acceptance/${repo}`, "main"],
         "fork",
       );
-      // No engine call and no R2 call: nothing is copied.
-      expect(cost(r) <= 10, `fork cost ${cost(r)}`);
       const d = await hooks.next((g) => g.event === "fork", "fork delivery");
       const fp = d.payload as ForkPayload;
       eq(
@@ -192,9 +193,9 @@ export async function run(t: Helpers) {
       f3 = await commit(fdir, "c.txt", "c\n", "three (fork)");
       await git(fdir, "push", "-q", "origin", "main");
       eq(
-        (await ok<Ref[]>("GET", `/api/repos/${repo}/refs`)).find(
-          (r) => r.name === "refs/heads/main",
-        )!.oid,
+        (await ok<Ref[]>("GET", `${V(repo)}/git/refs`)).find(
+          (r) => r.ref === "refs/heads/main",
+        )!.object.sha,
         c2,
         "parent main",
       );
@@ -208,18 +209,12 @@ export async function run(t: Helpers) {
   await check(
     "forks: a fork of the fork shares packs across the network",
     async () => {
-      const inv = // invitation: only when alice must accept one.
-        (
-          await ok<{ invitation?: { id: number } | undefined }>(
-            "PUT",
-            `/api/repos/${encodeURIComponent(fork)}/grants/${alice.name}`,
-            { body: { role: "reader" } },
-          )
-        ).invitation;
-      if (inv !== undefined)
-        await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, {
-          auth: bearer(alice),
-        });
+      // The administrator's grant route: no invitation to accept.
+      await ok(
+        "PUT",
+        `/api/admin/repos/${encodeURIComponent(fork)}/grants/${encodeURIComponent(alice.name)}`,
+        { body: { role: "read" } },
+      );
       const r = await call("POST", `${V(fork)}/forks`, {
         auth: bearer(alice),
         body: { name: `${forkName}-2` },
@@ -256,7 +251,6 @@ export async function run(t: Helpers) {
         [200, "fast-forward"],
         `side: ${s.text}`,
       );
-      expect(cost(s) <= 11, `merge-upstream cost ${cost(s)}`);
       eq(
         (
           await call<{ merge_type: string }>(

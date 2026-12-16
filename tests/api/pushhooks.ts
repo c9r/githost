@@ -1,10 +1,9 @@
-// Push hooks (apps/gateway/src/pushhooks/; program project/hooks) end to end with plain git on a
+// Push hooks (docs/using/mods.md) end to end with plain git on a
 // real serve: an admin commits .githost/register.ts and .githost/config; the owner's keep-comments
 // example refuses deleting an issue and lets an edit through; a content hook sees old and new
 // text; a throwing hook refuses naming itself; a non-admin can't change .githost/; a broken
 // register.ts refuses the push that brings it; an admin's .githost/-only push gets past a broken
-// hook; `-o githost.hooks=skip` is an admin's; every run is on GET …/push-hooks. Subrequests: a push
-// nothing matches makes exactly a push's without hooks (no Loader call); one that matches, one more.
+// hook; `-o githost.hooks=skip` is an admin's; every run is on GET …/push-hooks.
 import {
   existsSync,
   mkdirSync,
@@ -72,21 +71,7 @@ builtins:
 `;
 
 export async function pushHooks(t: Helpers) {
-  const {
-    check,
-    ok,
-    call,
-    git,
-    sh,
-    eq,
-    bearer,
-    remote,
-    mk,
-    tmp,
-    R: base,
-    BASE,
-    basic,
-  } = t;
+  const { check, ok, call, git, sh, eq, bearer, remote, mk, tmp, R: base } = t;
   const expect: Helpers["expect"] = t.expect;
   const R = `ph-${base}`;
   const C = `ph-control-${base}`;
@@ -94,23 +79,11 @@ export async function pushHooks(t: Helpers) {
   const writer = await mk("ph-writer");
   // A writer whose path grant names .githost/: may change the hooks wherever its paths are checked.
   const granted = await mk("ph-granted");
-  await ok("POST", "/api/repos", {
-    body: {
-      name: R,
-      writers: [
-        admin.name,
-        writer.name,
-        { name: granted.name, paths: [".githost/"] },
-      ],
-      readers: [],
-    },
+  await t.mkRepo(R, {
+    admins: [admin.name],
+    writers: [writer.name, { name: granted.name, paths: [".githost/"] }],
   });
-  await ok("POST", "/api/repos", {
-    body: { name: C, writers: [writer.name], readers: [] },
-  });
-  await ok("PUT", `/api/repos/${R}/grants/${admin.name}`, {
-    body: { role: "admin" },
-  });
+  await t.mkRepo(C, { writers: [writer.name] });
 
   const dir = (who: string) => join(tmp, `ph-${who}`);
   const write = (d: string, path: string, text: string) => {
@@ -656,7 +629,7 @@ export async function pushHooks(t: Helpers) {
       );
       const r = await call<{ message?: string }>(
         "POST",
-        `/api/repos/${R}/pulls/${pr.number}/suggestions`,
+        `${V3}/pulls/${pr.number}/suggestions`,
         { auth: bearer(writer), body: { comments: [cm.id] } },
       );
       eq(r.status, 422, r.text);
@@ -735,80 +708,10 @@ export async function pushHooks(t: Helpers) {
     },
   );
 
-  // Subrequests, read off raw receive-pack requests (git doesn't show the header): a push of one
-  // new file outside every matcher costs what the same push costs in a repository without hooks.
-  const raw = async (
-    d: string,
-    repo: string,
-    who: { name: string; token: string },
-    path = `src/raw-${Date.now()}.ts`,
-    accepted = true,
-  ) => {
-    const old = await git(d, "rev-parse", "HEAD");
-    write(d, path, "x\n");
-    await git(d, "add", "-A");
-    await git(d, "commit", "-qm", "raw");
-    const neu = await git(d, "rev-parse", "HEAD");
-    const pack = (
-      await sh(
-        "sh",
-        [
-          "-c",
-          `git rev-list --objects ${neu} ^${old} | git pack-objects --stdout -q | base64`,
-        ],
-        d,
-      )
-    ).stdout;
-    const line = `${old} ${neu} refs/heads/main\0report-status\n`;
-    const cmds =
-      (line.length + 4).toString(16).padStart(4, "0") + line + "0000";
-    const res = await fetch(`${BASE}/${repo}.git/git-receive-pack`, {
-      method: "POST",
-      headers: {
-        authorization: basic(who),
-        "content-type": "application/x-git-receive-pack-request",
-      },
-      body: Buffer.concat([Buffer.from(cmds), Buffer.from(pack, "base64")]),
-    });
-    const text = await res.text();
-    const want = accepted
-      ? /ok refs\/heads\/main/
-      : /ng refs\/heads\/main refused by hook/;
-    expect(
-      res.status === 200 && want.test(text),
-      `raw push to ${repo}: ${text.slice(0, 300)}`,
-    );
-    if (accepted) await git(d, "fetch", "-q", "origin");
-    else await git(d, "reset", "-q", "--hard", old);
-    return Number(res.headers.get("x-githost-subrequests"));
-  };
-  await check(
-    "push hooks: a push nothing matches makes no Loader call (subrequests as without hooks)",
-    async () => {
-      const cd = await clone("control", writer, C);
-      await git(wd, "pull", "-q", "--rebase", "origin", "main");
-      const plain = await raw(cd, C, writer);
-      const hooked = await raw(wd, R, writer);
-      eq(
-        hooked,
-        plain,
-        `an unmatched push's subrequests (without hooks: ${plain})`,
-      );
-      // One that matches and is refused: the Loader call, plus the code from the Repo DO when the
-      // isolate is cold; a refused push deletes its pack where an accepted one tells search (±0).
-      const matched = await raw(
-        wd,
-        R,
-        writer,
-        `notes/raw-${Date.now()}.md`,
-        false,
-      );
-      expect(
-        matched === plain + 1 || matched === plain + 2,
-        `a matched, refused push's subrequests: ${matched} (without hooks: ${plain}; want +1, +2 on a cold isolate)`,
-      );
-    },
-  );
+  // Retired: "a push nothing matches makes exactly a push's without hooks (no Loader call)". It read
+  // the old gateway's x-githost-subrequests header off a raw receive-pack, and the system sends none;
+  // subrequest budgets are counted by tests/system/subrequests.ts.
+
   // The merge queue (pulls/consumer.ts build): a group whose move of the base a hook refuses leaves
   // the queue with GitHub's BRANCH_PROTECTIONS and the hook's lines. On a repository of its own,
   // since a queue's base takes no direct merges.
@@ -816,12 +719,7 @@ export async function pushHooks(t: Helpers) {
     "push hooks judge the merge queue: a refused group leaves with BRANCH_PROTECTIONS and the hook's lines",
     async () => {
       const Q = `ph-queue-${base}`;
-      await ok("POST", "/api/repos", {
-        body: { name: Q, writers: [admin.name, writer.name], readers: [] },
-      });
-      await ok("PUT", `/api/repos/${Q}/grants/${admin.name}`, {
-        body: { role: "admin" },
-      });
+      await t.mkRepo(Q, { admins: [admin.name], writers: [writer.name] });
       const qd = await clone("queue-admin", admin, Q);
       write(qd, "README.md", "queue\n");
       write(qd, ".githost/register.ts", REGISTER);
@@ -845,27 +743,24 @@ export async function pushHooks(t: Helpers) {
         auth: bearer(writer),
         body: { title: "queued, undated", head: "undated", base: "main" },
       });
-      const prot = await call(
-        "PUT",
-        `/api/repos/${Q}/branches/main/protection`,
-        {
-          body: {
-            required_status_checks: { strict: true, contexts: ["ci"] },
-            required_pull_request_reviews: null,
-            enforce_admins: true,
-            restrictions: null,
-            merge_queue: {
-              check_response_timeout_minutes: 30,
-              grouping_strategy: "ALLGREEN",
-              max_entries_to_build: 5,
-              max_entries_to_merge: 5,
-              min_entries_to_merge: 1,
-              min_entries_to_merge_wait_minutes: 0,
-              merge_method: "MERGE",
-            },
+      const prot = await call("PUT", `${QV3}/branches/main/protection`, {
+        auth: bearer(admin),
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: true,
+          restrictions: null,
+          merge_queue: {
+            check_response_timeout_minutes: 30,
+            grouping_strategy: "ALLGREEN",
+            max_entries_to_build: 5,
+            max_entries_to_merge: 5,
+            min_entries_to_merge: 1,
+            min_entries_to_merge_wait_minutes: 0,
+            merge_method: "MERGE",
           },
         },
-      );
+      });
       eq(prot.status, 200, prot.text);
       // The queue takes a pull request whose required check passed at its head.
       await ok(
@@ -931,12 +826,7 @@ export async function pushHooks(t: Helpers) {
     "pushed hooks react after a push: a notice named for the hook, a comment as register.ts[hook], caps as errors",
     async () => {
       const P = `ph-pushed-${base}`;
-      await ok("POST", "/api/repos", {
-        body: { name: P, writers: [admin.name, writer.name], readers: [] },
-      });
-      await ok("PUT", `/api/repos/${P}/grants/${admin.name}`, {
-        body: { role: "admin" },
-      });
+      await t.mkRepo(P, { admins: [admin.name], writers: [writer.name] });
       const PV3 = `/api/v3/repos/acceptance/${P}`;
       const pd = await clone("pushed-admin", admin, P);
       write(pd, "README.md", "pushed\n");
@@ -1081,12 +971,7 @@ export async function pushHooks(t: Helpers) {
     "pushed hooks comment on an issue file, as a commit that sets off no reaction",
     async () => {
       const F = `ph-files-${base}`;
-      await ok("POST", "/api/repos", {
-        body: { name: F, writers: [admin.name, writer.name], readers: [] },
-      });
-      await ok("PUT", `/api/repos/${F}/grants/${admin.name}`, {
-        body: { role: "admin" },
-      });
+      await t.mkRepo(F, { admins: [admin.name], writers: [writer.name] });
       const FV3 = `/api/v3/repos/acceptance/${F}`;
       const fd = await clone("files-admin", admin, F);
       write(fd, ".githost/config", "status: STATUS.md\nissues: issues/\n");
@@ -1100,12 +985,16 @@ export async function pushHooks(t: Helpers) {
       );
       let n: number | null = null;
       for (let i = 0; i < 120 && n === null; i++) {
-        const r = await call<{ subject: { number: number | null } }>(
+        const r = await call<{ number: number; title: string }[]>(
           "GET",
-          `/api/repos/${F}/conversations/${encodeURIComponent("file:issues/watch.md")}`,
+          `${FV3}/issues?state=all`,
           { auth: bearer(admin) },
         );
-        n = r.status === 200 ? r.json.subject.number : null;
+        n =
+          r.status === 200
+            ? (r.json.find((x) => x.title === "Watch the builds")?.number ??
+              null)
+            : null;
         if (n === null) await new Promise((r) => setTimeout(r, 250));
       }
       expect(n !== null, "the issue file has no number");

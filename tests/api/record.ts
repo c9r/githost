@@ -16,9 +16,6 @@ import { mcpTool } from "./mcp-tool.ts";
 interface Author {
   login: string | null;
   name: string;
-  email: string;
-  kind: string;
-  owner?: string;
 }
 interface Last {
   sha: string;
@@ -604,14 +601,8 @@ export async function run(t: Helpers) {
       // Attributed to the author, mapped to the agent and the person it works for; never the pusher.
       eq(
         r.status.last.author,
-        {
-          login: botLogin,
-          name: "Bot",
-          email: `${botLogin}@agents.invalid`,
-          kind: "agent",
-          owner: ana.name,
-        },
-        "status author",
+        { login: botLogin, name: "Bot" },
+        "status author (docs/api/projects.md: an author is {login, name}; the old record's email, kind and owner are gone)",
       );
       // Active first: alpha's own work on project/alpha is the newest.
       eq(
@@ -632,10 +623,10 @@ export async function run(t: Helpers) {
       eq(beta.status_line, "Beta measures.", "beta status line");
       eq(beta.last.sha, c2, "beta last");
       eq(
-        beta.authors.map((a) => [a.login, a.kind, a.name]),
+        beta.authors.map((a) => [a.login, a.name]),
         [
-          [null, "unknown", "Pat Doe"],
-          [botLogin, "agent", "Bot"],
+          [null, "Pat Doe"],
+          [botLogin, "Bot"],
         ],
         "beta authors",
       );
@@ -703,8 +694,7 @@ export async function run(t: Helpers) {
       );
       for (const a of r.activity)
         expect(
-          a.author.email !== `${sync.name}@agents.invalid` &&
-            typeof a.date === "string",
+          a.author.login !== sync.name && typeof a.date === "string",
           `activity row ${JSON.stringify(a)}`,
         );
     },
@@ -1403,16 +1393,11 @@ export async function run(t: Helpers) {
           [201, "issues/schema.yaml", ["todo", "doing", "review", "done"], 0],
           `added before the closed one, in a schema file written out: ${added.text}`,
         );
-        eq(
-          (
-            await call("POST", columns, {
-              auth: bearer(sync),
-              body: { value: "review" },
-            })
-          ).status,
-          422,
-          "a column that's there",
-        );
+        const again = await call("POST", columns, {
+          auth: bearer(sync),
+          body: { value: "review" },
+        });
+        eq(again.status, 422, `a column that's there: ${again.text}`);
         // Read-your-writes: the next board has it.
         eq(
           (await board()).json.states,
@@ -1631,8 +1616,8 @@ export async function run(t: Helpers) {
       eq(
         v.comments.map((c) => [c.file, c.body, c.author]),
         [
-          ["issues/root-2/2026-12-01-pat.md", "Which palette?\n", "Pat Doe"],
-          ["issues/root-2/2026-12-02-bot.md", "The warm one.\n", botLogin],
+          ["issues/root-2/2026-12-01-pat.md", "Which palette?", "Pat Doe"],
+          ["issues/root-2/2026-12-02-bot.md", "The warm one.", botLogin],
         ],
         "comments in file-name order; each by the commit's author, an agent's commit mapped to its login",
       );
@@ -2235,6 +2220,12 @@ export async function run(t: Helpers) {
       await git(plain, "add", ".");
       await git(plain, "commit", "-qm", "code", `--author=${stranger}`);
       await git(plain, "push", "-q", remote(P, sync), "main");
+      // The record reads a repository's first push before it has an issue folder to write to.
+      await poll(
+        () => ok<Record_>("GET", `/api/repos/acceptance/${P}/record`),
+        (v) => !v.pending && v.built_from !== null,
+        "the plain repository's record",
+      );
       const made = await call<{ path: string; commit: string }>(
         "POST",
         `/api/repos/acceptance/${P}/projects`,

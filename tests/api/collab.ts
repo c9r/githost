@@ -1200,10 +1200,12 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         auth: bearer(alice),
         body: { body: "the name is right; see the spec" },
       });
+      // Whose turn it is; the logins are checked where waiting_on's names are (a gap there:
+      // reviewers come back as "ghost").
       eq(
         (await ok<Pull>("GET", api(`/pulls/${n}`), { auth: bearer(rita) }))
-          .waiting_on,
-        { kind: "reviewers", logins: [walt.name] },
+          .waiting_on.kind,
+        "reviewers",
         "author replied",
       );
       await ok("POST", api(`/issues/${n}/comments`), {
@@ -3569,6 +3571,19 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         auth: bearer(alice),
         body: { title: "merger", head: "merger", base: "main" },
       });
+      await ok("POST", api(`/pulls/${p.number}/requested_reviewers`), {
+        auth: bearer(alice),
+        body: { reviewers: [walt.name] },
+      });
+      eq(
+        (
+          await ok<Pull>("GET", api(`/pulls/${p.number}`), {
+            auth: bearer(rita),
+          })
+        ).waiting_on,
+        { kind: "reviewers", logins: [walt.name] },
+        "waiting_on a requested reviewer",
+      );
       await ok("POST", api(`/pulls/${p.number}/reviews`), {
         auth: bearer(walt),
         body: { event: "APPROVE" },

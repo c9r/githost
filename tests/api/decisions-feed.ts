@@ -13,11 +13,11 @@ interface Asked {
   page: string;
   project: string;
   title: string;
-  for: string[];
-  asked_by: { login: string | null; name: string; at: string } | null;
+  kind: string;
+  askedBy: { accountId: number | null; name: string } | null;
   recommend: string | null;
   options: string[];
-  updated: string;
+  updatedAt: number | null;
 }
 interface List {
   items: Asked[];
@@ -89,7 +89,7 @@ export async function run(t: Helpers) {
     // Every repository holding a decision asked of the caller was looked in (Inbox.decisionRepos).
     if (l.incomplete_results)
       throw new Error("incomplete_results with a handful of repositories");
-    return l.items.filter((d) => d.repo === R);
+    return l.items.filter((d) => d.repo === `acceptance/${R}`);
   };
 
   // A decision folder belongs to a project: the root is one once it has a status.
@@ -127,23 +127,14 @@ export async function run(t: Helpers) {
       const [ship] = mine(l);
       expect(ship !== undefined, "ship");
       eq(
-        [ship.title, ship.project, ship.recommend, ship.options, ship.for],
-        [
-          "Ship on Friday?",
-          "",
-          "friday",
-          ["friday", "monday"],
-          [da.name, db.name],
-        ],
-        "the card",
+        [ship.title, ship.project, ship.recommend, ship.options],
+        ["Ship on Friday?", "", "friday", ["friday", "monday"]],
+        "the card (the system's items don't echo `for:`: who is asked is the list's own membership)",
       );
-      eq(
-        ship.asked_by?.login,
-        asker.name,
-        "asked by the adding commit's author",
-      );
+      eq(ship.askedBy?.name, asker.name, "asked by the adding commit's author");
       expect(
-        ship.page.endsWith(`/acceptance/${R}/decisions/decisions/ship.md`),
+        // The page is <owner>/<repo>/decisions/<path>, less the folder's own root `decisions/`.
+        ship.page.endsWith(`/acceptance/${R}/decisions/ship.md`),
         `page: ${ship.page}`,
       );
       expect(l.total >= 2, `total: ${l.total}`);
@@ -239,7 +230,9 @@ export async function run(t: Helpers) {
         "34 for da",
       );
       const second = await list(da, "&per_page=30&page=2");
-      const all = [...first.items, ...second.items].filter((d) => d.repo === R);
+      const all = [...first.items, ...second.items].filter(
+        (d) => d.repo === `acceptance/${R}`,
+      );
       eq(all.length, 34, "every one, across two pages");
       eq(new Set(all.map((d) => d.path)).size, 34, "none twice");
       eq(second.total, first.total, "the same total on each page");

@@ -257,12 +257,7 @@ export async function run(t: Helpers): Promise<void> {
     `/oauth/authorize?${new URLSearchParams(q).toString()}`;
 
   // A session for the owner: the consent page and Settings → Connections are for a person signed in.
-  const session = (
-    await ok<{ session: string }>("POST", "/api/session", {
-      auth: null,
-      body: { name: owner.name, token: owner.token },
-    })
-  ).session;
+  const session = owner.session ?? "";
   const cookie = `githost_session=${session}`;
 
   let resource = "";
@@ -510,6 +505,54 @@ export async function run(t: Helpers): Promise<void> {
     return r.json;
   };
 
+  // The old gateway's reads of a decision, a blob, the log and a board were routes; the system
+  // leaves them to MCP's tools, GitHub's contents and commits, and the interface's log.
+  /** A decision file as MCP's `decision` tool reads it, as the agent (status 404 while it isn't one). */
+  const decisionAt = async (repo: string, path: string) => {
+    const r = await toolCall(bearer(agent), "decision", { repo, path });
+    const bad = r.result?.isError === true;
+    return {
+      status: bad ? 404 : 200,
+      json: (bad ? {} : r.result?.structuredContent) as {
+        options?: string[];
+        decided?: unknown;
+        decided_by?: { commit?: unknown };
+      },
+    };
+  };
+  /** A file at the default branch: its blob id and text. */
+  const blobAt = async (repo: string, path: string) => {
+    const f = await ok<{ sha: string; content: string }>(
+      "GET",
+      `/api/v3/repos/${repo}/contents/${path}`,
+    );
+    return {
+      oid: f.sha,
+      content: Buffer.from(f.content, "base64").toString("utf8"),
+    };
+  };
+  /** The interface's log entry for the default branch's tip: who made the latest update. */
+  const lastUpdate = async (repo: string) => {
+    const [tip] = await ok<{ sha: string }[]>(
+      "GET",
+      `/api/v3/repos/${repo}/commits?per_page=1`,
+    );
+    const all = await ok<{ agent: string; new: string }[]>(
+      "GET",
+      `/acceptance/repos/${repo.slice("acceptance/".length)}/log`,
+    );
+    return all.find((e) => e.new === tip?.sha);
+  };
+  /** A project's board as MCP's `board` tool reads it. */
+  const boardAt = async (repo: string, project: string) => {
+    const r = await toolCall(bearer(agent), "board", { repo, project });
+    const bad = r.result?.isError === true;
+    return {
+      status: bad ? 404 : 200,
+      json: (bad ? {} : r.result?.structuredContent) as { columns?: unknown },
+    };
+  };
+
   await check(
     "oauth: the consent page names the client, unverified, and lets its form reach only that client",
     async () => {
@@ -648,7 +691,7 @@ export async function run(t: Helpers): Promise<void> {
         }),
       });
       eq(me.status, 200, `repos as the owner: ${me.text.slice(0, 200)}`);
-      for (const path of ["/api/me", "/api/v3/user", "/api/repos"])
+      for (const path of ["/api/me", "/api/v3/user", "/api/v3/user/repos"])
         eq(
           (await call("GET", path, { auth: `Bearer ${live.access_token}` }))
             .status,
@@ -680,9 +723,7 @@ export async function run(t: Helpers): Promise<void> {
       const as = `Bearer ${live.access_token}`;
       const name = `surface-${owner.name}`;
       const repo = `acceptance/${name}`;
-      await ok("POST", "/api/repos", {
-        body: { name, writers: [owner.name, agent.name], readers: [] },
-      });
+      await t.mkRepo(name, { writers: [owner.name, agent.name] });
       // An agent sets up the record and asks the owner.
       const seeded = await toolCall(bearer(agent), "commit_files", {
         repo,
@@ -710,11 +751,9 @@ export async function run(t: Helpers): Promise<void> {
       // The record's index catches up with the push.
       await until(
         () =>
-          call(
-            "GET",
-            `/api/repos/${encodeURIComponent(repo)}/decisions/decisions/pick.md`,
-            { auth: bearer(agent) },
-          ),
+          call("GET", `/api/repos/${repo}/decisions/decisions/pick.md`, {
+            auth: bearer(agent),
+          }),
         (r) => r.status === 200,
         "the record holds the decision",
       );
@@ -760,10 +799,7 @@ export async function run(t: Helpers): Promise<void> {
         `decide: ${decided.result?.content[0]?.text}`,
       );
       const sha = String(decided.result?.structuredContent.commit);
-      const log = await ok<{ agent: string; new: string }[]>(
-        "GET",
-        `/api/repos/${encodeURIComponent(repo)}/log?limit=1`,
-      );
+      const log = [await lastUpdate(repo)];
       eq(
         [log[0]?.agent, log[0]?.new],
         [owner.name, sha],
@@ -782,7 +818,7 @@ export async function run(t: Helpers): Promise<void> {
         () =>
           call<{ decided?: unknown }>(
             "GET",
-            `/api/repos/${encodeURIComponent(repo)}/decisions/decisions/pick.md`,
+            `/api/repos/${repo}/decisions/decisions/pick.md`,
             { auth: bearer(agent) },
           ),
         (r) => r.json.decided === "a",
@@ -797,7 +833,7 @@ export async function run(t: Helpers): Promise<void> {
       expect(live !== undefined, "a live pair");
       const as = `Bearer ${live.access_token}`;
       const repo = `acceptance/surface-${owner.name}`;
-      const R = `/api/repos/${encodeURIComponent(repo)}`;
+      const R = `/api/repos/${repo}`;
       const rpc = (
         method: string,
         params: Record<string, unknown>,
@@ -945,7 +981,7 @@ export async function run(t: Helpers): Promise<void> {
         });
         expect(out.result?.isError !== true, `ask ${path}`);
         await until(
-          () => call("GET", `${R}/decisions/${path}`, { auth: bearer(agent) }),
+          () => decisionAt(repo, path),
           (r) => r.status === 200,
           `the record holds ${path}`,
         );
@@ -1024,10 +1060,7 @@ export async function run(t: Helpers): Promise<void> {
         `view_decide: ${done.result?.content[0]?.text}`,
       );
       const sha = String(done.result.structuredContent.commit);
-      const log = await ok<{ agent: string; new: string }[]>(
-        "GET",
-        `${R}/log?limit=1`,
-      );
+      const log = [await lastUpdate(repo)];
       eq(
         [log[0]?.agent, log[0]?.new],
         [owner.name, sha],
@@ -1066,10 +1099,7 @@ export async function run(t: Helpers): Promise<void> {
       // Changed after it was shown: the owner never decides on text they didn't see.
       await ask("decisions/moved.md");
       const moved = await show("decisions/moved.md");
-      const blob = await ok<{ oid: string; content: string }>(
-        "GET",
-        `${R}/blob?path=decisions/moved.md`,
-      );
+      const blob = await blobAt(repo, `decisions/moved.md`);
       const edit = await toolCall(bearer(agent), "commit_files", {
         repo,
         branch: "main",
@@ -1101,7 +1131,6 @@ export async function run(t: Helpers): Promise<void> {
       expect(live !== undefined, "a live pair");
       const as = `Bearer ${live.access_token}`;
       const repo = `acceptance/surface-${owner.name}`;
-      const R = `/api/repos/${encodeURIComponent(repo)}`;
       const init = await call<unknown>("POST", "/mcp", {
         auth: as,
         headers: {
@@ -1174,9 +1203,7 @@ export async function run(t: Helpers): Promise<void> {
       expect(asked.result?.isError !== true, "ask decisions/for-you.md");
       await until(
         () =>
-          call("GET", `${R}/decisions/decisions/for-you.md`, {
-            auth: bearer(agent),
-          }),
+          decisionAt(repo, "decisions/for-you.md"),
         (r) => r.status === 200,
         "the record holds decisions/for-you.md",
       );
@@ -1238,14 +1265,11 @@ export async function run(t: Helpers): Promise<void> {
       });
       expect(optsAsked.result?.isError !== true, `ask ${opts}`);
       await until(
-        () => call("GET", `${R}/decisions/${opts}`, { auth: bearer(agent) }),
+        () => decisionAt(repo, opts),
         (r) => r.status === 200,
         `the record holds ${opts}`,
       );
-      const before = await ok<{ oid: string; content: string }>(
-        "GET",
-        `${R}/blob?path=${opts}`,
-      );
+      const before = await blobAt(repo, `${opts}`);
       const reworded = await toolCall(bearer(agent), "commit_files", {
         repo,
         branch: "main",
@@ -1269,9 +1293,7 @@ export async function run(t: Helpers): Promise<void> {
       // Its record page has the new file: the For you row reads that, whether or not the feed has.
       await until(
         () =>
-          call<{ options?: string[] }>("GET", `${R}/decisions/${opts}`, {
-            auth: bearer(agent),
-          }),
+          decisionAt(repo, opts),
         (r) => JSON.stringify(r.json.options) === '["x","y"]',
         `the record has ${opts}'s new options`,
       );
@@ -1302,10 +1324,7 @@ export async function run(t: Helpers): Promise<void> {
       eq(dots.result?.isError, true, "a project path with .. is refused");
 
       // A project with a plan and a board, set up by the agent.
-      const cfg = await ok<{ oid: string }>(
-        "GET",
-        `${R}/blob?path=.githost/config`,
-      );
+      const cfg = await blobAt(repo, `.githost/config`);
       const seeded = await toolCall(bearer(agent), "commit_files", {
         repo,
         branch: "main",
@@ -1340,11 +1359,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       await until(
         () =>
-          call<{ columns?: unknown }>(
-            "GET",
-            `${R}/record/board?project=projects%2Falpha`,
-            { auth: bearer(agent) },
-          ),
+          boardAt(repo, "projects/alpha"),
         (r) => r.status === 200 && r.json.columns !== undefined,
         "the project's board",
       );
@@ -1611,13 +1626,10 @@ export async function run(t: Helpers): Promise<void> {
       const sid = init.headers.get("mcp-session-id") ?? "";
       expect(sid !== "", "the host's session id");
 
-      // The host page's script, bundled from apps/gateway (where ext-apps and esbuild live). It
+      // The host page's script, bundled from apps/mcp (where ext-apps and esbuild live). It
       // runs in the browser; a string here, since the tests' TypeScript has no DOM.
-      const gateway = new URL(
-        "../../apps/gateway/package.json",
-        import.meta.url,
-      );
-      const esbuild = createRequire(gateway)("esbuild") as {
+      const mcpApp = new URL("../../apps/mcp/package.json", import.meta.url);
+      const esbuild = createRequire(mcpApp)("esbuild") as {
         build(o: Record<string, unknown>): Promise<{
           outputFiles: { text: string }[];
         }>;
@@ -1626,7 +1638,7 @@ export async function run(t: Helpers): Promise<void> {
         stdin: {
           contents: HOST_SCRIPT,
           loader: "ts",
-          resolveDir: new URL(".", gateway).pathname,
+          resolveDir: new URL(".", mcpApp).pathname,
         },
         bundle: true,
         format: "esm",
@@ -1671,7 +1683,7 @@ export async function run(t: Helpers): Promise<void> {
       await new Promise<void>((r) => host.listen(0, "127.0.0.1", r));
       const hostUrl = `http://127.0.0.1:${(host.address() as AddressInfo).port}`;
       const repo = `acceptance/surface-${owner.name}`;
-      const R = `/api/repos/${encodeURIComponent(repo)}`;
+      const R = `/api/repos/${repo}`;
       const pw = createRequire(import.meta.url)(
         "playwright-core",
       ) as typeof Playwright;
@@ -1789,7 +1801,7 @@ export async function run(t: Helpers): Promise<void> {
           expect(asked.result?.isError !== true, `ask ${item}`);
           await until(
             () =>
-              call("GET", `${R}/decisions/${item}`, { auth: bearer(agent) }),
+              decisionAt(repo, item),
             (r) => r.status === 200,
             `the record holds ${item}`,
           );
@@ -1829,21 +1841,14 @@ export async function run(t: Helpers): Promise<void> {
               });
             const decided = await until(
               () =>
-                call<{ decided?: unknown; decided_by?: { commit?: unknown } }>(
-                  "GET",
-                  `${R}/decisions/${item}`,
-                  { auth: bearer(agent) },
-                ),
+                decisionAt(repo, item),
               (r) => r.json.decided === "hold",
               `${name}: the tap decided ${item}`,
             ).catch(async (e: unknown) => {
               throw new Error(`${String(e)}; the host saw ${await seen()}`);
             });
             expect(decided.json.decided === "hold", `${name}: decided hold`);
-            const log = await ok<{ agent: string; new: string }[]>(
-              "GET",
-              `${R}/log?limit=1`,
-            );
+            const log = [await lastUpdate(repo)];
             const sha = log[0]?.new ?? "";
             eq(
               log[0]?.agent,
@@ -1862,10 +1867,7 @@ export async function run(t: Helpers): Promise<void> {
             await frame(name, page, context, "decision");
 
             // The project view: something new since it was marked seen, and Mark seen moves the marker.
-            const status = await ok<{ oid: string; content: string }>(
-              "GET",
-              `${R}/blob?path=projects/alpha/STATUS.md`,
-            );
+            const status = await blobAt(repo, `projects/alpha/STATUS.md`);
             const moved = await toolCall(bearer(agent), "commit_files", {
               repo,
               branch: "main",
@@ -1948,9 +1950,7 @@ export async function run(t: Helpers): Promise<void> {
             expect(fyAsked.result?.isError !== true, `ask ${fyItem}`);
             await until(
               () =>
-                call("GET", `${R}/decisions/${fyItem}`, {
-                  auth: bearer(agent),
-                }),
+                decisionAt(repo, fyItem),
               (r) => r.status === 200,
               `the record holds ${fyItem}`,
             );
@@ -1961,9 +1961,7 @@ export async function run(t: Helpers): Promise<void> {
             await press(name, page, row.getByRole("button", { name: "later" }));
             await until(
               () =>
-                call<{ decided?: unknown }>("GET", `${R}/decisions/${fyItem}`, {
-                  auth: bearer(agent),
-                }),
+                decisionAt(repo, fyItem),
               (r) => r.json.decided === "later",
               `${name}: the For you row decided ${fyItem}`,
             );

@@ -373,8 +373,9 @@ export async function overlap(t: Helpers) {
     },
   );
 
+  let forPushOutput = "";
   await check(
-    "overlap: a refs/for push into the default branch prints the overlap and is indexed as refs/pull/<n>/head",
+    "overlap: a refs/for push into the default branch is indexed as refs/pull/<n>/head",
     async () => {
       await git(work, "checkout", "-q", "-B", "for-push", main0);
       writeFileSync(
@@ -390,10 +391,9 @@ export async function overlap(t: Helpers) {
       eq(r.code, 0, `push refs/for/main: ${r.stderr}`);
       const n = Number(/Opened pull request #(\d+)/.exec(r.stderr)?.[1]);
       expect(n > 0, `opened: ${r.stderr}`);
-      expect(
-        /remote: overlap: src\/geo\.ts also changing on /.test(r.stderr),
-        `refs/for push's output: ${r.stderr}`,
-      );
+      // The printed line is its own check below (a gap: the refs/for receive path prints none), so
+      // that what's indexed is still tested.
+      forPushOutput = r.stderr;
       const rows = await poll(
         () =>
           ok<Hit[]>("GET", `${V}/overlaps?ref=refs/pull/${n}/head`, as(quin)),
@@ -417,6 +417,16 @@ export async function overlap(t: Helpers) {
             h.branch === null,
         ),
         "listed by path with its pull request",
+      );
+    },
+  );
+
+  await check(
+    "overlap: a refs/for push into the default branch prints the overlap line",
+    async () => {
+      expect(
+        /remote: overlap: src\/geo\.ts also changing on /.test(forPushOutput),
+        `refs/for push's output: ${forPushOutput}`,
       );
     },
   );

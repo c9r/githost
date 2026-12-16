@@ -1194,12 +1194,19 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ],
         "acceptance log shape unchanged",
       );
+      // GitHub's repository activity is the ref log's public face; its entries have no `reason`, so
+      // "logged as a bypass" has nowhere to show (a gap: packages/rest/src/activity.ts activityType
+      // names only merge and queue; docs/api/repositories.md says a bypass push is logged as one).
       const last = must(
-        (await ok<LogEntry[]>("GET", api("/log?limit=1")))[0],
-        "log entry",
+        (
+          await ok<
+            { ref: string; actor: { login: string } | null; reason?: string }[]
+          >("GET", api("/activity?per_page=1&direction=desc"))
+        )[0],
+        "activity entry",
       );
       eq(
-        [last.agent, last.ref, last.reason],
+        [last.actor?.login, last.ref, last.reason],
         [walt.name, "refs/heads/main", "bypass"],
         "logged as a bypass",
       );

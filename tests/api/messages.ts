@@ -29,49 +29,33 @@ export async function run(t: Helpers) {
   const { check, eq, ok, call, bearer, R, BASE } = t;
   const expect: Helpers["expect"] = t.expect;
   const as = (a: { token: string }) => ({ auth: bearer(a) });
-  const agentOf = async (login: string): Promise<User> => ({
-    name: login,
-    token: (
-      await ok<{ token: string }>(
-        "POST",
-        `/api/principals/${encodeURIComponent(login)}/token`,
-      )
-    ).token,
-  });
   const ALL = {
     permissions: { contents: "read", metadata: "read" },
     repositories: "all",
   };
-
-  const person = await ok<User>("POST", "/api/users", {
-    body: { login: `ms-person-${R}` },
+  const person = await t.mk("ms-person", "user");
+  /** An agent `maker` makes: its login is `<root>/<name>` (an agent's agents have its owner), its first token comes with it. */
+  const agentOf = async (
+    maker: User,
+    name: string,
+    grant?: unknown,
+  ): Promise<User> => ({
+    name: `${maker.name.split("/")[0]}/${name}`,
+    token: (
+      await ok<{ token: string }>("POST", "/api/v3/user/agents", {
+        ...as(maker),
+        body: { name, ...(grant !== undefined ? { grant } : {}) },
+      })
+    ).token,
   });
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(person),
-    body: { login: `ms-lead-${R}` },
-  });
-  const lead = await agentOf(`${person.name}/ms-lead-${R}`);
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(lead),
-    body: { login: `ms-worker-${R}`, grant: ALL },
-  });
-  const worker = await agentOf(`${person.name}/ms-worker-${R}`);
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(person),
-    body: { login: `ms-sibling-${R}` },
-  });
-  const sibling = await agentOf(`${person.name}/ms-sibling-${R}`);
-  const outsider = await ok<User>("POST", "/api/users", {
-    body: { login: `ms-outsider-${R}` },
-  });
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(outsider),
-    body: { login: `ms-stray-${R}` },
-  });
-  const stray = await agentOf(`${outsider.name}/ms-stray-${R}`);
+  const lead = await agentOf(person, `ms-lead-${R}`);
+  const worker = await agentOf(lead, `ms-worker-${R}`, ALL);
+  const sibling = await agentOf(person, `ms-sibling-${R}`);
+  const outsider = await t.mk("ms-outsider", "user");
+  const stray = await agentOf(outsider, `ms-stray-${R}`);
 
   const send = (from: User, to: string, text: unknown) =>
-    call<Sent>("POST", `/api/v3/users/${to}/messages`, {
+    call<Sent>("POST", `/api/v3/users/${encodeURIComponent(to)}/messages`, {
       ...as(from),
       body: { text },
     });
@@ -187,10 +171,14 @@ export async function run(t: Helpers) {
       );
       eq(
         (
-          await call("POST", `/api/v3/users/${worker.name}/messages`, {
-            auth: null,
-            body: { text: "hi" },
-          })
+          await call(
+            "POST",
+            `/api/v3/users/${encodeURIComponent(worker.name)}/messages`,
+            {
+              auth: null,
+              body: { text: "hi" },
+            },
+          )
         ).status,
         401,
         "signed out",
