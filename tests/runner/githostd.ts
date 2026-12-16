@@ -305,13 +305,13 @@ async function main(): Promise<void> {
   });
   // The person's agent, made as the owner makes one, with a grant that reaches one repository
   // and one branch: its ended work goes outside that, under the ended/ rule.
-  const made = await ok<{ login: string }>(
+  const made = await ok<{ login: string; token: string }>(
     "POST",
     "/api/v3/user/agents",
     person.token,
     {
-      login: `pilot-${R}`,
-      name: "Pilot",
+      name: `pilot-${R}`,
+      display_name: "Pilot",
       grant: {
         permissions: { contents: "write", issues: "write", metadata: "read" },
         repositories: [repo.full_name],
@@ -327,23 +327,11 @@ async function main(): Promise<void> {
       permission: "push",
     },
   );
-  // A token of the agent's own for this test's checks (the session never sees it).
-  const minted = await ok<{ token: string }>(
-    "POST",
-    `/api/v3/users/${made.login}/tokens`,
-    person.token,
-    {
-      name: "e2e checks",
-      permissions: { contents: "write", metadata: "read" },
-      repositories: [repo.full_name],
-      expires_at: null,
-    },
-  );
-  const agent: Agent = { login: made.login, token: minted.token };
+  const agent: Agent = { login: made.login, token: made.token };
   const url =
     repo.clone_url !== "" ? repo.clone_url : `${BASE}/${repo.full_name}.git`;
   const dir = repo.full_name.split("/")[1] ?? "work";
-  const sessionsPath = `/api/v3/users/${agent.login}/sessions`;
+  const sessionsPath = `/api/v3/users/${encodeURIComponent(agent.login)}/sessions`;
 
   // Register this machine (the person's token, as the owner's run does), then point githostd at
   // the fake claude. This sandbox refuses Unix sockets, so the helpers listen on loopback.
@@ -736,7 +724,7 @@ async function main(): Promise<void> {
     async () => {
       const r = await call(
         "POST",
-        `/api/v3/users/${agent.login}/retire`,
+        `/api/v3/users/${encodeURIComponent(agent.login)}/retire`,
         person.token,
       );
       must(r.status >= 200 && r.status < 300, `retire → ${r.status} ${r.text}`);
