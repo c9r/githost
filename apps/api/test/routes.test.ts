@@ -2806,6 +2806,23 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/user/tokens/:token_id/runners",
+    name: "the runners a token registered",
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: tokenAccount });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/user/tokens/" + TOKEN_ID + "/runners",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(r.status).toBe(200);
+      return w;
+    },
+  },
   // Fine-grained tokens (tokens-ops.ts): the caller's own, and an agent's by its login.
   ...(
     [
