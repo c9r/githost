@@ -48,6 +48,16 @@ const REPO_ROUTES: readonly Route[] = [
   // repo
   {
     aspect: "repo",
+    method: "GET",
+    path: "/version",
+    // As the Tenant's: no seal, and only a commit prefix told.
+    accepts: [anonymous],
+    subrequests: 0,
+    summary:
+      "Which upload of the repo Worker this object runs: {tag, id} from its version metadata, null where there is none. Answered whatever the repository's state, before anything is read; code older than this route answers 404, which the deploy reads as not yet.",
+  },
+  {
+    aspect: "repo",
     method: "POST",
     path: "/",
     accepts: [service(["repo"], "construct")],
