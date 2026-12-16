@@ -51,8 +51,15 @@ interface KeyDef extends KeyRef {
   readonly box: string;
   readonly place: KeyPlace.Place;
   readonly shape: KnownKeys.Shape;
+  /** Whose value it is: the person or agent that saved it, or last gave its value again. */
   readonly savedBy: number;
   readonly savedAt: number;
+  /**
+   * An agent saved it: its home, its owner's Tenant, which keeps who is above it. Such a key is given only by
+   * its saver, only to agents below it, never to workflows or the mirror; each use asks again that the user is
+   * still below it. Null: a person saved it, and only people give it or give its value again.
+   */
+  readonly saverHome: number | null;
 }
 
 interface KeyVal extends KeyDef {
@@ -68,7 +75,10 @@ interface KeyVal extends KeyDef {
 
 interface UserRef extends KeyRef {
   readonly agentId: number;
-  /** 0: a person gave it. Else the agent that passed it on. */
+  /**
+   * 0: given by whoever may give the key (a person, or for a key an agent saved, that agent; `givenBy` says
+   * who). Else the agent that passed its own use on, which nothing does yet.
+   */
   readonly fromId: number;
 }
 
@@ -118,6 +128,8 @@ interface KeyView {
   /** Up with every change: a change names the one it was made from. */
   readonly version: number;
   readonly savedBy: number;
+  /** Whether `savedBy` is a person or an agent (Def's saverHome): an agent's key is given only below it. */
+  readonly savedByKind: SaverKind;
   readonly savedAt: number;
   /** Who last changed where it may go, or the key itself, and when. */
   readonly changedBy: number;
@@ -127,6 +139,8 @@ interface KeyView {
   readonly users: readonly UserView[];
   /** Given to the repository's workflows; null: no CI job may use it. */
   readonly workflows: WorkflowsView | null;
+  /** Given to the repository's mirror; null: the mirror may not push with it. */
+  readonly mirror: MirrorView | null;
   /** The last use of it that ended, whoever has it now; null: none has. */
   readonly taken: TakenView | null;
   /**
@@ -137,13 +151,14 @@ interface KeyView {
 }
 
 /**
- * A use that ended: an agent's or the workflows', `by` whom (null: nobody, as when the repository changed hands,
+ * A use that ended: an agent's, the workflows' or the mirror's, `by` whom (null: nobody, as when the repository changed hands,
  * `why`) and `at` when. From the audit log, which keeps it.
  */
 interface TakenView {
   readonly who:
     | { readonly kind: "agent"; readonly id: number }
-    | { readonly kind: "workflows" };
+    | { readonly kind: "workflows" }
+    | { readonly kind: "mirror" };
   readonly by: number | null;
   readonly at: number;
   readonly why: "repository-transferred" | null;
@@ -161,6 +176,20 @@ interface WorkflowsView {
   readonly lastUsedAt: number | null;
 }
 
+/**
+ * A key given to the repository's mirror: githost's own push of it to GitHub (mirror/) may use it, through the
+ * engine's key door. A person gives it on purpose, as they give an agent its use; until it's taken away.
+ */
+interface MirrorView {
+  readonly givenBy: number;
+  readonly givenAt: number;
+  /** When the mirror last sent a request with it; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
+}
+
+/** Who saved a key, as people see it. */
+type SaverKind = "person" | "agent";
+
 /** A key in the list. */
 interface KeyRow {
   readonly id: string;
@@ -168,6 +197,8 @@ interface KeyRow {
   readonly name: string;
   readonly about: string;
   readonly where: KeyPlace.Place;
+  readonly savedBy: number;
+  readonly savedByKind: SaverKind;
   /** As a key's view has it: a change by name names it. */
   readonly version: number;
   readonly lastUsedAt: number | null;
@@ -175,6 +206,7 @@ interface KeyRow {
   readonly users: readonly UserView[];
   readonly userCount: number;
   readonly workflows: WorkflowsView | null;
+  readonly mirror: MirrorView | null;
 }
 
 /** GET /keys: every key here, by name. */
@@ -216,8 +248,13 @@ interface SaveBody extends KeysWrite {
   readonly about: string;
   readonly value: string;
   readonly where: KeyPlace.Place;
-  /** Given to the repository's workflows in the same write. */
+  /** Given to the repository's workflows in the same write: never an agent's key. */
   readonly workflows: boolean;
+  /**
+   * An agent saving: it has seen that the value looks like another service's key than `where` reaches, and
+   * means it (looks-elsewhere). A person's own save isn't asked.
+   */
+  readonly sure: boolean;
 }
 
 /** PUT /keys/:number, from Repo: what's to be different; null for what isn't. */
@@ -230,12 +267,22 @@ interface ChangeBody extends KeysWrite {
   readonly about: string | null;
   readonly value: string | null;
   readonly where: KeyPlace.Place | null;
+  /** As a save's, for an agent giving the value again. */
+  readonly sure: boolean;
+  /**
+   * The caller holds the admin role here, as Repo's can() said: a person who does may change a key an agent
+   * saved, as those above the agent may. An agent never counts as one for this.
+   */
+  readonly admin: boolean;
 }
 
 /** PUT /keys/:number/workflows, from Repo. */
 interface WorkflowsBody extends KeysWrite {
   readonly until: number | null;
 }
+
+/** PUT /keys/:number/mirror, from Repo: who gives it is the write's actor, and when is now. */
+type MirrorBody = KeysWrite;
 
 /** PUT /keys/:number/users/:agentId, from Repo. */
 interface GiveBody extends KeysWrite {
@@ -308,9 +355,9 @@ const MAX_ASKS = 20;
 /** Most one agent may have open in a repository, so one can't crowd out the rest. */
 const MAX_AGENT_ASKS = 3;
 
-/** Who asked to use a key: an agent, or a CI job by its id. */
+/** Who asked to use a key: an agent, a CI job by its id, or the repository's mirror by the repository's. */
 interface UsedBy {
-  readonly kind: "agent" | "job";
+  readonly kind: "agent" | "job" | "mirror";
   readonly id: number;
 }
 
@@ -375,6 +422,24 @@ interface UseBody {
 /** POST /use for a CI job, on the engine's `job-key` claim: whose uses these are, by the job's id. */
 interface JobUseBody extends UseBody {
   readonly job: number;
+}
+
+/**
+ * POST /use for the repository's mirror, on the engine's `mirror-key` claim (anonymous): `mirror` is the id of the
+ * repository whose mirror asks. Only this object's own keys given to the mirror are answered, and only when
+ * `mirror` is this object's repository.
+ */
+interface MirrorUseBody extends UseBody {
+  readonly mirror: number;
+}
+
+/**
+ * GET /mirror/:name, from Repo's mirror: the key `name` as a stand-in takes it, and who gave it to the mirror;
+ * both null unless a key of that name is here and given to the mirror now.
+ */
+interface MirrorKeyAnswer {
+  readonly key: KeyHeld | null;
+  readonly givenBy: number | null;
 }
 
 /**
@@ -445,6 +510,11 @@ interface ExportedKey<Who> {
    * saved in, so a restore of this export leaves it out (the owner saves it again).
    */
   readonly restored: boolean;
+  /**
+   * Saved by an agent (Def's saverHome): given only below it, and never to workflows or a mirror. Its home
+   * isn't carried, so a restore of this export leaves it out rather than bring it back as a person's.
+   */
+  readonly byAgent: boolean;
   /** Given to the repository's workflows; null when it isn't. */
   readonly workflows: {
     readonly givenBy: Who;
@@ -548,6 +618,10 @@ export type {
   UsedRun,
   WorkflowsBody,
   WorkflowsView,
+  MirrorBody,
+  MirrorKeyAnswer,
+  MirrorUseBody,
+  MirrorView,
   AnswerBody,
   Ask,
   AskBody,
@@ -555,6 +629,7 @@ export type {
   AskView,
   ChangeBody,
   GiveBody,
+  SaverKind,
   KeyDef as Def,
   KeyGiven as Given,
   KeyHeld as Held,

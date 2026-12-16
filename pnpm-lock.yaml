@@ -481,52 +481,6 @@ importers:
         specifier: 'catalog:'
         version: 4.173.1(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
 
-  apps/gateway:
-    dependencies:
-      '@githost/lib':
-        specifier: workspace:*
-        version: link:../../packages/lib
-      '@noble/hashes':
-        specifier: 'catalog:'
-        version: 2.5.0
-      graphql:
-        specifier: 'catalog:'
-        version: 17.1.0
-      sucrase:
-        specifier: 'catalog:'
-        version: 3.35.1
-      tweetnacl:
-        specifier: 'catalog:'
-        version: 1.0.3
-      yaml:
-        specifier: 'catalog:'
-        version: 2.9.1
-    devDependencies:
-      '@cloudflare/vitest-plugin':
-        specifier: 'catalog:'
-        version: 1.11.3(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
-      '@cloudflare/workers-types':
-        specifier: ^5.20261211.1
-        version: 5.20261211.1
-      '@modelcontextprotocol/ext-apps':
-        specifier: 'catalog:'
-        version: 2.0.4(@modelcontextprotocol/client@2.5.0)(@modelcontextprotocol/core@2.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
-      cf:
-        specifier: 'catalog:'
-        version: 1.1.0(@types/node@24.19.5)
-      esbuild:
-        specifier: 'catalog:'
-        version: 0.28.2
-      typescript:
-        specifier: 'catalog:'
-        version: 7.0.2
-      vitest:
-        specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.173.1(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
-
   apps/git:
     dependencies:
       '@githost/auth':

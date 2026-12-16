@@ -481,8 +481,14 @@ function parseResult(v: unknown): JobResult {
                     isRecord(x) &&
                     typeof x.key === "string" &&
                     count(x.objects) &&
-                    count(x.bytes)
-                      ? { key: x.key, objects: x.objects, bytes: x.bytes }
+                    count(x.bytes) &&
+                    (x.hidden === undefined || typeof x.hidden === "boolean")
+                      ? {
+                          key: x.key,
+                          objects: x.objects,
+                          bytes: x.bytes,
+                          ...(x.hidden === true ? { hidden: true } : {}),
+                        }
                       : bad(
                           "a rewrite's extras name their key, objects and bytes",
                         ),

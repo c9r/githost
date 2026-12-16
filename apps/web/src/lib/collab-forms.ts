@@ -24,6 +24,8 @@ export interface IssueUpdate {
   labels?: string[] | undefined;
   assignees?: string[] | undefined;
   milestone?: number | null | undefined;
+  /** Its issue type by name; null takes it off. */
+  type?: string | null | undefined;
 }
 
 /**
@@ -364,6 +366,11 @@ export async function issueAction(
         milestone: m !== "" ? Number(m) : null,
       });
       return { done: m !== "" ? "Milestone set." : "Milestone removed." };
+    }
+    case "type": {
+      const t = formText(form, "type");
+      await w.update({ type: t !== "" ? t : null });
+      return { done: t !== "" ? `Type set: ${t}.` : "Type removed." };
     }
     default:
       return null;
