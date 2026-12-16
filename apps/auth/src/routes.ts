@@ -579,9 +579,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/claude-key",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "{key}: the Claude API key the account's agents run on in githost's containers, kept sealed to the engine and answered to nobody: the person itself, or an org owner (whichMembers).",
+      "{key}: the Claude API key the account's agents run on in githost's containers, checked with Anthropic first (GET /v1/models, 1; 422 key-refused, 503 anthropic-away), kept sealed to the engine and answered to nobody: the person itself, or an org owner (whichMembers, 1).",
   },
   {
     aspect: "claude",

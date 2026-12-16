@@ -44,6 +44,8 @@ class World {
   away = new Set<string>();
   /** The owner's account is closed: every call is refused. */
   closed = false;
+  /** Anthropic refuses the key. */
+  keyRefused = false;
   #exit: PromiseWithResolvers<void> = Promise.withResolvers<void>();
   life = this.restart();
 
@@ -99,6 +101,15 @@ class World {
             void request.json().then((body) => this.reports.push(body));
           if (this.closed)
             return Promise.resolve(new Response("no", { status: 401 }));
+          if (pathname === "/v1/models")
+            return Promise.resolve(
+              this.keyRefused
+                ? Response.json(
+                    { type: "error", error: { message: "invalid x-api-key" } },
+                    { status: 401 },
+                  )
+                : Response.json({ data: [] }),
+            );
           if (this.away.has(pathname))
             return Promise.resolve(new Response("away", { status: 500 }));
           return Promise.resolve(
@@ -144,7 +155,11 @@ void describe("an agent's container", () => {
     ]);
     await w.life.boot(OF);
     assert.equal(w.starts, 1);
-    assert.deepEqual(w.calls, ["POST /api/runner/claude", "GET /api/runner"]);
+    assert.deepEqual(w.calls, [
+      "POST /api/runner/claude",
+      "GET /api/runner",
+      "GET /v1/models",
+    ]);
   });
 
   void it("isn't started when the agent may not call Claude, and says why", async () => {
@@ -191,6 +206,18 @@ void describe("an agent's container", () => {
       assert.equal((await w.life.boot(OF)).kind, "retry");
     assert.match(JSON.stringify(await w.life.boot(OF)), /"refused".*closed/);
     assert.equal(w.starts, 1);
+  });
+
+  void it("isn't started on a key Anthropic refuses, saying so in its words", async () => {
+    const w = new World();
+    w.keyRefused = true;
+    assert.deepEqual(await w.life.boot(OF), {
+      kind: "refused",
+      message: "Anthropic refused this agent's Claude key: invalid x-api-key",
+    });
+    assert.equal(w.starts, 0);
+    w.keyRefused = false;
+    assert.equal((await w.life.boot(OF)).kind, "up");
   });
 
   void it("says why it couldn't start, and starts when asked again", async () => {

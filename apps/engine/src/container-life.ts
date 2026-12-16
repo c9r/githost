@@ -223,6 +223,9 @@ class ContainerLife {
       view.retiredAt === null
     )
       return { kind: "refused", message: "its budget is spent" };
+    const refusedKey = await AgentGithost.keyRefused(ports.githost, spend);
+    if (refusedKey !== undefined)
+      return { kind: "refused", message: refusedKey };
     const failed = before?.failed ?? null;
     const record = {
       of,

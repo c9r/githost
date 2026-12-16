@@ -250,7 +250,7 @@ export async function setMember(
   // another account's, whose invitation could then never be accepted; this check stops that.
   if (isAgentId(id))
     throw refused(
-      `${login.slice(login.indexOf("/") + 1)} is an agent, and only a person can be a member of an organization`,
+      `${login} is an agent. An organization's members are people; its agents are the ones it starts`,
     );
   const m = await onTenant(s, "tenant put member", (t) =>
     Tenant.putMember(t, { tenantId: org.id }, id, { role }),

@@ -65,6 +65,10 @@ type Knobs = {
   skipMcp?: boolean;
   /** A resumed session writes nothing to its conversation: it has yet to begin a turn. */
   resumeQuiet?: boolean;
+  /** `claude stop` fails and stops nothing. */
+  failStop?: boolean;
+  /** Every session is listed as running, whatever becomes of its process. */
+  neverGone?: boolean;
   /**
    * The shared daemon's environment, which `claude --bg` sessions take theirs from: whoever first
    * started the daemon (another agent's session, on the owner's second run). Only the settings'
@@ -88,6 +92,8 @@ type Script = {
    * supervisor does for about an hour with a finished, unattached background session.
    */
   stayAlive?: boolean;
+  /** A command it starts when it's told to end, and leaves running. Needs `stayAlive`. */
+  lastAct?: string[];
   /**
    * With `--plugin-dir`, take (and ack) a delivery through githost's MCP server at the turn's
    * start and end, as githost's plugin long-polls `take_delivery` while a session lives. githost
@@ -533,6 +539,17 @@ async function session(id: string): Promise<void> {
         r.status = "idle";
       }
     });
+    const [last, ...lastArgs] = script.lastAct ?? [];
+    if (last !== undefined)
+      process.on("SIGTERM", () => {
+        const c = spawn(last, lastArgs, {
+          cwd: row.cwd,
+          detached: true,
+          stdio: "ignore",
+        });
+        c.unref();
+        process.exit(0);
+      });
     await new Promise<void>((r) => setTimeout(r, 3_600_000));
   }
   sleepMs(script.idleMs ?? 1500);
@@ -561,7 +578,8 @@ function agents(argv: string[]): number {
         startedAt: r.startedAt,
         name: r.name,
       };
-      if (live) {
+      if (knobs.neverGone === true) o.pid = 1;
+      else if (live) {
         o.pid = r.pid;
         o.status = r.status ?? "busy";
       }
@@ -574,6 +592,10 @@ function agents(argv: string[]): number {
 }
 
 function stop(id: string): number {
+  if (knobs.failStop === true) {
+    process.stderr.write("the daemon didn't answer\n");
+    return 1;
+  }
   const pid = withRoster((rows) => {
     const r = rows.find((x) => x.id === id || x.sessionId === id);
     if (r === undefined) return -1;
