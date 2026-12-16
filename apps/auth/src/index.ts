@@ -15,6 +15,9 @@ import type { Env } from "./cloudflare.ts";
 import { fetchPublic } from "./public.ts";
 import { fetchService } from "./service.ts";
 import { sweepJoins } from "./signin/signin-sweep.ts";
+import { reads, write } from "@githost/directory/d1";
+import * as DeviceD1 from "./device/device-d1.ts";
+import * as SignInD1 from "./signin/signin-d1.ts";
 
 export { AccountDomain };
 
@@ -54,10 +57,12 @@ export default {
         batch.retryAll();
     }
   },
-  // resources.ts `crons`: the sweep of abandoned joins.
+  // resources.ts `crons`: the sweep of abandoned joins, and a page of expired device grants.
   async scheduled(_controller, env): Promise<void> {
-    const freed = await sweepJoins(env, Date.now());
+    const now = Date.now();
+    const freed = await sweepJoins(env, now);
     if (freed.length > 0)
       console.log("sweep: freed " + String(freed.length) + " abandoned joins");
+    await write(SignInD1.writer(reads(env.signin)), [DeviceD1.sweepQuery(now)]);
   },
 } satisfies ExportedHandler<Env>;

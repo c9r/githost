@@ -158,6 +158,10 @@ export const CEILINGS: Record<string, number> = {
   "settings/connections.astro": 4,
   // The shell's 2, then the sealed request's view; an answer that's refused, then shows it again (+1).
   "connect.astro": 4,
+  // gh's device flow: the shell's 2, then a look (the address's charge, auth's look), or an approve
+  // (repo's read of named repositories, auth's approve), or one refused that shows the request
+  // again (the read, then the look's 2).
+  "login/device.astro": 5,
   "organizations/new.astro": 4, // making one: the organization, then its base role, plus the shell's 2
   // Sign-in (src/signin/): the shell's 2, the instance's settings and who its invites and links
   // name; a new sign-in link is made, then shown on the page itself (+1).
