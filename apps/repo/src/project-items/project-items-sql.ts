@@ -4,6 +4,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/project-items/0001-project-items.sql";
 import migration0002 from "../../migrations/project-items/0002-status.sql";
+import migration0003 from "../../migrations/project-items/0003-folders.sql";
 
 const projectItemsMigrations: readonly Migration[] = [
   {
@@ -13,6 +14,7 @@ const projectItemsMigrations: readonly Migration[] = [
     sql: migration0001,
   },
   { aspect: "project-items", version: 2, name: "status", sql: migration0002 },
+  { aspect: "project-items", version: 3, name: "folders", sql: migration0003 },
 ];
 
 /** One Project an issue is an item of. */
@@ -150,13 +152,53 @@ function memberships(
   };
 }
 
+/** Project `projectId` is the board of folder `path` here, or (null) of none here. */
+function setFolder(
+  sql: SqlStorage,
+  projectId: number,
+  path: string | null,
+): void {
+  if (path === null)
+    sql.exec("DELETE FROM folder_projects WHERE project_id = ?", projectId);
+  else
+    sql.exec(
+      "INSERT INTO folder_projects (project_id, path) VALUES (?, ?) ON CONFLICT (project_id) DO UPDATE SET path = excluded.path",
+      projectId,
+      path,
+    );
+}
+
+/** The folder Project `projectId` is the board of here, if any. */
+function folderOf(sql: SqlStorage, projectId: number): string | undefined {
+  return sql
+    .exec<{ path: string }>(
+      "SELECT path FROM folder_projects WHERE project_id = ?",
+      projectId,
+    )
+    .toArray()[0]?.path;
+}
+
+/** The folders of every folder-Project the issue is an item of. */
+function foldersOf(sql: SqlStorage, number: number): string[] {
+  return sql
+    .exec<{ path: string }>(
+      "SELECT DISTINCT f.path FROM project_items m JOIN folder_projects f ON f.project_id = m.project_id WHERE m.number = ? ORDER BY f.path",
+      number,
+    )
+    .toArray()
+    .map((r) => r.path);
+}
+
 export type { ItemStatus, Listed, ListedPage, Membership };
 export {
   projectItemsMigrations as migrations,
+  folderOf,
+  foldersOf,
   join,
   leave,
   markChanged,
   memberships,
   rejoin,
+  setFolder,
   take,
 };

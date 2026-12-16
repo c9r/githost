@@ -91,6 +91,31 @@ async function list(
   return res.json<ProjectItemsSql.ListedPage>();
 }
 
+/** `PUT` (a folder `path`) or `DELETE` (null) `/project-items/folders/:projectId`. */
+async function folder(
+  access: ProjectItemsAccess,
+  repoId: number,
+  projectId: number,
+  path: string | null,
+): Promise<void> {
+  const res = await fetchDomain(
+    access.RepoDomain.getByName("r" + String(repoId)),
+    "https://repo.local/project-items/folders/" + String(projectId),
+    path === null
+      ? { method: "DELETE", headers: formatAuthorization(access.token) }
+      : {
+          method: "PUT",
+          headers: {
+            ...formatAuthorization(access.token),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ path }),
+        },
+  );
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  await res.text();
+}
+
 /** `DELETE /project-items/:n/:projectId`: the membership ends. */
 async function leave(
   access: ProjectItemsAccess,
@@ -114,4 +139,4 @@ type Listed = ProjectItemsSql.Listed;
 type ListedPage = ProjectItemsSql.ListedPage;
 
 export type { ProjectItemsAccess as Access, Listed, ListedPage };
-export { join, leave, list, status };
+export { folder, join, leave, list, status };

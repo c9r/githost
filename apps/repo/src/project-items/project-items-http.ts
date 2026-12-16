@@ -11,6 +11,7 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PROJECT_ITEMS_ROUTES } from "./project-items-routes.ts";
+import * as ProjectItemsGate from "./project-items-gate.ts";
 import * as ProjectItemsSql from "./project-items-sql.ts";
 
 const json = (body: unknown): Response =>
@@ -50,6 +51,21 @@ async function bodyOf(request: Request): Promise<object> {
   if (typeof body !== "object" || body === null)
     return contract("Body is not an object");
   return body;
+}
+
+/** A folder as a Project links it: `projects/hooks`, no slash at either end, no `.` or `..`. */
+function folderPath(body: object): string {
+  const raw = "path" in body ? body.path : undefined;
+  if (typeof raw !== "string") return contract("path is a folder");
+  const path = raw.replace(/^\/+|\/+$/g, "");
+  const parts = path.split("/");
+  if (
+    path === "" ||
+    path.length > 1024 ||
+    parts.some((x) => x === "" || x === "." || x === "..")
+  )
+    return contract("path is a folder, as `projects/hooks`");
+  return path;
 }
 
 /** POST's body: the Project and the item it is there. */
@@ -113,30 +129,32 @@ async function routeProjectItems(
   );
   requireAccepted(route, openedOf(access));
   const { sql, storage } = access.context;
-  const number = idParam(params, "number");
+  const number = (): number => idParam(params, "number");
   const now = Date.now();
   switch (route.method + " " + route.path) {
     case "POST /project-items/:number(\\d+)": {
       const m = await membershipOf(request);
       // Until the cutover turns issue files into issues, a file is no item (product-head's wording).
-      if (RecordNumbers.fileAt(sql, number) !== undefined)
+      if (RecordNumbers.fileAt(sql, number()) !== undefined)
         throw new HttpError({
           status: 422,
           type: "validation",
           message:
             "issue files can't be Project items; it becomes an issue at the cutover",
         });
-      await can(
+      const answer = await can(
         access,
-        IssuesSql.selectRow(sql, number)?.isPull === 1
+        IssuesSql.selectRow(sql, number())?.isPull === 1
           ? "pulls:read"
           : "issues:read",
       );
+      // Added to a folder's Project: judged on its folder (the path rule).
+      ProjectItemsGate.mayMoveItem(sql, answer.paths, m.projectId);
       await IssuesTypes.freshTypes(access, now);
       return json(
         storage.transactionSync(() => {
-          const issue = IssuesOps.mustIssue(access, number);
-          ProjectItemsSql.join(sql, number, m, now);
+          const issue = IssuesOps.mustIssue(access, number());
+          ProjectItemsSql.join(sql, number(), m, now);
           return issue;
         }),
       );
@@ -144,32 +162,61 @@ async function routeProjectItems(
     case "GET /project-items/:number(\\d+)": {
       await can(
         access,
-        IssuesSql.selectRow(sql, number)?.isPull === 1
+        IssuesSql.selectRow(sql, number())?.isPull === 1
           ? "pulls:read"
           : "issues:read",
       );
-      IssuesOps.mustIssue(access, number);
+      IssuesOps.mustIssue(access, number());
       const first = Number(url.searchParams.get("first") ?? "100");
       const after = Number(url.searchParams.get("after") ?? "0");
       if (!Number.isSafeInteger(first) || first < 1 || first > 100)
         contract("first must be between 1 and 100");
       if (!Number.isSafeInteger(after) || after < 0)
         contract("after must be a Project id");
-      return json(ProjectItemsSql.memberships(sql, number, { first, after }));
+      return json(ProjectItemsSql.memberships(sql, number(), { first, after }));
     }
     case "PUT /project-items/:number(\\d+)/:projectId(\\d+)": {
       const told = await statusOf(request);
       storage.transactionSync(() => {
-        ProjectItemsSql.rejoin(sql, number, {
+        ProjectItemsSql.rejoin(sql, number(), {
           projectId: idParam(params, "projectId"),
           ...told,
         });
       });
       return new Response(null, { status: 204 });
     }
-    case "DELETE /project-items/:number(\\d+)/:projectId(\\d+)":
+    case "DELETE /project-items/:number(\\d+)/:projectId(\\d+)": {
+      const projectId = idParam(params, "projectId");
+      // Taken from a folder's Project: judged on its folder, as an add is.
+      if (ProjectItemsSql.folderOf(sql, projectId) !== undefined)
+        ProjectItemsGate.mayMoveItem(
+          sql,
+          (await can(access, "issues:read")).paths,
+          projectId,
+        );
       storage.transactionSync(() => {
-        ProjectItemsSql.leave(sql, number, idParam(params, "projectId"));
+        ProjectItemsSql.leave(sql, number(), projectId);
+      });
+      return new Response(null, { status: 204 });
+    }
+    case "PUT /project-items/folders/:projectId(\\d+)": {
+      const path = folderPath(await bodyOf(request));
+      const answer = await can(access, "contents:write");
+      const gate = answer.paths.check([path + "/"], true);
+      if (!gate.ok)
+        throw new HttpError({
+          status: 403,
+          type: "forbidden",
+          message: gate.reason,
+        });
+      storage.transactionSync(() => {
+        ProjectItemsSql.setFolder(sql, idParam(params, "projectId"), path);
+      });
+      return new Response(null, { status: 204 });
+    }
+    case "DELETE /project-items/folders/:projectId(\\d+)":
+      storage.transactionSync(() => {
+        ProjectItemsSql.setFolder(sql, idParam(params, "projectId"), null);
       });
       return new Response(null, { status: 204 });
     default:

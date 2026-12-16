@@ -84,6 +84,19 @@ Where githost differs:
 - A fine-grained token can't change a project over REST yet, as for every account- or
   organization-level write.
 
+## A folder's project
+
+githost's own, beside GitHub's shape: a project can be the board of a folder in a repository (`gh issue
+create --project hooks` files into it once the cutover moves folder boards onto projects). Its admin
+links it, and so must be able to write that folder of that repository. GitHub has no such field, so the
+link is set by githost's web and its import, not over GitHub's API. Nothing is kept on the issue.
+
+**The path rule.** A credential limited to some paths (an agent's grant, a fine-grained token's
+paths) writes an issue only where its paths cover the folder of every folder's project the issue is
+an item of. That covers opening, editing, commenting and closing. It adds an item to a folder's
+project, or removes one, only within that folder, so a move between folders is judged at both ends.
+An issue in no folder's project is judged as GitHub judges it.
+
 ## Items follow their issues
 
 Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone, type and

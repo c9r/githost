@@ -45,16 +45,35 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     // can() 2, the org's issue types 2, as GET /issues/:n.
     subrequests: 4,
     summary:
-      "A Project adding the issue or pull request as item {projectId, itemId}: it's read as the person may read it (issues:read or pulls:read), and the membership is recorded in the same transaction, so later changes reach the Project (project-items/facts). Issues.Val. 422 on an issue file, which can't be an item until the cutover.",
+      "A Project adding the issue or pull request as item {projectId, itemId}: it's read as the person may read it (issues:read or pulls:read); to a folder's Project, the person's paths must cover its folder (the path rule; 403). The membership is recorded in the same transaction, so later changes reach the Project (project-items/facts). Issues.Val. 422 on an issue file, which can't be an item until the cutover.",
   },
   {
     aspect: "project-items",
     method: "DELETE",
     path: "/project-items/:number(\\d+)/:projectId(\\d+)",
     accepts: [PROJECT_ITEMS],
-    subrequests: 0,
+    // can() 2, only when the Project is a folder's here.
+    subrequests: 2,
     summary:
-      "A Project deleting its item for the issue or pull request: the membership ends. 204, whether or not there was one.",
+      "A Project deleting its item for the issue or pull request: the membership ends. From a folder's Project, the person's paths must cover its folder (the path rule; 403). 204, whether or not there was one.",
+  },
+  {
+    aspect: "project-items",
+    method: "PUT",
+    path: "/project-items/folders/:projectId(\\d+)",
+    accepts: [PROJECT_ITEMS],
+    // can() 2.
+    subrequests: 2,
+    summary:
+      "A Project becoming the board of folder {path} here (its admin's link): the person writes the repository (contents:write), within their paths. From then on the path rule holds its items' writers to the folder. 204.",
+  },
+  {
+    aspect: "project-items",
+    method: "DELETE",
+    path: "/project-items/folders/:projectId(\\d+)",
+    accepts: [PROJECT_ITEMS],
+    subrequests: 0,
+    summary: "A Project no longer the board of a folder here. 204.",
   },
 ];
 

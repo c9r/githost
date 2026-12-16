@@ -737,6 +737,44 @@ describe("its items follow their issues", () => {
     expect(await members(repo.id)).toEqual([]);
   });
 
+  it("is a folder's board by its admin's link, which the folder's repository keeps", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Hooks folder");
+    const repo = await makeRepo(OWNER);
+    const linked = await ok(
+      call<Projects.ProjectVal>(projectOf(p.id), owner, "PUT", "/folder", {
+        repoId: repo.id,
+        path: "/projects/hooks/",
+      }),
+    );
+    expect(linked.folder).toBe(String(repo.id) + ":projects/hooks");
+    const folders = () =>
+      runInDurableObject(repoOf(repo.id), (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ project_id: number; path: string }>(
+            "SELECT project_id, path FROM folder_projects",
+          )
+          .toArray(),
+      );
+    expect(await folders()).toEqual([
+      { project_id: p.id, path: "projects/hooks" },
+    ]);
+    expect(
+      (await projectByNumber(reads(env.directory), "p4801", p.number))?.folder,
+    ).toBe(String(repo.id) + ":projects/hooks");
+    // A path that isn't a folder is refused by the repository, and nothing changes.
+    expect(
+      (
+        await call(projectOf(p.id), owner, "PUT", "/folder", {
+          repoId: repo.id,
+          path: "../up",
+        })
+      ).status,
+    ).toBe(400);
+    await ok(call(projectOf(p.id), owner, "DELETE", "/folder"));
+    expect(await folders()).toEqual([]);
+  });
+
   it("takes the membership routes only from a Project", async () => {
     const repo = await makeRepo(OWNER);
     expect(

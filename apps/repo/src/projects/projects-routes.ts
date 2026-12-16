@@ -75,6 +75,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "PUT",
+    path: "/folder",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "githost's own: the Project becomes the board of folder {repoId, path} (an admin's; the folder's repository takes contents:write within the person's paths, 403 else) → Projects.ProjectVal. Its items' writers are then held to the folder (the path rule). The Tenant (1), the new folder's Repo (1), the old one's (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/folder",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "githost's own: the Project is no folder's board → Projects.ProjectVal. The Tenant (1), the old folder's Repo (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
     method: "GET",
     path: "/fields",
     accepts: READ,
@@ -177,7 +195,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 3,
     summary:
-      "The item goes, with its values (a writer's). 204. The Tenant (1), the directory's counts (1), an issue's Repo forgetting the membership (1).",
+      "The item goes, with its values (a writer's). 204; from a folder's Project, 403 unless the person's paths cover its folder (the path rule). The Tenant (1), an issue's Repo forgetting the membership first (1), the directory's counts (1).",
   },
   {
     aspect: "projects",

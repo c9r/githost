@@ -22,6 +22,14 @@ interface ProjectPorts {
     number: number,
     m: { readonly projectId: number; readonly itemId: number },
   ) => Promise<Issues.Val>;
+  /** A repository told the Project is its folder `path`'s board (PUT /project-items/folders/:id). */
+  readonly folder: (
+    repoId: number,
+    projectId: number,
+    path: string,
+  ) => Promise<void>;
+  /** A repository told the Project is no longer a folder's board there. */
+  readonly unfolder: (repoId: number, projectId: number) => Promise<void>;
   /** Its Repo told the item's Status (PUT /project-items/:n/:projectId). */
   readonly status: (
     repoId: number,
@@ -1000,25 +1008,63 @@ async function moveItem(
 }
 
 /**
- * deleteProjectV2Item. An issue's or pull request's Repo forgets the membership too; if that call
- * fails, the item is gone all the same, and the Repo forgets it at the issue's next change, when
- * this Project answers 404 (contentChanged).
+ * deleteProjectV2Item. An issue's or pull request's Repo forgets the membership first: it refuses
+ * (403) a person whose paths don't cover a folder-Project's folder (the path rule), and that stops
+ * the delete. Another failure doesn't: the item goes all the same, and the Repo forgets it at the
+ * issue's next change, when this Project answers 404 (contentChanged).
  */
 async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
   const { project } = await allowed(ctx, "write");
-  const content = ProjectsSql.selectItem(ctx.sql, itemId)?.content;
-  if (!ProjectsSql.deleteItem(ctx.sql, itemId)) notFound();
-  ProjectsSql.touchProject(ctx.sql, ctx.now);
-  await recount(ctx);
-  if (content !== undefined && content.type !== "DraftIssue")
+  const content =
+    ProjectsSql.selectItem(ctx.sql, itemId)?.content ?? notFound();
+  if (content.type !== "DraftIssue")
     await ctx.ports
       .leave(content.facts.repoId, content.facts.number, project.id)
       .catch((error: unknown) => {
+        if (error instanceof HttpError && error.status === 403) throw error;
         console.error(
           "project-items leave failed; the Repo forgets it at its next change:",
           error instanceof Error ? error.message : String(error),
         );
       });
+  if (!ProjectsSql.deleteItem(ctx.sql, itemId)) notFound();
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
+}
+
+/** A folder link, `<repoId>:<path>`, read back. */
+function folderOf(
+  link: string | null,
+): { readonly repoId: number; readonly path: string } | undefined {
+  const m = link === null ? null : /^(\d+):(.+)$/.exec(link);
+  return m === null || m[1] === undefined || m[2] === undefined
+    ? undefined
+    : { repoId: Number(m[1]), path: m[2] };
+}
+
+/**
+ * The Project becomes the board of a folder (`PUT /folder`), or of none (`DELETE /folder`): its
+ * admin's, and the folder's repository judges the person (contents:write, within their paths). The
+ * new folder's repository learns it first, so a refusal changes nothing; then the old one's forgets.
+ * The Tenant (1), the new folder's Repo (1), the old one's (1), the directory (1).
+ */
+async function setFolder(
+  ctx: ProjectContext,
+  to: { readonly repoId: number; readonly path: string } | null,
+): Promise<Projects.ProjectVal> {
+  const { project } = await allowed(ctx, "admin");
+  const was = folderOf(project.folder);
+  if (to !== null) await ctx.ports.folder(to.repoId, project.id, to.path);
+  if (was !== undefined && was.repoId !== to?.repoId)
+    await ctx.ports.unfolder(was.repoId, project.id);
+  const next: Projects.ProjectVal = {
+    ...project,
+    folder: to === null ? null : String(to.repoId) + ":" + to.path,
+    updatedAt: ctx.now,
+  };
+  ProjectsSql.updateProject(ctx.sql, next, ctx.now);
+  await ctx.ports.indexSet(next);
+  return next;
 }
 
 export type {
@@ -1048,6 +1094,7 @@ export {
   patchField,
   patchItem,
   remove,
+  setFolder,
   roleOf,
   view,
 };
