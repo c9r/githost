@@ -98,6 +98,12 @@ import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
+import {
+  BROWSER_CHECK,
+  SCRIPTED_AGENT,
+  browserCheckChange,
+  scriptedRefusal,
+} from "./selfhost/scripted.ts";
 import { zoneOf, type Zone } from "./selfhost/zone.ts";
 import {
   defaultSecretsDir,
@@ -312,6 +318,40 @@ cf.setAccount(accountId);
 say(
   `  the account holding ${zoneName}; instance ${host}, prefix ${prefix}${plan ? " (plan: nothing is created or uploaded)" : ""}`,
 );
+
+// Scripted clients (scripts/selfhost/scripted.ts): the zone's Browser Integrity Check refuses some of
+// them before githost sees the request, so it's turned off, every deploy, so nothing undoes it.
+{
+  const setting = await mustJson<{ value?: unknown }>([
+    "zones",
+    "settings",
+    "get",
+    BROWSER_CHECK,
+    "--zone",
+    zone.id,
+  ]);
+  const change = browserCheckChange(setting.value);
+  if (change === null) say(`  ${zoneName}'s Browser Integrity Check: off`);
+  else if (plan)
+    say(
+      `  would turn off ${zoneName}'s Browser Integrity Check (it refuses scripted clients)`,
+    );
+  else {
+    await must([
+      "zones",
+      "settings",
+      "edit",
+      BROWSER_CHECK,
+      "--zone",
+      zone.id,
+      "--body",
+      JSON.stringify({ value: change }),
+    ]);
+    say(
+      `  turned off ${zoneName}'s Browser Integrity Check (it refused scripted clients)`,
+    );
+  }
+}
 
 const created: string[] = [];
 const create = async (
@@ -1075,6 +1115,25 @@ else {
 say(
   "  (for some minutes, the earlier code may still answer some requests beside it)",
 );
+
+step("Scripted clients");
+{
+  // A request shaped as Python's urllib sends it, which the zone's Browser Integrity Check refused.
+  const url = `https://${host}/api/instance`;
+  const r = await fetch(url, {
+    headers: { "user-agent": SCRIPTED_AGENT },
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => undefined);
+  if (r === undefined)
+    say(
+      `  ${url} didn't answer yet (a new hostname takes minutes); not checked`,
+    );
+  else {
+    const refused = scriptedRefusal(r.status, await r.text());
+    if (refused !== null) fail(`${url} as ${SCRIPTED_AGENT}: ${refused}`);
+    say(`  ${url} as ${SCRIPTED_AGENT}: ${r.status}`);
+  }
+}
 
 step("Done");
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
