@@ -96,6 +96,9 @@ export const resources: ResourcesOf = (mode) => {
       ...VERIFY_VARS,
       PUBLIC_ORIGIN: LOCAL_ORIGIN,
       VAPID_SUBJECT: "",
+      // A stand-in push service's origin, for tests (src/inbox/push/push-service.ts): "" is the browser
+      // vendors' alone, as every deploy has it.
+      PUSH_ORIGINS: "",
       // Imports' direct parts (src/imports): "" is unset, and parts come through RepoService.
       R2_S3_ENDPOINT: "",
       R2_BUCKET: "",
