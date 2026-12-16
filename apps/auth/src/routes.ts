@@ -1095,7 +1095,8 @@ const CONSUMERS: readonly Consumer[] = [
   },
   {
     queue: "githost-mod-start",
-    maxBatchSize: 10,
+    // 2 calls a message: 5 a batch keeps a batch's within auth's bound (contract.test.ts).
+    maxBatchSize: 5,
     subrequestsPerMessage: 2,
     summary:
       "A repository's mod asked to start an agent: its Account starts it or says why not, and the answer goes back to the repository's hook run.",
