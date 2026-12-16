@@ -493,6 +493,8 @@ void describe("server rendering", () => {
     );
     assert.match(stream, /Making the index load faster/);
     assert.match(stream, /Started a session/);
+    // Who stopped it, named in the page's one names call.
+    assert.match(stream, /Stopped<\/a> by you/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
     assert.match(
