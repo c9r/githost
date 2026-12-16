@@ -51,7 +51,10 @@ const ROOT_LINE = 41;
 
 /** What a full clone streams instead of the live packs: the cover, then the packs listed since. */
 interface Covered {
-  readonly cover: CoverSql.Cover & { readonly objects: number; readonly bytes: number };
+  readonly cover: CoverSql.Cover & {
+    readonly objects: number;
+    readonly bytes: number;
+  };
   readonly since: readonly PacksSql.Val[];
 }
 
@@ -136,9 +139,11 @@ function ask(context: Repo.Context, now: number): string | undefined {
   return context.storage.transactionSync(() => {
     if (entity.state !== "live") return undefined;
     const building = CoverSql.selectCoverBuilding(sql);
-    if (building !== undefined && now < building.deadline) return building.jobId;
+    if (building !== undefined && now < building.deadline)
+      return building.jobId;
     // Past its deadline with no swap (its packs/cover-swap lost): failed, and another asked for.
-    if (building !== undefined) fail(sql, building, "no report by its deadline", now);
+    if (building !== undefined)
+      fail(sql, building, "no report by its deadline", now);
     const packs = PacksSql.select(sql);
     if (packs.length === 0) return undefined;
     const heads = [
@@ -191,11 +196,21 @@ async function start(
     if (cover?.state !== "running") return undefined;
     const heads = CoverSql.selectCoverHeads(sql, cover.id);
     if (heads.length > ReclaimOps.MAX_ROOTS) {
-      fail(sql, cover, `${String(heads.length)} refs, more than a job takes`, now);
+      fail(
+        sql,
+        cover,
+        `${String(heads.length)} refs, more than a job takes`,
+        now,
+      );
       return undefined;
     }
     const rootsKey = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.roots`;
-    PacksSql.insertGarbage(sql, rootsKey, "a job's roots", now + JOB_DEADLINE_MS);
+    PacksSql.insertGarbage(
+      sql,
+      rootsKey,
+      "a job's roots",
+      now + JOB_DEADLINE_MS,
+    );
     const job: Job = { kind: "cover", rootsKey, key: cover.key };
     return { cover, heads, job, packs: PacksSql.select(sql) };
   });
@@ -227,7 +242,8 @@ async function start(
         fail(
           sql,
           again,
-          "not started: " + (error instanceof Error ? error.message : String(error)),
+          "not started: " +
+            (error instanceof Error ? error.message : String(error)),
           now2,
         );
     });
@@ -331,7 +347,11 @@ function resultOf(
     return "engine: " + (typeof error === "string" ? error : "failed");
   }
   const value: unknown = Reflect.get(r, "value");
-  if (Reflect.get(r, "kind") !== "cover" || typeof value !== "object" || value === null)
+  if (
+    Reflect.get(r, "kind") !== "cover" ||
+    typeof value !== "object" ||
+    value === null
+  )
     return "its report isn't a cover's";
   const key: unknown = Reflect.get(value, "key");
   const objects: unknown = Reflect.get(value, "objects");
@@ -346,16 +366,44 @@ function resultOf(
 }
 
 /** Cover `cover` failed: what it may have stored is garbage. In the caller's transaction. */
-function fail(sql: SqlStorage, cover: CoverSql.Cover, why: string, now: number): void {
+function fail(
+  sql: SqlStorage,
+  cover: CoverSql.Cover,
+  why: string,
+  now: number,
+): void {
   console.warn(`packs: cover ${cover.jobId} failed: ${why}`);
   PacksSql.insertGarbage(sql, cover.key, "a cover that failed", now);
   CoverSql.endCover(sql, cover.id, "failed", why);
 }
 
 /** Cover `cover` is no longer streamed: its key is garbage. In the caller's transaction. */
-function drop(sql: SqlStorage, cover: CoverSql.Cover, why: string, now: number): void {
+function drop(
+  sql: SqlStorage,
+  cover: CoverSql.Cover,
+  why: string,
+  now: number,
+): void {
   PacksSql.insertGarbage(sql, cover.key, "a cover dropped: " + why, now);
   CoverSql.endCover(sql, cover.id, "dropped", why);
+}
+
+/**
+ * Drop every cover, the ready one and any still building, because `why`: what they hold may no longer be
+ * anyone's to fetch (a removal released, say), and no ref_log row says so. A building cover's late report
+ * is refused (reportCover takes only a running one), and whoever waits on it is woken once this
+ * transaction has committed, to ask for a cover built after it. In the caller's transaction.
+ */
+function dropAll(sql: SqlStorage, why: string, now: number): void {
+  const covers = [
+    CoverSql.selectCoverReady(sql),
+    CoverSql.selectCoverBuilding(sql),
+  ];
+  for (const cover of covers) {
+    if (cover === undefined) continue;
+    drop(sql, cover, why, now);
+    if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
+  }
 }
 
 /** Why the cover job `jobId` didn't make a cover, once it ended; undefined while it runs or if it did. */
@@ -367,7 +415,10 @@ function failure(sql: SqlStorage, jobId: string): string | undefined {
 /** Whether the cover job `jobId` has ended (ready, failed or dropped), or never was. */
 function ended(sql: SqlStorage, jobId: string): boolean {
   const cover = CoverSql.selectCoverByJob(sql, jobId);
-  return cover === undefined || (cover.state !== "running" && cover.state !== "reported");
+  return (
+    cover === undefined ||
+    (cover.state !== "running" && cover.state !== "reported")
+  );
 }
 
 /**
@@ -406,6 +457,7 @@ export {
   concatBytes,
   concatOf,
   covered,
+  dropAll,
   ended,
   failure,
   recordReport,

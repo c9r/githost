@@ -231,6 +231,9 @@ describe("a clone's cover", () => {
     expect(res.headers.get("content-type")).toBe(LINES);
     const next = lineReader(res);
     expect(await next()).toEqual({ wait: { stream: NEGOTIATED } });
+    expect(await next()).toEqual({
+      progress: "githost: building one pack for this repository's clones",
+    });
 
     // One cover is building, of the advertised oids, and packs/cover starts its job.
     const cover = await inRepo(951, (context) =>
@@ -393,6 +396,67 @@ describe("a clone's cover", () => {
           .exec("SELECT 1 FROM pack_garbage WHERE key LIKE 'r954/cover-%'")
           .toArray(),
       ).toHaveLength(1);
+    });
+  });
+
+  it("drops every cover, ready or building, when told to, and the waiting clone waits on a new one", async () => {
+    await messy(955, []);
+    const readyJob = await inRepo(955, (c) => CoverOps.ask(c, Date.now()));
+    if (readyJob === undefined) throw new Error("no cover");
+    const readyKey = await inRepo(
+      955,
+      (c) => CoverSql.selectCoverByJob(c.sql, readyJob)?.key ?? "",
+    );
+    await finish(955, readyJob, {
+      ok: true,
+      kind: "cover",
+      value: { key: readyKey, objects: 25, bytes: 2500 },
+    });
+    // A ref moves away, so the next clone waits on a second cover while the first is still ready.
+    await inRepo(955, (c) => {
+      c.sql.exec(
+        "INSERT INTO ref_log (ref, old, new, at, replaced) VALUES ('refs/heads/base', ?, ?, 3, 1)",
+        BASE,
+        NEXT,
+      );
+    });
+    const next = lineReader(await fetchPlan(955, cloneHead(955), true));
+    expect(await next()).toEqual({ wait: { stream: NEGOTIATED } });
+    const building = await inRepo(955, (c) =>
+      CoverSql.selectCoverBuilding(c.sql),
+    );
+    if (building === undefined) throw new Error("no cover building");
+
+    await inRepo(955, (c) =>
+      c.storage.transactionSync(() =>
+        CoverOps.dropAll(c.sql, "a removal released", 5),
+      ),
+    );
+    await inRepo(955, (c) => {
+      expect(CoverSql.selectCoverByJob(c.sql, building.jobId)?.state).toBe(
+        "dropped",
+      );
+      expect(CoverSql.selectCoverReady(c.sql)).toBeUndefined();
+      expect(
+        c.sql
+          .exec("SELECT reason FROM pack_garbage WHERE key = ?", building.key)
+          .toArray(),
+      ).toEqual([{ reason: "a cover dropped: a removal released" }]);
+    });
+    // The dropped build's late report is refused; the waiting clone has asked for a new cover.
+    await finish(955, building.jobId, {
+      ok: true,
+      kind: "cover",
+      value: { key: building.key, objects: 25, bytes: 2500 },
+    });
+    await inRepo(955, (c) => {
+      expect(CoverSql.selectCoverReady(c.sql)).toBeUndefined();
+      expect(CoverSql.selectCoverBuilding(c.sql)?.jobId).not.toBe(
+        building.jobId,
+      );
+    });
+    expect(await next()).toEqual({
+      progress: "githost: building one pack for this repository's clones",
     });
   });
 });

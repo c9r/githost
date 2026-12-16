@@ -141,7 +141,7 @@ async function fetchPlan(
  * The fetch answer as NDJSON lines (`accept: application/x-githost-lines`): RepoService's, which
  * relays them. Without a wait, one line, the plan. With one (a full clone waiting for its cover):
  * `{wait: {stream}}` at once, whose negotiation and packfile section git can send now; then a
- * `{progress}` line every PROGRESS_MS; then the plan, whose stream is the wait's, or `{error}`.
+ * `{progress}` line at once and every PROGRESS_MS after; then the plan, whose stream is the wait's, or `{error}`.
  */
 
 /** How often a waiting clone is told it still waits. */
@@ -188,6 +188,9 @@ function waitLines(
   const isGone = (): boolean => gone.signal.aborted;
   const run = async (): Promise<void> => {
     await put({ wait: { stream: first.wait.stream } });
+    await put({
+      progress: "githost: building one pack for this repository's clones",
+    });
     let jobId = first.wait.jobId;
     for (let builds = 1; !isGone(); builds++) {
       if (!CoverOps.ended(sql, jobId)) {

@@ -118,6 +118,9 @@ import * as FactsOps from "./facts/facts-ops.ts";
 import * as AgentReachOps from "./views/agent-reach-ops.ts";
 import * as FactsSql from "./facts/facts-sql.ts";
 import * as StopsOps from "./stops/stops-ops.ts";
+import * as TimelineOps from "./timeline/timeline-ops.ts";
+import * as TimelineSql from "./timeline/timeline-sql.ts";
+import * as Timeline from "./timeline/timeline.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
@@ -139,6 +142,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...FactsSql.migrations,
   ...PlacesSql.migrations,
   ...StatusSql.migrations,
+  ...TimelineSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -666,6 +670,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.views(access, key, params, request);
       case "status":
         return this.status(access, key, url, params, request);
+      case "timeline":
+        return this.timeline(access, key, url, request);
       case "reviews":
         return json(
           ReviewsOps.list(
@@ -1490,6 +1496,71 @@ class TenantDomain extends DurableObject<Env> {
       default:
         return notYet();
     }
+  }
+
+  /** What an agent said, was told and pushed, one list (timeline-ops.ts). */
+  async timeline(
+    access: Tenant.ContextAccess,
+    key: string,
+    url: URL,
+    request: Request,
+  ): Promise<Response> {
+    if (key === "POST /timeline/messages")
+      return json(
+        TimelineOps.record(
+          access.context,
+          TimelineOps.parseRecord(await readObject(request)),
+        ),
+      );
+    const id = (name: string): number | null =>
+      url.searchParams.has(name) ? requiredIntParam(url, name) : null;
+    const agentId = id("accountId");
+    const creatorId = id("creatorId");
+    const all = url.searchParams.get("all") === "1";
+    const set = url.searchParams.get("agentIds");
+    const agentIds =
+      set === null
+        ? null
+        : set.split(",").map((v) => {
+            const n = Number(v);
+            return Number.isSafeInteger(n) && n > 0
+              ? n
+              : contract("agentIds are ids");
+          });
+    if (
+      [agentId !== null, creatorId !== null, all, agentIds !== null].filter(
+        Boolean,
+      ).length !== 1
+    )
+      return contract("accountId, creatorId, agentIds or all=1, one of them");
+    const kinds = (url.searchParams.get("kinds") ?? "")
+      .split(",")
+      .filter((k) => k !== "");
+    const known = kinds.filter((k): k is Timeline.Kind =>
+      Timeline.KINDS.some((t) => t === k),
+    );
+    if (known.length !== kinds.length)
+      return contract("kinds are " + Timeline.KINDS.join(", "));
+    return json(
+      TimelineOps.list(
+        access,
+        {
+          of:
+            agentId !== null
+              ? { kind: "agent", accountId: agentId }
+              : creatorId !== null
+                ? { kind: "creator", accountId: creatorId }
+                : agentIds !== null
+                  ? { kind: "agents", accountIds: agentIds }
+                  : { kind: "all" },
+          with: id("with"),
+          kinds: known,
+          before: url.searchParams.get("before"),
+          limit: limitParam(url, Timeline.MAX_PAGE),
+        },
+        Date.now(),
+      ),
+    );
   }
 
   /** What the agents homed here say they're on. */
