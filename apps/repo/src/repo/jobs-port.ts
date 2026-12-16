@@ -2,6 +2,7 @@
 // apps/engine/src/job-domain.ts), as one interface, so tests fake it with no namespace. Each call is
 // one subrequest, under repo's service claim for `runner.job` (ports.ts).
 import type * as Plan from "@githost/engine/plan";
+import type * as Keys from "../keys/keys.ts";
 
 /** A job as its runner takes it (crates/runner one.rs JobReq), less the credential its object adds. */
 interface JobsJob {
@@ -27,6 +28,14 @@ interface JobsJob {
   /** It has every secret its run may have, since the file doesn't say which it uses. */
   readonly allSecrets: boolean;
   readonly githubToken: string;
+  /**
+   * The saved keys it may use, by stand-in (the keys object's JobAnswer): its object takes them off before
+   * its runner sees the job. `shadowed`: saved keys a workflow secret of the same name gives instead.
+   * `everyKey`: its file doesn't say which it uses, so it has every one. None for an untrusted plan's.
+   */
+  readonly keys: readonly Keys.Held[];
+  readonly shadowed: readonly string[];
+  readonly everyKey: boolean;
 }
 
 /** What became of a start. */

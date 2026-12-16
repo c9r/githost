@@ -7,6 +7,7 @@ import {
   accountsByLogins,
   agentsByLogins,
   namedByIds,
+  reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
@@ -459,4 +460,79 @@ const statuses: Tool = {
   },
 };
 
-export { removeStatus, status, statuses };
+/** A push's tip, as git shortens it. */
+const SHORT = 7;
+
+/**
+ * For githost's plugin: what the agent last said it was on, and what it has done since, so the
+ * plugin can ask whether that's still so once there's something new (plugins/githost). The agent's
+ * own acts only, named by repository; a repository gone since is left out.
+ */
+const statusSince: Tool = {
+  name: "status_since",
+  title: "Your status, and what you did since",
+  description:
+    "For githost's plugin: whether you're an agent (`agent`; a person says nothing), the newest thing you said you were on (`status`, or null), and what you've done since, newest first: pushes, issues, pull requests, reviews and comments (`since`, at most 20; `more` when there are others).",
+  inputSchema: object({}, []),
+  annotations: { title: "Your status, and what you did since", ...READ },
+  purpose: "status",
+  // The home's answer, and the repositories' names in one directory batch.
+  bound: 2,
+  write: false,
+  async handler(_a, ctx) {
+    const p = ctx.principal;
+    const tenantId = p.kind === "agent" ? p.owner : null;
+    // A person says what they're on nowhere: nothing to ask.
+    if (tenantId === null)
+      return toolResult(false, {
+        agent: false,
+        status: null,
+        since: [],
+        more: false,
+      });
+    const s = await ctx.call(
+      "repo",
+      (token) => TenantClient.statusSince(tenant(ctx, token), { tenantId }),
+      "status",
+    );
+    const repos = await reposByIds(
+      ctx.directory,
+      s.acted.map((e) => e.repoId),
+    );
+    const since = s.acted.flatMap((e) => {
+      const r = repos.get(e.repoId);
+      if (r === undefined) return [];
+      const id = e.subject?.id;
+      const n = id !== undefined && /^[1-9]\d*$/.test(id) ? Number(id) : null;
+      return [
+        {
+          at: iso(e.at),
+          repo: r.owner + "/" + r.name,
+          kind: e.kind,
+          ...(e.subject?.kind === "ref" ? { ref: id } : {}),
+          ...(n === null || e.subject?.kind === "ref" ? {} : { number: n }),
+          ...(e.title === null ? {} : { title: e.title }),
+          ...(e.head === null ? {} : { head: e.head.slice(0, SHORT) }),
+        },
+      ];
+    });
+    const own = s.own;
+    return toolResult(false, {
+      agent: true,
+      status:
+        own === null
+          ? null
+          : {
+              id: own.id,
+              text: own.text,
+              issue: own.issue === null ? null : Status.formatIssue(own.issue),
+              assuming: own.assuming,
+              at: iso(own.at),
+            },
+      since,
+      more: s.more,
+    });
+  },
+};
+
+export { removeStatus, status, statusSince, statuses };

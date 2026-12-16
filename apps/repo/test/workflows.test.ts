@@ -1672,8 +1672,9 @@ describe("a hook that starts an agent", () => {
       );
       await react(w);
       expect(queued(w, "pushhooks/start")).toEqual([]);
+      // Noted on the run, which passed: the hook did what it should.
       expect(runs(w).find((r) => r.hook === "fix")).toMatchObject({
-        outcome: "threw",
+        outcome: "pass",
         message:
           "didn't start octo/fixer: wren can't push here, and only someone who can sets off a start",
       });
@@ -1691,11 +1692,59 @@ describe("a hook that starts an agent", () => {
       );
       expect(
         runs(w)
-          .filter((r) => r.outcome === "threw")
+          .filter((r) => r.message?.startsWith("didn't start") === true)
           .map((r) => r.message),
       ).toEqual([
         "didn't start octo/fixer: a hook starts at most 10 agents an hour here",
       ]);
+    });
+  });
+
+  it("keeps what the hook logged and its other effects when its start is refused, saying so first", async () => {
+    const onBugLog: Register = (on) => {
+      on(
+        "issues.labeled",
+        { start: "octo/fixer" },
+        function fix(
+          $: Starts & {
+            log(line: string): void;
+            notify(to: string, text: string): void;
+          },
+          e: Labeled,
+        ) {
+          $.log("asking for a fixer");
+          $.notify("ada", "a bug");
+          $.start({ goal: e.issue.number, message: "Find the cause." });
+        },
+      );
+    };
+    await inWorld(onBugLog, async (w) => {
+      await land(w, onBugLog);
+      bug(w, WRITER);
+      await react(w);
+      await starting(w);
+      PushHooksStart.answerStart(
+        w.access.context,
+        {
+          key: w.sent[0]?.key ?? "",
+          session: null,
+          why: "octo/fixer is already running, and a mod starts only an agent that isn't",
+        },
+        Date.now(),
+      );
+      expect(runs(w).find((r) => r.hook === "fix")).toMatchObject({
+        outcome: "pass",
+        message:
+          "didn't start octo/fixer: octo/fixer is already running, and a mod starts only an agent that isn't; fix: asking for a fixer",
+      });
+      // The notice went all the same.
+      expect(
+        w.access.context.sql
+          .exec(
+            "SELECT 1 FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%a bug%'",
+          )
+          .toArray(),
+      ).toHaveLength(1);
     });
   });
 
