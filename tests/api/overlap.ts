@@ -183,7 +183,8 @@ export async function overlap(t: Helpers) {
     async () => {
       expect(
         new RegExp(
-          `src/geo\\.ts is also changed by ${pia.name}( for \\S+)? on pia/fix, pushed (just now|\\d+ min ago)\\s*$`,
+          // The system's line (docs/api/overlaps.md): who last pushed the other work, by login, and when.
+          `src/geo\\.ts also changing on pia/fix \\(pull request #\\d+\\), by \\S*${pia.name}, pushed (just now|\\d+ min ago)\\s*$`,
           "m",
         ).test(second),
         `second push's output: ${second}`,
@@ -197,7 +198,7 @@ export async function overlap(t: Helpers) {
         ),
       )!;
       expect(
-        th.subject.title.startsWith("src/geo.ts also changed by "),
+        /^src\/geo\.ts also chang/.test(th.subject.title),
         `the notice's title: ${th.subject.title}`,
       );
     },
@@ -432,11 +433,11 @@ export async function overlap(t: Helpers) {
   );
 
   await check(
-    "overlap: an agent working for a person is named with them in the line (agent, for owner, how long ago)",
+    "overlap: an owned agent is named by its login, owner/agent, which says whose it is (and how long ago)",
     async () => {
       expect(
         new RegExp(
-          `src/geo\\.ts is also changed by ${botLogin} for ${ana.name} on bot/fix, pushed`,
+          `src/geo\\.ts also changing on bot/fix.*, by \\S*${botLogin}, pushed (just now|\\d+ min ago)`,
         ).test(botPush),
         `output: ${botPush}`,
       );
