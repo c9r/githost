@@ -3833,6 +3833,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
 const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
+    method: "GET",
+    path: "/api/runner/keys",
+    accepts: [service(["engine"], "key")],
+    subrequests: 1,
+    summary:
+      "The keys of ?repo=<id> an agent may use now, for its container's stand-ins: {keys: [{key, name, shape, hosts}], more}, from the repository's keys object (1; its own 1). Never a value.",
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/api/runner/keys/use",
     accepts: [service(["engine"], "key")],

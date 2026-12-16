@@ -2557,6 +2557,22 @@ const CASES: readonly Case[] = [
     },
   })),
   {
+    method: "GET",
+    route: "/api/runner/keys",
+    name: "the keys an agent may use, for its container",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        keys: () => ({ status: 200, body: { keys: [], more: false } }),
+      });
+      const r = await call(w, "GET", "/api/runner/keys?repo=501", {
+        auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/runner/keys/use",
     name: "the engine's question about a saved key",
@@ -3622,6 +3638,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
+      "GET /api/runner/keys": 1,
       "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,
       "PUT /api/runner/sessions/:id/transcript": 3,

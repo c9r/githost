@@ -73,3 +73,49 @@ describe("the engine's question about a key", () => {
     expect(w.sent).toEqual([]);
   });
 });
+
+describe("the keys an agent may use, as its container starts", () => {
+  const LIST = "/api/runner/keys?repo=501";
+
+  it("come from that repository's object, once, on the engine's claim", async () => {
+    const answer = {
+      keys: [
+        {
+          key: "r501.7",
+          name: "SITE_TOKEN",
+          shape: { prefix: "", length: 40 },
+          hosts: ["api.example.com"],
+        },
+      ],
+      more: false,
+    };
+    const w = fakeWorld({ keys: () => ({ status: 200, body: answer }) });
+    const auth = "Bearer " + (await keyUseSeal(77));
+    const r = await call(w, "GET", LIST, { auth });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual(answer);
+    expect(
+      w.sent.map((s) => [s.to, s.name, s.method, s.path, s.authorization]),
+    ).toEqual([["keys", "r501", "GET", "/held", auth]]);
+  });
+
+  it("are refused before any call for anyone but the engine, and with no repository", async () => {
+    const w = fakeWorld({ keys: () => ({ status: 200, body: {} }) });
+    const auth = "Bearer " + (await keyUseSeal(77));
+    expect((await call(w, "GET", LIST, {})).status).toBe(401);
+    for (const other of [
+      await dispatchSeal(501, "d-1"),
+      await keyUseSeal(77, { iss: "repo" }),
+      await keyUseSeal(77, { purpose: "packs" }),
+    ])
+      expect(
+        (await call(w, "GET", LIST, { auth: "Bearer " + other })).status,
+      ).toBe(403);
+    for (const repo of ["", "?repo=", "?repo=0", "?repo=501/x", "?repo=9e99"])
+      expect(
+        (await call(w, "GET", "/api/runner/keys" + repo, { auth })).status,
+      ).toBe(400);
+    expect((await call(w, "POST", LIST, { auth, body: {} })).status).toBe(405);
+    expect(w.sent).toEqual([]);
+  });
+});
