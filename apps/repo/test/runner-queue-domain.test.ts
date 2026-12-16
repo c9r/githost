@@ -1200,12 +1200,22 @@ describe("a start no runner takes", () => {
     );
   });
 
-  it("remembers when its runner last asked for work, for the engine's silence check", async () => {
+  it("keeps when its runner last asked for work, for the engine's silence check, across a restart", async () => {
     await fresh(RN1);
     await register(RN1, 1);
-    expect(await ok(RN1, "GET", "/", runnerSeal)).not.toHaveProperty("askedAt");
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      askedAt: null,
+    });
     const before = Date.now();
     await take();
+    // The object restarts (a deploy): what it held in memory is gone, and what it stored isn't.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (instance: RunnerQueueDomain) => {
+        instance.context = undefined;
+        instance.askedAt = undefined;
+      },
+    );
     const view: unknown = await ok(RN1, "GET", "/", runnerSeal);
     expect(Reflect.get(Object(view), "askedAt")).toBeGreaterThanOrEqual(before);
   });
@@ -1874,8 +1884,14 @@ describe("a container runner", () => {
     expect(f.forgets.length).toBe(1);
   });
 
-  const endReport = async (cut?: string): Promise<void> => {
-    await ok(CN, "POST", "/ended", seal, { cut });
+  /** The engine's word that a container ended; `start`, the start of the container that ran. */
+  const endReport = async (cut?: string, start?: number): Promise<void> => {
+    await ok(CN, "POST", "/ended", seal, {
+      cut,
+      ...(start === undefined
+        ? {}
+        : { ran: { start, from: start, to: start + 120_000 } }),
+    });
   };
 
   it("wakes nothing for a report that says it was cut off, which code in the container can send", async () => {
@@ -1933,7 +1949,12 @@ describe("a container runner", () => {
     });
   });
 
-  it("offers a job its ended container had taken again at once, with a container booted for it", async () => {
+  /** c-1 asleep, and a wake for it taken by its container, started at the time this returns. */
+  const wakeTaken = async (): Promise<{
+    readonly f: ReturnType<typeof fakes>;
+    readonly wake: unknown;
+    readonly start: number;
+  }> => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
     await answered();
@@ -1944,16 +1965,28 @@ describe("a container runner", () => {
       spec: { kind: "wake", agent: job.spec.agent, session: "c-1" },
     });
     await later(0);
+    const start = Date.now();
     const wake = await takeAs();
     expect(wake).toMatchObject({ kind: "wake", session: "c-1" });
+    return { f, wake, start };
+  };
+
+  it("offers a job its ended container had taken again at once, with a container booted for it", async () => {
+    const { f, wake, start } = await wakeTaken();
     // Everything in the container killed as it woke the session: nothing answers the wake, and the
-    // engine hears the end only when githostd has been silent a while, past the wake's lease.
-    await later(3 * 60_000);
+    // engine hears the end only when githostd hasn't asked for work for SILENT_BUSY_MS (8 minutes)
+    // and a check (1): past the wake's lease, and short of its boot ask's give-up.
+    await later(9 * 60_000);
     const boots = f.boots.length;
-    await endReport("githostd stopped reporting, and its container was ended");
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
     await later(0);
     expect(f.boots.length).toBe(boots + 1);
-    // The next container's first take is that wake, not its failure.
+    // The next container gets its own while to boot: it asks for work 9 minutes on.
+    await later(9 * 60_000);
+    // Its first take is that wake, not its failure.
     expect(await takeAs()).toMatchObject({
       id: idOf(wake),
       kind: "wake",
@@ -1962,6 +1995,34 @@ describe("a container runner", () => {
     expect(
       f.sent.filter((m) => m.why?.includes("never answered") === true),
     ).toEqual([]);
+    expect(f.sent.filter((m) => m.why?.startsWith("failed") === true)).toEqual(
+      [],
+    );
+  });
+
+  it("frees what an ended container took once, however often its end is told", async () => {
+    const { f, wake, start } = await wakeTaken();
+    await later(3 * 60_000);
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
+    await later(0);
+    // The next container takes the wake; the engine, not having heard an answer, tells the end again.
+    expect(idOf(await takeAs())).toBe(idOf(wake));
+    const boots = f.boots.length;
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
+    await later(0);
+    expect(f.boots.length).toBe(boots);
+    // The wake stays with the container that took it: nobody takes it twice.
+    expect(await takeAs()).toBeNull();
+    // That container's own end frees it.
+    await endReport("its container stopped", start + 60_000);
+    await later(0);
+    expect(idOf(await takeAs())).toBe(idOf(wake));
   });
 
   it("counts afresh once the session has gone to sleep by itself", async () => {

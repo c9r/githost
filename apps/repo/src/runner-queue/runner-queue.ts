@@ -42,6 +42,8 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
+  /** When it last asked for work, ms; null if it never has. */
+  readonly askedAt: number | null;
   readonly diskFree: number | null;
   /** Whether it can keep a budget, as it last reported; null until it has. */
   readonly budgets: boolean | null;
@@ -311,8 +313,8 @@ interface ViewAnswer {
   readonly openJobs: number;
   /** Done jobs at or before this (ms) may be gone. */
   readonly jobsPrunedBefore: number | null;
-  /** When the runner last asked for work (ms), as this object remembers it; absent since it restarted. */
-  readonly askedAt?: number | undefined;
+  /** When the runner last asked for work (ms); null if it never has. */
+  readonly askedAt: number | null;
 }
 
 interface CapacityBody {
