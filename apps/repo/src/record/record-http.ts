@@ -539,15 +539,18 @@ async function routeRecord(
         );
       }
       return json(
-        RecordOps.board(
-          access,
-          projectParam(url),
-          due === null || due === "" ? null : due,
-          Date.now(),
-          q.trim() === "" ? null : { q, me: me ?? undefined },
-          writes,
-          answer === null ? null : pushesTo(access.context, answer),
-          columnPage(url),
+        await namedCards(
+          access.context,
+          RecordOps.board(
+            access,
+            projectParam(url),
+            due === null || due === "" ? null : due,
+            Date.now(),
+            q.trim() === "" ? null : { q, me: me ?? undefined },
+            writes,
+            answer === null ? null : pushesTo(access.context, answer),
+            columnPage(url),
+          ),
         ),
       );
     }
@@ -601,6 +604,40 @@ async function routeRecord(
  * themselves where they can push, and githost commits it for them where they can't
  * (RecordNumbers.writerOf), so only a branch that's gone or locked holds it. Each branch once.
  */
+/**
+ * A board with its numbered issues' assignees named: their account ids (Card.accounts) to logins, in
+ * one directory read when any card has one, and none otherwise. An id the directory doesn't find is
+ * left out, as a deleted account is from an issue's own assignees.
+ */
+async function namedCards(
+  context: Repo.Context,
+  board: Record_.Board,
+): Promise<Record_.Board> {
+  const ids = [
+    ...new Set(
+      board.columns.flatMap((c) => c.cards.flatMap((k) => k.accounts ?? [])),
+    ),
+  ];
+  const logins =
+    ids.length === 0
+      ? new Map<number, string>()
+      : await context.ports.directory.logins(ids);
+  return {
+    ...board,
+    columns: board.columns.map((c) => ({
+      ...c,
+      cards: c.cards.map(({ accounts, ...card }) =>
+        accounts === undefined
+          ? card
+          : {
+              ...card,
+              assignees: accounts.flatMap((id) => logins.get(id) ?? []),
+            },
+      ),
+    })),
+  };
+}
+
 function heldOn(context: Repo.Context): RecordBoard.Writes {
   const judged = new Map<string, string | null>();
   return (_path, on) => {
