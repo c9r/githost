@@ -256,13 +256,27 @@ error as `<path>:<line>: <message>`, such as
 `jobs.<id> needs runs-on (githost records it; any value works)`.
 [The supported subset](ci.md#workflow-files-the-supported-subset)
 
-### `uses: <action> isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache …`
-Third-party actions don't run. Replace the step with `run:` commands that do the same.
-[Steps](ci.md#steps)
+### `could not fetch the action <owner>/<repository>@<ref> …`
+Actions come from github.com. With a 404, check that the repository is public and that the branch,
+tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
 
-### `This run is from a fork and hasn't started`
-A pull request from a fork whose author can't write here waits until someone with write access
-chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+### `uses: <action> can't run here: it runs a Docker container …`
+Docker actions, `container:` and `services:` aren't built yet. Use an action that runs in JavaScript,
+or do the same in a `run:` step. [Steps](ci.md#steps)
+
+### `sudo: a job cannot become root on githost yet`
+Install what the job needs without root: with a setup action, or a download into `$RUNNER_TEMP` that
+you add to `$GITHUB_PATH`. [What's installed](ci.md#actions-from-github)
+
+### `This run needs approval and hasn't started`
+A pull request from a fork whose author can't write here waits until someone who can write to the
+whole repository chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+
+### `… so it runs without the repository's secrets and with a read-only token`
+The run's workflow file isn't the default branch's, and whoever pushed the commit may not change
+workflows: a fine-grained token without `workflows: write`, or a writer limited to other folders. Merge
+the workflow into the default branch, or have someone who may change workflows push the commit.
+[Secrets](ci.md#secrets)
 
 ### `Not started: CI minutes used up`
 On an instance with plans, the account used its CI minutes for the month. New runs start again on

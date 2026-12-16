@@ -326,6 +326,8 @@ export interface ReceiveCall {
   head: ReceiveHead;
   max: number;
   quiet: boolean;
+  /** Pushed from a shallow clone. */
+  shallow: boolean;
   /** The pack, or null when every command is a deletion. */
   pack: ReadableStream<Uint8Array> | null;
 }
@@ -370,6 +372,7 @@ export async function readReceive(
     },
     max: sidebandMax(false, caps),
     quiet: caps.includes("quiet"),
+    shallow: parsed.shallow.length > 0,
     pack: deletesOnly ? (await body.cancel("no pack"), null) : body.rest(),
   };
 }
@@ -387,11 +390,22 @@ export class ListTooLong extends WireError {
   }
 }
 
-/** The capabilities after the NUL of a receive-pack request's first pkt-line; none when unreadable. */
+/**
+ * The capabilities after the NUL of a receive-pack request's first command, which a shallow clone's
+ * `shallow` lines come before; none when unreadable.
+ */
 function firstLineCapabilities(buf: Uint8Array): string[] {
-  const length = Number.parseInt(decoder.decode(buf.subarray(0, 4)), 16);
-  if (!Number.isInteger(length) || length < 4) return [];
-  const line = buf.subarray(4, Math.min(length, buf.length));
+  let at = 0;
+  let line;
+  do {
+    const length = Number.parseInt(
+      decoder.decode(buf.subarray(at, at + 4)),
+      16,
+    );
+    if (!Number.isInteger(length) || length < 4) return [];
+    line = buf.subarray(at + 4, Math.min(at + length, buf.length));
+    at += length;
+  } while (decoder.decode(line.subarray(0, 8)) === "shallow ");
   const nul = line.indexOf(0);
   if (nul < 0) return [];
   return decoder
@@ -411,12 +425,24 @@ function printable(s: string): string {
   return out;
 }
 
+/**
+ * Why the pack was refused, as git prints it after "remote unpack failed: ". From a shallow clone, a
+ * missing object is most likely history the clone doesn't have either: say how to get it.
+ */
+function unpackError(error: string, shallow: boolean): string {
+  return shallow && error.startsWith("missing object ")
+    ? `${error}: this clone is shallow, and the repository doesn't have the history below it. Run \`git fetch --unshallow\` against the repository you cloned, then push again`
+    : error;
+}
+
 /** /git/receive's answer (NDJSON) as the client reads it: progress on band 2, then report-status. */
 export function renderReceive(
   answer: Framed,
   call: {
     max: number;
     quiet: boolean;
+    /** Pushed from a shallow clone. */
+    shallow: boolean;
     /** The repository's page, `<origin>/<owner>/<name>`, as the client pushed to it: a report's link goes under it. */
     site: string;
   },
@@ -473,7 +499,9 @@ export function renderReceive(
         c.enqueue(
           reportStatus({
             unpack_error:
-              line.report.unpack === "ok" ? null : line.report.unpack,
+              line.report.unpack === "ok"
+                ? null
+                : unpackError(line.report.unpack, call.shallow),
             results: line.report.refs.map((r) => ({
               ref: r.ref,
               error: "error" in r ? r.error : null,
