@@ -1,7 +1,7 @@
 ---
 /**
  * Putting one assumption right: /<owner>/<repo>/decisions/assumption?agent=<owner/name>&status=<id>&belief=<n>
- * (lib/repo/assumption.ts assumptionPath; `belief` counts from 1). One belief an agent stated, as it
+ * (@githost/lib/assumption assumptionPath; `belief` counts from 1). One belief an agent stated, as it
  * wrote it, and one sentence of yours. The sentence becomes a decision file in this repository,
  * committed as you, and githost takes it to the agent, as it does the answer to a question. From then
  * on this address leads to that file's page, which says who has been told and what they said back.
@@ -29,7 +29,7 @@ import { agentShown, blobPath, repoParam } from "../../../../lib/format";
 import { safeNext } from "../../../../lib/next";
 import { load } from "../../../../lib/page";
 import { decisionPath, projectsPath } from "../../../../lib/record";
-import { SAID_MAX, answerFile, answerPath, assumptionPath, beliefKey, beliefRefOf } from "../../../../lib/repo/assumption";
+import { SAID_MAX, answerFile, answerPath, assumptionPath, beliefKey, beliefRefOf } from "@githost/lib/assumption";
 import { onRepo } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
 

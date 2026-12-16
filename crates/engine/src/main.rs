@@ -2049,6 +2049,12 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let tc = std::time::Instant::now();
             let found = references(idx_path, data_path)?;
             commits = found.commits;
+            // githost's own tokens (leaked.rs): one refuses the whole push, and the refusal
+            // path below deletes what was staged. The Repo has them revoked and says where they are.
+            if !found.tokens.is_empty() && let Some(n) = new.as_ref() {
+                let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+                return Err(Box::new(leaked::TokensFound { found: found.tokens.found(n, &ids)?, more: found.tokens.more }));
+            }
             (sessions, sessions_truncated) = (found.sessions, found.sessions_truncated);
             sessions_ignored = found.sessions_ignored;
             // Existence is answered by the pack indexes themselves (binary search), not through
@@ -3113,7 +3119,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let protect = all.iter().filter(|(_, o, n)| !zero(o) && !zero(n)).take(protect::MAX_REFS).cloned().collect();
     let head_ref = head.as_ref().map(|(n, t)| (n.as_str(), *t));
     let grant = grant_spec.map(|spec| (spec, pathgrant::wants(&all, head_ref)));
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new() }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new(), stored: false }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)

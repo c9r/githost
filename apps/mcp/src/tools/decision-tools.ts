@@ -983,6 +983,8 @@ const chatDecide = decidingTool({
 
 export {
   askDecision,
+  decisionPage,
+  untilRecorded,
   chatDecide,
   decide,
   decision,

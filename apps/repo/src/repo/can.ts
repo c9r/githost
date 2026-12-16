@@ -45,8 +45,9 @@ import {
 } from "./actions.ts";
 import {
   JOB_SCOPE,
+  heldScope,
   pathGate,
-  workflowsScope,
+  type HeldBy,
   type PathGate,
   type PathScope,
 } from "./path-gate.ts";
@@ -384,6 +385,18 @@ async function requireSetGoing(
   });
 }
 
+/** "githost/pd-tryall is capped by githost/sh-sysdog, who has no role here" (RoleAnswer.cappedBy). */
+function cappedWords(subject: CanSubject, capped: Reach.CappedBy): string {
+  return (
+    (subject.login ?? "this agent") +
+    " is capped by " +
+    capped.login +
+    ", who has " +
+    (capped.role === null ? "no role" : "only " + capped.role) +
+    " here"
+  );
+}
+
 /**
  * How long a read may use the owner's Tenant's answer for one caller; a write always asks. The
  * Tenant counts on it to know who may still hold one (tenant/reach/reach-askers-ops.ts).
@@ -676,6 +689,9 @@ function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {
 }
 
 /** The caller's path limits, each named for the refusal. */
+/** What a narrowed credential needs to change some paths (path-gate.ts heldScope). */
+const HELD: readonly HeldBy[] = ["workflows", "administration"];
+
 function pathScopes(f: CanFacts): PathScope[] {
   const out: PathScope[] = [];
   const me = f.subject.login ?? "this caller";
@@ -691,24 +707,15 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
-  // Workflows and hooks run with the repository's secrets: a narrowed credential changes them only
-  // with workflows: write, as GitHub's fine-grained tokens do.
-  if (f.token !== null && f.token.scopes["workflows"] !== "write")
-    out.push(
-      workflowsScope(
-        "this token",
-        "create a token with workflows: write",
-        "token_limit",
-      ),
-    );
-  if (f.grant !== null && f.grant.scopes["workflows"] !== "write")
-    out.push(
-      workflowsScope(
-        `${me}'s agent grant`,
-        "the agent's creator can give its grant workflows: write",
-        "agent_grant",
-      ),
-    );
+  // Workflows and hooks run with the repository's secrets, and .githost/config is its policy: a
+  // narrowed credential changes them only with workflows: write and administration: write, as
+  // GitHub's fine-grained tokens change workflows and rulesets.
+  for (const permission of HELD) {
+    if (f.token !== null && f.token.scopes[permission] !== "write")
+      out.push(heldScope(permission, "this token", "token"));
+    if (f.grant !== null && f.grant.scopes[permission] !== "write")
+      out.push(heldScope(permission, `${me}'s agent grant`, "grant"));
+  }
   if (f.jobPerms !== null) out.push(JOB_SCOPE);
   if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;
@@ -1210,7 +1217,26 @@ async function canAs(
       refuse(403, "forbidden", outside.message, undefined, outside.code);
     return notFound(role === null ? undefined : outside);
   }
-  if (role === null) return notFound();
+  const capped = f.reach?.cappedBy ?? null;
+  // An agent its chain leaves nothing here is told who, not that there's no such repository, only
+  // where its grant names this one: it was told of it. Any wider grant (all, or none) would let it
+  // probe for private names its chain can't see (rev-authority), so that stays a 404.
+  if (role === null) {
+    if (
+      capped !== null &&
+      f.grant !== null &&
+      f.grant.repos !== "all" &&
+      f.grant.repos.includes(repo.repoId)
+    )
+      refuse(
+        403,
+        "forbidden",
+        cappedWords(subject, capped),
+        "whoever gives " + capped.login + " a role here unblocks it",
+        "role_required",
+      );
+    return notFound();
+  }
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
@@ -1231,7 +1257,8 @@ async function canAs(
     refuse(
       403,
       "forbidden",
-      `${rule.does} needs the ${rule.min} role (you have ${role})`,
+      `${rule.does} needs the ${rule.min} role (you have ${role})` +
+        (capped === null ? "" : ": " + cappedWords(subject, capped)),
       readOnly
         ? "open a pull request or ask an admin for write access"
         : undefined,

@@ -33,6 +33,8 @@ import workflowWasm from "../build/workflow.wasm";
 export { EngineDomain } from "./engine-domain.ts";
 export { ContainerDomain } from "./container-domain.ts";
 export { JobDomain } from "./job-domain.ts";
+// Retired, exported for one more release (runner-domain.ts).
+export { RunnerDomain } from "./runner-domain.ts";
 
 /** What EngineDomain gives each Container start: the repository it serves. */
 interface EgressProps {
