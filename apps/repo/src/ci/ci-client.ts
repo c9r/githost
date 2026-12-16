@@ -624,6 +624,27 @@ async function setRetention(
   ).json<Ci.LogRetention>();
 }
 
+/** `GET /ci/pull-target`: whether pull_request_target runs, and which workflow files ask for it. */
+async function getPullTarget(
+  access: CollabAccess,
+  repoId: number,
+): Promise<Ci.PullTarget> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/pull-target")
+  ).json<Ci.PullTarget>();
+}
+
+/** `PUT /ci/pull-target`: allow pull_request_target, or stop allowing it; the setting as it stands. */
+async function setPullTarget(
+  access: CollabAccess,
+  repoId: number,
+  set: Ci.PullTargetSet,
+): Promise<Ci.PullTarget> {
+  return (
+    await callRepo(access, repoId, "PUT", "/ci/pull-target", set)
+  ).json<Ci.PullTarget>();
+}
+
 /** The `:name` segment of a secret's or a variable's path. */
 const nameSeg = (name: string): string => encodeURIComponent(name);
 
@@ -1120,6 +1141,8 @@ export {
   suiteChecks,
   getRetention,
   setRetention,
+  getPullTarget,
+  setPullTarget,
   approveRun,
   claimRunLogs,
   jobLog,

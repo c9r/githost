@@ -72,6 +72,8 @@ pub struct State {
     pub holds: BTreeSet<String>,
     /// Git requests waiting on a hold now.
     pub held: usize,
+    /// Agents that may read but not push: receive-pack answers them 403, saying so.
+    pub read_only: BTreeSet<String>,
 }
 
 /// Where the fake says it serves MCP: another host than its API, as a deployed githost's is.
@@ -444,6 +446,27 @@ fn handle(
         return json(rq, 200, serde_json::json!({}));
     }
 
+    // A session's usage, on that session's own token (`tok-<session>-<n>`), as auth's
+    // POST /session/usage admits only it.
+    if let Some(sid) = path
+        .strip_prefix("/api/v3/user/sessions/")
+        .and_then(|r| r.strip_suffix("/usage"))
+    {
+        let own = bearer(&rq).is_some_and(|t| t.starts_with(&format!("tok-{sid}-")));
+        if !own {
+            return json(
+                rq,
+                403,
+                serde_json::json!({"error": "not this session's token"}),
+            );
+        }
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let (m, cv) = &**st;
+        m.lock().unwrap().calls.push((method, path.clone(), v));
+        cv.notify_all();
+        return json(rq, 200, serde_json::json!({"recorded": 1}));
+    }
+
     // Git over smart HTTP: /<name>.git/info/refs?service=… and /<name>.git/git-…-pack.
     let Some((login, pass)) = basic_login(&rq) else {
         let h =
@@ -479,6 +502,14 @@ fn handle(
     } else {
         op.to_string()
     };
+    if service == "git-receive-pack" && st.0.lock().unwrap().read_only.contains(&login) {
+        return respond(
+            rq,
+            403,
+            "text/plain",
+            b"Only read access: this agent's grant doesn't let it push here\n".to_vec(),
+        );
+    }
     let sub = match service.as_str() {
         "git-receive-pack" => "receive-pack",
         "git-upload-pack" => "upload-pack",

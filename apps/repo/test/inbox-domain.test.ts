@@ -21,6 +21,8 @@ import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
+import type * as Timeline from "../src/tenant/timeline/timeline.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -146,6 +148,10 @@ interface Fake {
   forwardFails: boolean;
   /** Outside calls made, by port. */
   calls: string[];
+  /** The timeline copies each home was sent (tenant.recordMessages). */
+  recorded: { homeId: number; body: Timeline.RecordBody }[];
+  /** recordMessages fails: as a home that's down (500) or refuses (404); null answers. */
+  recordFails: number | null;
 }
 
 const freshFake = (): Fake => ({
@@ -168,6 +174,8 @@ const freshFake = (): Fake => ({
   senders: new Map(),
   forwardFails: false,
   calls: [],
+  recorded: [],
+  recordFails: null,
 });
 
 let fake: Fake = freshFake();
@@ -252,6 +260,16 @@ const ports: Ctx.Ports = {
     async standing(orgId, personId) {
       fake.calls.push("standing");
       return fake.standing.get(String(orgId) + ":" + String(personId)) ?? null;
+    },
+    async recordMessages(homeId, body) {
+      if (fake.recordFails !== null)
+        throw new HttpError({
+          status: fake.recordFails,
+          type: "fake",
+          message: "the home answered " + String(fake.recordFails),
+        });
+      fake.recorded.push({ homeId, body });
+      return { recorded: body.messages.length };
     },
     async roles(_tenantId, body) {
       fake.calls.push("roles");
@@ -845,6 +863,91 @@ describe("the Inbox's edge", () => {
     const stranger = await call(inbox, "GET", path, as("stranger"));
     expect(stranger.status).toBe(404);
     await stranger.text();
+  });
+
+  it("keeps a message in the timeline of each agent at either end, at its home, once the home answers", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, ?, ?, 'Organization', 1)",
+      )
+      .bind(A.org, LOGINS.org, LOGINS.org)
+      .run();
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'octo-bot', 'octo-bot')",
+      )
+      .bind(A.orgAgent, A.org)
+      .run();
+    const bot = await fresh("orgAgent");
+    // Person's agent and the organization's work in one repository there.
+    fake.working.set(A.org, [[A.agent, A.orgAgent]]);
+    fake.recorded = [];
+    fake.recordFails = 500;
+    const sent = (await ok(bot, "POST", "/messages", as("agent"), {
+      text: "Rebased on main.\nReady for you.",
+      repoId: null,
+    })) as Inbox.MessageAnswer;
+    const waiting = async (): Promise<number> =>
+      runInDurableObject(
+        stubOf(bot),
+        (_d: InboxDomain, state: DurableObjectState) =>
+          state.storage.sql.exec("SELECT seq FROM timeline_out").toArray()
+            .length,
+      );
+    // One copy for each end's home: the sender's (person) and this one's (the organization).
+    expect(await waiting()).toBe(2);
+    // A home that doesn't answer leaves them.
+    await runQueue(bot);
+    expect(fake.recorded).toEqual([]);
+    expect(await waiting()).toBe(2);
+    fake.recordFails = null;
+    await settle(bot, 2 * 60_000);
+    expect(await waiting()).toBe(0);
+    const homes = fake.recorded.map((r) => r.homeId).sort((x, y) => x - y);
+    expect(homes).toEqual([A.person, A.org].sort((x, y) => x - y));
+    const base = {
+      id: sent.messageId,
+      fromId: A.agent,
+      fromKind: "agent",
+      toId: A.orgAgent,
+      toKind: "agent",
+      text: "Rebased on main.\nReady for you.",
+      session: null,
+    };
+    expect(
+      fake.recorded.find((r) => r.homeId === A.person)?.body.messages,
+    ).toMatchObject([{ ...base, accountId: A.agent, direction: "sent" }]);
+    expect(
+      fake.recorded.find((r) => r.homeId === A.org)?.body.messages,
+    ).toMatchObject([
+      { ...base, accountId: A.orgAgent, direction: "received" },
+    ]);
+    // A seal refused (a key rotation) is asked again: the copies wait.
+    fake.recorded = [];
+    fake.recordFails = 403;
+    await ok(bot, "POST", "/messages", as("agent"), {
+      text: "Once more.",
+      repoId: null,
+    });
+    await runQueue(bot);
+    expect(await waiting()).toBe(2);
+    fake.recordFails = null;
+    await settle(bot, 2 * 60_000);
+    expect(await waiting()).toBe(0);
+    expect(
+      fake.recorded.flatMap((r) => r.body.messages.map((m) => m.text)),
+    ).toEqual(["Once more.", "Once more."]);
+    // A home that refuses them (it's gone) has them dropped, and nothing else waits on it.
+    fake.recorded = [];
+    fake.recordFails = 404;
+    await ok(bot, "POST", "/messages", as("agent"), {
+      text: "And again.",
+      repoId: null,
+    });
+    await runQueue(bot);
+    expect(await waiting()).toBe(0);
+    fake.recordFails = null;
   });
 
   it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {
@@ -3179,6 +3282,7 @@ describe("a retired agent", () => {
       login: LOGINS.person + "/other",
       owner: A.person,
       chain: [A.person],
+      session: null,
     });
     // Someone who could message the agent, and may not message its heir.
     fake.senders.set(A.stranger, {
@@ -3187,6 +3291,7 @@ describe("a retired agent", () => {
       login: LOGINS.stranger,
       owner: null,
       chain: [],
+      session: null,
     });
     await deliver(agent, message("a1", other, A.person));
     await deliver(agent, message("a2", A.stranger, null));
@@ -4137,5 +4242,204 @@ describe("what an agent's line says changed", () => {
       }),
     );
     expect(merged).toEqual([["state_change", "merged"]]);
+  });
+});
+
+describe("an agent whose other acts are refused, messaging whoever answers for it (githost#77)", () => {
+  /** person's agent `lead`, which made `agent`: the chain runs agent → lead → person. */
+  const LEAD = 2 ** 40 + 77;
+  const leadInbox = "i" + String(LEAD);
+
+  beforeEach(async () => {
+    fake = freshFake();
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await addAccount(env.directory, { id: A.stranger, login: LOGINS.stranger });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc, maker_id) VALUES (?, ?, 'lead', 'lead', ?), (?, ?, 'helper', 'helper', ?)",
+      )
+      .bind(LEAD, A.person, A.person, A.agent, A.person, LEAD)
+      .run();
+    await fresh("person");
+    await fresh("stranger");
+    await fresh("agent");
+    await withFakes(leadInbox);
+    await ok(leadInbox, "DELETE", "/", auth("delete"));
+    await ok(leadInbox, "POST", "/", auth("construct"), { accountId: LEAD });
+  });
+
+  /** The agent's seal, as auth would seal it in each state. */
+  async function agentSeal(
+    state: "suspended" | "grant-not-home" | "narrowed" | "well",
+  ): Promise<string> {
+    const base = principal("agent");
+    return testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...base,
+        owner: A.person,
+        chain: [LEAD, A.person],
+        ...(state === "suspended"
+          ? { stopped: { at: Date.UTC(2026, 11, 17, 6, 30), by: "mona" } }
+          : {}),
+        ...(state === "narrowed"
+          ? {
+              token: {
+                id: "t1",
+                scopes: { metadata: "read" },
+                repos: "all" as const,
+                refs: null,
+                paths: null,
+                expiresAt: null,
+                agentsOrg: null,
+              },
+            }
+          : {}),
+      },
+    });
+  }
+
+  async function send(
+    object: string,
+    seal: string,
+    text = "I'm stuck: can you lift it?",
+  ): Promise<Response> {
+    return stubOf(object).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text, repoId: null }),
+    });
+  }
+
+  /** The state's setup at the home, and the refusal anyone else is given. */
+  const STATES = [
+    {
+      state: "suspended",
+      set: () => undefined,
+      refused: { status: 403, type: "agent-stopped" },
+      why: "it was suspended by mona at 2026-12-17T06:30:00Z",
+    },
+    {
+      state: "grant-not-home",
+      set: () => {
+        fake.noGrant = true;
+      },
+      refused: { status: 403, type: "no-grant" },
+      why: "its grant hasn't reached its home",
+    },
+    {
+      state: "grant-not-home",
+      set: () => {
+        // auth sealed a newer version than the home holds yet: grant-pending.
+        fake.grantVersion = AGENT_GRANT - 1;
+      },
+      refused: { status: 503, type: "grant-pending" },
+      why: "its grant hasn't reached its home",
+    },
+    {
+      state: "narrowed",
+      set: () => undefined,
+      refused: { status: 403, type: "forbidden" },
+      why: "fine-grained token",
+    },
+  ] as const;
+
+  for (const s of STATES)
+    it(
+      "gets a message through to its person and the agent above it, " +
+        s.refused.type +
+        ", and to no one else",
+      async () => {
+        s.set();
+        const seal = await agentSeal(s.state);
+        for (const to of ["i" + String(A.person), leadInbox]) {
+          const res = await send(to, seal);
+          const body = await res.json<Inbox.MessageAnswer>();
+          expect(res.status, to + " " + JSON.stringify(body)).toBe(201);
+          expect(body.held?.state).toBe(s.state);
+          expect(body.held?.why).toContain(s.why);
+        }
+        // The person's thread says why it came through, ahead of the agent's words.
+        await settle("i" + String(A.person));
+        const m = (
+          await threadsOf("i" + String(A.person), "person")
+        ).threads.find((t) => t.subject.type === "Message");
+        expect(m?.text).toMatch(
+          /^\*Sent while githost refuses this agent's other acts: /,
+        );
+        expect(m?.text).toContain(s.why);
+        expect(m?.text).toContain("I'm stuck: can you lift it?");
+        // Someone who doesn't answer for it is refused as before, and nothing is counted for them.
+        const before = fake.calls.filter((c) => c === "held").length;
+        const other = await send("i" + String(A.stranger), seal);
+        expect(other.status).toBe(s.refused.status);
+        expect(await other.json()).toMatchObject({ type: s.refused.type });
+        expect(fake.calls.filter((c) => c === "held").length).toBe(before);
+      },
+    );
+
+  it("holds nothing for any other call, nor for a seal the front refreshes", async () => {
+    const suspended = await agentSeal("suspended");
+    // Its own Inbox's writes stay refused while it's suspended; its reads don't.
+    const mark = await stubOf(inboxName("agent")).fetch(
+      "https://inbox.local/marks/feed",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + suspended,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ at: 1 }),
+      },
+    );
+    expect(mark.status).toBe(403);
+    expect(await mark.json()).toMatchObject({ type: "agent-stopped" });
+    const read = await stubOf(inboxName("agent")).fetch(
+      "https://inbox.local/threads/count",
+      { headers: { Authorization: "Bearer " + suspended } },
+    );
+    expect(read.status).toBe(200);
+    await read.text();
+    // An older seal than the home's grant is refused for the front to fetch a fresh one.
+    fake.grantVersion = AGENT_GRANT + 1;
+    const stale = await send("i" + String(A.person), await agentSeal("well"));
+    expect(stale.status).toBe(401);
+    expect(await stale.json()).toMatchObject({ type: "grant-stale" });
+  });
+
+  it("goes through for no retired or revoked agent", async () => {
+    const seal = await agentSeal("suspended");
+    for (const sqlSet of ["retired_at = 5", "revoked = 1"]) {
+      await env.directory
+        .prepare("UPDATE agents SET " + sqlSet + " WHERE id = ?")
+        .bind(A.agent)
+        .run();
+      const res = await send("i" + String(A.person), seal);
+      expect(res.status, sqlSet).toBe(403);
+      expect(await res.json()).toMatchObject({ type: "agent-stopped" });
+      await env.directory
+        .prepare(
+          "UPDATE agents SET retired_at = NULL, revoked = 0 WHERE id = ?",
+        )
+        .bind(A.agent)
+        .run();
+    }
+  });
+
+  it("refuses a body that isn't a box", async () => {
+    const name = await fresh("person");
+    for (const body of [
+      { version: 0, box: null, at: 1 },
+      { version: 1, box: 7, at: 1 },
+      { version: 1, box: "x".repeat(64 * 1024 + 1), at: 1 },
+      { version: "1", box: null, at: 1 },
+    ])
+      expect(
+        JSON.stringify(body),
+      ).toBe(400);
   });
 });
