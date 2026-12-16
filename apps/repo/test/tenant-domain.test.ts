@@ -3124,12 +3124,14 @@ describe("roles for an Inbox's settle", () => {
       runInDurableObject(
         env.TenantDomain.getByName(o),
         (_: TenantDomain, state: DurableObjectState) => {
-          state.storage.sql.exec(
-            "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'write', ?, NULL)",
-            REPOS.orgRepo,
-            id,
-            JSON.stringify(["refs/heads/bot/**"]),
-          );
+          seeded(state, () => {
+            state.storage.sql.exec(
+              "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'write', ?, NULL)",
+              REPOS.orgRepo,
+              id,
+              JSON.stringify(["refs/heads/bot/**"]),
+            );
+          });
         },
       );
     await narrow(A.stranger);
