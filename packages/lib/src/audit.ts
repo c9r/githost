@@ -172,7 +172,7 @@ type AuditWhat =
    * and the repository (its id) or the accounts (null). A read, not a change of access, written so
    * whoever sees an export can tell which token did it and revoke that one.
    */
-  | "export";
+  | "export"
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
