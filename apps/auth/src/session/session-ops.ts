@@ -515,6 +515,30 @@ async function listedUse(
   };
 }
 
+/**
+ * What the session is doing, as its plugin last said, unless it isn't up: then it isn't
+ * working, whatever that said. A turn's end that never reached githost (it slept, stopped or was
+ * held at its budget meanwhile) would otherwise read as busy for good.
+ */
+function activityOf(
+  report: {
+    readonly activity: Session.Activity;
+    readonly activitySince: number;
+  },
+  session: Session.Val,
+): { readonly activity: Session.Activity; readonly activitySince: number } {
+  if (
+    report.activity !== "working" ||
+    session.state === "running" ||
+    session.state === "starting"
+  )
+    return { activity: report.activity, activitySince: report.activitySince };
+  return {
+    activity: "idle",
+    activitySince: Math.max(report.activitySince, session.since),
+  };
+}
+
 /** The agent's compact state, as kept. */
 function compactOf(context: Account.Context): Session.Compact {
   const row = SessionSql.selectState(context.sql, context.entity.accountId);
