@@ -680,6 +680,35 @@ const reachStranger = {
   match: ["ownerId", "manage"],
 } satisfies Fixture<null, Session.Reach>;
 
+const claudeUsed = {
+  name: "the engine counts a call to Claude for an agent with no session in githost's container",
+  method: "POST",
+  route: "/usage/claude",
+  path: "/usage/claude",
+  account: "agent",
+  caller: {
+    kind: "service",
+    iss: "engine",
+    purpose: "container",
+    for: "agent",
+  },
+  body: {
+    call: "c1",
+    at: 0,
+    usage: {
+      model: "claude-opus-5-5",
+      input: 10,
+      output: 20,
+      cacheCreation: 0,
+      cacheRead: 0,
+      cacheCreation1h: 0,
+    },
+  },
+  status: 404,
+  answer: { message: "This agent has no session in githost's container" },
+  match: ["message"],
+} satisfies Fixture<Readonly<Record<string, unknown>>, Session.UsageRecorded>;
+
 const SESSION_FIXTURES = {
   reach,
   reachStranger,
@@ -695,6 +724,7 @@ const SESSION_FIXTURES = {
   sessionToken,
   ends,
   usage,
+  claudeUsed,
   usageDays,
   transcriptCheck,
   fund,
