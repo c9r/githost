@@ -203,7 +203,7 @@ impl Sandbox {
             Kind::Container(why) => format!(
                 "the container ({why}; GITHOST_RUNNER_ISOLATION=container): one container per dispatch, each job as a user of its own, so it can't read the runner's memory, environment or files, or another job's; jobs of one dispatch share the container's network and /tmp"
             ),
-            Kind::Own => "this job's own container: it runs as `runner` and can become root with sudo".into(),
+            Kind::Own => "this container is the job's own: steps run as `runner`, who can use sudo".into(),
             Kind::SandboxExec => format!(
                 "macOS sandbox-exec: writes only inside the job directory{}, no reads of home directories or runner data, network {}",
                 self.shared(),

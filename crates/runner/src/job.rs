@@ -518,9 +518,6 @@ impl Runner<'_> {
         if self.env.all_secrets {
             self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
         }
-        if self.owns_container() {
-            self.line("Isolation: this container is this job's own. Steps run as `runner`, who can use sudo.");
-        }
         if !job.ignored.is_empty() {
             self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
         }

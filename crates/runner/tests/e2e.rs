@@ -1957,7 +1957,7 @@ jobs:
     let l = fake.log("own");
     println!("===== own: {}\n{l}", fake.conclusion("own"));
     assert_eq!(fake.conclusion("own"), "success");
-    let work = root.join("data/work/acme-own/workspace");
+    let work = root.join("data/work/acme_own/workspace");
     for want in ["me=runner 1001 user=runner root=0", "home=same", "installed", "PONG", "Z root-made", "/opt/hostedtoolcache/node/22", &*work.to_string_lossy()] {
         assert!(l.contains(want), "no {want:?}");
     }
