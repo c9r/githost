@@ -42,6 +42,8 @@ class World {
   spend: unknown = { may: true, ownerId: OF.ownerId, box };
   /** Paths githost doesn't answer. */
   away = new Set<string>();
+  /** The owner's account is closed: every call is refused. */
+  closed = false;
   #exit: PromiseWithResolvers<void> = Promise.withResolvers<void>();
   life = this.restart();
 
@@ -95,6 +97,8 @@ class World {
           this.calls.push(`${request.method} ${pathname}`);
           if (pathname === "/api/runner/report")
             void request.json().then((body) => this.reports.push(body));
+          if (this.closed)
+            return Promise.resolve(new Response("no", { status: 401 }));
           if (this.away.has(pathname))
             return Promise.resolve(new Response("away", { status: 500 }));
           return Promise.resolve(
@@ -309,6 +313,17 @@ void describe("an agent's container", () => {
     assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
     for (let i = 0; i < Life.REVOKED_STOP_CHECKS; i++) await w.tick();
     assert.equal(w.destroyed, 1);
+  });
+
+  void it("ends one whose owner's account is closed as soon as a revoked agent's", async () => {
+    const w = new World();
+    await working(w);
+    w.closed = true;
+    await w.tick();
+    assert.deepEqual(w.signals, [15]);
+    for (let i = 0; i < Life.REVOKED_STOP_CHECKS; i++) await w.tick();
+    assert.equal(w.destroyed, 1);
+    assert.equal(w.record?.up, false);
   });
 
   void it("gives a retired or stopped agent's time to finish, counted from its start if that's later", async () => {

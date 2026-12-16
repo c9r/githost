@@ -337,7 +337,8 @@ class ContainerLife {
 
   /**
    * Whether the runner has a job open or a session up, and since when its agent shouldn't be running. A runner that's
-   * refused has no work. Throws when githost doesn't answer.
+   * refused (401) has an owner whose account is closed, so its agent is cut off as a revoked one is.
+   * Throws when githost doesn't answer.
    */
   async #view(of: AgentGithost.Of): Promise<LifeView> {
     const response = await AgentGithost.callAs(
@@ -348,7 +349,7 @@ class ContainerLife {
     );
     if (response.status === 401) {
       await response.body?.cancel();
-      return NO_WORK;
+      return { ...NO_WORK, revokedAt: 0 };
     }
     if (!response.ok) {
       await response.body?.cancel();
