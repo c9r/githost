@@ -15,7 +15,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { servePort } from "../port.ts";
-import { startSystem, type Account, type Person, type System } from "./system.ts";
+import {
+  startSystem,
+  type Account,
+  type Person,
+  type System,
+} from "./system.ts";
 import { arr, must, num, obj, str, type ShResult } from "./types.ts";
 
 if (!process.argv.includes("--serve")) {
@@ -552,6 +557,40 @@ async function main(system: System): Promise<void> {
         0,
         "its storage is freed",
       );
+    },
+  );
+
+  await check(
+    "a push far past the limit is told why, whether or not storage was over before it: git says so, not that the connection dropped",
+    async () => {
+      const a = await system.person("far");
+      const url = system.remote(await system.repo(a, "far"), a);
+      const w = await work(1_000);
+      const big = async (): Promise<ShResult> => {
+        await commit(w, "far.bin", randomBytes(30_000_000));
+        return await push(w, url);
+      };
+      const told = (r: ShResult, words: RegExp): void => {
+        expect(
+          r.code !== 0 &&
+            words.test(r.stderr) &&
+            r.stderr.includes(PAGE) &&
+            !/RPC failed|hung up|disconnect|reset|unexpected/i.test(r.stderr),
+          `git says: ${r.stderr}`,
+        );
+      };
+      // Room for some, not for this: only its size says so.
+      told(
+        await big(),
+        /would add .* past 330 kB, where the Free plan \(300 kB\)/,
+      );
+      eq(await settled(a), 0, "nothing of it is kept");
+      // Over already: known before the pack is read.
+      await git(w, "reset", "-q", "--hard", "HEAD~1");
+      eq((await push(w, url)).code, 0, "a small push fits");
+      await settled(a);
+      await setPlan(a.login, "tiny");
+      told(await big(), /storage is .* of the 1 kB the Tiny plan includes/);
     },
   );
 
