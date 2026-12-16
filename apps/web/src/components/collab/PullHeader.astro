@@ -36,6 +36,9 @@ interface Props {
   files?: number | null;
 }
 const { repo, pull, tab, note, editHref, me, canWeighIn = false } = Astro.props;
+// Why someone landed on a pull request they didn't open by hand (Start project on a branch that
+// takes pull requests only): not done, so neutral, never the green of "Done.".
+const proposed = Astro.url.searchParams.get("proposed") ?? "";
 const commits = Astro.props.commits ?? pull.commits;
 const files = Astro.props.files ?? pull.changed_files;
 const n = pull.number;
@@ -95,6 +98,7 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
     )}
     {editHref && <div class="item-head-acts"><Button size="sm" href={editHref}>Edit</Button></div>}
   </div>
+  {proposed !== "" && <Flash variant="default" title="Proposed." focus>{proposed}</Flash>}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   <UnderlineNav label="Pull request" items={[
     { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: pull.comments + pull.review_comments === 1 ? "comment" : "comments", current: tab === "conversation" },

@@ -5148,7 +5148,7 @@ try {
       });
       expect(
         proposed.status === 303 &&
-          /^\/acceptance\/starts\/pull\/\d+\?done=/.test(
+          /^\/acceptance\/starts\/pull\/\d+\?proposed=/.test(
             proposed.location ?? "",
           ),
         `start on a protected branch: ${proposed.status} ${proposed.location}`,
@@ -5157,6 +5157,7 @@ try {
       expect(
         pr.html.includes("Project: Coast path") &&
           pr.html.includes("project/coast-path") &&
+          pr.html.includes("Proposed.") &&
           pr.html.includes(
             "main takes changes by pull request, so Coast path starts here. Merge it to start the project.",
           ),
