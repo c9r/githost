@@ -577,8 +577,9 @@ or narrow its grant.
   budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
   session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
   with `exhausted_at`) exactly when nothing is left: what's spent and handed on has reached it. The
-  turn that used it up tells the agent's creator: a delivery with reason `budget`, which wakes an
-  asleep supervisor.
+  turn that used it up tells whoever can fund it, as running low is told (below): its creator, or,
+  past an agent that can't (itself spent, or stopped), the one above, naming whom to give more; a
+  person when no agent above can. A delivery with reason `budget`, which wakes an asleep supervisor.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
