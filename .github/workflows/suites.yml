@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         # On a push: the Rust workspace's tests, and the whole system's.
-        command: ${{ fromJSON(inputs.commands || '["cargo test --workspace --locked", "pnpm test:system"]') }}
+        command: ${{ fromJSON(inputs.commands || '["cargo test --workspace --locked --no-fail-fast", "pnpm test:system"]') }}
     env:
       COMMAND: ${{ matrix.command }}
       GITHOST_SKIP_PREBUILD: "1"
