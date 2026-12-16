@@ -356,7 +356,6 @@ async function openReceive(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
-    const listed = PacksSql.select(context.sql);
   const recorded = (): PacksSql.Val[] =>
     context.storage.transactionSync(() => {
       // Not the hidden packs (clone-carries.md, step 2): what a push builds on is then always in a
@@ -690,6 +689,8 @@ function applyReceive(
       login: subject.login,
       // Every ref going was checked whole against its pusher's paths (updateRefusal).
       accepted: true,
+      // Its check saw no hidden pack.
+      visibleOnly: true,
     };
     const results =
       going.length === 0

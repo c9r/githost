@@ -20,6 +20,8 @@ export interface JobRecord {
   readonly polls: number;
   /** When the alarm next looks at it. */
   readonly due: number;
+  /** A host the job's key door answers for (a mirror's), closed when it ends. */
+  readonly door?: { readonly host: string; readonly repoId: number };
 }
 
 /** The storage key of job `id`. */

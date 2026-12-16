@@ -39,11 +39,13 @@ import type {
   IndexResult,
   Job,
   JobAccepted,
+  MirrorResult,
   PackJobReport,
   Purpose,
   ReceiveHead,
   RepackResult,
   RewriteResult,
+  Split,
   ScanResult,
   SearchSegment,
   UploadPackHead,
@@ -77,6 +79,7 @@ import {
 } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { zipOf } from "./logs.ts";
+import * as AgentKeys from "./agent-keys.ts";
 import {
   readyOrRefused,
   resumeContainer,
@@ -245,6 +248,27 @@ function jobOf(raw: unknown, v: Verified): Job {
       ? key
       : bad("rootsKey isn't a job's roots in this repository");
   };
+  // A reclaim job's split (engine.ts Split): a count of roots, and hidden packs among the live.
+  const split = (): Split => {
+    const visible = get("visible");
+    const hidden = get("hidden");
+    if (
+      visible !== undefined &&
+      (typeof visible !== "number" ||
+        !Number.isSafeInteger(visible) ||
+        visible < 0)
+    )
+      return bad("A job's visible roots are a count");
+    if (
+      hidden !== undefined &&
+      (!strings(hidden) || !hidden.every((k) => live.has(k)))
+    )
+      return bad("A job's hidden packs are live packs");
+    return {
+      ...(visible === undefined ? {} : { visible }),
+      ...(hidden === undefined ? {} : { hidden }),
+    };
+  };
   switch (kind) {
     case "repack": {
       const merge = get("merge");
@@ -258,6 +282,7 @@ function jobOf(raw: unknown, v: Verified): Job {
       return { kind, merge, key: newKey() };
     }
     case "scan":
+      return { kind, rootsKey: rootsKey(), ...split() };
     case "check":
       return { kind, rootsKey: rootsKey() };
     case "reaches": {
@@ -276,7 +301,13 @@ function jobOf(raw: unknown, v: Verified): Job {
       const key = newKey();
       const extra = newKey("extra");
       if (extra === key) return bad("A rewrite's extra key isn't its key");
-      return { kind, pack, rootsKey: rootsKey(), key, extra };
+      const s = split();
+      if (get("kept") === undefined)
+        return { kind, pack, rootsKey: rootsKey(), key, extra, ...s };
+      const kept = newKey("kept");
+      if (kept === key || kept === extra || s.visible === undefined)
+        return bad("A rewrite's kept key is a third, with visible roots");
+      return { kind, pack, rootsKey: rootsKey(), key, extra, kept, ...s };
     }
     case "index": {
       const target = get("target");
@@ -301,10 +332,81 @@ function jobOf(raw: unknown, v: Verified): Job {
         return bad("An index's segments are this repository's");
       return { kind, target, base, segments, prefix };
     }
+    case "mirror": {
+      const repoId = get("repoId");
+      const remote = get("remote");
+      const refs = get("refs");
+      const key = get("key");
+      if (
+        typeof repoId !== "number" ||
+        !Number.isSafeInteger(repoId) ||
+        repoId <= 0
+      )
+        return bad("A mirror names its repository by id");
+      const host: unknown = isObject(remote)
+        ? Reflect.get(remote, "host")
+        : undefined;
+      const path: unknown = isObject(remote)
+        ? Reflect.get(remote, "path")
+        : undefined;
+      if (
+        typeof host !== "string" ||
+        !MIRROR_HOST.test(host) ||
+        typeof path !== "string" ||
+        !MIRROR_PATH.test(path)
+      )
+        return bad("A mirror's remote is a host and an owner/name");
+      if (
+        !Array.isArray(refs) ||
+        refs.length === 0 ||
+        refs.length > MAX_MIRROR_REFS ||
+        !refs.every(
+          (r: unknown) =>
+            Array.isArray(r) &&
+            r.length === 2 &&
+            typeof r[0] === "string" &&
+            MIRROR_REF.test(r[0]) &&
+            typeof r[1] === "string" &&
+            OID.test(r[1]),
+        )
+      )
+        return bad(
+          `A mirror pushes 1 to ${String(MAX_MIRROR_REFS)} branches and tags, each by id`,
+        );
+      const held = AgentKeys.listedKeys([key]);
+      const one = held[0];
+      if (
+        one === undefined ||
+        !one.hosts.map((h) => h.toLowerCase()).includes(host.toLowerCase())
+      )
+        return bad(
+          "A mirror's key is a saved key that goes to its remote's host",
+        );
+      return {
+        kind,
+        repoId,
+        remote: { host: host.toLowerCase(), path },
+        refs: refs as [string, string][],
+        key: { ...one, shape: { ...one.shape }, hosts: [...one.hosts] },
+      };
+    }
     default:
-      return bad("kind must be repack, scan, rewrite, index or check");
+      return bad("kind must be repack, scan, rewrite, index, check or mirror");
   }
 }
+
+/** A mirror's remote host and owner/name, and the refs it mirrors (the default branch and tags). */
+const MIRROR_HOST =
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
+// Each part a name, never "." or ".." (which would climb out of the owner).
+const MIRROR_PATH =
+  /^(?!\.{1,2}\/)[A-Za-z0-9_.-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/;
+const MIRROR_REF = /^refs\/(heads|tags)\/[^\0\s~^:?*[\\]{1,200}$/;
+/** The refs one mirror push carries: a branch and its release tags. */
+const MAX_MIRROR_REFS = 1000;
+
+const isObject = (v: unknown): v is object =>
+  typeof v === "object" && v !== null;
 
 /**
  * The engine's JSON body for a reclaim job: `body`'s fields and `roots`, the object ids stored at
@@ -350,6 +452,14 @@ async function withRoots(
   return stored.body.pipeThrough(roots);
 }
 
+/** A job's split as the engine's body reads it (reclaim.rs Split). */
+function splitBody(job: Split): Record<string, unknown> {
+  return {
+    ...(job.visible === undefined ? {} : { visible: job.visible }),
+    ...(job.hidden === undefined ? {} : { hidden: job.hidden }),
+  };
+}
+
 /** The engine's answer as the report's: its JSON, which repo reads by kind (engine.ts). */
 function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
   // The engine's own JSON for each job (main.rs repack, reclaim.rs scan, rewrite and check, reaches.rs), as typed.
@@ -370,6 +480,8 @@ function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
     }
     case "reaches":
       return { ok: true, kind, value: value as ReachesResult };
+    case "mirror":
+      return { ok: true, kind, value: value as MirrorResult };
   }
 }
 
@@ -870,7 +982,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
               },
             }
           : job.kind === "scan" || job.kind === "check"
-            ? { body: { packs: v.scope.keys }, rootsKey: job.rootsKey }
+            ? {
+                body: {
+                  packs: v.scope.keys,
+                  ...(job.kind === "scan" ? splitBody(job) : {}),
+                },
+                rootsKey: job.rootsKey,
+              }
             : job.kind === "reaches"
               ? {
                   body: {
@@ -880,16 +998,23 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                   },
                   rootsKey: job.rootsKey,
                 }
-              : {
-                  body: {
-                    packs: v.scope.keys,
-                    pack: job.pack,
-                    key: job.key,
-                    extra: job.extra,
-                    wait: true,
-                  },
-                  rootsKey: job.rootsKey,
-                };
+              : job.kind === "mirror"
+                ? {
+                    body: { packs: v.scope.keys, refs: job.refs },
+                    mirror: job,
+                  }
+                : {
+                    body: {
+                      packs: v.scope.keys,
+                      pack: job.pack,
+                      key: job.key,
+                      extra: job.extra,
+                      ...(job.kept === undefined ? {} : { kept: job.kept }),
+                      ...splitBody(job),
+                      wait: true,
+                    },
+                    rootsKey: job.rootsKey,
+                  };
     const kv = this.ctx.storage.kv;
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
     if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
@@ -923,14 +1048,23 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     v: Verified,
     record: JobRecord,
     headers: Headers,
-    native: { body: Record<string, unknown>; rootsKey?: string | undefined },
+    native: {
+      body: Record<string, unknown>;
+      rootsKey?: string | undefined;
+      mirror?: Extract<Job, { kind: "mirror" }> | undefined;
+    },
   ): Promise<void> {
     const { kind } = record;
     try {
       const body =
-        native.rootsKey === undefined
-          ? JSON.stringify(native.body)
-          : await withRoots(this.env.packs, native.body, native.rootsKey);
+        native.mirror !== undefined
+          ? JSON.stringify({
+              ...native.body,
+              ...(await this.armMirror(record, native.mirror)),
+            })
+          : native.rootsKey === undefined
+            ? JSON.stringify(native.body)
+            : await withRoots(this.env.packs, native.body, native.rootsKey);
       // The index build is the engine's search route (search.rs), the others its own.
       const path = kind === "index" ? "/search/index" : `/${kind}`;
       headers.set("x-githost-job", record.jobId);
@@ -944,16 +1078,15 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return;
       }
       const now = Date.now();
+      // Ended meanwhile (reported by a poll that found it lost): nothing to put back.
+      const stored = this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId));
+      if (stored === undefined) return;
+      // As stored: a mirror's door is on it.
       const launched: JobRecord = {
-        ...record,
+        ...stored,
         launched: true,
         due: now + pollDelay(0, engineIdleMs(this.env)),
       };
-      // Ended meanwhile (reported by a poll that found it lost): nothing to put back.
-      if (
-        this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId)) === undefined
-      )
-        return;
       this.ctx.storage.kv.put(jobKey(record.jobId), launched);
       await this.armAt(launched.due);
     } catch (e) {
@@ -961,6 +1094,72 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         ok: false,
         error: e instanceof Error ? e.message : String(e),
       });
+    }
+  }
+
+  /**
+   * A mirror's door, open for its push: the Container's plain HTTP to the remote's host goes to the key
+   * door (KeyDoor, upgraded to HTTPS there), with a stand-in for the mirror's key in place of the key.
+   * Recorded on the job first, so its end closes it whatever happens between. Its body's remote and stand-in.
+   */
+  private async armMirror(
+    record: JobRecord,
+    job: Extract<Job, { kind: "mirror" }>,
+  ): Promise<Record<string, unknown>> {
+    const c = this.container();
+    const opens = this.env.KEYS_PRIVATE_KEYS;
+    // A native engine has nothing between it and the internet: no door, so no key, so no push.
+    if (c === undefined)
+      throw new Error(
+        "a mirror pushes only from a Container, through the key door",
+      );
+    if (opens === undefined || opens.trim() === "")
+      throw new Error("no keys can be opened here, so the mirror can't push");
+    const { host, path } = job.remote;
+    const caller = { kind: "mirror", repoId: job.repoId } as const;
+    const keys = await AgentKeys.keysFor(
+      opens,
+      caller,
+      AgentKeys.listedKeys([job.key]),
+      new Set(),
+    );
+    const standIns = keys.hosts.get(host);
+    const standIn = keys.env[job.key.name];
+    if (standIns === undefined || standIn === undefined)
+      throw new Error("the mirror's key can't go to " + host);
+    this.ctx.storage.kv.put(jobKey(record.jobId), {
+      ...record,
+      door: { host, repoId: job.repoId },
+    });
+    await c.interceptOutboundHttp(
+      host,
+      AgentKeys.keyDoor(this.ctx.exports, {
+        caller,
+        host,
+        standIns,
+        upgrade: true,
+      }),
+    );
+    return { remote: `http://${host}/${path}.git`, standIn };
+  }
+
+  /** A mirror's door closed: the host's calls refused from now on (an intercept can't be removed). */
+  private async closeDoor(door: NonNullable<JobRecord["door"]>): Promise<void> {
+    const c = this.container();
+    if (c?.running !== true) return;
+    try {
+      await c.interceptOutboundHttp(
+        door.host,
+        AgentKeys.keyDoor(this.ctx.exports, {
+          caller: { kind: "mirror", repoId: door.repoId },
+          host: door.host,
+          standIns: [],
+        }),
+      );
+    } catch (e) {
+      console.error(
+        `mirror: the door to ${door.host} wasn't closed: ${e instanceof Error ? e.message : String(e)}`,
+      );
     }
   }
 
@@ -1061,6 +1260,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       kind: record.kind,
       result,
     };
+    // The record as stored, which says whether a door was opened for it.
+    const door =
+      this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId))?.door ??
+      record.door;
+    if (door !== undefined) await this.closeDoor(door);
     await this.env.PackJobQueue.send(report);
     this.ctx.storage.kv.delete(jobKey(record.jobId));
     // The last job ended: a restart held for it goes now.

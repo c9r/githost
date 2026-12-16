@@ -18,6 +18,8 @@ import {
   type Principal,
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
@@ -765,6 +767,8 @@ interface CredentialGiver {
   readonly madeBy: number | null;
   readonly madeWith: Credential.MadeWith | null;
   readonly end: number | null;
+  /** Who the audit log says made or ended a personal token (AccountOps.actorOf). */
+  readonly actor: Audit.Actor;
 }
 
 /** The caller as a token's giver; nobody when it's no principal. */
@@ -774,6 +778,7 @@ function giverOf(access: Account.ContextAccess): CredentialGiver {
     madeBy: principal?.id ?? null,
     madeWith: principal?.credential.kind ?? null,
     end: endGivenBy(access),
+    actor: AccountOps.actorOf(access),
   };
 }
 
@@ -786,6 +791,8 @@ interface CredentialMint
   readonly expiresAt: number | null;
   readonly kind: Credential.StoredKind;
   readonly openedBy: string | null;
+  /** The act this token is part of (a rotation's, which ends the old one too). Undefined: its own. */
+  readonly act?: string | undefined;
 }
 
 /** A token as minted: its text, shown once, and its row. */
@@ -862,24 +869,30 @@ function store(
           "or ask a site administrator to raise the limit",
       });
   }
-  const val = CredentialSql.insert(sql, {
-    accountId: entity.accountId,
-    tokenId: crypto.randomUUID(),
-    kind: params.kind,
-    name: params.name,
-    hash,
-    full: params.full,
-    permissions: params.permissions,
-    repositories: params.repositories,
-    refs: params.refs,
-    paths: params.paths,
-    expiresAt: params.expiresAt,
-    openedBy: params.openedBy,
-    agentsOrg: params.agentsOrg,
-    createdAt: now,
-    madeBy: params.madeBy,
-    madeWith: params.madeWith,
-  });
+  // A personal token's making is in the account's audit log, by whoever made it (its trigger).
+  const val = AuditSql.act(
+    context.storage,
+    { actor: params.actor, now, act: params.act },
+    () =>
+      CredentialSql.insert(sql, {
+        accountId: entity.accountId,
+        tokenId: crypto.randomUUID(),
+        kind: params.kind,
+        name: params.name,
+        hash,
+        full: params.full,
+        permissions: params.permissions,
+        repositories: params.repositories,
+        refs: params.refs,
+        paths: params.paths,
+        expiresAt: params.expiresAt,
+        openedBy: params.openedBy,
+        agentsOrg: params.agentsOrg,
+        createdAt: now,
+        madeBy: params.madeBy,
+        madeWith: params.madeWith,
+      }),
+  );
   if (params.kind === "p") scheduleAfterChange(context);
   return { token: text, val };
 }
@@ -903,6 +916,7 @@ async function createToken(
       ...body,
       kind: "p",
       openedBy: null,
+      actor: by.actor,
       madeBy: by.madeBy,
       madeWith: by.madeWith,
       expiresAt: expiryAt(context, body, now, by.end),
@@ -911,6 +925,78 @@ async function createToken(
     standing,
   );
   return { token: minted.token, view: viewOf(minted.val) };
+}
+
+/**
+ * What gh's device-flow token may do (src/device/): GitHub's classic `repo`, `read:org` and
+ * `workflow` as githost's permissions. Never administration, repository_hooks or agents.
+ */
+const DEVICE_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
+  contents: "write",
+  issues: "write",
+  pull_requests: "write",
+  actions: "write",
+  checks: "write",
+  secrets: "write",
+  workflows: "write",
+  metadata: "read",
+};
+
+/**
+ * gh's device-flow token, approved on /login/device: on the raw text of the person's own web
+ * session, as a full-access token is (a session no token opened, so a token can't make one), with
+ * DEVICE_PERMISSIONS over `repositories`, ending at `expiresAt`. Made signed in, so it may give keys:
+ * the approval page names that.
+ */
+async function createDeviceToken(
+  context: Account.Context,
+  credential: string,
+  body: {
+    readonly name: string;
+    readonly repositories: "all" | readonly number[];
+    readonly expiresAt: number;
+  },
+  now: number,
+): Promise<Credential.TokenCreated> {
+  const session = await liveToken(context, credential, now);
+  if (context.entity.type !== "User" || session.kind !== "s")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "A device is approved only by a person, signed in on the web",
+    });
+  if (session.openedBy !== null)
+    throw new HttpError({
+      status: 403,
+      type: "token-session",
+      message:
+        "You signed in with a token, and a token can't approve a device. Sign in with your identity provider",
+    });
+  return await createToken(
+    context,
+    {
+      name: body.name,
+      full: false,
+      permissions: DEVICE_PERMISSIONS,
+      repositories: body.repositories,
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: { kind: "at", at: body.expiresAt },
+    },
+    now,
+    {
+      madeBy: context.entity.accountId,
+      madeWith: "signed-in",
+      end: null,
+      actor: AccountOps.selfActor(context.entity),
+    },
+    () => {
+      const still = CredentialSql.selectByHash(context.sql, session.hash);
+      if (still === undefined || !Credential.isLive(still, now))
+        throw badCredentials();
+    },
+  );
 }
 
 /**
@@ -948,7 +1034,12 @@ async function createFullToken(
       expires: body.expires,
     },
     now,
-    { madeBy: context.entity.accountId, madeWith: "signed-in", end: null },
+    {
+      madeBy: context.entity.accountId,
+      madeWith: "signed-in",
+      end: null,
+      actor: AccountOps.selfActor(context.entity),
+    },
     () => {
       // Signed out (here, or everywhere) while this was under way: nothing is made.
       const still = CredentialSql.selectByHash(context.sql, session.hash);
@@ -1014,6 +1105,7 @@ async function openSession(
       agentsOrg: null,
       expiresAt,
       openedBy: opener?.tokenId ?? null,
+      actor: AccountOps.selfActor(context.entity),
       madeBy: null,
       madeWith: null,
     },
@@ -1061,6 +1153,7 @@ function revokeToken(
   context: Account.Context,
   tokenId: string,
   now: number,
+  actor: Audit.Actor,
 ): boolean {
   const ref = { accountId: context.entity.accountId, tokenId };
   const token = CredentialSql.select(context.sql, ref);
@@ -1070,7 +1163,9 @@ function revokeToken(
     !Credential.isLive(token, now)
   )
     throw noSuchToken();
-  CredentialSql.revoke(context.sql, ref, now);
+  AuditSql.act(context.storage, { actor, now }, () =>
+    CredentialSql.revoke(context.sql, ref, now),
+  );
   CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
   scheduleAfterChange(context);
   return AgentsOps.bumpGrantVersion(context, now);
@@ -1087,11 +1182,11 @@ function revokeMadeBy(
   now: number,
 ): boolean {
   const { sql, entity } = context;
-  const ended = CredentialSql.revokeTokensMadeBy(
-    sql,
-    entity.accountId,
-    madeBy,
-    now,
+  // Nobody's act: it follows from their leaving, which the organization's log has.
+  const ended = AuditSql.act(
+    context.storage,
+    { actor: Audit.NOBODY, now, from: { act: null, why: "maker-left" } },
+    () => CredentialSql.revokeTokensMadeBy(sql, entity.accountId, madeBy, now),
   );
   if (ended.length === 0) return false;
   for (const tokenId of ended)
@@ -1121,10 +1216,14 @@ async function rotateToken(
     throw noSuchToken();
   if (old.full && (context.entity.type !== "Bot" || !mayFull))
     throw fullIsMadeInASession();
+  // One act: the new token made and the old one ended.
+  const act = crypto.randomUUID();
   const minted = await mint(
     context,
     {
       kind: "p",
+      act,
+      actor: by.actor,
       madeBy: by.madeBy,
       madeWith: by.madeWith,
       name: old.name,
@@ -1143,7 +1242,9 @@ async function rotateToken(
     now,
   );
   // After the await: the old token may have been revoked meanwhile; ending it again changes nothing.
-  CredentialSql.revoke(context.sql, ref, now);
+  AuditSql.act(context.storage, { actor: by.actor, now, act }, () =>
+    CredentialSql.revoke(context.sql, ref, now),
+  );
   const sessions = CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
   scheduleAfterChange(context);
   const bumped = AgentsOps.bumpGrantVersion(context, now);
@@ -1168,7 +1269,10 @@ const REPLACEMENT_TOKEN = {
   paths: null,
   agentsOrg: null,
   openedBy: null,
-} as const satisfies Omit<CredentialMint, "madeBy" | "madeWith" | "expiresAt">;
+} as const satisfies Omit<
+  CredentialMint,
+  "madeBy" | "madeWith" | "expiresAt" | "actor"
+>;
 
 /**
  * One new full token in place of everything this agent signed in with: its personal tokens, the web
@@ -1185,7 +1289,7 @@ async function replaceTokens(
   check: () => void,
 ): Promise<{ created: Credential.TokenCreated; bumped: boolean }> {
   const next = await fresh(context, "p");
-  return context.storage.transactionSync(() => {
+  return AuditSql.act(context.storage, { actor: by.actor, now }, () => {
     check();
     CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
     ConnectorSql.revokeAll(context.sql, now);
@@ -1193,6 +1297,7 @@ async function replaceTokens(
       context,
       {
         ...REPLACEMENT_TOKEN,
+        actor: by.actor,
         madeBy: by.madeBy,
         madeWith: by.madeWith,
         expiresAt: by.end,
@@ -1268,8 +1373,12 @@ export type {
  * sessions deleted, the apps they connected cut off. How many tokens and sessions ended. They sign
  * in again through their identity; a seal already minted lasts its minute.
  */
-function endCredentials(context: Account.Context, now: number): number {
-  return context.storage.transactionSync(() => {
+function endCredentials(
+  context: Account.Context,
+  now: number,
+  actor: Audit.Actor,
+): number {
+  return AuditSql.act(context.storage, { actor, now }, () => {
     const ended = CredentialSql.revokeAll(
       context.sql,
       context.entity.accountId,
@@ -1334,6 +1443,8 @@ export {
   fullIsMadeInASession,
   createFullToken,
   createToken,
+  createDeviceToken,
+  DEVICE_PERMISSIONS,
   giverOf,
   parseIssueBody,
   endGivenBy,

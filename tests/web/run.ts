@@ -105,6 +105,10 @@ async function check(name: string, fn: () => void | Promise<void>) {
     console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
+/** Whether a page shows `text`, in its markup or as read: a name set as code inside a sentence still reads as the sentence. */
+function shows(html: string, text: string): boolean {
+  return html.includes(text) || html.replace(/<[^>]+>/g, "").includes(text);
+}
 function expect(c: boolean, msg: string): asserts c {
   if (!c) throw new Error(msg);
 }
@@ -849,22 +853,12 @@ jobs:
         !/href="\/pricing"[^>]*>Pricing</.test(r.html),
       "the header's /pricing link names a price without PLANS",
     );
-    // Each front line opens its docs page, as on /pricing.
-    const { FEATURES } = await import("../../apps/web/src/lib/features.ts");
-    const frontLines = FEATURES.flatMap((s) => s.lines).filter(
-      (l) => l.front && l.docs !== undefined,
-    ).length;
-    const frontLinks = (r.html.match(/<li[^>]*><a href="\/docs\//g) ?? [])
-      .length;
+    // The page shows what githost does with what githost.ai printed (front-dev, 2026-12-16): no
+    // feature list here; the whole list, each line opening its docs, is /pricing's (checked below).
+    // Every printed block is a keyboard-scrollable region with a name.
     expect(
-      frontLinks === frontLines,
-      `${frontLinks} front lines open docs, want ${frontLines}`,
-    );
-    // What you get: every section, and one link to the whole list.
-    expect(/id="gets-title"/.test(r.html), "no What you get");
-    expect(
-      /href="\/pricing"/.test(r.html),
-      "What you get doesn't link to /pricing",
+      /<pre class="term" tabindex="0" aria-label="[^"]+"/.test(r.html),
+      "no printed output, or it can't take focus",
     );
     const v = await audit("/", r.html);
     expect(v.length === 0, v.join("\n    "));
@@ -1133,10 +1127,7 @@ jobs:
       "/acceptance/atlas/settings/branches",
       ["Branch protection", "refs/heads/main"],
     ],
-    [
-      "/acceptance/atlas/settings/actions",
-      ["Secrets and variables", "Variables"],
-    ],
+    ["/acceptance/atlas/settings/actions", ["Secrets", "Variables"]],
     // ada is neither builder nor an owner of its home, so its repositories aren't listed to her (A-721).
     [
       "/agents/acceptance-agents/builder?tab=repositories",
@@ -1243,14 +1234,15 @@ jobs:
         "This pull request",
         "In the merge queue",
         "Remove from queue",
-        "View the main queue",
+        "View main's queue",
       ],
     ],
     [
       `/acceptance/mq/pull/${mqPulls[1]?.number ?? 0}`,
-      ["Ready for the merge queue", "Merge when ready"],
+      // Ready, so it joins the queue now: no auto-merge to wait on.
+      ["Ready for the merge queue", "Add to merge queue"],
     ],
-    ["/acceptance/mq/pulls", ["View the main queue"]],
+    ["/acceptance/mq/pulls", ["View main's queue"]],
     [
       "/acceptance/atlas/tags",
       [
@@ -1370,11 +1362,11 @@ jobs:
       const r = await until(
         () => b.get(path),
         // Only missing text can be the index catching up; any other status fails at once.
-        (x) => x.status !== 200 || texts.every((t) => x.html.includes(t)),
+        (x) => x.status !== 200 || texts.every((t) => shows(x.html, t)),
         path,
       ).catch(() => b.get(path));
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
-      for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
+      for (const t of texts) expect(shows(r.html, t), `missing "${t}"`);
       expect(
         !new RegExp(`${String.fromCharCode(27)}|\\[1;31m`).test(r.html),
         "a terminal escape reached the page",
@@ -3592,7 +3584,7 @@ jobs:
   );
 
   await check(
-    "merge queue: Merge when ready and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
+    "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       const [q1, q2] = mqPulls.map((p) => `/acceptance/mq/pull/${p.number}`);
       if (q1 === undefined || q2 === undefined)
@@ -3605,7 +3597,7 @@ jobs:
       );
       let page = await b.get(r.location!);
       expect(
-        page.html.includes("in line for main") &&
+        shows(page.html, "in line for main") &&
           page.html.includes("Remove from queue"),
         "queued state not shown",
       );
@@ -3650,8 +3642,8 @@ jobs:
       page = await b.get(q2);
       expect(
         page.html.includes("removed this from the merge queue") &&
-          page.html.includes("Merge when ready"),
-        "the removal isn't in the timeline, or Merge when ready isn't offered again",
+          page.html.includes("Add to merge queue"),
+        "the removal isn't in the timeline, or Add to merge queue isn't offered again",
       );
       const v2 = await audit(q2, page.html);
       expect(v2.length === 0, v2.join("\n    "));
@@ -5657,7 +5649,7 @@ jobs:
       await git(dw, "add", ".");
       await git(dw, "commit", "-qm", "Ask two questions");
       await git(dw, "push", "-q", dremote, "main");
-      const page = "/acceptance/dec/decisions/decisions/ship.md";
+      const page = "/acceptance/dec/decisions/ship.md";
       for (let i = 0; i < 80; i++) {
         const s = await api<{ pending: boolean; decisions: unknown }>(
           "GET",
@@ -5706,7 +5698,8 @@ jobs:
       expect(
         home.html.includes("Decide: Ship on Friday?") &&
           home.html.includes(
-            'href="/acceptance/dec/decisions/decisions/ship.md"',
+            // A decision's link leaves the root's decisions folder out (back-word, 08144c0c2).
+            'href="/acceptance/dec/decisions/ship.md"',
           ),
         "For you lists the open decision asking ada",
       );
@@ -5719,7 +5712,7 @@ jobs:
         await new Promise((ok) => setTimeout(ok, 250));
       }
       expect(
-        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
+        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
           ov,
         ) &&
           ov.includes("friday or monday") &&
@@ -5827,7 +5820,7 @@ jobs:
         name: AGENT_LOGIN("critic"),
         token: critic.token,
       });
-      const font = await cb.get("/acceptance/dec/decisions/decisions/font.md");
+      const font = await cb.get("/acceptance/dec/decisions/font.md");
       expect(
         font.status === 200 &&
           !font.html.includes('name="answer"') &&
@@ -8021,7 +8014,8 @@ jobs:
 
       const plans = `/api/v3/repos/${org}/plans`;
       const seat = `${plans}/collaborators/${org}%2Fworker`;
-      is("before a role", await as(first, "GET", plans), 404);
+      // An org's agent holds its grant as its role in the org's repositories: it reads plans at once.
+      is("by its grant", await as(first, "GET", plans), 200);
       is("admin", await as(enroll, "PUT", seat, { permission: "admin" }), 403);
       is(
         "a role for a person",
@@ -8742,7 +8736,7 @@ jobs:
       );
       const one = await get(gave.location!);
       expect(
-        text(one.html).includes("From you") &&
+        text(one.html).includes("Given by you") &&
           one.html.includes(">ada/ada-bot<"),
         "the key's page doesn't say who may use it",
       );
@@ -8785,7 +8779,12 @@ jobs:
         wfAsking.status === 200 &&
           text(wfAsking.html).includes(
             "Let workflows in ada/e2e-new use TIDEWATER_KEY?",
-          ),
+          ) &&
+          // What it means for people, counted exactly and linked to who they are.
+          /Anyone who can push to ada\/e2e-new can write a workflow that uses it: \d+ (person|people)( and \d+ agents?)? today\./.test(
+            text(wfAsking.html),
+          ) &&
+          wfAsking.html.includes('href="/ada/e2e-new/settings/access"'),
         `confirming workflows: ${wfAsking.status}`,
       );
       await audited(wfAsk, wfAsking.html);
@@ -8812,7 +8811,7 @@ jobs:
       expect(
         wfTook.status === 303 &&
           wfTook.location!.includes("did=took-workflows") &&
-          (await get(page)).html.includes("confirm=workflows"),
+          /You took it away/.test(text((await get(page)).html)),
         `taking from workflows: ${wfTook.status}`,
       );
 
@@ -8962,9 +8961,13 @@ jobs:
       expect(id !== undefined, "no way to take it away");
       const took = await post(page, { action: "take", agent: id });
       expect(took.status === 303, `take away: ${took.status}`);
+      // Said as what happened, not as if nobody ever had it: whose use, who took it, when.
+      const tookPage = text((await get(page)).html);
       expect(
-        (await get(page)).html.includes("No agent may use it yet."),
-        "ada-bot still has it",
+        tookPage.includes(
+          "No agent may use it now. You took it away from ada/ada-bot",
+        ),
+        `ada-bot still has it, or the page doesn't say it was taken away: ${tookPage.slice(tookPage.indexOf("Who may use it"), tookPage.indexOf("Who may use it") + 400)}`,
       );
       const gone = await post(page, { action: "remove" });
       expect(

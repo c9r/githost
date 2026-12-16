@@ -34,6 +34,7 @@ import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
 import * as RepoKeysOps from "./rest/repo-keys-ops.ts";
+import * as RepoMirrorOps from "./rest/repo-mirror-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
@@ -57,6 +58,7 @@ import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
 import * as StatusesOps from "./rest/statuses-ops.ts";
+import * as TimelineOps from "./rest/timeline-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
@@ -332,6 +334,7 @@ function segmentsOf(path: string): string[] | undefined {
 const UNDER_USER = new Set([
   "sessions",
   "statuses",
+  "timeline",
   "tokens",
   "retire",
   "repository_invitations",
@@ -374,6 +377,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   const get = (answer: () => Promise<Response>): Promise<Response> =>
     routing.request.method === "GET" ? answer() : Promise.resolve(notAllowed());
   const [a, b, c] = s;
+  if (s.length === 0) return await get(() => RestOps.getRoot(call));
   const post = (answer: () => Promise<Response>): Promise<Response> =>
     routing.request.method === "POST"
       ? answer()
@@ -588,6 +592,10 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await SessionsOps.sessionsRoute(call, login, rest);
     if (what === "statuses" && rest.length === 0)
       return await get(() => StatusesOps.getStatuses(call, login));
+    if (what === "timeline" && rest.length === 0)
+      return await get(() => TimelineOps.getTimeline(call, login));
+    if (what === "timeline" && rest.length === 1 && rest[0] === "agents")
+      return await get(() => TimelineOps.getAgentsTimeline(call, login));
     if (what === "statuses" && rest.length === 1 && rest[0] === "agents")
       return await get(() => StatusesOps.getAgentsStatuses(call, login));
     if (what === "statuses" && rest.length === 1 && rest[0] === "latest")
@@ -1951,6 +1959,15 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     );
   if (owner !== undefined && name !== undefined && area === "imports")
     return await importsRoute(call, owner, name, s.slice(3));
+  // A repository's mirror: /api/repos/:owner/:repo/mirror, and /push below it.
+  if (owner !== undefined && name !== undefined && area === "mirror")
+    return await RepoMirrorOps.routeRepoMirror(
+      call,
+      routing.request.method,
+      owner,
+      name,
+      s.slice(3),
+    );
   // A repository's keys, by name: /api/repos/:owner/:repo/keys/:name, and /agents/:login below it.
   if (owner !== undefined && name !== undefined && area === "keys")
     return await RepoKeysOps.routeRepoKeys(

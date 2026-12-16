@@ -10,6 +10,7 @@
 //
 // The answers are compact, for a model: logins for ids, ISO times, the page's URL. They become
 // rest's shared shapes when rest's issues area lands (design/mcp.md, "Shared REST composition").
+import { failureOf } from "../failure.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
@@ -277,7 +278,10 @@ async function saidOf(
       }),
     );
   } catch (error) {
-    console.error("issue: what agents said in r" + String(repoId), error);
+    console.error(
+      "issue: what agents said in r" + String(repoId) + ": " + failureOf(error),
+      error,
+    );
     return null;
   }
   const seen = new Set<number>();
@@ -402,7 +406,7 @@ const openIssue: Tool = {
   name: "open_issue",
   title: "Open an issue",
   description:
-    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. @mentions in the body notify who they name.",
+    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. Elsewhere, and for someone with no role here, it's a numbered issue kept on githost; `kept` says which it made and why. @mentions in the body notify who they name.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -455,18 +459,41 @@ const openIssue: Tool = {
     );
     const url = pageOf(ctx, names, opened.number, false);
     const gone = retiredIn(names, body, full);
+    const kept = keptWords(opened);
     return toolResult(
       false,
       {
         number: opened.number,
         url,
         ...fileView(opened.file),
+        kept,
         ...gone.fields,
       },
-      "opened #" + String(opened.number) + gone.words,
+      "opened #" +
+        String(opened.number) +
+        (opened.file === undefined ? "" : " as " + opened.file.path) +
+        ": " +
+        kept +
+        gone.words,
     );
   },
 };
+
+/** Which kind an opened issue is and why, as the tool says it: the next one on the work finds it either way. */
+function keptWords(o: Issues.Opened): string {
+  switch (o.kept) {
+    case "file":
+      return "this repository keeps its issues as files, so it's committed there, and whoever works here next reads it, and what's said on it, in the repository";
+    case "no-files":
+      return "this repository keeps no issue files (no .githost/ folder), so it's a numbered issue, kept on githost: read it with issue, and find it with issues and board";
+    case "refused":
+      return (
+        "this repository keeps its issues as files, but this one couldn't be committed for you" +
+        (o.refused === null || o.refused === "" ? "" : " (" + o.refused + ")") +
+        ", so it's a numbered issue, kept on githost, as anyone's from outside is"
+      );
+  }
+}
 
 const updateIssue: Tool = {
   name: "update_issue",

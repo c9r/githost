@@ -49,7 +49,7 @@ import {
 import { env } from "./env.ts";
 import { RESOURCES } from "../config/all-resources.ts";
 import { LOCAL_ORIGIN } from "../config/resources.ts";
-import type { Role } from "../config/workers.ts";
+import { type Role, workerSpec } from "../config/workers.ts";
 import {
   buildSystem,
   migrateSystem,
@@ -310,31 +310,37 @@ const projects = systemProjects({
   keys,
   vars,
   from: prebuilt,
-}).map(
-  (p) =>
-    p.dir.endsWith("/apps/engine")
-      ? {
-          ...p,
-          dev: {
-            unsafeDirectSockets: [
-              {
-                host: "127.0.0.1",
-                port: egressPort,
-                entrypoint: "EngineEgress",
-              },
-            ],
-          },
-        }
-      : p.dir.endsWith("/apps/auth")
-        ? { ...p, outbound: testReceivers() }
-        : p,
+}).map((p) =>
+  p.dir.endsWith("/apps/engine")
+    ? {
+        ...p,
+        dev: {
+          unsafeDirectSockets: [
+            {
+              host: "127.0.0.1",
+              port: egressPort,
+              entrypoint: "EngineEgress",
+            },
+          ],
+        },
+      }
+    : p.dir.endsWith("/apps/auth")
+      ? { ...p, outbound: testReceivers() }
+      : p,
 );
 try {
   miniflare = await startWorkers({
     // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
       ...projects,
-      ghLocalWorker({ GATEWAY: "githost-web", API: "githost-api" }),
+      ghLocalWorker({
+        GATEWAY: "githost-web",
+        API: "githost-api",
+        AUTH: {
+          worker: "githost-auth",
+          patterns: workerSpec("auth").apex ?? [],
+        },
+      }),
     ],
     port,
     persist: join(state, "workers"),

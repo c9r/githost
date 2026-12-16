@@ -542,6 +542,31 @@ function selectActed(
 }
 
 /**
+ * The pushes of `accountIds` (the caller bounds them), wherever they pushed, from `since` and older
+ * than `before` by (at, tenant_id, seq), newest first: the timeline's (timeline-ops.ts).
+ */
+function selectPushesOf(
+  sql: SqlStorage,
+  accountIds: readonly number[],
+  since: number,
+  before: readonly [number, number, number],
+  limit: number,
+): (ActedRow & { readonly accountId: number })[] {
+  return sql
+    .exec<ActedRow & { readonly accountId: number }>(
+      "SELECT account_id AS accountId, tenant_id AS tenantId, seq, at, repo_id AS repoId, kind, payload, " +
+        "subject_kind AS subjectKind, subject_id AS subjectId, title FROM actor_feed " +
+        "WHERE account_id IN (SELECT value FROM json_each(?)) AND kind = 'refs.pushed' AND at >= ? " +
+        "AND (at, tenant_id, seq) < (?, ?, ?) ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
+      JSON.stringify(accountIds),
+      since,
+      ...before,
+      limit,
+    )
+    .toArray();
+}
+
+/**
  * An agent's activity at its home, wherever it acted: its events counted to at most `cap` (so
  * `cap` reads as "at least"), its latest event's time and its latest push's, each over its own
  * index range.
@@ -666,6 +691,8 @@ export {
   putActed,
   selectActed,
   selectActedIn,
+  selectWorkedIn,
+  selectPushesOf,
   pruneActed,
   anyActed,
   putGrant,

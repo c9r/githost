@@ -35,6 +35,7 @@ import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
@@ -62,6 +63,15 @@ function ownPacks(
 }
 
 /**
+ * The packs a repack may merge: its own, and none hidden (clone-carries.md, step 2), which holds
+ * what no clone may be given and must never be merged into a pack one is.
+ */
+const mergeable = (
+  sql: SqlStorage,
+  packs?: readonly PacksSql.Val[],
+): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
+
+/**
  * After a pack is listed, in the same transaction: mark a repack due when one is, and enqueue
  * packs/repack only when the mark goes from unset to set.
  */
@@ -84,7 +94,7 @@ function noteInsert(sql: SqlStorage, now: number): void {
  * and returns while such a job runs or a rewrite is under way.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
-  if (repackPlan(ownPacks(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
+  if (repackPlan(mergeable(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
     return;
   if (PacksSql.markWork(sql, "repack", now))
     QueueSql.enqueue<RepackMessage>(
@@ -116,7 +126,7 @@ async function repack(context: Repo.Context): Promise<void> {
     )
       return undefined;
     const packs = PacksSql.select(sql);
-    const own = ownPacks(sql, packs);
+    const own = mergeable(sql, packs);
     const plan = repackPlan(own, MAX_STREAM_PACKS, REPACK_MAX_BYTES);
     if (plan === null) return undefined;
     const merge = plan.flatMap((i) => {
@@ -145,7 +155,14 @@ async function repack(context: Repo.Context): Promise<void> {
   const { job, packs, merge, key } = started;
   try {
     const accepted = await context.ports.engine.startJob({
-      ...(await grantFor(context, "job", null, packs)),
+      // Without the hidden packs: a merge leaves out what a pack it's given holds, and a clone is
+      // never given a hidden one.
+      ...(await grantFor(
+        context,
+        "job",
+        null,
+        packs.filter((p) => !p.hidden),
+      )),
       // The repository's objects and bytes, which size its engine (engine-size.ts).
       objects: objectsOf(packs),
       bytes: packs.reduce((n, p) => n + p.bytes, 0),
@@ -216,6 +233,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         refuse(context, job.jobId, "no report by its deadline", now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
+        MirrorOps.afterJob(sql, now);
         if (job.kind !== "repack") noteRepack(sql, now);
       }
       return;
@@ -243,6 +261,8 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       PacksSql.endJob(sql, job.jobId, "swapped", null);
     else if (result.kind === "index")
       SearchOps.swapIndex(context, job, result.value, now);
+    else if (result.kind === "mirror")
+      MirrorOps.swapMirror(sql, job, result.value, now);
     else if (result.kind === "scan")
       ReclaimOps.swapScan(sql, context.entity.repoId, job, result.value, now);
     else if (result.kind === "rewrite") {
@@ -263,6 +283,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     // for them at once, and a job that always fails doesn't start again and again.
     ReclaimOps.afterJob(sql, now);
     SearchOps.afterJob(sql, now);
+    MirrorOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);
   });
 }
@@ -351,6 +372,8 @@ function refuse(
   if (job.kind === "index") SearchOps.refused(context.sql, reason, now);
   else if (job.kind === "scan" || job.kind === "rewrite")
     ReclaimOps.refused(context.sql, now);
+  else if (job.kind === "mirror")
+    MirrorOps.refused(context.sql, job, reason, now);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -373,6 +396,8 @@ function parseResult(v: unknown): JobResult {
   const value = v.value;
   if (!isRecord(value)) return bad("result.value must be an object");
   switch (v.kind) {
+    case "mirror":
+      return { ok: true, kind: "mirror", value: MirrorOps.resultOf(value) };
     case "repack":
     case "rewrite":
       if (
@@ -411,6 +436,25 @@ function parseResult(v: unknown): JobResult {
                         ),
                   )
                 : bad("a rewrite's report lists its extras"),
+              // Absent from an engine before the split (clone-carries.md, step 2).
+              ...(value.kept === undefined
+                ? {}
+                : value.kept === null
+                  ? { kept: null }
+                  : isRecord(value.kept) &&
+                      typeof value.kept.key === "string" &&
+                      count(value.kept.objects) &&
+                      count(value.kept.bytes)
+                    ? {
+                        kept: {
+                          key: value.kept.key,
+                          objects: value.kept.objects,
+                          bytes: value.kept.bytes,
+                        },
+                      }
+                    : bad(
+                        "a rewrite's kept pack names its key, objects and bytes",
+                      )),
             },
           };
     case "scan":
@@ -433,6 +477,7 @@ function parseResult(v: unknown): JobResult {
                   live: p.live,
                   unreachable: p.unreachable,
                   duplicates: p.duplicates,
+                  ...(count(p.hidden) ? { hidden: p.hidden } : {}),
                 }
               : bad(
                   "a scanned pack names its key, bytes, live, unreachable and duplicates",
@@ -440,6 +485,7 @@ function parseResult(v: unknown): JobResult {
           ),
           reachable: count(value.reachable) ? value.reachable : 0,
           missing: count(value.missing) ? value.missing : 0,
+          ...(value.split === true ? { split: true } : {}),
         },
       };
     case "index":
