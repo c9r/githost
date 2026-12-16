@@ -145,6 +145,38 @@ describe("REST v3 messages", () => {
   });
 });
 
+describe("REST v3 whether a message was read", () => {
+  it("asks the recipient's Inbox on the caller's seal and answers in times", async () => {
+    const w = world();
+    const r = await call(w, "GET", "/api/v3/users/mona/messages/0a1b", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({
+      id: "0a1b",
+      to: "mona",
+      sent_at: "2026-12-16T06:00:00.000Z",
+      read_at: null,
+    });
+    expect(w.sent.find((s) => s.path === "/messages/0a1b")?.name).toBe("i101");
+    // An id that can't be one, and someone who isn't there, never reach an Inbox.
+    for (const path of [
+      "/api/v3/users/mona/messages/not-an-id",
+      "/api/v3/users/nobody/messages/0a1b",
+    ])
+      expect(
+        (
+          await call(w, "GET", path, {
+            auth: "Bearer " + w.accounts.person.token,
+          })
+        ).status,
+      ).toBe(404);
+    expect(w.sent.filter((s) => s.path.startsWith("/messages/"))).toHaveLength(
+      1,
+    );
+  });
+});
+
 describe("REST v3 stop", () => {
   it("stops an agent, saying who and when and the session it's ending, and lifts the stop", async () => {
     const w = world();
