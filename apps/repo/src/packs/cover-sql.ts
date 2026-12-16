@@ -172,20 +172,34 @@ function endCover(
 }
 
 /**
- * A pack the covers that are building or ready were built from, replaced by `by` (a rewrite's output,
- * which holds part of what it held), or by nothing (a rewrite that kept none of it).
+ * Packs that covers building or ready were all built from (`old`), replaced by `by`: a rewrite's
+ * output, or a repack's of nothing but them. Either holds only what `old` held, which the cover
+ * already holds. `by` null means a job that kept none of it. A cover built from only some of `old`
+ * is left as it is, and dropped when it's next served (CoverOps.covered): the output then holds
+ * objects the cover doesn't, and they'd no longer be streamed beside it.
  */
-function replaceCoverPack(
+function replaceCoverPacks(
   sql: SqlStorage,
-  old: string,
+  old: readonly string[],
   by: string | null,
 ): void {
-  sql.exec(
-    `UPDATE pack_covers SET packs = (SELECT json_group_array(k) FROM (SELECT CASE WHEN value = ? THEN ? ELSE value END AS k FROM json_each(pack_covers.packs) ORDER BY key) WHERE k IS NOT NULL) WHERE state IN ('running', 'reported', 'ready') AND EXISTS (SELECT 1 FROM json_each(pack_covers.packs) WHERE value = ?)`,
-    old,
-    by,
-    old,
-  );
+  if (old.length === 0) return;
+  const rows = sql
+    .exec<{ id: number; packs: string }>(
+      "SELECT id, packs FROM pack_covers WHERE state IN ('running', 'reported', 'ready')",
+    )
+    .toArray();
+  const gone = new Set(old);
+  for (const row of rows) {
+    const packs = JSON.parse(row.packs) as string[];
+    if (!old.every((k) => packs.includes(k))) continue;
+    const kept = packs.filter((k) => !gone.has(k));
+    sql.exec(
+      "UPDATE pack_covers SET packs = ? WHERE id = ?",
+      JSON.stringify(by === null ? kept : [...kept, by]),
+      row.id,
+    );
+  }
 }
 
 /** Covers that ended, past the latest `keep`: their rows go, so the table stays small. */
@@ -201,7 +215,7 @@ export {
   endCover,
   insertCover,
   pruneCovers,
-  replaceCoverPack,
+  replaceCoverPacks,
   reportCover,
   selectCoverBuilding,
   selectCoverByJob,

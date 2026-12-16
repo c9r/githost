@@ -373,7 +373,7 @@ describe("a clone's cover", () => {
     });
   });
 
-  it("keeps a cover when a rewrite replaces a pack it was built from, built from the output", async () => {
+  it("keeps a cover when a rewrite, or a repack of its own packs alone, replaces packs it was built from", async () => {
     await messy(959, []);
     const jobId = await inRepo(959, (c) => CoverOps.ask(c, Date.now()));
     if (jobId === undefined) throw new Error("no cover");
@@ -397,14 +397,23 @@ describe("a clone's cover", () => {
         bytes: 300,
         deduplicated: 0,
       });
-      CoverSql.replaceCoverPack(c.sql, old, out);
+      CoverSql.replaceCoverPacks(c.sql, [old], out);
       PacksSql.deletePack(c.sql, gone);
-      CoverSql.replaceCoverPack(c.sql, gone, null);
+      CoverSql.replaceCoverPacks(c.sql, [gone], null);
       const live = PacksSql.select(c.sql);
       expect(CoverOps.covered(c.sql, live, [MAIN], 4)?.cover.key).toBe(key);
       const cover = CoverSql.selectCoverByJob(c.sql, jobId);
       expect(cover?.state).toBe("ready");
       expect(cover?.packs).toEqual([out]);
+      // A repack of the output and a pack listed since holds what the cover doesn't: not re-pointed,
+      // and the cover is dropped when next served, as it was.
+      CoverSql.replaceCoverPacks(c.sql, [out, "r959/9-since.pack"], "r959/10-merged.pack");
+      expect(CoverSql.selectCoverByJob(c.sql, jobId)?.packs).toEqual([out]);
+      // A repack of nothing but the cover's own packs is.
+      CoverSql.replaceCoverPacks(c.sql, [out], "r959/11-merged.pack");
+      expect(CoverSql.selectCoverByJob(c.sql, jobId)?.packs).toEqual([
+        "r959/11-merged.pack",
+      ]);
     });
   });
 

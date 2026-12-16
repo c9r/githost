@@ -369,6 +369,14 @@ function swapRepack(
   // What only the dropped packs held (a rewrite's leftovers) is no longer served: nor cached.
   if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);
   if (job.inputs.length > 0) ReclaimOps.noteMerged(sql);
+  // A repack planned before a cover was asked for (held from then on: held) may swap after it's
+  // built. Of nothing but the cover's own packs, its output holds only what the cover does: the cover
+  // stands, built from it.
+  CoverSql.replaceCoverPacks(
+    sql,
+    job.inputs,
+    value.objects > 0 ? value.key : null,
+  );
   // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
   // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
   // it (Overlap).
