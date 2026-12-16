@@ -1725,7 +1725,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8137",
     check:
       "The tag is created compare-and-swap from ZERO_ID inside the release transaction; a moved tag → 409.",
-    system: "apps/repo/src/releases/releases-ops.ts:293",
+    system: "apps/repo/src/releases/releases-ops.ts:299",
     anchor: "const [result] = RefsOps.apply(",
     status: "same",
     how: "[G-release-5] ",
@@ -1841,7 +1841,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:500",
     check:
       'Asset name: characters outside [A-Za-z0-9._+@~-] become ".", all-dots refused, ≤255.',
-    system: "apps/repo/src/releases/releases-ops.ts:562",
+    system: "apps/repo/src/releases/releases-ops.ts:579",
     anchor: "-gone.bytes,",
     status: "different",
     how: "[G-release-15] As strong for what the rule guards: names keep `\"`, spaces and unicode (1..255, no / \\ or control characters), but Content-Disposition is escaped at output (releases-service.ts attachment()) and R2 keys use ids, so there's no header injection or traversal. `name=..` is accepted, though its browser_download_url is collapsed by clients, so it can't be downloaded by that link.",
@@ -1852,7 +1852,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/routes.ts:30",
     check: "Asset label ≤1000 chars.",
-    system: "apps/repo/src/releases/releases-ops.ts:578",
+    system: "apps/repo/src/releases/releases-ops.ts:595",
     anchor: "async function listAssets(",
     status: "different",
     how: "[G-release-16] Stricter: a label is at most 255 characters, so a 300-character label gets 422 where main took up to 1000.",
@@ -1863,7 +1863,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/store.ts:43",
     check: "At most 1000 assets per release.",
-    system: "apps/repo/src/releases/releases-ops.ts:710",
+    system: "apps/repo/src/releases/releases-ops.ts:727",
     anchor: "const actor = authorOf(",
     status: "same",
     how: "[G-release-17] ",
@@ -1875,7 +1875,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:311",
     check:
       "Asset name unique per release; an unfinished (starter) asset of the same name is taken over at once, its upload aborted.",
-    system: "apps/repo/src/releases/releases-ops.ts:731",
+    system: "apps/repo/src/releases/releases-ops.ts:748",
     anchor:
       'if (same.state !== "uploading" || same.updatedAt + STALE_UPLOAD_MS > now)',
     status: "different",
@@ -1888,7 +1888,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8271",
     check:
       "Owner's storage plan: room reserved before any byte is stored, 403 when over.",
-    system: "apps/repo/src/releases/releases-ops.ts:554",
+    system: "apps/repo/src/releases/releases-ops.ts:571",
     anchor: "ReleasesActor.enqueueDelete(",
     status: "same",
     how: "[G-release-19] PF2 fixed in bcca4cf72 (guards-1): an asset reserves its bytes at the owner's Tenant before anything is stored (403 past the plan), settled on completion and released on delete.",
@@ -2020,7 +2020,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:746",
     check:
       "Renaming an asset re-applies the name rule and per-release uniqueness.",
-    system: "apps/repo/src/releases/releases-ops.ts:591",
+    system: "apps/repo/src/releases/releases-ops.ts:608",
     anchor:
       'const asset = ReleasesSql.selectAsset(sql, assetId) ?? notFound("Asset");',
     status: "same",
@@ -2130,7 +2130,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1769",
     check: "Fork PR runs get a read-only job token whatever the workflow asks.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:855",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:917",
     anchor: "perms: trusted ? perms : readOnly(perms),",
     status: "same",
     how: "[G-ci-8] Every job of a run without secrets (ci_runs.no_secrets), a fork's included, has its permissions cut to reading when it's made (readOnly, ci-retry.ts).",
@@ -2450,7 +2450,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1111",
     check:
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:470",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:523",
     anchor:
       "const forkWaits = author !== null && !(await writesHere(access, author));",
     status: "same",
@@ -2473,7 +2473,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:218",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:260",
     anchor:
       "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
@@ -2707,7 +2707,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:468",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:521",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -3178,7 +3178,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:468",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:521",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -3422,7 +3422,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:143",
     check:
       "A token's tail must name a login an account could have, refused with no DO call.",
-    system: "apps/auth/src/credential/credential-ops.ts:72",
+    system: "apps/auth/src/credential/credential-ops.ts:76",
     anchor: "parsed.accountId !== context.entity.accountId ||",
     status: "same",
     how: "[G-rest-7] SYSTEM parses the accountId tail and checks it against the Account. Note: pre-phase-2 login-tailed tokens fail `verifiable` (TOKEN_VERSION), so old tokens -> 401 unless migrated (apps/auth/src/credential/credential.ts:41).",
@@ -3433,7 +3433,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:1318",
     check: "Organization accounts hold no credential.",
-    system: "apps/auth/src/credential/credential-ops.ts:85",
+    system: "apps/auth/src/credential/credential-ops.ts:90",
     anchor: "entity.revokedAt !== null ||",
     status: "same",
     how: "[G-rest-8] ",
@@ -3457,7 +3457,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1370",
+    system: "apps/auth/src/credential/credential-ops.ts:1413",
     anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",

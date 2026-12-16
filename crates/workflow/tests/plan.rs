@@ -97,6 +97,35 @@ fn starts_the_workflows_an_event_starts_and_shows_the_broken_ones() {
 }
 
 #[test]
+fn a_release_starts_the_workflows_whose_types_name_its_action_at_its_tag() {
+    let files = [
+        ("any.yml", "on: release\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("out.yml", "on:\n  release:\n    types: [released]\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("push.yml", "on: push\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+    ];
+    let release = |action: &str| {
+        json!({"repo": "acme/app", "event": "release", "sha": "b".repeat(40), "ref": "refs/tags/v1.0.0", "actor": "ann", "action": action,
+            "payload": {"action": action, "release": {"tag_name": "v1.0.0", "prerelease": false}}})
+    };
+    let paths = |o: &StartOut| o.runs.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+    let out = start_with(&files, release("published"), json!({}));
+    assert_eq!(paths(&out), ["any.yml"]);
+    let r = &out.runs[0];
+    assert_eq!(r.github["event_name"], "release");
+    assert_eq!(r.github["ref"], "refs/tags/v1.0.0");
+    assert_eq!(r.github["ref_name"], "v1.0.0");
+    assert_eq!(r.github["ref_type"], "tag");
+    assert_eq!(r.github["sha"], "b".repeat(40));
+    assert_eq!(r.github["event"]["action"], "published");
+    assert_eq!(r.github["event"]["release"]["tag_name"], "v1.0.0");
+    assert_eq!(paths(&start_with(&files, release("released"), json!({}))), ["any.yml", "out.yml"]);
+    // Without an action, nothing: a release always has one.
+    let mut none = release("published");
+    none.as_object_mut().unwrap().remove("action");
+    assert!(start_with(&files, none, json!({})).runs.is_empty());
+}
+
+#[test]
 fn asks_for_the_changed_files_only_when_they_decide() {
     let docs = "on: {push: {branches: [main], paths: ['docs/**']}}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}";
     let of = |rest: Value| start_with(&[("a.yml", docs)], push(), rest);

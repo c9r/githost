@@ -141,6 +141,11 @@ interface AccountWhoAmI {
   readonly session: Session.View | null;
   /** An agent's budget; null for a person. */
   readonly budget: Budget.State | null;
+  /**
+   * An agent's grant, the most it may do wherever it acts: `grant` null is its whole reach. Null for
+   * a person, who has none. So an agent sees the wall before it meets it.
+   */
+  readonly grant: Agents.GrantView | null;
 }
 
 /** The Domain's state for one invocation (backend-types): what every aspect's ops read and write. */
