@@ -6,7 +6,7 @@
 // users, each in one directory read.
 
 import { repoAndLogins, type DirectoryRepo } from "@githost/directory/read";
-import { decisionSlug } from "@githost/lib/decision-page";
+import { decisionSlug } from "@githost/lib/record-page";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { iso } from "@githost/github-shapes/time";
 import * as DecisionsClient from "@githost/repo/decisions-client";

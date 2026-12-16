@@ -40,10 +40,10 @@ import { decisionPath, projectsPath, recordPath } from "../../../../lib/record";
 import { ASSIGNABLE_LISTED, assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
 import { onRepo, people, readsNamed } from "../../../../lib/repo/collab";
-import { saysOnlyWhoAssumed } from "../../../../lib/repo/assumption";
+import { saysOnlyWhoAssumed } from "@githost/lib/assumption";
 import { decisionPageOf, decisionPeople, reposElsewhere } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
-import { decisionPathsFor } from "@githost/lib/decision-page";
+import { decisionPathsFor } from "@githost/lib/record-page";
 import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
 // (newer than the index) doesn't list the answer.
@@ -74,7 +74,7 @@ const name = repoParam(Astro.params);
 const slug = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
 // No file named (an address cut short): the Overview lists the decisions that are open.
 if (slug === "") return Astro.redirect(recordPath(name));
-// The address leaves out the root's decisions/ folder (@githost/lib/decision-page), so the file is the
+// The address leaves out the root's decisions/ folder (@githost/lib/record-page), so the file is the
 // likelier of two paths, and the other is read only when that one isn't there.
 const [likely, other] = decisionPathsFor(slug);
 let path = likely;

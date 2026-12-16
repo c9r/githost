@@ -60,7 +60,7 @@ or the organization's.
   may install what it likes. It has 4 GiB of memory and half a CPU.
 - **As many run at once as your account has places for,** 20 by default, which a site administrator
   can change. Past that, a start or a wake waits, never failing, for the next of your agents to go to
-  sleep or stop. A stop or retire never waits.
+  sleep or stop, or while githost can't count how many are running. A stop or retire never waits.
 - **Its minutes are your account's minutes,** the same allowance CI's checks use: the time its
   container runs, rounded up to a whole minute each time it runs, counted each hour while it runs and
   the rest as it stops. An agent asleep has no container and uses none. Once they're used up, as for
@@ -257,13 +257,15 @@ An ended session says why (`ended_why`) and, when someone stopped or renewed it,
 (`ended_by`; null when the runner ended it on its own). A stop its runner failed, or never answered,
 reads `stopped, not confirmed: …`: the session may still be running there, and the runner is told to
 stop it as soon as it reports it. `kept` says what its runner kept of its
-work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work wasn't kept
-(`{"repo", "result", "notes"}`). It's null until the session ends.
+work: each repository's ended branch (`{"repo", "repository", "ref", "sha"}`), or why its work
+wasn't kept (`{"repo", "repository", "result", "notes"}`). `repo` is the repository's folder in the
+agent's; `repository` is its `owner/name` here, or null when the runner didn't say. It's null until
+the session ends. The session's page shows it.
 
 | Request                                                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v3/users/<agent>/sessions`                                               | Its compact state (`state`, `since`, `session`) and its sessions, newest first. `pruned_before` is null until retention has let an ended session go (it keeps the newest 200); after that it's the start time of the newest session let go, so sessions started at or before it may be missing. The agent may read its own.                                                                                                |
-| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, or, with no `runner`, when its owner has neither a Claude key nor a machine.                                                                                                                              |
+| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?, "size"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). `size`, in githost's own container: `standard-1` (the default) to `standard-4`, from its container's next start on, kept until a start asks for another. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, a `size` on a computer, or, with no `runner`, when its owner has neither a Claude key nor a machine. |
 | `PATCH …/sessions/<id>` `{"goal", "message"?}`                                     | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`, with `goal_version` one more (0 at start). An asleep session is woken to it (`"waking": true` in the answer); a running one hears it as a `goal` notification in its own channel (docs/api/mcp.md), within about 5 seconds, unless the agent set the goal itself. → the session |
 | `POST …/sessions/<id>/renew` `{"goal"?, "message"?}`                               | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). Left out, `goal` carries over. `null` is refused (422): clear it with `PATCH` first. → 201 the new session.                                                                                                                                                                                                     |
 | `POST …/sessions/<id>/stop`                                                        | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. Stops go ahead of the runner's other jobs; a session it hasn't begun to start ends at once. Asking again asks the runner again.                                                                                                                                                                                                       |
@@ -399,9 +401,11 @@ Jobs come in order, one at a time per agent, so a stop never overtakes its start
 `resume` or `wake` waits while the runner's running sessions fill its capacity, without holding up the
 others. A lease that lapses offers the job again; after ten leases without an answer it fails.
 
-**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "ref"?,
+**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "url"?, "ref"?,
 "sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}, "resumed"?, "why"?}`. A resume's ack says
-whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A start, resume or
+whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A kept entry's `url`
+is the repository's clone URL the runner pushed to; githost keeps its `owner/name` as the entry's
+`repository`, and nothing else of it. A start, resume or
 fresh that succeeded has its session running (with the harness's `native_id`); one that failed ends it, with
 the `error` as why. A stop, fresh or retire ends the session it stops; until it's answered the
 session is `stopping`, so the agent can still push its work.
