@@ -40,6 +40,18 @@ COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
 # Docker, above, is for a job whose container is its own: services, container: and Docker actions
 # (dockerd.rs starts it when it's first used).
 COPY --from=node-musl /node/ /opt/githost/node-musl/
+# Rust's own installer, under each name it answers to. Jobs bring their toolchain, as their project
+# asks for it: `rustup toolchain install`, or a rust-toolchain.toml the first cargo reads.
+COPY --from=build /usr/local/cargo/bin/rustup /usr/local/bin/rustup
+RUN for p in cargo cargo-clippy cargo-fmt clippy-driver rustc rustdoc rustfmt; do ln -s rustup "/usr/local/bin/$p"; done
+# What a browser needs of the system, and fonts for most of the world's writing: installing these takes
+# root, and a browser itself doesn't. The list is Playwright's for Chromium on Ubuntu 24.04.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
+      libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \
+      libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 xvfb \
+      fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei
 # Who a job is in a container of its own (GITHOST_RUNNER_ISOLATION=job): GitHub's `runner`, with its id,
 # who may sudo without a password, and where setup actions put tools. The package lists stay, because
 # workflows install packages without updating them first. /home/runner is the runner's to make

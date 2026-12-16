@@ -294,7 +294,8 @@ impl Runner<'_> {
             None => self.build(uses, dir, &runs.image, deadline)?,
         };
         self.reset_files()?;
-        let env = self.process_env(number, None, env_ctx, own);
+        let mut env = self.process_env(number, None, env_ctx, own);
+        self.offer_caches(&mut env, true);
         let root = self.root.to_string_lossy().into_owned();
         let mut argv: Vec<String> = ["docker", "run", "--rm", "-w", ACTION_WORKSPACE].map(String::from).to_vec();
         for v in [
@@ -318,6 +319,16 @@ impl Runner<'_> {
         let res = self.process(&argv, &self.workspace.clone(), &env, deadline);
         self.read_files();
         res
+    }
+
+    /// What an action's process reaches this machine as: its own, or the near end of its network.
+    pub(super) fn host_for(&self, in_container: bool) -> Result<String, String> {
+        let network = match &self.containers.network {
+            Some(n) => n,
+            None if in_container => "bridge",
+            None => return Ok("127.0.0.1".into()),
+        };
+        self.docker(&["network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", network]).map(|a| a.trim().to_string())
     }
 
     /// Build the Dockerfile an action comes with, once in a job.
