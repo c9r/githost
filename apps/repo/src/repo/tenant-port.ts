@@ -2,6 +2,7 @@
 // with no namespace. Each call is one DO subrequest to `t<tenantId>` inside the repo Worker, made
 // through plat-git's tenant-client with service claims repo mints (ports.ts). The shapes are the
 // Tenant's own (tenant/reach, tenant/usage), so nothing is translated.
+import type { PlanLimit } from "@githost/lib/http-error";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
@@ -9,21 +10,24 @@ import type * as Repo from "./repo.ts";
 
 /** `POST /usage/reserve`'s answer, with its 403 `over-limit` as a value: a refusal the caller shows. */
 type TenantReserved =
-  | { readonly ok: true; readonly reservationId: string }
   | {
-      readonly ok: false;
-      readonly reason: "over-limit";
-      readonly message: string;
-    };
+      readonly ok: true;
+      readonly reservationId: string;
+      /** What a push says when the payer's storage is past 80% of its plan. */
+      readonly notice?: string | undefined;
+    }
+  | TenantOverLimit;
+
+/** The payer's plan said no: its words, and the numbers behind them for the API's `plan_limit`. */
+interface TenantOverLimit {
+  readonly ok: false;
+  readonly reason: "over-limit";
+  readonly message: string;
+  readonly limit?: PlanLimit | undefined;
+}
 
 /** `POST /usage/ci/admit`'s answer, with its 403 `over-limit` as a value. */
-type TenantAdmitted =
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly reason: "over-limit";
-      readonly message: string;
-    };
+type TenantAdmitted = { readonly ok: true } | TenantOverLimit;
 
 interface TenantPort {
   /** `GET /reach/role`: the principal's role here, capped by every link of its chain. */
@@ -98,10 +102,13 @@ interface TenantPort {
     actorId: Repo.AccountId,
     after: number,
   ): Promise<Reach.TeamsExpandAnswer>;
+  /** `POST /reach/members/which`: whether this account is an owner of the organization, as it stands. */
+  owns(orgId: Repo.AccountId, accountId: Repo.AccountId): Promise<boolean>;
 }
 
 export type {
   TenantReserved as Reserved,
   TenantAdmitted as Admitted,
+  TenantOverLimit as OverLimit,
   TenantPort as Port,
 };

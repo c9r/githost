@@ -8,6 +8,7 @@ import type * as Inbound from "@githost/lib/inbound";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/session/0001-initial.sql";
 import migration0002 from "../../migrations/session/0002-renewed-by.sql";
+import migration0003 from "../../migrations/session/0003-wake-refused.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -15,12 +16,13 @@ import * as Session from "./session.ts";
 const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 1, name: "initial", sql: migration0001 },
   { aspect: "session", version: 2, name: "renewed-by", sql: migration0002 },
+  { aspect: "session", version: 3, name: "wake-refused", sql: migration0003 },
 ];
 
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq";
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -137,7 +139,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -349,6 +351,22 @@ function markHeard(sql: SqlStorage, ref: Session.Ref): boolean {
       )
       .toArray().length > 0
   );
+}
+
+/** Its runner refused to wake it, and why; null once it has run and slept again. */
+function setWakeRefused(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  why: string | null,
+): void {
+  sql
+    .exec(
+      "UPDATE Session SET wakeRefused = ? WHERE accountId = ? AND id = ? RETURNING id",
+      why,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
 }
 
 /** Put a renewed session back as it was (its renew undone): only from stopping. */
@@ -724,6 +742,7 @@ export {
   selectState,
   setGoal,
   setResumed,
+  setWakeRefused,
   upsertGuide,
   upsertListed,
   writeCompact,

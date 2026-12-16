@@ -11,6 +11,7 @@ import * as AgentsSql from "../agents/agents-sql.ts";
 import { signService } from "../sign.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as StreamSql from "../stream/stream-sql.ts";
+import * as NoticeOps from "../notice/notice-ops.ts";
 import * as PlanClient from "./plan-client.ts";
 import * as PlanConfig from "./plan-config.ts";
 import type * as Plan from "./plan.ts";
@@ -57,15 +58,16 @@ function periodBounds(period: string): { start: number; end: number } {
   return { start: Date.UTC(y, m - 1, 1), end: Date.UTC(y, m, 1) };
 }
 
-/** Bytes for people: "920 MB", "1.2 GB" (decimal units, as the plans are written). */
-function formatBytes(n: number): string {
-  if (n < 1e6) return String(Math.ceil(n / 1e3)) + " kB";
-  if (n < 1e9) return (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB";
-  return (n / 1e9).toFixed(n < 1e10 ? 2 : 1).replace(/\.?0+$/, "") + " GB";
-}
-
 function pct(used: number, of: number): number {
   return of > 0 ? Math.floor((used / of) * 100) : 100;
+}
+
+/** The payer's plan page, whole: where a refusal or a warning sends whoever reads it. */
+function planUrl(context: Account.Context): string {
+  return (
+    context.env.PUBLIC_ORIGIN.replace(/\/+$/, "") +
+    NoticeOps.planPage(context.entity)
+  );
 }
 
 /** The configured plans: 404 when plans are off. */
@@ -109,7 +111,10 @@ function recordLimits(context: Account.Context, now: number): number | null {
     {
       type: "account/plan",
       accountId: entity.accountId,
-      limits: PlanConfig.tenantLimits(plans, name),
+      limits: PlanConfig.tenantLimits(plans, name, {
+        account: entity.login,
+        page: planUrl(context),
+      }),
     },
     now,
   );
@@ -231,14 +236,16 @@ async function assignPlan(
 
 /**
  * May the caller read this payer's plan? Itself, a member when it's an organization (its Tenant
- * says, 1), auth's own call from one of its agents' Accounts, or a site administrator (1).
- * Answers whether the caller is an administrator, for the operator's fields.
+ * says, 1), auth's own call from one of its agents' Accounts, or a site administrator (1). Answers
+ * whether the caller is an administrator, for the operator's fields: asked first, since one who is
+ * also a member gets those fields too (an export reads who set the plan, and why, from them).
  */
 async function requireReader(access: Account.ContextAccess): Promise<boolean> {
   const { context } = access;
   const { entity } = context;
   if (AccountOps.isSelf(access)) return entity.siteAdmin;
   if (agentOf(access) !== undefined) return false;
+  if (await AccountOps.isSiteAdmin(access)) return true;
   const principal = AccountOps.principalOf(access);
   if (
     entity.type === "Organization" &&
@@ -259,7 +266,6 @@ async function requireReader(access: Account.ContextAccess): Promise<boolean> {
     );
     if (which.members.includes(principal.id)) return false;
   }
-  if (await AccountOps.isSiteAdmin(access)) return true;
   throw new HttpError({
     status: 403,
     type: "forbidden",
@@ -301,15 +307,15 @@ function warningsOf(
       refusedAt: at,
       message:
         "storage " +
-        formatBytes(storage.used) +
+        PlanConfig.formatBytes(storage.used) +
         " of " +
-        formatBytes(storage.included) +
+        PlanConfig.formatBytes(storage.included) +
         " (" +
         String(pct(storage.used, storage.included)) +
         "%) on the " +
         label +
         " plan. Over " +
-        formatBytes(at) +
+        PlanConfig.formatBytes(at) +
         ", pushes and uploads are refused. Free space or upgrade.",
     });
   }
@@ -443,7 +449,7 @@ function requireAgentRoom(context: Account.Context): void {
   const plans = PlanConfig.plansOf(context.env);
   if (plans === undefined) return;
   const { entity, sql } = context;
-  const { plan } = currentPlan(
+  const { name, plan } = currentPlan(
     plans,
     PlanSql.selectAssignment(sql, entity.accountId),
   );
@@ -461,13 +467,21 @@ function requireAgentRoom(context: Account.Context): void {
       " agents, as many as the " +
       plan.label +
       " plan allows. Retire one you no longer need, or upgrade.",
+    planLimit: {
+      code: "agents_limit",
+      account: entity.login,
+      plan: name,
+      used: count,
+      included: max,
+      refusedAt: max,
+      page: planUrl(context),
+    },
   });
 }
 
 export {
   assignPlan,
   currentPlan,
-  formatBytes,
   parseChange,
   periodOf,
   recordLimits,

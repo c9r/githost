@@ -329,7 +329,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 3,
     summary:
-      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once, and its session is stopped on its runner from the agent's queue (session/stop); an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
@@ -347,7 +347,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 4,
     summary:
-      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
+      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; its session is stopped on its runner from the agent's queue (session/stop), and may only save its work until then; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
   },
   {
     aspect: "tree",
@@ -945,6 +945,51 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each), and the first step tells its owners which agents stopped (1, the directory's name for who left).",
+  },
+  {
+    aspect: "credential",
+    method: "PUT",
+    path: "/tokens/end",
+    accepts: [principal, service(["auth"], "carry")],
+    subrequests: 1,
+    summary:
+      "At an agent: the tokens it has that end last, run out or not, go on until {expiresAt}, within a year. Its person owner or an owner of its organization (its Tenant says, 1), in a session they signed in to, or auth for one who pressed for it at their own Account (PUT /tokens/ending): 403 for any token, and for a session a token opened. 409 when none can: revoked, replaced, or lasting longer already.",
+  },
+  {
+    aspect: "credential",
+    method: "GET",
+    path: "/tokens/ending",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The agents that answer to this person whose last token ends within a week or ended in the last 90 days, soonest first, then those made with a token since revoked or gone, then the never used (at most 200, and whether there are more): the account itself, on a full credential.",
+  },
+  {
+    aspect: "credential",
+    method: "DELETE",
+    path: "/tokens/ending/:id",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "auth, for this account: the tokens of an agent in its list end at another time now, or never. 204, known or not.",
+  },
+  {
+    aspect: "credential",
+    method: "PUT",
+    path: "/tokens/ending",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "{agents, expiresAt}: this person carries on agents of that list (at most 200) until then, in a session they signed in to: 403 for any token, and for a session a token opened. 202: the queue asks each agent's Account (credential/carry, 8 a step), and one that refuses stays in the list with why; one that doesn't answer is asked again after the rest.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/ending",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "At the person an agent answers to: the last of its tokens ends at `endsAt`. They hear a week before and the day before, once for all the agents whose tokens end together (credential/ending-notice on its queue). A repeat changes nothing. 204.",
   },
   {
     aspect: "credential",

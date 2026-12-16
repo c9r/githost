@@ -56,6 +56,7 @@ import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A try's calls: the engine's dirs and putPack, and with push hooks that could match, judging's 3. */
 const TRY_PLAIN = 2;
@@ -302,7 +303,7 @@ async function commitFiles(
     bytes,
     use: "push",
   });
-  if (!held.ok) fail(403, "over-limit", held.message);
+  if (!held.ok) throw overLimit(held);
   committer ??= new Committer();
 
   let receive: PacksSql.Receive | undefined;

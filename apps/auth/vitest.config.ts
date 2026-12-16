@@ -93,6 +93,7 @@ export default defineConfig({
           SERVICE_PUBLIC_KEYS: keys.servicePublic,
           CLAUDE_PUBLIC_KEYS: keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "",
           CLAUDE_TOKEN_ACCOUNT: "",
+          AGENT_CONTAINERS: "on",
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",
           MCP_ORIGIN: "http://127.0.0.1:8787",
           // GitHub is the one provider on, as the service fixtures list it.
