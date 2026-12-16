@@ -861,7 +861,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * prefix; the engine checks both again (code.rs), from the `write` this passes and no other code
    * call carries.
    */
-  private writing(
+  private async writing(
     v: Verified,
     action: "merge" | "make",
     own: Record<string, unknown>,
@@ -882,7 +882,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           action +
           " writes only on a push grant, under its repository's prefix",
       });
-    return this.codeCall(v, action, own, repo);
+    return this.codeCall(v, action, own, repo, lazy);
   }
 
   /**

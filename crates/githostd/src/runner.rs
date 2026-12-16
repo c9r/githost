@@ -1276,6 +1276,21 @@ impl Runner {
         // sat blocked).
         p += "\nNo one watches this terminal. When you need a person, ask on githost (a comment \
               on your goal, or a mention), then end your turn: their answer wakes you.";
+        // In a container only the home is kept across sleeps, and Claude Code's own guidance sends
+        // scratch work to $CLAUDE_JOB_DIR/tmp, which isn't: agents cloned and built venvs there and
+        // remade them at every wake, leaving the runner's clones unused (sh-sysdog's break-it run 3).
+        if self.memory.is_some()
+            && let Ok(folder) = folder_for(&self.root(), &job.agent.login)
+        {
+            p += &format!(
+                "\nYour folder, {}, is kept while you sleep; $CLAUDE_JOB_DIR/tmp and other \
+                 temporary folders aren't. Keep clones, virtual environments and anything you'll want \
+                 after a wake in your folder: the repositories you were given are cloned there. Build \
+                 caches (cargo's registry, pnpm's store, target/, node_modules) aren't kept either, so \
+                 the first build after a wake fetches them again, and `--offline` fails until it has.",
+                folder.display()
+            );
+        }
         if let Some(m) = job.message.as_deref().filter(|m| !m.trim().is_empty()) {
             p += &format!(
                 "\n\nFrom {}, who started you{}:\n{m}",
