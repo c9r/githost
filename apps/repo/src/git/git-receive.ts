@@ -201,11 +201,13 @@ async function startReceive(
   const once = roleOnce(access);
   let paths;
   let admin;
+  let countsAs;
   try {
     requireService(opened(access), GIT_PUSH);
     const answer = await can(once, "contents:write");
     paths = answer.paths;
     admin = answer.role === "admin";
+    countsAs = answer.countsAs;
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
     if (refusal === undefined) throw error;
@@ -354,6 +356,7 @@ async function startReceive(
       scopes: paths.scopes,
       hooksRule: hooksRuled(paths, allowed),
       admin,
+      countsAs,
       hooks,
     },
   };
@@ -604,6 +607,7 @@ function applyReceive(
       reason: "push",
       session,
       chain: subject.chain,
+      countsAs: req.countsAs,
       login: subject.login,
     };
     const results =

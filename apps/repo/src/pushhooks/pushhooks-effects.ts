@@ -244,6 +244,8 @@ function applyEffect(
         act: byHook(writer.act, m),
         role: writer.role,
         relation: "none",
+        // A comment is nothing a review counts.
+        countsAs: null,
         refs: null,
       }),
       {
