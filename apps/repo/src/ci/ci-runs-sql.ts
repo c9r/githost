@@ -293,7 +293,8 @@ interface RunInsert {
   readonly status: Ci.Status;
   readonly pulls: readonly number[];
   /** Its dispatch's. */
-  readonly standing: Events.Standing;
+  readonly act: Acts.Id;
+  readonly noSecrets: Ci.RunVal["noSecrets"];
 }
 
 /** The act that set run `runId`'s latest attempt going; nobody's for a run not here. */
@@ -350,8 +351,8 @@ function insertRun(
     .exec<{ runId: number }>(
       "INSERT INTO ci_runs (workflow_id, run_number, title, event, head_oid, head_branch, actor_id, " +
         "actor_owner_id, triggering_actor_id, triggering_actor_owner_id, status, suite_id, pulls, created_at, " +
-        "updated_at, started_at, standing) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
-        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14) " +
+        "updated_at, started_at, act, no_secrets) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 " +
+        "FROM ci_runs WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14, ?15) " +
         "RETURNING run_id AS runId",
       run.workflowId,
       run.title,
@@ -366,7 +367,8 @@ function insertRun(
       suiteId,
       JSON.stringify(run.pulls),
       now,
-      run.standing,
+      run.act,
+      run.noSecrets,
     )
     .one();
   sql.exec(
@@ -385,17 +387,9 @@ function insertRun(
  * asks for someone else (merge-gate.ts). [] for a run not here.
  */
 function selectPeople(sql: SqlStorage, runId: number): Repo.AccountId[] {
-  const row = sql
-    .exec<{ actorId: number | null; triggeringActorId: number | null }>(
-      "SELECT actor_id AS actorId, triggering_actor_id AS triggeringActorId FROM ci_runs WHERE run_id = ?",
-      runId,
-    )
-    .toArray()[0];
-  if (row === undefined) return [];
-  const ids = [row.actorId, row.triggeringActorId].filter(
-    (id): id is number => id !== null,
-  );
-  return [...new Set(ids)];
+  // Each as themselves, and as whom a required review counts them (an agent nobody gave a role, as the
+  // agent above it that was given one), so neither approves what the run wrote.
+  return ActsSql.peopleOf(sql, ActsSql.select(sql, selectAct(sql, runId)));
 }
 
 function selectRun(
@@ -854,13 +848,13 @@ function startAttempt(
 ): void {
   sql.exec(
     "UPDATE ci_runs SET attempt = ?, status = 'queued', conclusion = NULL, cancel_requested = 0, " +
-      "triggering_actor_id = ?, triggering_actor_owner_id = ?, version = version + 1, updated_at = ?, " +
-      // Asking for it again makes a hook's build someone's own; a stranger's code stays a stranger's.
-      "standing = CASE standing WHEN 'mod' THEN 'writer' ELSE standing END, " +
+      "triggering_actor_id = ?, triggering_actor_owner_id = ?, act = ?, no_secrets = ?, version = version + 1, updated_at = ?, " +
       "started_at = ? WHERE run_id = ?",
     attempt,
     by.accountId,
     by.ownerId,
+    act,
+    noSecrets,
     now,
     now,
     runId,

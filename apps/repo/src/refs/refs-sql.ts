@@ -326,8 +326,8 @@ function applyRefCommands(
       );
     const { seq } = sql
       .exec<{ seq: number }>(
-        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at, replaced) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, act, reason, session, at, replaced) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
         c.name,
         c.old,
         c.new,

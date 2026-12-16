@@ -125,7 +125,18 @@ function rerun(
       if (!picked.some((j) => j.key === CiDispatchOps.WORKFLOW_JOB))
         jobs = picked.flatMap((j) => (j.key === null ? [] : [j.key]));
     }
-    const dispatchId = queueRerun(sql, run, first, jobs, by, now);
+    const dispatchId = queueRerun(
+      sql,
+      run,
+      first,
+      jobs,
+      ActsSql.put(sql, {
+        ...answer.act,
+        cause: CiRunsSql.selectAct(sql, runId),
+      }),
+      by,
+      now,
+    );
     return { runId, attempt: run.attempt + 1, dispatchId };
   });
 }
@@ -170,8 +181,7 @@ function queueRerun(
       },
       actorId: by.accountId,
       actorOwnerId: by.ownerId,
-      // Its run keeps its own (CiRunsSql.startAttempt).
-      standing: "writer",
+      act,
     },
     now,
     now,
@@ -226,7 +236,7 @@ function workflowDispatch(
         },
         actorId: by.accountId,
         actorOwnerId: by.ownerId,
-        standing: "writer",
+        act: ActsSql.put(sql, answer.act),
       },
       now,
       now,
