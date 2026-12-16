@@ -1183,6 +1183,11 @@ export function withMergeBox(
   const open = pull.state === "open" && pull.merged !== true;
   const conflict = conflicted !== undefined;
   const waiting = box.autoMerge !== null;
+  // Nothing the pull request itself still needs (reviews, its checks, behind its base: a queue builds
+  // on the base as it is), so it can join the queue now (MergeBox's `ready`).
+  const queueReady = !g.blockers.some(
+    (b) => b.scope === "pull" && b.rule !== "strict",
+  );
   const enqueue =
     !q.required || !open
       ? { reason: "not queued", hint: "its base doesn't merge through a queue" }
@@ -1202,7 +1207,15 @@ export function withMergeBox(
                     reason: "conflict",
                     hint: `it conflicts with ${pull.base.ref}; rebase it first`,
                   }
-                : null;
+                : !box.canAutoMerge && !queueReady
+                  ? {
+                      // Not ready yet, it joins later only by auto-merge (Merge when ready), which the
+                      // repository's settings turn on (Repo: canAutoMerge = writer && allowAutoMerge).
+                      // Ready now, it's added at once (enqueue), which needs no auto-merge.
+                      reason: "auto-merge off",
+                      hint: "Merge when ready needs auto-merge, which is off for this repository. Its admins turn it on in Settings › General, under Pull requests",
+                    }
+                  : null;
   if (enqueue !== null) reasons.can_enqueue = enqueue;
   // Who queued it: the queue entry's enqueuer, else who turned on auto-merge (main's viewer.ts).
   const by =

@@ -103,6 +103,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     ack_delivery: { id: "d-1" },
     take_delivery: {},
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
+    receipts: { messages: [{ to: "mona/scout", id: "m-1" }] },
     whoami: {},
     report_usage: { session: "0123456789abcdef0123", turns: [] },
     status_since: {},
@@ -3772,6 +3773,62 @@ describe("send", () => {
       text: "hi",
     });
     expect(at(many.body, "result", "isError")).toBe(true);
+  });
+});
+
+describe("receipts", () => {
+  it("asks each recipient's Inbox about the message sent there, and says what's read and what isn't", async () => {
+    const w = fakeWorld({
+      inbox: (s) =>
+        s.name === "i102"
+          ? { status: 404, body: { type: "not-found", message: "Not Found" } }
+          : {
+              status: 200,
+              body: {
+                messageId: "m-1",
+                sentAt: Date.UTC(2026, 11, 16, 6),
+                readAt:
+                  s.name === "i" + String(SCOUT)
+                    ? Date.UTC(2026, 11, 16, 7)
+                    : null,
+              },
+            },
+    });
+    const r = await callTool(w, w.accounts.agent.token, "receipts", {
+      messages: [
+        { to: "mona/scout", id: "m-1" },
+        { to: "hubot", id: "m-2" },
+        { to: "nobody", id: "m-3" },
+      ],
+    });
+    expect(w.repoCalls().map((s) => [s.to, s.name, s.path])).toEqual([
+      ["directory", "", "2"],
+      ["inbox", "i" + String(SCOUT), "/messages/m-1"],
+      ["inbox", "i102", "/messages/m-2"],
+    ]);
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      receipts: [
+        {
+          to: "mona/scout",
+          id: "m-1",
+          sent_at: "2026-12-16T06:00:00.000Z",
+          read_at: "2026-12-16T07:00:00.000Z",
+        },
+      ],
+      refused: [
+        {
+          to: "hubot",
+          id: "m-2",
+          status: 404,
+          error: "no such message of yours",
+        },
+        { to: "nobody", id: "m-3", status: 404, error: "no such account" },
+      ],
+    });
+    const none = await callTool(w, w.accounts.agent.token, "receipts", {
+      messages: [{ to: "mona/scout" }],
+    });
+    expect(at(none.body, "result", "isError")).toBe(true);
   });
 });
 
