@@ -1162,6 +1162,9 @@ mod tests {
         let g = home.join("work/.git");
         let e = crate::clones::wake(&g, &[]).unwrap_err();
         assert!(e.contains("no longer has 1 commit"), "{e}");
+        let note = crate::clones::still_waiting(&g, &e);
+        assert!(note.contains(&home.join("work").display().to_string()) && note.contains(&e));
+        assert!(note.contains(&g.join(crate::clones::UNPUSHED).display().to_string()));
         assert_eq!(back.waiting_clones(), vec![g.clone()]);
         let pack = fs::read(g.join(crate::clones::UNPUSHED)).unwrap();
         back.save().unwrap();
