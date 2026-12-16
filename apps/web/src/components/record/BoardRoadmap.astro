@@ -390,7 +390,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
               {it.span !== null && <button class="btn btn-sm" name="clear" value="1">Clear dates</button>}
               <span class="rm-pop-hint small muted">One commit to {k.path.split("/").pop()}</span>
             </div>
-          ) : <p class="small muted">You can read these dates. Changing them needs write access to {k.path}.</p>}
+          ) : <p class="small muted">{k.held !== null ? `You can't change these dates. ${k.held}` : `You can read these dates. Changing them needs write access to ${k.path}.`}</p>}
         </form>
       </div>
     );
