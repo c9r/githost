@@ -203,6 +203,12 @@ interface ReviewNarrow {
   readonly parent?: number | undefined;
   /** type: its issue type, by name (case-insensitive), as its organization names it now. */
   readonly type?: string | undefined;
+  /** has:parent-issue (true) or no:parent-issue (false): a sub-issue, or not one. */
+  readonly hasParent?: boolean | undefined;
+  /** has:type (true) or no:type (false): an issue type its organization still has, or none. */
+  readonly typed?: boolean | undefined;
+  /** has:sub-issues (true) or no:sub-issues (false): the parent of one or more, or of none. */
+  readonly subIssues?: boolean | undefined;
   /** is:merged (true) or is:unmerged (false): pull requests, merged or closed without it. */
   readonly merged?: boolean | undefined;
   /** draft: or is:draft: pull requests that are (or aren't) drafts. */
