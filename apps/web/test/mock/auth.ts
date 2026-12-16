@@ -227,6 +227,10 @@ async function runnerRoutes(
     ...record(JSON.parse(at.env.RUNNER)),
     ...(at.name === "a1" ? { id: "r2", name: "rack" } : {}),
   };
+  // Where agents run asks for the Claude key beside the runners: none given yet, and this
+  // instance runs containers, so the page offers to take one.
+  if (method === "GET" && path === "/claude-key")
+    return json(JSON.stringify({ key: null, containers: true }));
   if (method === "GET" && path === "/runners")
     return json(JSON.stringify({ runners: [mine] }));
   if (method === "POST" && path === "/runners") {
