@@ -117,3 +117,26 @@ void test("repo's service ring waits out its job seals' 24 hours before retiring
   // Other issuers' rings untouched.
   assert.deepEqual(kidsOf(Reflect.get(pub, "api")), ["k1"]);
 });
+
+void test("the switch keeps the old key second, retire drops it, and the engine's ring isn't rotated yet", async () => {
+  const p = rotateKey(makeKeys(), "api", T0);
+  const s = rotateKey(p.keys, "api", T0 + PUBLISH_WAIT_MS);
+  const ringKids = (k: RotatingKeySet): string[] => {
+    const ring: unknown = JSON.parse(k.service.api ?? "[]");
+    return Array.isArray(ring)
+      ? ring.map((e: unknown) =>
+          typeof e === "object" && e !== null
+            ? String(Reflect.get(e, "kid"))
+            : "",
+        )
+      : [];
+  };
+  assert.deepEqual(ringKids(p.keys), ["k1", "k2"]);
+  assert.deepEqual(ringKids(s.keys), ["k2", "k1"]);
+  const r = rotateKey(s.keys, "api", T0 + 2 * PUBLISH_WAIT_MS + 60_000);
+  assert.deepEqual(ringKids(r.keys), ["k2"]);
+  assert.throws(
+    () => rotateKey(makeKeys(), "engine", T0),
+    /engine can't be rotated yet/,
+  );
+});

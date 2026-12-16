@@ -5,14 +5,22 @@
 //
 // - publish: a new key goes second in the issuer's private ring, so it doesn't sign yet, and its
 //   public half goes to every Worker.
-// - switch: the new key alone in the private ring, so it signs. Not before PUBLISH_WAIT_MS after the
+// - switch: the new key first in the private ring, so it signs; the old one stays second until it's
+//   retired, since anything derived from its private half (an HMAC, not a signature) still checks. Not before PUBLISH_WAIT_MS after the
 //   publish: a deploy reaches Durable Objects only once they go idle, minutes after Cloudflare says
 //   100%, and a Worker that doesn't list the new key yet can't open what it signs (reliability.md,
 //   "What a deploy does").
-// - retire: the old public key goes. Not before the issuer's longest seal lifetime plus
+// - retire: the old key goes, private and public. Not before the issuer's longest seal lifetime plus
 //   PUBLISH_WAIT_MS after the switch, so every seal the old key signed has expired everywhere.
 //
 // A key that leaked is another matter: it's removed at once, and what it signed refused.
+//
+// Every ring but the engine's is opened and signed only in Workers and Durable Objects, so the waits
+// above cover it: a container only carries seals, whose lifetimes longestLifetime counts. The engine's
+// ring isn't rotated here yet (NOT_YET): its pack container derives its inbound secret and the image
+// proxy's key from the ring's first key when it boots, and keeps them for its life, so a switch would
+// shut out every container started before it until it restarts; and its egress tokens are HMACs
+// that live 6 hours.
 import { generateKeyPairSync } from "node:crypto";
 import {
   ISSUER_NAMES,
@@ -38,6 +46,12 @@ export interface Rotation {
 /** A key set and where each ring's rotation stands (absent: none under way). */
 export type RotatingKeySet = KeySet & {
   readonly rotations?: Readonly<Partial<Record<RotatingRing, Rotation>>>;
+};
+
+/** Rings this can't rotate yet, and why (the header says more). */
+const NOT_YET: Partial<Record<RotatingRing, string>> = {
+  engine:
+    "its pack container derives its secrets from the ring's first key when it boots and keeps them, so a switch would shut out every running container; it needs its own path first",
 };
 
 export function isRotatingRing(name: string): name is RotatingRing {
@@ -179,6 +193,9 @@ export function rotateKey(
   ring: RotatingRing,
   now: number,
 ): { keys: RotatingKeySet; did: string; next: string } {
+  const notYet = NOT_YET[ring];
+  if (notYet !== undefined)
+    throw new Error(`${ring} can't be rotated yet: ${notYet}`);
   const { priv, pub } = ringOf(keys, ring);
   const rotation = keys.rotations?.[ring];
   const iss: IssuerName = ring === "principal" ? "auth" : ring;
@@ -231,11 +248,16 @@ export function rotateKey(
     const retireAt = now + longestLifetime(iss, kind) + PUBLISH_WAIT_MS;
     return {
       keys: {
-        ...withRing(keys, ring, [entry], pub),
+        ...withRing(
+          keys,
+          ring,
+          [entry, ...priv.filter((e) => e.kid !== rotation.next)],
+          pub,
+        ),
         rotations: rotations({ ...rotation, step: "switched", at: now }),
       },
-      did: `${ring}: ${rotation.next} signs; ${rotation.old}'s private half is gone`,
-      next: `retire ${rotation.old}'s public key with --rotate-key ${ring}, ${notBefore(retireAt, now)}`,
+      did: `${ring}: ${rotation.next} signs; ${rotation.old} stays second until it's retired`,
+      next: `retire ${rotation.old} with --rotate-key ${ring}, ${notBefore(retireAt, now)}`,
     };
   }
   const at = rotation.at + longestLifetime(iss, kind) + PUBLISH_WAIT_MS;
@@ -246,7 +268,7 @@ export function rotateKey(
   const { [rotation.old]: _retired, ...kept } = pub;
   return {
     keys: {
-      ...withRing(keys, ring, priv, kept),
+      ...withRing(keys, ring, [entry], kept),
       rotations: rotations(undefined),
     },
     did: `${ring}: retired ${rotation.old}; ${rotation.next} alone`,
