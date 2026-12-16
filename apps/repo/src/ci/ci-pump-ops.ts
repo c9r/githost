@@ -170,13 +170,21 @@ async function stop(
   now: number,
 ): Promise<void> {
   const { sql, ports, entity } = context;
-  try {
-    // Its keys first: its next use fails even while its container is still being stopped.
-    await KeysClient.endJob(
+  // Its keys first, so its next use fails even while its container is still being stopped; but each by
+  // itself: keys that can't be ended never hold up the stop. Once the container is stopped nothing can use
+  // them, and their end time (STOPPED_MS) bounds them anyway.
+  const ended = await (async () =>
+    KeysClient.endJob(
       await KeysTold.accessOf(context),
       { repoId: entity.repoId },
       job.jobId,
-    );
+    ))().then(
+    () => null,
+    (error: unknown) => error,
+  );
+  if (ended !== null)
+    console.error(`ci: keys of job ${String(job.jobId)}: ${messageOf(ended)}`);
+  try {
     await ports.jobs.stop(entity.repoId, job.jobId);
   } catch (error) {
     if (now - (job.placedAt ?? 0) < STOPPED_MS) {

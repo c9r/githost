@@ -183,6 +183,27 @@ const give = async (
     )
   ).json<Keys.View>();
 
+/** Let the repository's workflows use it. */
+const giveWorkflows = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  body: Keys.WorkflowsBody,
+): Promise<Keys.View> =>
+  (
+    await call(access, home, "PUT", keyPath(ref) + "/workflows", body)
+  ).json<Keys.View>();
+
+/** Take it away from the repository's workflows. */
+async function takeWorkflows(
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  body: Keys.Write,
+): Promise<void> {
+  await call(access, home, "DELETE", keyPath(ref) + "/workflows", body);
+}
+
 async function takeAway(
   access: KeysAccess,
   home: Keys.Home,
@@ -232,6 +253,7 @@ export {
   endJob,
   forget,
   give,
+  giveWorkflows,
   givenTo,
   held,
   list,
@@ -240,6 +262,7 @@ export {
   save,
   startJob,
   takeAway,
+  takeWorkflows,
   use,
   used,
   view,

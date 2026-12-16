@@ -3,7 +3,7 @@
 // a job or a run ends. The planner and the containers are fakes (fixtures/ci-world.ts); tests/system
 // has the real ones.
 import { env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as CiCancelOps from "../src/ci/ci-cancel-ops.ts";
 import * as CiPumpOps from "../src/ci/ci-pump-ops.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
@@ -33,6 +33,19 @@ import { type FakeWorkflow, workflow } from "./fixtures/planner-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 
 const MINUTE = 60_000;
+
+/** While on, the keys object can't be reached to end a job's keys. */
+const keysAway = vi.hoisted(() => ({ on: false }));
+vi.mock("../src/keys/keys-client.ts", async (original) => {
+  const real = await original<typeof import("../src/keys/keys-client.ts")>();
+  return {
+    ...real,
+    endJob: (...args: Parameters<typeof real.endJob>) =>
+      keysAway.on
+        ? Promise.reject(new Error("the keys object is away"))
+        : real.endJob(...args),
+  };
+});
 
 /** A repository whose push started `w`'s run, as far as it goes by itself. */
 async function running(...files: FakeWorkflow[]): Promise<World> {
@@ -65,7 +78,7 @@ const keeps = (w: World, secrets: { readonly [name: string]: string }) =>
       await CiSecretsOps.putSecret(context, name, { value }, 1);
   });
 /** The repository's owner saves a key, as Repo's key route would for them (keys-http.ts). */
-const savesKey = (w: World, name: string) =>
+const savesKey = (w: World, name: string, workflows = true) =>
   withAccess(w, async ({ context }) => {
     const { entity, env: repoEnv } = context;
     const keys: KeysClient.Access = {
@@ -82,6 +95,7 @@ const savesKey = (w: World, name: string) =>
         name,
         about: "",
         value: "made-up-" + "j".repeat(32),
+        workflows,
         where: {
           hosts: ["api.example.com"],
           headers: [{ header: "authorization", how: "bearer" }],
@@ -303,10 +317,12 @@ describe("what a job is handed", () => {
     const deploy = await savesKey(w, "DEPLOY_TOKEN");
     await savesKey(w, "SHARED");
     await savesKey(w, "UNNAMED");
+    // Given to no workflow: no job has it, whatever it names.
+    await savesKey(w, "AGENTS_ONLY", false);
     w.files = [
       workflow({
         jobs: {
-          names: { secrets: ["DEPLOY_TOKEN", "SHARED"] },
+          names: { secrets: ["DEPLOY_TOKEN", "SHARED", "AGENTS_ONLY"] },
           every: { allSecrets: true },
         },
       }),
@@ -348,6 +364,34 @@ describe("what a job is handed", () => {
     await drive(w);
     expect(w.stopped.length).toBe(2);
     expect(await jobRows()).toBe(0);
+  });
+
+  it("is stopped though its keys can't be ended, which their end time bounds", async () => {
+    const w = await world();
+    await savesKey(w, "DEPLOY_TOKEN");
+    w.files = [workflow({ jobs: { one: { secrets: ["DEPLOY_TOKEN"] } } })];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const [job] = w.started;
+    expect(job?.keys.map((k) => k.name)).toEqual(["DEPLOY_TOKEN"]);
+    keysAway.on = true;
+    try {
+      await ends(w, job?.jobId ?? 0);
+      await drive(w);
+    } finally {
+      keysAway.on = false;
+    }
+    expect(w.stopped).toEqual([job?.jobId]);
+    // Its keys' row outlived the stop, until its end time: the keys object wasn't reached.
+    expect(
+      await runInDurableObject(
+        env.KeysDomain.getByName("r" + String(w.repoId)),
+        (_held, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ n: number }>("SELECT COUNT(*) AS n FROM keys_jobs")
+            .one().n,
+      ),
+    ).toBe(1);
   });
 
   it("has no secrets, whatever it names, when its pusher couldn't have written its workflow", async () => {
