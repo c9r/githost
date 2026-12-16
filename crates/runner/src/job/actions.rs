@@ -4,7 +4,7 @@
 use super::{Post, Proc, Runner, authority, now};
 use crate::exec;
 use crate::gateway::StepStatus;
-use crate::workflow::action::{self, Action, NodeRuns, Remote, Runs, Uses};
+use crate::workflow::action::{self, Action, DockerRuns, Input, NodeRuns, Remote, Runs, Uses};
 use crate::workflow::expr::{self, Scope, Status};
 use crate::workflow::{self, Step, StepKind};
 use serde_json::{Map, Value, json};
@@ -58,14 +58,20 @@ impl Frame {
     }
 }
 
-/// A JavaScript action's post script, run after the job's steps with what its main had.
+/// An action's last part, run after the job's steps with what its main had.
 pub(super) struct PostAction {
     name: String,
     cond: String,
-    script: PathBuf,
+    what: PostWhat,
     /// The action's own environment: its step's, and its inputs.
     env: Vec<(String, String)>,
     state: Vec<(String, String)>,
+}
+
+enum PostWhat {
+    Node(PathBuf),
+    /// A Docker action's `post-entrypoint`, with the arguments its main had.
+    Docker { uses: String, dir: PathBuf, runs: DockerRuns, entrypoint: String, args: Vec<String> },
 }
 
 /// An action ready to run: where its files are, and what its action.yml says.
@@ -140,7 +146,12 @@ impl Runner<'_> {
     /// The action `uses` names, read from its action.yml.
     fn load(&mut self, uses: &str) -> Result<Loaded, String> {
         let (dir, repository, git_ref) = match Uses::parse(uses)? {
-            Uses::Docker(_) => return Err(format!("uses: {uses} runs a Docker container, which githost's runner can't do yet")),
+            // An image by itself: what it runs and with what, the step says.
+            Uses::Docker(image) => {
+                let input = |name: &str| Input { name: name.into(), default: None, required: false, deprecated: None };
+                let action = Action { name: uses.into(), inputs: vec![input("entrypoint"), input("args")], outputs: vec![], runs: Runs::Docker(DockerRuns { image: format!("docker://{image}"), ..DockerRuns::default() }) };
+                return Ok(Loaded { dir: PathBuf::new(), repository: String::new(), git_ref: String::new(), action });
+            }
             Uses::Local(p) => (self.workspace.join(inside(&p).ok_or_else(|| format!("uses: {uses} must stay inside the workspace"))?), String::new(), String::new()),
             Uses::Remote(r) => {
                 let root = self.fetch(&r)?;
@@ -190,26 +201,64 @@ impl Runner<'_> {
         match l.action.runs.clone() {
             Runs::Unsupported(why) => Err(format!("uses: {uses} can't run here: {why}")),
             Runs::Node(runs) => self.node_action(uses, number, step, &l, &runs, &inputs, scope, env_ctx, step_env, deadline),
+            Runs::Docker(runs) => self.docker_step(uses, number, step, &l, &runs, &inputs, scope, env_ctx, step_env, deadline),
             Runs::Composite(steps) => self.composite(uses, number, &l, &steps, inputs, env_ctx, &step_env, deadline),
         }
+    }
+
+    /// A Docker action's step: what comes before it, itself, and what it leaves for the job's end.
+    #[allow(clippy::too_many_arguments)]
+    fn docker_step(&mut self, uses: &str, number: usize, step: &Step, l: &Loaded, runs: &DockerRuns, inputs: &[(String, String)], scope: &Scope, env_ctx: &Map<String, Value>, step_env: Vec<(String, String)>, deadline: Instant) -> Result<Proc, String> {
+        let mut own = action_env(step, l, inputs, step_env);
+        let mut s = scope.only(ACTION_CONTEXTS);
+        s.set("inputs", Value::Object(inputs.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
+        let given = |k: &str| inputs.iter().find(|(n, v)| n == k && !v.is_empty()).map(|(_, v)| v.clone());
+        // An action's own file says its arguments; a step that names an image gives them itself.
+        let bare = l.dir.as_os_str().is_empty();
+        let args = if bare {
+            shlex::split(&given("args").unwrap_or_default()).ok_or("with.args has a quote that isn't closed")?
+        } else {
+            runs.args.iter().map(|a| expr::eval_string(a, &s).map_err(|e| format!("runs.args: {e}"))).collect::<Result<_, _>>()?
+        };
+        let entrypoint = if bare { given("entrypoint") } else { None };
+        let set: Vec<String> = own.iter().map(|(k, _)| k.clone()).collect();
+        // The step's own variables win over the action's.
+        own.extend(self.eval_env(&runs.env, &s).map_err(|e| format!("runs.{e}"))?.into_iter().filter(|(k, _)| !set.contains(k)));
+        self.step_state = Vec::new();
+        if let Some(pre) = &runs.pre {
+            if action_cond(runs.pre_if.as_deref(), &s, "pre-if")? {
+                match self.docker_action(uses, &l.dir, runs, Some(pre.clone()), &args, number, env_ctx, own.clone(), deadline)? {
+                    Proc::Exited(0) => {}
+                    other => return Ok(other),
+                }
+            }
+        }
+        let mut main_env = own.clone();
+        main_env.extend(state_env(&self.step_state));
+        let res = self.docker_action(uses, &l.dir, runs, entrypoint, &args, number, env_ctx, main_env, deadline);
+        if let Some(post) = &runs.post {
+            let what = PostWhat::Docker { uses: uses.into(), dir: l.dir.clone(), runs: runs.clone(), entrypoint: post.clone(), args };
+            self.leave_post(uses, step, scope, runs.post_if.as_ref(), what, own);
+        }
+        res
+    }
+
+    /// Keep an action's last part for the job's end, with the state its main left.
+    fn leave_post(&mut self, uses: &str, step: &Step, scope: &Scope, cond: Option<&String>, what: PostWhat, env: Vec<(String, String)>) {
+        let name = step.name.as_ref().and_then(|n| expr::eval_string(n, scope).ok()).unwrap_or_else(|| format!("Run {uses}"));
+        let cond = cond.cloned().unwrap_or_else(|| "always()".into());
+        self.posts.push(Post::Action(PostAction { name, cond, what, env, state: std::mem::take(&mut self.step_state) }));
     }
 
     #[allow(clippy::too_many_arguments)]
     fn node_action(&mut self, uses: &str, number: usize, step: &Step, l: &Loaded, runs: &NodeRuns, inputs: &[(String, String)], scope: &Scope, env_ctx: &Map<String, Value>, step_env: Vec<(String, String)>, deadline: Instant) -> Result<Proc, String> {
         let script = |p: &str| inside(p).map(|p| l.dir.join(p)).ok_or_else(|| format!("uses: {uses}: {p} is outside the action"));
-        let mut own = step_env;
-        let id = step.id.clone().unwrap_or_else(|| if l.repository.is_empty() { "__self".into() } else { format!("__{}", l.repository.replace('/', "_")) });
-        own.push(("GITHUB_ACTION".into(), id));
-        own.push(("GITHUB_ACTION_REPOSITORY".into(), l.repository.clone()));
-        own.push(("GITHUB_ACTION_REF".into(), l.git_ref.clone()));
-        own.extend(inputs.iter().map(|(k, v)| (format!("INPUT_{}", k.replace(' ', "_").to_uppercase()), v.clone())));
-
+        let own = action_env(step, l, inputs, step_env);
         self.step_state = Vec::new();
         // GitHub runs a published action's pre script before the job's first step; here it's just
         // before its main, and only when that runs.
         if let Some(pre) = &runs.pre {
-            let cond = runs.pre_if.clone().unwrap_or_else(|| "always()".into());
-            if expr::parse_condition(&cond).and_then(|e| e.eval(&scope.only(ACTION_CONTEXTS))).map(|v| expr::truthy(&v)).map_err(|e| format!("pre-if: {e}"))? {
+            if action_cond(runs.pre_if.as_deref(), &scope.only(ACTION_CONTEXTS), "pre-if")? {
                 match self.node(&script(pre)?, number, env_ctx, own.clone(), deadline)? {
                     Proc::Exited(0) => {}
                     other => return Ok(other),
@@ -223,19 +272,17 @@ impl Runner<'_> {
         let res = self.node(&main, number, env_ctx, main_env, deadline);
         // Its post runs even when its main failed, so that it can undo what main did.
         if let Some(script) = post {
-            let name = step.name.as_ref().and_then(|n| expr::eval_string(n, scope).ok()).unwrap_or_else(|| format!("Run {uses}"));
-            let cond = runs.post_if.clone().unwrap_or_else(|| "always()".into());
-            self.posts.push(Post::Action(PostAction { name, cond, script, env: own, state: std::mem::take(&mut self.step_state) }));
+            self.leave_post(uses, step, scope, runs.post_if.as_ref(), PostWhat::Node(script), own);
         }
         res
     }
 
     /// Run one of an action's scripts with the runner's own Node, whatever the job has put on its PATH.
     fn node(&mut self, script: &Path, number: usize, env_ctx: &Map<String, Value>, own: Vec<(String, String)>, deadline: Instant) -> Result<Proc, String> {
-        let node = self.find("node").ok_or("this runner has no Node.js, which JavaScript actions need")?;
+        let node = self.node_path().ok_or("this runner has no Node.js, which JavaScript actions need")?;
         self.reset_files()?;
         let env = self.process_env(number, None, env_ctx, own);
-        let argv = self.env.cfg.sandbox.wrap(vec![node, script.to_string_lossy().into()], &self.root);
+        let argv = self.enter(vec![node, script.to_string_lossy().into()], &self.workspace, &env);
         let res = self.process(&argv, &self.workspace.clone(), &env, deadline);
         self.read_files();
         res
@@ -361,7 +408,11 @@ impl Runner<'_> {
                     let mut env = a.env;
                     env.extend(state_env(&a.state));
                     let deadline = deadline.max(Instant::now() + POST_GRACE);
-                    let failed = match self.node(&a.script, number as usize, &env_ctx, env, deadline) {
+                    let done = match &a.what {
+                        PostWhat::Node(script) => self.node(script, number as usize, &env_ctx, env, deadline),
+                        PostWhat::Docker { uses, dir, runs, entrypoint, args } => self.docker_action(uses, dir, runs, Some(entrypoint.clone()), args, number as usize, &env_ctx, env, deadline),
+                    };
+                    let failed = match done {
                         Ok(Proc::Exited(0)) => None,
                         Ok(Proc::Exited(code)) => Some(format!("Process completed with exit code {code}.")),
                         Ok(Proc::TimedOut) => Some("The post step has timed out.".into()),
@@ -401,12 +452,28 @@ impl Runner<'_> {
     }
 }
 
+/// What an action's processes are told beside the job's environment: who it is, and its inputs.
+fn action_env(step: &Step, l: &Loaded, inputs: &[(String, String)], step_env: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut own = step_env;
+    let id = step.id.clone().unwrap_or_else(|| if l.repository.is_empty() { "__self".into() } else { format!("__{}", l.repository.replace('/', "_")) });
+    own.push(("GITHUB_ACTION".into(), id));
+    own.push(("GITHUB_ACTION_REPOSITORY".into(), l.repository.clone()));
+    own.push(("GITHUB_ACTION_REF".into(), l.git_ref.clone()));
+    own.extend(inputs.iter().map(|(k, v)| (format!("INPUT_{}", k.replace(' ', "_").to_uppercase()), v.clone())));
+    own
+}
+
+/// Whether an action's `pre` runs: `cond`, or always.
+fn action_cond(cond: Option<&str>, scope: &Scope, what: &str) -> Result<bool, String> {
+    expr::parse_condition(cond.unwrap_or("always()")).and_then(|e| e.eval(scope)).map(|v| expr::truthy(&v)).map_err(|e| format!("{what}: {e}"))
+}
+
 fn state_env(state: &[(String, String)]) -> Vec<(String, String)> {
     state.iter().map(|(k, v)| (format!("STATE_{k}"), v.clone())).collect()
 }
 
 /// `p` relative to where it starts, or none when it would lead out of there.
-fn inside(p: &str) -> Option<PathBuf> {
+pub(super) fn inside(p: &str) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for c in Path::new(p).components() {
         match c {

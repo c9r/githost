@@ -329,6 +329,8 @@ function dispatchFor(event: Events.Def): Dispatch.Body | undefined {
   if (!OID.test(after) || after === ZERO_OID) return undefined;
   // Past the push's first MAX_PUSH_WORKFLOWS refs (git-receive.ts pushFanout): an event, no run.
   if (p.workflowsSkipped === true) return undefined;
+  // An issue or a comment githost wrote as a commit (Refs.Write.as): not a push to run for.
+  if (p.as === "issue") return undefined;
   // A new ref has no `before`, as the runner reads it (github.event.before is then the zero oid).
   return typeof p.old === "string" && OID.test(p.old) && p.old !== ZERO_OID
     ? { event: "push", sha: after, ref, before: p.old }

@@ -7,8 +7,9 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PUSH_HOOKS_ROUTES } from "./pushhooks-routes.ts";
+import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
-import type { Listing } from "./pushhooks.ts";
+import type { Landed, Landing, Listing } from "./pushhooks.ts";
 
 /** A page of runs, when per_page doesn't say (main's). */
 const PER_PAGE = 30;
@@ -31,6 +32,17 @@ function pageOf(url: URL): { limit: number; before: number | null } {
   return { limit, before };
 }
 
+/** How the registration landed, as its readers see it: names, never a credential. */
+function landedOf(landing: Landing | null): Landed | null {
+  return landing === null || landing.act.accountId === null
+    ? null
+    : {
+        by: landing.act.login,
+        pull: landing.pull,
+        problem: PushHooksLanding.cannotComment(landing.act),
+      };
+}
+
 async function routePushHooks(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -43,6 +55,7 @@ async function routePushHooks(
   const { sql } = access.context;
   const listing: Listing = {
     registration: PushHooksSql.selectRegistration(sql)?.registration ?? null,
+    landed: landedOf(PushHooksSql.selectLanding(sql)),
     registering: PushHooksSql.selectRegistering(sql, Date.now()),
     runs: PushHooksSql.selectRuns(sql, limit, before),
     limit,

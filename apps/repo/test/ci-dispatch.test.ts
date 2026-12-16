@@ -1688,6 +1688,7 @@ const ownerAnswer: CanAnswer = {
   withheld: [],
   bypass: null,
   countsAs: null,
+  on: () => null,
   refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
