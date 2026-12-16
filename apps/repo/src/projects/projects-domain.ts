@@ -242,22 +242,14 @@ class ProjectDomain extends DurableObject<Env> {
         );
       case "GET /items/:itemId(\\d+)":
         return json(await ProjectsOps.item(ctx, itemId));
-      case "PATCH /items/:itemId(\\d+)":
-        return json(
-          await ProjectsOps.patchItem(
-            ctx,
-            itemId,
-            ProjectsParse.parseItemPatch(await readObject(request)),
-          ),
-        );
-      case "PUT /items/:itemId(\\d+)/position":
-        return json(
-          await ProjectsOps.moveItem(
-            ctx,
-            itemId,
-            ProjectsParse.parsePosition(await readObject(request)),
-          ),
-        );
+      case "PATCH /items/:itemId(\\d+)": {
+        const p = ProjectsParse.parseItemPatch(await readObject(request));
+        return await conflictAware(() => ProjectsOps.patchItem(ctx, itemId, p));
+      }
+      case "PUT /items/:itemId(\\d+)/position": {
+        const m = ProjectsParse.parsePosition(await readObject(request));
+        return await conflictAware(() => ProjectsOps.moveItem(ctx, itemId, m));
+      }
       case "DELETE /items/:itemId(\\d+)":
         await ProjectsOps.deleteItem(ctx, itemId);
         return noContent();
@@ -268,6 +260,21 @@ class ProjectDomain extends DurableObject<Env> {
           message: "Not Found",
         });
     }
+  }
+}
+
+/**
+ * A write's answer, or 409 `conflict` with the item as it is now when githost's web's `expect`
+ * found it changed (ItemConflict).
+ */
+async function conflictAware(
+  write: () => Promise<Projects.ChangedItem>,
+): Promise<Response> {
+  try {
+    return json(await write());
+  } catch (e) {
+    if (!(e instanceof ProjectsOps.ItemConflict)) throw e;
+    return json({ type: "conflict", message: e.message, ...e.now }, 409);
   }
 }
 
