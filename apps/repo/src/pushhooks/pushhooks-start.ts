@@ -8,7 +8,7 @@
 // owner's logins (directory 2), and the send (1). auth checks the rest at the agent: whoever landed
 // the file could start it by hand, it has a budget with some left, nobody stopped it, and it isn't
 // running already. Its answer is recorded on the run once, however often it comes.
-import * as Inbound from "@githost/lib/inbound";
+import type * as Inbound from "@githost/lib/inbound";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { RunCause } from "@githost/hooks/types";
