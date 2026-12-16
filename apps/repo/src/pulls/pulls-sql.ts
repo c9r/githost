@@ -2492,11 +2492,11 @@ function letGo(sql: SqlStorage, number: number, at: number): number | null {
     .reduce((n, r) => n + r.bytes, 0);
 }
 
-/** The newest pulls' heads, at most `limit`. */
+/** The newest pulls' heads, at most `limit`; not a let-go pull's, which is gone. */
 function selectHeads(sql: SqlStorage, limit: number): Repo.Oid[] {
   return sql
     .exec<{ oid: string }>(
-      "SELECT head_oid AS oid FROM pulls ORDER BY number DESC LIMIT ?",
+      "SELECT head_oid AS oid FROM pulls WHERE let_go_at IS NULL ORDER BY number DESC LIMIT ?",
       limit,
     )
     .toArray()

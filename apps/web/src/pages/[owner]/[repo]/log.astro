@@ -5,7 +5,8 @@
  * and, where a force push or deletion kept the tip it replaced, until when that tip is kept and
  * Restore… (`?confirm=restore&archive=`, posting here; lib/restore.ts, on repo's kept tips through
  * lib/repo/kept.ts). An administrator also has Remove… there (`?confirm=remove&archive=`): the kept
- * tip gone for good, for a secret in the commits it holds. Pages go back by `?before=`, the seq repo's log pages below.
+ * tip gone for good, for a secret in the commits it holds; and Remove a commit…, for a commit
+ * wherever it's kept (log/removals). Pages go back by `?before=`, the seq repo's log pages below.
  *
  * Subrequests, at most (besides the middleware's): a GET 4, the repository (2), one page of the
  * log (refs-client logBefore, 1) and the people it names (one directory batch, 1). A restore
@@ -13,6 +14,7 @@
  * the repository (2), the restore (1), a free branch name to suggest (1, only after "already
  * exists"), then the log and its people (2). A removal is the repository (2) and the removal (1).
  */
+import Button from "../../../components/Button.astro";
 import Confirm from "../../../components/Confirm.astro";
 import Flash from "../../../components/Flash.astro";
 import Pagination from "../../../components/Pagination.astro";
@@ -27,6 +29,7 @@ import { load, flash } from "../../../lib/page";
 import { people } from "../../../lib/repo/collab";
 import { removeKeptTip, repoRestore } from "../../../lib/repo/kept";
 import { repoPage } from "../../../lib/repo/page";
+import { removalsPath } from "../../../lib/repo/removal";
 import { logEntryOf, logIds, readLogPage } from "../../../lib/repo/ref-log";
 import { keptTip, restoreAction, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
 
@@ -86,6 +89,7 @@ const b = ref ? refName(ref) : null;
 ---
 <Layout title={b ? `Ref log · ${b} · ${name}` : `Ref log · ${name}`} repo={{ name, tab: "code", code: "log", detail: repo, openPulls: found.openPulls }}>
   <PageHeader title="Ref log" named>
+    {canRemove && <Button slot="actions" size="sm" variant="outline-danger" href={removalsPath(name)}>Remove a commit…</Button>}
     <Fragment slot="description">
       {b
         ? <>Every update to <span class="ref"><span class="ref-t">{b}</span></span>, newest first. A tip that a force push or deletion replaced is kept for {RESTORE_WINDOW_DAYS} days{canWrite ? ", and can be restored" : ""}. <span class="ink-links"><a href={refLogPath(name, null)}>Show every ref</a></span></>
@@ -97,7 +101,7 @@ const b = ref ? refName(ref) : null;
     {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
     {removing && removing.archived && (
       <Confirm title={`Remove ${short(removing.old)} for good?`} action={here} value="remove" confirm="Yes, remove it" cancel={here} level={2} id="remove">
-        {refName(removing.ref)} pointed here before it was {/^0+$/.test(removing.new ?? "") ? "deleted" : "replaced"}. Nobody can restore it afterwards, and its commits stop being served and leave new clones, except those another branch, tag, kept tip or pull request still reaches. If they held a secret, change it too: anyone may have copied it.
+        {refName(removing.ref)} pointed here before it was {/^0+$/.test(removing.new ?? "") ? "deleted" : "replaced"}. Nobody can restore it afterwards, and its commits stop being served and leave new clones, except those another branch, tag, kept tip or pull request still reaches. If they held a secret, change it too: anyone may have copied it.{removing.old && <> To remove it from pull requests and other kept tips too, <a href={`${removalsPath(name)}?commit=${removing.old}`}>remove the commit</a> instead.</>}
         <Fragment slot="fields"><input type="hidden" name="archive" value={removing.archived} /></Fragment>
       </Confirm>
     )}

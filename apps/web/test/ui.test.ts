@@ -2209,6 +2209,72 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("an administrator removes a commit for good: asks, sees what holds it, confirms", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const at = `${base}/acceptance/atlas/log/removals`;
+    const commit = "9e".repeat(20);
+    const log = await (await fetch(`${base}/acceptance/atlas/log`, { headers: { cookie } })).text();
+    assert.match(log, /href="\/acceptance\/atlas\/log\/removals"[^>]*>Remove a commit…</);
+    // What it can't reach comes first; ?commit= fills the field.
+    const ask = await fetch(`${at}?commit=${commit}`, { headers: { cookie } });
+    assert.equal(ask.status, 200);
+    // identify, the unread count, the repository (2).
+    assert.equal(ask.headers.get("x-githost-web-subrequests"), "4");
+    const asking = await ask.text();
+    assert.match(asking, /First, change the secret/);
+    assert.match(asking, new RegExp(`name="commit"[^>]*value="${commit}"`));
+    const post = (path: string, body: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(body),
+        headers: { origin: base, "content-type": "application/x-www-form-urlencoded", cookie },
+        redirect: "manual",
+      });
+    const asked = await post("/acceptance/atlas/log/removals", { commit: ` ${commit.toUpperCase()} ` });
+    assert.equal(asked.status, 303);
+    assert.equal(asked.headers.get("location"), "/acceptance/atlas/log/removals/3");
+    // A short id is refused beside the field; repo's 409 (another under way) is said there too.
+    const short = await post("/acceptance/atlas/log/removals", { commit: commit.slice(0, 8) });
+    assert.equal(short.status, 422);
+    const shortPage = await short.text();
+    assert.match(shortPage, /Give the commit's full id/);
+    assert.match(shortPage, /id="rm-commit"[^>]*aria-invalid="true"/);
+    const busy = await post("/acceptance/atlas/log/removals", { commit: "ab".repeat(20) });
+    assert.equal(busy.status, 422);
+    assert.match(await busy.text(), /another removal is under way/);
+    // Ready: what it lets go of, by kind, and its file found elsewhere; Remove… asks first.
+    const ready = await fetch(`${at}/3`, { headers: { cookie } });
+    assert.equal(ready.headers.get("x-githost-web-subrequests"), "5");
+    const readyPage = await ready.text();
+    assert.match(readyPage, /Ready to remove/);
+    assert.match(readyPage, /1 kept tip<\/strong>, which can't be restored afterwards/);
+    assert.match(readyPage, /href="\/acceptance\/atlas\/pull\/1"[^>]*>#1</);
+    assert.match(readyPage, /config\/prod\.env/);
+    assert.match(readyPage, /not for the secret itself/);
+    assert.doesNotMatch(readyPage, /Yes, remove it for good/);
+    const confirming = await (await fetch(`${at}/3?confirm=remove`, { headers: { cookie } })).text();
+    assert.match(confirming, /Yes, remove it for good/);
+    assert.match(confirming, /This can't be undone/);
+    const confirmed = await post("/acceptance/atlas/log/removals/3", { action: "confirm" });
+    assert.equal(confirmed.status, 303);
+    assert.equal(confirmed.headers.get("location"), "/acceptance/atlas/log/removals/3?confirmed=1");
+    // In the way: main is named, linked to its history, and nothing is offered but asking again.
+    const shown = await (await fetch(`${at}/4`, { headers: { cookie } })).text();
+    assert.match(shown, /Move these first/);
+    assert.match(shown, /href="\/acceptance\/atlas\/log\?ref=refs%2Fheads%2Fmain"/);
+    assert.doesNotMatch(shown, /Remove it…/);
+    const gone = await (await fetch(`${at}/5`, { headers: { cookie } })).text();
+    assert.equal((await fetch(`${at}/99`, { headers: { cookie } })).status, 404);
+  });
+
+  void test("only an administrator sees the removal pages", async () => {
+    // builder-1 reads atlas, and no more.
+    const cookie = `githost_session=${AGENT_SESSION}`;
+    for (const path of ["/acceptance/atlas/log/removals", "/acceptance/atlas/log/removals/3"])
+      assert.equal((await fetch(`${base}${path}`, { headers: { cookie } })).status, 404, path);
+    assert.equal((await fetch(`${base}/acceptance/atlas/log/removals`)).status, 404);
+  });
+
   void test("a kept tip restores from the ref log, and a taken name is refused beside the field", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/log`, {

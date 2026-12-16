@@ -11,6 +11,7 @@ import type {
   JobRequest,
   PackJobReport,
 } from "@githost/engine/contract";
+import * as GitSql from "../src/git/git-sql.ts";
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
@@ -530,6 +531,12 @@ describe("removing a commit for good: confirming", () => {
       expect(
         one("SELECT let_go_at IS NOT NULL AS gone FROM pulls WHERE number = 1"),
       ).toEqual([{ gone: 1 }]);
+      expect(
+        GitSql.selectAdvertised(c.sql, c.entity.repoId, undefined, false).map(
+          (r) => r.name,
+        ),
+        "its head is no ref a client is told of: a push would think it's here",
+      ).not.toContain("refs/pull/1/head");
       expect(
         one("SELECT comment_id, diff_hunk FROM review_comments ORDER BY 1"),
         "the let-go pull's only",
