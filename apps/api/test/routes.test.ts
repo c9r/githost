@@ -86,6 +86,14 @@ const SAID = {
       decision: "decisions/one-server.md",
     },
   ],
+  // Its session waits on a usage limit, until an hour later.
+  session_now: {
+    moment: "waiting",
+    why: "limit",
+    until: "2026-12-03T01:00:00.000Z",
+    at: "2026-12-03T00:00:00.000Z",
+  },
+  agent_now: null,
 };
 
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
@@ -3257,6 +3265,8 @@ const CASES: readonly Case[] = [
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
+        // What its last status said and this one doesn't: asked about once.
+        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,

@@ -58,6 +58,7 @@ import * as Stop from "../stop/stop.ts";
 import * as StopOps from "../stop/stop-ops.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
+import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
 import * as UsageSql from "../usage/usage-sql.ts";
 import * as Session from "./session.ts";
@@ -699,11 +700,11 @@ async function keptDays(
   return kept.days;
 }
 
-/** Queue a wake for `session` on its runner. */
+/** Queue a wake for `session` on its runner, by `by` (the agent itself, for one githost wakes). */
 async function enqueueWake(
-  access: Account.ContextAccess,
+  access: RunnerAccess,
   session: Session.Val,
-  by: Principal,
+  by: Pick<Principal, "id" | "login">,
 ): Promise<void> {
   const { context } = access;
   const agent = refreshAgent(context);
@@ -1108,6 +1109,13 @@ async function startByMod(
   return SessionSql.insertModStart(sql, entity.accountId, answer, Date.now());
 }
 
+/**
+ * A mod's start, as whoever landed its register.ts, who must be able to start this agent by hand
+ * (StopOps.standingsOf, 1; an agent with its grant's `agents: write`, ≤ 1): landing the file is what
+ * makes its hooks theirs, whoever wrote it. A mod lifts no stop, and starts only an agent with a
+ * budget and something left of it. The session hears the hook's words under a line saying what started it, and keeps
+ * that (`cause`).
+ */
 async function modStart(
   access: Account.ContextAccess,
   m: Inbound.ModStartMessage,
@@ -2246,12 +2254,53 @@ async function tellWakeRefused(
   why: string,
   now: number,
 ): Promise<void> {
+  await tellMaker(
+    access,
+    agent,
+    agent.login + " couldn't be woken: " + why.replace(/^failed: /, ""),
+    "wake-refused",
+    now,
+  );
+}
+
+/** Asleep on a limit until `until`, as its maker reads it: a UTC minute. */
+const untilWords = (until: number): string =>
+  new Date(until).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+/**
+ * Whoever made the agent hears, once a wait begins, that it sleeps on its owner's Claude limit and
+ * carries on by itself when the limit resets (1). A courtesy, as tellWakeRefused is.
+ */
+async function tellWaiting(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  until: number,
+  now: number,
+): Promise<void> {
+  await tellMaker(
+    access,
+    agent,
+    agent.login +
+      " is waiting on its owner's Claude usage limit until " +
+      untilWords(until) +
+      ", and carries on by itself then",
+    "waiting",
+    now,
+  );
+}
+
+/** One delivery to whoever made the agent, about where it stands (1); a failure is logged. */
+async function tellMaker(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  title: string,
+  kind: string,
+  now: number,
+): Promise<void> {
   const { context } = access;
   const to = AgentsSql.selectTree(context.sql, agent.accountId)?.creatorId;
   if (to === undefined) return;
   const toAgent = isAgentId(to);
-  const title =
-    agent.login + " couldn't be woken: " + why.replace(/^failed: /, "");
   const url = agentPage(agent.login);
   try {
     const token = await signService({
@@ -2265,7 +2314,7 @@ async function tellWakeRefused(
       { InboxDomain: context.env.InboxDomain, token },
       { accountId: to },
       {
-        event: "wake-refused:" + String(agent.accountId) + ":" + String(now),
+        event: kind + ":" + String(agent.accountId) + ":" + String(now),
         repo: null,
         subject: {
           type: toAgent ? "Session" : "AccountNotice",
@@ -2284,7 +2333,12 @@ async function tellWakeRefused(
         state: toAgent
           ? {
               v: now,
-              now: { wake: "refused@" + String(now) },
+              now: {
+                wake:
+                  (kind === "wake-refused" ? "refused" : kind) +
+                  "@" +
+                  String(now),
+              },
               was: { wake: "" },
             }
           : null,
@@ -2294,7 +2348,146 @@ async function tellWakeRefused(
       },
     );
   } catch (error) {
-    console.error("session/moved: telling who made it", error);
+    console.error("session: telling who made it", kind, error);
+  }
+}
+
+/** A session moment as its home keeps it, without its agent and session. */
+type Moment = Pick<
+  Ingest.AccountSessionEvent,
+  "moment" | "why" | "until" | "detail"
+>;
+
+/**
+ * What a runner's move is to the agent's supervisors (the home's timeline, kind session): its first
+ * run, back at work after a wait or a refused wake, a wait on the limit, a failure it can't get past
+ * by itself (said once, as its maker is told), or its end, and why in a fixed word. Undefined: a
+ * plain sleep or wake, which toggles every turn.
+ */
+function momentOf(
+  before: Session.Val,
+  body: Session.MovedBody,
+  until: number | null,
+): Moment | undefined {
+  const plain = { why: null, until: null, detail: null };
+  switch (body.state) {
+    case "running":
+      // Running after a refused wake isn't back at work: a wake its runner refuses runs first too.
+      if (before.state === "starting") return { moment: "started", ...plain };
+      return before.waitsUntil !== null
+        ? { moment: "resumed", ...plain }
+        : undefined;
+    case "asleep": {
+      if (until !== null)
+        return { moment: "waiting", why: "limit", until, detail: null };
+      // A plain sleep after a refused wake: a turn got through, so it's back at work.
+      if (body.why === null)
+        return before.wakeRefused !== null
+          ? { moment: "resumed", ...plain }
+          : undefined;
+      if (before.wakeRefused !== null) return undefined;
+      return { moment: "failed", until: null, ...Session.refusalOf(body.why) };
+    }
+    case "ended":
+      return endedMoment(before, body.why ?? "");
+    default:
+      return undefined;
+  }
+}
+
+/** An end as its supervisors read it: asked for (stopped, retired, revoked, renewed), or not. */
+function endedMoment(before: Session.Val, why: string): Moment {
+  const ended = (
+    w: Ingest.SessionWhy,
+    detail: string | null = null,
+  ): Moment => ({
+    moment: "ended",
+    why: w,
+    until: null,
+    detail,
+  });
+  if (why === "stopped") return ended("stopped");
+  if (why === "revoked") return ended("revoked");
+  if (why.startsWith("renewed")) return ended("renewed");
+  if (why === "retired") return ended("retired");
+  // A start, resume or renew whose job failed: it never got going.
+  if (why.startsWith("failed: "))
+    return {
+      moment: "failed",
+      why: "start",
+      until: null,
+      detail: Session.wordsOf(why.slice("failed: ".length)),
+    };
+  // Stopped or retired without its runner's word, or ended there unasked.
+  return ended(
+    before.state === "starting" ? "start" : "runner-lost",
+    Session.wordsOf(why),
+  );
+}
+
+/** The longest a limit holds an agent asleep: a week's limit, and a day to spare. */
+const MAX_WAIT_MS = 8 * 24 * 3_600_000;
+
+/** When an asleep move's wait on its owner's Claude limit ends; null: it doesn't wait. */
+function waitOf(body: Session.MovedBody, now: number): number | null {
+  const until = body.until;
+  if (body.state !== "asleep" || body.why !== null) return null;
+  if (typeof until !== "number" || !Number.isSafeInteger(until)) return null;
+  return until > now ? Math.min(until, now + MAX_WAIT_MS) : null;
+}
+
+/**
+ * The agent's own queue at the end of a wait (session/waited): its session, still asleep on the
+ * limit, is woken by githost for the agent to carry on (1). A wait moved later since is queued again
+ * for then; a session that ran or ended since, or a spent budget, ends it here. A refused wake ends
+ * the wait (the runner's answer is the session's next move); one that may pass is tried again. A
+ * queued wake leaves the wait on the session until it runs.
+ */
+async function tellWaited(
+  context: Account.Context,
+  message: { readonly session: string; readonly attempt?: number | undefined },
+): Promise<void> {
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  if (
+    live === undefined ||
+    live.id !== message.session ||
+    live.state !== "asleep" ||
+    live.waitsUntil === null
+  )
+    return;
+  const now = Date.now();
+  if (live.waitsUntil > now) {
+    QueueSql.enqueue(
+      context.sql,
+      { type: "session/waited", session: live.id },
+      { priority: Queue.PRIORITY_FOREGROUND, scheduled: live.waitsUntil },
+    );
+    return;
+  }
+  // The wait stays on the session until it runs (its running move clears it), so that move is said
+  // to be back at work. Past `until`, it no longer holds a wake.
+  const over = (): void => SessionSql.setWaitsUntil(context.sql, live, null);
+  try {
+    const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
+    if (budget.spentAt !== null) return over();
+    await enqueueWake({ context, rid: crypto.randomUUID() }, live, {
+      id: agent.accountId,
+      login: agent.login,
+    });
+  } catch (error) {
+    console.error("session/waited: waking", agent.accountId, error);
+    if (error instanceof HttpError && error.status < 500) return over();
+    const attempt = (message.attempt ?? 0) + 1;
+    QueueSql.enqueue(
+      context.sql,
+      { type: "session/waited", session: live.id, attempt },
+      {
+        priority: Queue.PRIORITY_FOREGROUND,
+        scheduled: now + Session.listedRetryMs(attempt),
+      },
+    );
   }
 }
 
@@ -2306,6 +2499,11 @@ async function tellWakeRefused(
  * (its `why`): nothing was taken, and judging at once would wake it again as soon as it was refused,
  * for as long as the runner refused. Its Inbox already has the next try, at backoff. Instead the
  * session keeps why, and the first refusal since it last ran tells whoever made the agent (1).
+ *
+ * Asleep with `until` and no why: its turn met its owner's Claude limit, which resets then. It's
+ * asleep as any other, so its Inbox is told (1), but nothing wakes it before `until` (wakeCheck):
+ * the agent's own queue wakes it then (session/waited), and whoever made it hears it's waiting and
+ * until when (1), each time a wait begins.
  */
 async function sessionMoved(
   access: Account.ContextAccess,
@@ -2320,6 +2518,8 @@ async function sessionMoved(
   const ref = { accountId: context.entity.accountId, id: body.session };
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.runner !== body.runner) return;
+  const until = waitOf(body, now);
+  let moment: Moment | undefined;
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
@@ -2338,6 +2538,30 @@ async function sessionMoved(
     });
     if (after?.state === "asleep")
       SessionSql.setWakeRefused(context.sql, ref, body.why);
+    if (after !== undefined)
+      SessionSql.setWaitsUntil(
+        context.sql,
+        ref,
+        after.state === "asleep" ? until : null,
+      );
+    moment = after === undefined ? undefined : momentOf(session, body, until);
+    if (moment !== undefined)
+      StreamOps.record(
+        context,
+        {
+          type: "account/session",
+          accountId: ref.accountId,
+          session: ref.id,
+          ...moment,
+        },
+        now,
+      );
+    if (after?.state === "asleep" && until !== null)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "session/waited", session: ref.id },
+        { priority: Queue.PRIORITY_FOREGROUND, scheduled: until },
+      );
     recompact(context);
     // Ended: its transcript is kept its days from now.
     if (after?.state === "ended") {
@@ -2346,12 +2570,40 @@ async function sessionMoved(
     }
     return after;
   });
+  // Back at work after a wait or a refused wake, or ended unasked: whoever made it hears (1).
+  if (moment?.moment === "resumed")
+    await tellMaker(
+      access,
+      context.entity,
+      context.entity.login + " is back at work",
+      "resumed",
+      now,
+    );
+  if (
+    (moment?.moment === "failed" && moment.why === "start") ||
+    (moment?.moment === "ended" &&
+      (moment.why === "runner-lost" || moment.why === "start"))
+  )
+    await tellMaker(
+      access,
+      context.entity,
+      context.entity.login +
+        (moment.why === "start"
+          ? " couldn't start"
+          : " stopped without being asked") +
+        (moment.detail === null ? "" : ": " + moment.detail),
+      "ended",
+      now,
+    );
   if (moved?.state !== "asleep") return;
   if (body.why !== null) {
     if (session.wakeRefused === null)
       await tellWakeRefused(access, context.entity, body.why, now);
     return;
   }
+  // Each time a wait begins: at most once a reset, since it must have run since the last.
+  if (until !== null && session.waitsUntil === null)
+    await tellWaiting(access, context.entity, until, now);
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {
     const token = await signService({
@@ -2427,6 +2679,13 @@ async function wakeCheck(
   const live = up();
   if (live === undefined) return { wake: false, why: "no-session" };
   if (budget.spentAt !== null) return { wake: false, why: "budget" };
+  // Asleep on its owner's Claude limit: githost wakes it when that resets (session/waited).
+  if (
+    live.state === "asleep" &&
+    live.waitsUntil !== null &&
+    now < live.waitsUntil
+  )
+    return { wake: false, why: "waiting" };
   // A watch of its own was answered: its asking lets that wake it, whoever did the thing. With no
   // budget nothing bounds what a stranger's acts may cost, so then only its own act does, or (below,
   // as for anything else) its tree's.
@@ -2689,6 +2948,7 @@ export {
   tellRetire,
   tellLine,
   tellStop,
+  tellWaited,
   tellListed,
   undoStart,
   wakeCheck,
