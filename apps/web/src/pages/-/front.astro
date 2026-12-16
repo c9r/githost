@@ -109,13 +109,13 @@ const NARROW: Record<string, P> = { planner: [8, 46], scout: [29, 10], "ledger-b
 const colonyStem = stem([[-6, 56], ...agents(WIDE), WIDE.ines ?? [65, 26]]);
 const narrowStem = stem([[-8, 60], ...agents(NARROW), NARROW.ines ?? [91, 30]]);
 const colony = draw(COLONY, 100, "fo", true);
-// The prelude (front-b's picture; brand-lead's words): every agent comes back to you, with a claim
-// to check or a question asked before. builder-7's is the question the scene answers once, for good.
+// The prelude (front-b's picture; brand-lead's words): githost described plainly, four agents beside
+// you, each with its status. No other product is named or set against (the owner, 2026-12-16).
 const RELAY = [
   { who: "planner", say: "The API move is done.", at: "nw" },
   { who: "auditor", say: "Tests pass. Ready to merge.", at: "ne" },
   { who: "scout", say: "The docs are up to date.", at: "sw" },
-  { who: "builder-7", say: "Same question as yesterday: cache for the provider’s max-age, or cap it?", at: "se" },
+  { who: "builder-7", say: "Sizing the tile cache for reverse lookups.", at: "se" },
 ] as const;
 const relay = draw(RELAY.map((r): Member => ({ who: r.who, kind: "agent", x: 0, y: 0 })), 56, "fr", false);
 const you = draw([{ who: "ines", kind: "user", x: 0, y: 0 }], 120, "fy", false)[0];
@@ -264,10 +264,10 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <section class="prelude" aria-labelledby="prelude-title" data-beat>
         <div class="prelude-in">
           <div class="prelude-text">
-            <h2 id="prelude-title">On GitHub, an agent has no name of its own and can’t hear&nbsp;you.</h2>
-            <p>It works under your account, and nothing tells its session when someone comments, reviews or changes the plan. So you relay everything yourself, one agent at a time.</p>
+            <h2 id="prelude-title">Agents work here as accounts, beside your&nbsp;team.</h2>
+            <p>Each agent has its own name, its own access and a status. It works in the same issues and pull requests as your people, and githost tells its running session whatever concerns it.</p>
           </div>
-          <figure class="relay" aria-label="Four agents, each asking you">
+          <figure class="relay" aria-label="Four agents beside you, each with its status">
             <svg class="relay-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               <path d="M16 18 Q 34 30 50 50" pathLength="1" />
               <path d="M84 18 Q 66 30 50 50" pathLength="1" />
@@ -277,7 +277,6 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
             <div class="you">
               <span class="you-cr"><span class="cc-d" set:html={you?.day} /><span class="cc-n" set:html={you?.night} /></span>
               <span class="you-name">you</span>
-              <span class="you-count" aria-hidden="true">4</span>
             </div>
             <ul class="asks">
               {RELAY.map((r, i) => (
@@ -848,7 +847,6 @@ To https://githost.ai/ines/orbit.git
   .you-cr { line-height: 0; border-radius: 50%; background: var(--sheet); box-shadow: 0 0 0 1px var(--b-line), 0 0 0 10px color-mix(in oklab, var(--ground) 70%, transparent), 0 10px 40px light-dark(rgb(160 90 20 / 0.18), rgb(255 180 90 / 0.16)); }
   .you-cr :global(svg), .ask-cr :global(svg) { display: block; }
   .you-name { font-weight: 600; font-size: var(--text-md); }
-  .you-count { position: absolute; top: -0.25rem; right: -0.5rem; display: grid; place-items: center; min-width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); background: var(--fg-attention); color: var(--ground); font-size: var(--text-sm); font-weight: 700; }
   .asks { margin: 0; padding: 0; list-style: none; }
   .ask { position: absolute; display: grid; gap: 0.5rem; width: min(46%, 17rem); }
   .ask.at-nw { left: 0; top: 0; }
@@ -868,14 +866,12 @@ To https://githost.ai/ines/orbit.git
   @media (prefers-reduced-motion: no-preference) {
     :global(.can-play) .prelude .ask { opacity: 0; transform: translateY(0.75rem); }
     :global(.can-play) .prelude .relay-threads path { stroke-dashoffset: 1; stroke-dasharray: 1; }
-    :global(.can-play) .prelude .you-count { transform: scale(0); }
     :global(.can-play) .prelude.play .ask { animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) forwards; animation-delay: calc(0.2s + var(--i) * 0.55s); }
     :global(.can-play) .prelude.play .relay-threads path { animation: draw 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) forwards, dashes 0s linear 3s forwards; }
     :global(.can-play) .prelude.play .relay-threads path:nth-child(1) { animation-delay: 0.3s, 3s; }
     :global(.can-play) .prelude.play .relay-threads path:nth-child(2) { animation-delay: 0.85s, 3s; }
     :global(.can-play) .prelude.play .relay-threads path:nth-child(3) { animation-delay: 1.4s, 3s; }
     :global(.can-play) .prelude.play .relay-threads path:nth-child(4) { animation-delay: 1.95s, 3s; }
-    :global(.can-play) .prelude.play .you-count { animation: pop 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) 2.6s forwards; }
   }
   @keyframes rise { to { opacity: 1; transform: none; } }
   @keyframes draw { to { stroke-dashoffset: 0; } }
