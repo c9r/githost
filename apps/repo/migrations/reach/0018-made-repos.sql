@@ -6,3 +6,7 @@ CREATE TABLE agent_made_repos (
   repo_id INTEGER NOT NULL,
   PRIMARY KEY (agent_id, repo_id)
 ) WITHOUT ROWID;
+-- The grant as auth last sent it, beside `limits`, which adds what the agent made: so a repository
+-- that leaves this home, or an agent revoked or retired, drops only what was added, never what was
+-- given. NULL: the same as `limits` (an unrestricted agent, or a row from before).
+ALTER TABLE agent_grants ADD COLUMN given TEXT;
