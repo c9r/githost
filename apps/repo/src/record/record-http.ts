@@ -15,6 +15,7 @@ import * as Parse from "../issues/issues-parse.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as IssuesHttp from "../issues/issues-http.ts";
 import { actingOf } from "../repo/acting.ts";
 import { rank } from "../repo/actions.ts";
 import { can, type Answer as CanAnswer } from "../repo/can.ts";
@@ -28,6 +29,7 @@ import * as RecordCounts from "./record-counts.ts";
 import * as RecordGuide from "./record-guide.ts";
 import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
+import * as RecordPeople from "./record-people.ts";
 import * as RecordViews from "./record-views.ts";
 import * as ViewsFile from "./record-views-file.ts";
 import * as RecordWrites from "./record-writes.ts";
@@ -358,13 +360,50 @@ function numberedOf(path: string): number | null {
 
 /**
  * A move's numbered issues: each one's column, checked against the root board's columns (the issue
- * folder's schema, else the default), and rank, through IssuesOps.placeOnBoard. Dates and assignees
- * are an issue file's front matter: a numbered issue's assignees are set on the issue.
+ * folder's schema, else the default), rank and assignees (`lanes`, laneAccounts'), through
+ * IssuesOps.placeOnBoard. Dates are an issue file's front matter: a numbered issue has none.
  */
+/**
+ * The accounts a move's numbered cards are put in the lanes of: their names (a lane's, as an issue
+ * file writes them) as RecordPeople reads them (≤ 2), then main's check of whom an assignee may be
+ * (one Tenant read), as the issue's own assignees are. None read when no card changes lanes.
+ */
+async function laneAccounts(
+  access: Repo.ContextAccess,
+  cards: readonly Record_.CardMove[],
+): Promise<ReadonlyMap<string, Repo.AccountId>> {
+  const names = [
+    ...new Set(
+      cards.flatMap((c) =>
+        (c.assignees ?? []).map((n) => n.replace(/^@/, "").toLowerCase()),
+      ),
+    ),
+  ];
+  if (names.length === 0) return new Map();
+  // As an issue file names them: a bare name is the owner's agent of that name first, then the login.
+  const people = await RecordPeople.people(access.context, [], names);
+  const ids = new Map(
+    names.flatMap((n) => {
+      const id = people.account(n);
+      return id === null ? [] : [[n, id] as const];
+    }),
+  );
+  const missing = names.filter((n) => !ids.has(n));
+  if (missing.length > 0)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `no account named ${missing.join(", ")}`,
+    });
+  await IssuesHttp.mustAssign(access, "assignees", [...ids.values()]);
+  return ids;
+}
+
 function placeNumbered(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   cards: readonly Record_.CardMove[],
+  lanes: ReadonlyMap<string, Repo.AccountId>,
   now: number,
 ): void {
   const schema = RecordSchema.effectiveSchema(
@@ -382,12 +421,6 @@ function placeNumbered(
           type: "validation",
           message: `${c.path} is a numbered issue, which has no dates`,
         });
-      if (c.assignees !== undefined)
-        throw new HttpError({
-          status: 422,
-          type: "validation",
-          message: `${c.path} is a numbered issue: assign it on the issue (update_issue)`,
-        });
       if (
         typeof c.column === "string" &&
         !schema.state.values.includes(c.column)
@@ -401,6 +434,9 @@ function placeNumbered(
         number: numberedOf(c.path) ?? 0,
         column: c.column,
         rank: c.rank,
+        assignees: c.assignees?.flatMap(
+          (n) => lanes.get(n.replace(/^@/, "").toLowerCase()) ?? [],
+        ),
       };
     }),
     {
@@ -830,6 +866,7 @@ async function routeWrite(
           access,
           actingOf(access, await can(access, "issues:write")),
           numbered,
+          await laneAccounts(access, numbered),
           now,
         );
       const [file] = files;

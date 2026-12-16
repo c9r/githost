@@ -1511,10 +1511,25 @@ describe("record: the board, similar issues, and decision files", () => {
           c.value,
           c.cards.map((k) => [k.number, k.rank, k.movable]),
         ]);
+      const board = lay(
+        RecordOps.board(access, "", null, T0, null, () => null),
+      );
+      // A move into an assignee's lane: whom it's for, set as the issue's own assignees are.
+      IssuesOps.placeOnBoard(
+        access,
+        acting("triage"),
+        [{ number: a, assignees: [7, 8] }],
+        columns,
+        T0 + 20,
+      );
+      const lane = RecordOps.board(access, "", null, T0)
+        .columns.flatMap((c) => c.cards)
+        .find((k) => k.number === a)?.accounts;
       return {
+        lane,
         numbers: [a, b],
         refused,
-        board: lay(RecordOps.board(access, "", null, T0, null, () => null)),
+        board,
         states: [a, b].map((n) => IssuesSql.selectRow(sql, n)?.state),
         events: sql
           .exec<{ number: number; event: string; data: string }>(
@@ -1529,6 +1544,7 @@ describe("record: the board, similar issues, and decision files", () => {
     });
     const [a, b] = out.numbers;
     expect(out.refused).toBe(403);
+    expect(out.lane).toEqual([7, 8]);
     expect(out.board).toEqual([
       ["todo", []],
       ["doing", [[a, "2", true]]],
@@ -1539,6 +1555,9 @@ describe("record: the board, similar issues, and decision files", () => {
     expect(out.events).toEqual([
       [a, "moved_columns_in_project", "todo", "doing"],
       [b, "closed", null, null],
+      // The lane move: each assignee, as the issue's own assignees say it.
+      [a, "assigned", null, null],
+      [a, "assigned", null, null],
     ]);
   });
 
@@ -4650,6 +4669,8 @@ describe("record: what web's board reads of a card's family and the page (web-co
       });
       const answer: CodeRecordAnswer = {
         ...base,
+        // A repository that keeps issue files (a `.githost/` folder): its columns can be changed.
+        config: { ...base.config, tree: "f".repeat(40) },
         projects: [root, { ...root, path: "app", name: "app", parent: "" }],
         issues: index(A, [
           at(

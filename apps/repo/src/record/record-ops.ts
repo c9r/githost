@@ -2632,7 +2632,14 @@ function board(
   )?.oid;
   const behind =
     read.builtFrom !== null && tip !== undefined && read.builtFrom !== tip;
-  return behind && !read.pending ? { ...read, pending: true } : read;
+  // A column is written in the issue folder's schema, which only a repository that keeps issue files
+  // (a `.githost/` folder) reads: elsewhere Add column would write a file nothing reads (design-head).
+  const columns = read.columnsEditable && keepsIssueFiles(sql);
+  return {
+    ...read,
+    pending: read.pending || behind,
+    columnsEditable: columns,
+  };
 }
 
 /** The issue folder when the repository names none: the default's. */
