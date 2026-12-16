@@ -165,7 +165,7 @@ const did: { title: string; text: string } | undefined =
   : didOf === "gave-workflows" && key.workflows !== null ? { title: "Done.", text: `Workflows in ${repo} may use it, by the name ${key.name}, from their next job.` }
   : didOf === "took-workflows" ? { title: "Taken away.", text: "A workflow’s next use of it fails, in a job that’s running too." }
   : didOf === "gave-mirror" && key.mirror !== null ? { title: "Done.", text: `${repo}’s mirror may push with it. Set where it pushes in Mirror settings.` }
-  : didOf === "took-mirror" ? { title: "Taken away.", text: "The mirror’s next push won’t start, and one on its way fails." }
+  : didOf === "took-mirror" ? { title: "Taken back.", text: "The mirror’s next push won’t start, and one on its way fails." }
   : didOf === "moved" ? { title: "Saved.", text: "This is where it may go now." }
   : didOf === "replaced" ? { title: "Replaced.", text: "The new key is used from now on. Everyone who could use it still can." }
   : didOf === "about" ? { title: "Saved.", text: "Its description is changed." }
@@ -274,7 +274,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                   <p class="set-row-h">Workflows in this repository</p>
                   <p class="set-row-d">{wfReach}</p>
                   {key.workflows === null && key.taken !== null && key.taken.who === "workflows" && <p class="set-row-d">{key.taken.transferred ? <>Their use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it away <Time at={key.taken.at} />.</>}</p>}
-                  {key.workflows !== null && <p class="set-row-d">Given by {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <> · {key.workflows.until <= now ? "Ended" : "Until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>} · {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
+                  {key.workflows !== null && <p class="set-row-d key-fact">Given by {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <> · {key.workflows.until <= now ? "Ended" : "Until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>} · {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
                   <KeyWhy id="key-wf-why" why={wfRefused} />
                 </div>
               </div>
@@ -302,15 +302,15 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                   <span class="key-wf-mark" aria-hidden="true"><Icon name="repo" /></span>
                   <div class="set-row-main">
                     <p class="set-row-h">The mirror</p>
-                    <p class="set-row-d">githost’s own push of {repo}’s default branch and tags named v… to another host, set up in <a href={miSettings}>Mirror settings</a>. Whoever gives it the key decides where it pushes.</p>
-                    {key.mirror === null && key.taken !== null && key.taken.who === "mirror" && <p class="set-row-d">{key.taken.transferred ? <>Its use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it away <Time at={key.taken.at} />.</>}</p>}
-                    {key.mirror !== null && <p class="set-row-d">Given by {key.mirror.fromViewer ? "you" : (key.mirror.from ?? "someone who’s gone")} · {key.mirror.lastUsedAt === null ? "Not used yet" : <>Pushed with it <Time at={key.mirror.lastUsedAt} /></>}</p>}
+                    <p class="set-row-d">githost pushes {found.detail.defaultBranch ?? "the default branch"} and tags starting with v to another host after every push here, as set in <a href={miSettings}>Mirror settings</a>. Whoever gives it this key chooses where.</p>
+                    {key.mirror === null && key.taken !== null && key.taken.who === "mirror" && <p class="set-row-d">{key.taken.transferred ? <>Its use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it back <Time at={key.taken.at} />.</>}</p>}
+                    {key.mirror !== null && <p class="set-row-d key-fact">Given by {key.mirror.fromViewer ? "you" : (key.mirror.from ?? "someone who’s gone")} · {key.mirror.lastUsedAt === null ? "Not used yet" : <>Pushed with it <Time at={key.mirror.lastUsedAt} /></>}</p>}
                     <KeyWhy id="key-mi-why" why={miRefused} />
                   </div>
                 </div>
                 {miConfirm === undefined && (key.mirror === null
                   ? (found.detail.visibility === "public" && key.savedByKind === "person" && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=mirror#mi`} aria-label="Let the mirror push with it">Let it push with it…</Button></div>)
-                  : <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take-mirror#mi`} aria-label="Take away from the mirror">Take away…</Button></div>)}
+                  : <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take-mirror#mi`} aria-label={`Take ${key.name} back from the mirror`}>Take it back…</Button></div>)}
               </div>
               {miConfirm === "give" && (
                 <Confirm id="mi" title={`Let ${repo}’s mirror push with ${key.name}?`} action={here} value="mirror" confirm="Let it push with it" cancel={`${here}#who`} neutral>
@@ -319,7 +319,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                 </Confirm>
               )}
               {miConfirm === "take" && (
-                <Confirm id="mi" title={`Take it away from ${repo}’s mirror?`} action={here} value="take-mirror" confirm="Take it away" cancel={`${here}#who`}>
+                <Confirm id="mi" title={`Take ${key.name} back from the mirror?`} action={here} value="take-mirror" confirm="Take it back" cancel={`${here}#who`}>
                   The mirror’s next push won’t start, and one on its way fails. What’s there already stays. To mirror again, give it a key and set it up again in Mirror settings.
                   <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
                 </Confirm>
@@ -447,6 +447,8 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
   .key-uses > .key-use { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); }
   .key-use p { margin: 0; }
   .key-use-h { font-weight: 600; }
+  /* Who gave a use and when it was last used: facts, in ink (design-head), not the row's gray description. */
+  .key-fact { color: var(--fg-default); }
   .key-use-d { color: var(--fg-muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .key-use-no { display: flex; gap: var(--space-2); align-items: baseline; font-size: var(--text-sm); }
   .key-never { color: var(--fg-default); }

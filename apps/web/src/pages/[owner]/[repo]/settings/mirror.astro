@@ -85,7 +85,17 @@ const did = Astro.request.method === "POST" ? null : Astro.url.searchParams.get(
 const removing = Astro.url.searchParams.get("confirm") === "remove";
 const short = (sha: string) => sha.slice(0, 7);
 const who = (login: string | undefined, viewer: boolean) => (viewer ? "you" : (login ?? "someone who’s gone"));
-const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/heads\//, "").replace(/^refs\/tags\/v\*$/, "tags named v…")).join(" and ");
+/** Why the mirror can't push: its key removed, taken back, or given again by someone else; who, when it's known. */
+const cant = ((): { kind: "gone" | "taken" | "other"; who: string | null; mine: boolean } | undefined => {
+  if (mirror === null) return undefined;
+  const st = mirror.keyState;
+  if (st.kind === "given") return undefined;
+  if (st.kind === "gone") return { kind: "gone", who: null, mine: false };
+  const w = st.kind === "taken" ? st.who : st;
+  if (w === undefined) return { kind: "taken", who: null, mine: false };
+  return { kind: st.kind, who: w.byViewer ? "You" : (w.by ?? "Someone who’s gone"), mine: w.byViewer };
+})();
+const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/heads\//, "").replace(/^refs\/tags\/v\*$/, "tags starting with v")).join(" and ");
 ---
 {shut ? (
   <Layout title={`Mirror · ${name}`} repo={{ name, tab: "settings", detail: found.detail, openPulls: found.openPulls }}>
@@ -114,7 +124,7 @@ const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/
                 <label for="mi-remote">Where it pushes</label>
                 <input id="mi-remote" name="remote" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="github.com/owner/name" value={remote} aria-describedby={why.remote === undefined ? "mi-remote-hint" : "mi-remote-why mi-remote-hint"} aria-invalid={why.remote === undefined ? undefined : "true"} {...(why.remote !== undefined ? { "data-focus-on-load": "" } : {})} />
                 <KeyWhy id="mi-remote-why" why={why.remote} />
-                <span class="hint" id="mi-remote-hint">A repository there, by its host and path. It gets {name}’s default branch and its tags named v…, and never a forced push.</span>
+                <span class="hint" id="mi-remote-hint">A repository there, by its host and path. It gets {name}’s default branch and its tags starting with v, and never a forced push.</span>
               </div>
               <div class="field">
                 <label for="mi-key">The key it pushes with</label>
@@ -137,9 +147,10 @@ const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/
         )
       ) : (
         <>
-          {!mirror.keyGiven && (
+          {cant !== undefined && (
             <Flash variant="attention" title="It can’t push now.">
-              {mirror.key.number === undefined ? <>The key it pushes with, <code>{mirror.key.name}</code>, is gone.</> : <><code>{mirror.key.name}</code> isn’t given to the mirror by {mirror.setByViewer ? "you" : (mirror.setBy ?? "whoever set it up")} any more.</>} No push starts until {mirror.setByViewer ? "you give it a key on the key’s page and set it up again here" : "someone gives it a key and sets it up again"}.
+              {cant.who === null ? <code>{mirror.key.name}</code> : <>{cant.who} {cant.kind === "taken" ? "took" : "gave"} <code>{mirror.key.name}</code></>}{cant.kind === "gone" ? ", the key it pushes with, has been removed." : cant.kind === "taken" ? (cant.who === null ? " was taken back from the mirror." : " back from the mirror.") : <> to the mirror since, so only {cant.mine ? "you" : "they"} can set it up again.</>}
+              {" "}No push starts until {cant.mine || mirror.setByViewer ? "you give it a key on the key’s page and set it up here again" : "someone gives it a key and sets it up here again"}.
             </Flash>
           )}
           <section class="set-sec" aria-labelledby="mi-h">
