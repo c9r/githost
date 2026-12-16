@@ -3411,7 +3411,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1532",
       check:
         "receive(): a view item from another tenant computed before a removal's hide (within HIDE_MS) is not applied, so a late item cannot restore access the removal took.",
-      system: "apps/repo/src/tenant/views/views-ops.ts:506",
+      system: "apps/repo/src/tenant/views/views-ops.ts:539",
       anchor:
         "if (body.first > applied + 1) return { resendFrom: applied + 1 };",
       status: "different",
@@ -3484,7 +3484,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:195",
       check:
         "A delivery to another tenant's home carries at most DELIVER_ITEMS 300 items / DELIVER_BYTES 200 KiB, DELIVER_HOMES 8 homes per round.",
-      system: "apps/repo/src/tenant/views/views.ts:64",
+      system: "apps/repo/src/tenant/views/views.ts:76",
       anchor: "const MAX_RECEIVE_ITEMS = 100;",
       status: "different",
       how: "POST /views/receive refuses more than MAX_RECEIVE_ITEMS 100 items (views-ops.ts:497); deliver sends at most that many per call.",
@@ -8757,7 +8757,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2138",
       check:
         "An agent's page lists, to someone other than the agent, its chain and its home's owners, the repositories it shares with them in their own home (Tenant.principals, `only`): their repositories the agent holds a role on, with the role.",
-      system: "apps/repo/src/tenant/views/views-ops.ts:634",
+      system: "apps/repo/src/tenant/views/views-ops.ts:672",
       anchor: "function requireAgentReader(",
       status: "different",
       how: "Stronger: an agent's home lists its repositories only to the agent, its chain and the home's owners; anyone else is answered as if there were no such agent (404), and its page shows them its activity, not its repositories. Main showed a stranger the agent's role on the stranger's own repositories, which the stranger's grants page already shows them. /agents keeps main's naming for the owner's agents (the Tenant's /feed/agents, those the viewer sees). platform-lead's call, 2026-12-15.",
