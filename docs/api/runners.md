@@ -494,7 +494,7 @@ or narrow its grant.
   reached, a session a runner started keeps its own count from what githost last said, and waits if
   githost never said. What it couldn't report is kept on disk, in the plugin's store, and the next
   session on that computer sends it, so a session that dies meanwhile loses none of it. githost takes
-  each set only for its own agent, and what it never takes in a week is dropped.
+  each set only for its own agent, and what it never takes in a week is dropped. A revoked agent can't report, so what it kept is lost: it's counted short, never over.
 - **No plugin, no run.** A runner says in its report whether it can keep a budget (`budgets`): githostd
   can when `plugin_dir` in its `config.json` is an absolute path to githost's `plugins/githost`. An
   agent with a budget, or made by another agent (so it may spend from a budget above it), isn't
