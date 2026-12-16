@@ -46,6 +46,7 @@ What a plan limits, metered only at the moments that cost money (never per API r
 Pushes are never charged or refused for time. Clones and fetches are never charged.
 
 **A plan's numbers are where warnings start, not a wall.** Past 80% and again past 100% of CI minutes or storage, the account is told:
+
 - in its inbox, once each (CI minutes once a month; storage once per crossing): an `AccountNotice` thread, listed by `GET /api/v3/user/notices`;
 - in `warnings` on its plan (below) and on the Billing page;
 - in its repositories' headers, for their administrators (`plan_warnings` on `GET /api/v3/repos/{owner}/{repo}`).
@@ -90,7 +91,15 @@ The caller's account notices: a plan's warnings, and billing's news. These are t
 ### `GET /api/v3/admin/accounts/{login}/plan`, `PUT` `{"plan", "reason"?}`
 
 Site administrators only (anyone else: 404).
-- `GET` is the account's plan and usage (as above) plus `assignment`: the plan set for the account, `{"plan", "source": "admin"|"stripe", "reason", "changed_at"}`, or `null` when it's on the configured default. The accounts backup records it ([Backups](../selfhost/backup.md)).
+
+- `GET` is the account's plan and usage (as above) plus `engine_minutes`: the git engine time this month's pushes kept running, min(minutes since that repository's last push, `ENGINE_IDLE_MS`) per push, at least 1. That's the operator's figure, never a limit and never shown to the account. It counts pushes only, so it isn't the whole engine bill. Engines also run for fetches the engine serves (shallow, filtered), merges, repacks, and code reads the engine serves (trees, blobs, history, archives), and none of that is in it.
+- `GET` also has `assignment`: the plan set for the account, `{"plan", "source": "admin"|"stripe", "reason", "changed_at"}`, or `null` when it's on the configured default. The accounts backup records it ([Backups](../selfhost/backup.md)).
 - `PUT` sets an account's plan to a configured one (422 otherwise). Setting the plan it already has changes nothing. A restore also gives `changed_at`, as `assignment` showed it, and is recorded as an administrator's. Billing (Stripe) sets plans the same way, from inside the account's DO. Usage this month is kept across a change, so a raised limit applies at once.
+
+### `GET /api/v3/admin/accounts/{login}/places`, `PUT` `{"jobs"?, "sessions"?}`
+
+How many workflow jobs and agents' sessions run at once for an account, across everything it pays for: 20 of each unless you set another number. Site administrators only (anyone else: 404).
+- `GET` → `{"account", "jobs": {"places", "taken", "waiting"}, "sessions": {…}}`. `waiting` counts the repositories waiting to start jobs, or the sessions waiting to start.
+- `PUT` takes a whole number from 0 to 10,000 for either or both; `null` goes back to 20, and one you leave out stays as it is. It answers as `GET`. Raising a number starts what was waiting. Lowering it stops nothing: what's running finishes, and nothing new starts until there's room.
 
 That's the last page of the API reference. Back to the start: [Introduction](index.md).

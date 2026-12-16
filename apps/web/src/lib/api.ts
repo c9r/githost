@@ -642,6 +642,8 @@ export interface ReviewPage {
   cursor: string | null;
 }
 export interface Principal {
+  /** An agent's account, where its row came with it. */
+  accountId?: number;
   name: string;
   kind: Kind;
   /** When it joined; null when that isn't known (another owner's agent): the row leaves it out. */
@@ -756,7 +758,7 @@ export interface CodeSearch {
 
 // The step and its states live in ci.ts, which imports nothing: joblog.ts needs them, and its
 // tests run under Node without this module's Workers graph.
-import type { CiConclusion, CiStatus, CiStep } from "./ci";
+import type { CiConclusion, CiStatus, CiStep, Wait } from "./ci";
 export type { CiConclusion, CiStatus, CiStep } from "./ci";
 export interface CiUser {
   login: string;
@@ -794,19 +796,17 @@ export interface CiRun {
   run_started_at: string;
   check_suite_id: number;
   cancel_requested: boolean;
+  /** Ours: why nobody can re-run it, its workflow off or the run past 30 days; null when it can be. */
+  rerun_closed: string | null;
   /** Ours: who approved this run from a fork (it waited: conclusion action_required), and when. */
   approved_by?: { login: string } | null;
   approved_at?: string | null;
-  /** Ours: no runner has taken this run yet; githost keeps trying. */
+  /** Ours: why its jobs get no secrets and a read-only token; null when they have them. */
+  no_secrets: string | null;
   /** A finished run's re-run that hasn't reached a runner (githost's): queued, or refused and why. */
   rerun_waiting?: {
     state: "pending" | "refused" | "failed";
     error: string | null;
-  } | null;
-  waiting_for_runner?: {
-    tries: number;
-    next_try_at: string | null;
-    last_error: string | null;
   } | null;
 }
 export interface CiJob {
@@ -826,6 +826,8 @@ export interface CiJob {
   workflow_name: string | null;
   /** What the job wrote to GITHUB_STEP_SUMMARY, in bytes; null when it wrote none. */
   summary_bytes: number | null;
+  /** What a queued job waits for (repo's Ci.Wait); null once it runs. */
+  waits_for: Wait | null;
   steps: CiStep[];
   log: {
     complete: boolean;

@@ -1,6 +1,6 @@
 // REST v3 through api: the caller, the seal on the Domain call, and what only api adds (paging
 // parameters, Link, ETag and 304, 301). What each read answers is @githost/rest's, tested there.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   notModified,
   pageQueryOf,
@@ -395,6 +395,41 @@ describe("rate limits", () => {
     ).toEqual(["/rate/charge", "/service/credentials/verify"]);
   });
 
+  it("logs one line a request: who made it, and its owner, never its credential", async () => {
+    const w = fakeWorld();
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await call(w, "GET", PIN + "?per_page=5", {
+        auth: "Bearer " + w.accounts.agent.token,
+      });
+      await call(w, "GET", PIN);
+    } finally {
+      log.mockRestore();
+    }
+    const parsed: unknown[] = lines.map((l): unknown => JSON.parse(l));
+    expect(parsed).toEqual([
+      expect.objectContaining({
+        front: "api",
+        method: "GET",
+        path: PIN,
+        status: 200,
+        caller: "account",
+        login: "mona/scout",
+        owner: 101,
+        resource: "core",
+      }),
+      expect.objectContaining({
+        caller: "anonymous",
+        login: null,
+        owner: null,
+      }),
+    ]);
+    expect(lines.join("\n")).not.toContain(w.accounts.agent.token);
+  });
+
   it("refuses past the primary limit 403, the owner's shared one 403 and the secondary 429, in GitHub's words", async () => {
     for (const [refused, status, message] of [
       ["primary", 403, /^API rate limit exceeded for user ID \d+\./],
@@ -535,6 +570,20 @@ describe("a fine-grained token's account and org writes", () => {
       body: { title: "t" },
     });
     expect(issue.status).not.toBe(403);
+    // So are a repository's keys: its Repo decides, by the token's secrets permission.
+    const key = await call(
+      w,
+      "PUT",
+      "/api/repos/acceptance/pin/keys/SITE_TOKEN",
+      {
+        auth: narrow,
+        body: {
+          value: "made-up",
+          where: { hosts: ["api.example.com"], headers: [], calls: null },
+        },
+      },
+    );
+    expect(JSON.stringify(key.body)).not.toContain("fine-grained tokens can't");
     // Nothing reached a Domain for the refused ones.
     expect(
       w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")

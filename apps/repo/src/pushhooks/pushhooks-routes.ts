@@ -1,4 +1,4 @@
-// The push hooks aspect's routes, within the repository's object `r<repoId>` (docs/using/hooks.md):
+// The push hooks aspect's routes, within the repository's object `r<repoId>` (docs/using/mods.md):
 // what register.ts registered, the day's registrations, and the runs githost witnessed. can() once
 // (one subrequest), then local SQL.
 import {

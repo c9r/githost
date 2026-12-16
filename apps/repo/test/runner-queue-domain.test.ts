@@ -38,6 +38,11 @@ interface Fakes {
   booted: Ctx.Booted;
   failSends: boolean;
   orgOwners: Map<number, readonly number[]>;
+  /** Minutes charged: the payer, and the charge. */
+  charges: { tenantId: number; body: unknown }[];
+  /** What the payer's Tenant says to a container's start: null, or why not. */
+  minutesRefused: string | null;
+  admits: number[];
 }
 
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
@@ -50,6 +55,9 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     forgot: true,
     failSends: false,
     orgOwners: new Map(),
+    charges: [],
+    minutesRefused: null,
+    admits: [],
   };
   return {
     ...f,
@@ -67,6 +75,12 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     },
     get booted() {
       return f.booted;
+    },
+    get minutesRefused() {
+      return f.minutesRefused;
+    },
+    set minutesRefused(v: string | null) {
+      f.minutesRefused = v;
     },
     set booted(v: Ctx.Booted) {
       f.booted = v;
@@ -88,6 +102,14 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
         f.reads.push("owners " + String(orgId));
         const owners = f.orgOwners.get(orgId) ?? [];
         return ids.filter((id) => owners.includes(id));
+      },
+      async admitMinutes(tenantId) {
+        f.admits.push(tenantId);
+        return f.minutesRefused;
+      },
+      async chargeMinutes(tenantId, body) {
+        if (f.failSends) throw new Error("tenant unavailable");
+        f.charges.push({ tenantId, body });
       },
     },
   };
@@ -1045,6 +1067,125 @@ describe("a container runner", () => {
     );
     expect(other.status).toBe(409);
     expect(await other.json()).toMatchObject({ type: "wrong-agent" });
+  });
+
+  it("takes an agent with a budget whatever its last container said of its plugin", async () => {
+    await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    // A container from an older image, that couldn't keep a budget, and its session ended.
+    await ok(CN, "POST", "/report", seal, {
+      sessions: [{ session: "c-1", agent: "ann", state: "ended" }],
+      folders: [],
+      budgets: false,
+    });
+    const next = await call(CN, "POST", "/jobs", session("session"), {
+      ...start("c-2", 901, "ann"),
+      spec: {
+        kind: "start",
+        agent: { login: "ann", name: "ann", email: "ann@x.test", budget: true },
+        session: "c-2",
+      },
+    });
+    expect(next.status, await next.clone().text()).toBe(201);
+    await next.body?.cancel();
+  });
+
+  it("charges the minutes its container ran to its owner, once a run, before anything moves", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    const from = Date.UTC(2026, 11, 31, 23, 58, 0);
+    // Three minutes and a second, ending in the new year: charged there, as four minutes.
+    const ran = { ran: { from, to: from + 3 * 60_000 + 1_000 } };
+    f.failSends = true;
+    const failed = await call(CN, "POST", "/ended", seal, ran);
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    await failed.body?.cancel();
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      sessions: [{ id: "c-1", state: "running" }],
+    });
+    f.failSends = false;
+    await ok(CN, "POST", "/ended", seal, ran);
+    expect(f.charges).toEqual([
+      {
+        tenantId: A.person,
+        body: {
+          chargeKey: "container:c0ffee:" + String(from) + ":" + String(from),
+          period: "2027-01",
+          seconds: 240,
+        },
+      },
+    ]);
+    // An engine that says nothing of when charges nothing; nonsense is refused.
+    await ok(CN, "POST", "/ended", seal, {});
+    expect(f.charges).toHaveLength(1);
+    const wrong = await call(CN, "POST", "/ended", seal, {
+      ran: { from, to: from - 1 },
+    });
+    expect(wrong.status).toBe(400);
+    await wrong.body?.cancel();
+  });
+
+  it("charges a running container each hour, and its end only the rest, up to a whole minute", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const start = Date.UTC(2026, 11, 16, 6, 0, 0);
+    const hour = start + 60 * 60_000 + 500;
+    await ok(CN, "POST", "/ran", seal, {
+      ran: { start, from: start, to: hour },
+    });
+    // Told again, the same key: the Tenant counts it once.
+    await ok(CN, "POST", "/ran", seal, {
+      ran: { start, from: start, to: hour },
+    });
+    await ok(CN, "POST", "/ended", seal, {
+      ran: { start, from: hour, to: hour + 10 * 60_000 },
+    });
+    expect(f.charges.map((c) => c.body)).toEqual([
+      {
+        chargeKey: "container:c0ffee:" + String(start) + ":" + String(start),
+        period: "2026-12",
+        seconds: 3601,
+      },
+      {
+        chargeKey: "container:c0ffee:" + String(start) + ":" + String(start),
+        period: "2026-12",
+        seconds: 3601,
+      },
+      {
+        chargeKey: "container:c0ffee:" + String(start) + ":" + String(hour),
+        period: "2026-12",
+        // 70 minutes and half a second in all: 71 minutes, less the hour and a second charged.
+        seconds: 71 * 60 - 3601,
+      },
+    ]);
+  });
+
+  it("isn't booted to start a session once its owner's minutes are spent, and says why; a stop is", async () => {
+    const f = await fresh(CN);
+    f.minutesRefused = "ann has used 2,100 minutes in December";
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(f.admits).toEqual([A.person]);
+    expect(f.boots).toEqual([]);
+    const sent = JSON.stringify(f.sent);
+    expect(sent).toContain(
+      "githost couldn't run it: ann has used 2,100 minutes",
+    );
+    // With minutes again, a start boots it.
+    f.minutesRefused = null;
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-2"));
+    await later(0);
+    expect(f.boots).toHaveLength(1);
   });
 
   it("is made by auth only, and never registered", async () => {

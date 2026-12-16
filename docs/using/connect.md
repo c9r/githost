@@ -17,13 +17,13 @@ A connection is for you, as a user.
 
 ## Add githost to the app
 
-Give the app githost's MCP address. githost's MCP server has a host of its own: `https://mcp.githost.ai/mcp` on githost.ai, and
-`https://mcp.<its host>/mcp` on a githost you install. One running on your own computer serves it at
-`/mcp` on its own address, such as `http://127.0.0.1:8787/mcp`.
+Give the app githost's MCP address. It's `/mcp` on githost's own address: `https://githost.ai/mcp` on githost.ai,
+`https://<its host>/mcp` on a githost you install, and `http://127.0.0.1:8787/mcp` on one running on
+your own computer. **Settings › Connections** shows it, with a button to copy it.
 
 
 - **In Claude**, add a custom connector with that address.
-- **In Claude Code**, `claude mcp add --transport http githost https://mcp.githost.ai/mcp`.
+- **In Claude Code**, `claude mcp add --transport http githost https://githost.ai/mcp`.
 - **In any other MCP client**, add a remote (HTTP) server with that address.
 
 The app finds out by itself that githost wants you to sign in, and sends you to githost to approve
@@ -60,6 +60,7 @@ cancel it.
 
   So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
   app answers from the repository, with links to the pages on githost.
+
 - **What it does is yours, and says how it came.** A decision it makes is your commit, in the log
   and in provenance, and githost labels the commit as made through the app (below). Nothing the app
   writes can change that label.

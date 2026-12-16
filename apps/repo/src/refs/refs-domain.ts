@@ -34,6 +34,7 @@ import {
   LOG_LIMIT_DEFAULT,
   LOG_LIMIT_MAX,
 } from "./refs.ts";
+import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
@@ -261,7 +262,11 @@ function keptPage(url: URL): {
   return { before: intParam(url, "before", null), limit };
 }
 
-/** `/refs/kept`, `/refs/kept/expire`, `/refs/kept/removed`, `/refs/kept/:seq`, `/refs/kept/:seq/restore`. */
+/**
+ * `/refs/kept`, `/refs/kept/expire`, `/refs/kept/removed`, `/refs/kept/removals` (removing a
+ * commit for good, by an administrator: packs/removal-ops.ts), `/refs/kept/:seq`,
+ * `/refs/kept/:seq/restore`.
+ */
 async function routeKept(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -288,9 +293,11 @@ async function routeKept(
       }
     const before = parseKeptExpire(body, now);
     const { context } = access;
-    const kept = context.storage.transactionSync(() =>
-      RefsSql.askExpireKept(context.sql, before, null, now),
-    );
+    const kept = context.storage.transactionSync(() => {
+      const tips = RefsSql.askExpireKept(context.sql, before, null, now);
+      if (tips > 0) ReclaimOps.noteExpired(context.sql, now);
+      return tips;
+    });
     const answer: Refs.KeptExpired = {
       before: new Date(before).toISOString(),
       kept,

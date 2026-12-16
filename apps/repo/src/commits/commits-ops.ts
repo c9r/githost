@@ -280,7 +280,7 @@ async function commitFiles(
         status: 403,
         type: "forbidden",
         message: paths.reason,
-        code: "path_limit",
+        code: paths.code ?? "path_limit",
       });
   }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
@@ -490,6 +490,7 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               forced: false,
+              skipped: answer.skipped,
               // The edited paths, whole (≤ MAX_EDITS); their blob ids aren't kept here.
               changed: {
                 paths: req.edits.map((e) => e.path).toSorted(),

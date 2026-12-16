@@ -87,6 +87,10 @@ type Reason =
   | "next"
   | "goal_closed"
   | "decision"
+  // A question you asked was answered, or an answer may reach your work (answers-ops.ts).
+  | "answer"
+  // Someone said something back about an answer you gave (answers-ops.ts reply).
+  | "reply"
   | "goal"
   | "message"
   | "budget"
@@ -146,6 +150,39 @@ type Change =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  // The answer to a question you asked, in its giver's own words; `choice` null: taken back.
+  | {
+      readonly kind: "answered";
+      readonly choice: string | null;
+      /** The answer the agent last heard, when this one replaces it. */
+      readonly was: string | null;
+      readonly words: string | null;
+      readonly byId: number | null;
+      /** It answers something the agent was assuming, not a question it asked. */
+      readonly belief: boolean;
+    }
+  // An answer that may reach your work: the same, and why, in the words of whoever passed it on.
+  | {
+      readonly kind: "told";
+      readonly choice: string;
+      readonly words: string | null;
+      readonly byId: number | null;
+      readonly belief: boolean;
+      readonly number: number | null;
+      /** The repository `number` is in, when it isn't the answer's. */
+      readonly repo: string | null;
+      readonly why: string;
+    }
+  /**
+   * Said back about an answer you gave; `question`: what it asks you, apart from the report. `text`
+   * null: it may be about work you can't read, so it's on the decision's page, shown if you may.
+   */
+  | {
+      readonly kind: "replied";
+      readonly byId: number;
+      readonly text: string | null;
+      readonly question: string | null;
+    }
   /** A merge the agent had arranged here was put down when `by` stopped it. */
   | {
       readonly kind: "merge_off";
@@ -153,7 +190,7 @@ type Change =
       readonly by: string;
     }
   /** A connected app recorded this answer as you. */
-  | { readonly kind: "answered"; readonly to: string }
+  | { readonly kind: "recorded"; readonly to: string }
   /** The app it was done through. */
   | { readonly kind: "through"; readonly app: string }
   | {

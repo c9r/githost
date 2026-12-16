@@ -45,6 +45,31 @@ describe("REST v3 an agent's budget", () => {
     expect(bad.status).toBe(422);
     expect(w.sent.filter((s) => s.path === "/budget/fund")).toHaveLength(1);
   });
+
+  it("sets it to a number from the one its setter saw; changed since, 409 with it as it stands", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "PUT", "/api/v3/users/mona/scout/budget", {
+      auth,
+      body: { budget_usd: 3, was_usd: 5 },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ set: true, budget_usd: 3, back_usd: 0.5 });
+    expect(
+      w.sent.find((s) => s.path === "/budget" && s.method === "PUT")?.body,
+    ).toEqual({ budget: 3_000_000, was: 5_000_000 });
+    const stale = await call(w, "PUT", "/api/v3/users/mona/scout/budget", {
+      auth,
+      body: { budget_usd: 3, was_usd: 4 },
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ budget_usd: 5 });
+    const bad = await call(w, "PUT", "/api/v3/users/mona/scout/budget", {
+      auth,
+      body: { budget_usd: -1, was_usd: 5 },
+    });
+    expect(bad.status).toBe(422);
+  });
 });
 
 describe("REST v3 adopt", () => {

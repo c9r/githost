@@ -227,7 +227,7 @@ describe("revoking and restoring an agent", () => {
     const { id } = await makeAgent("kept");
     // What the home Tenant was last told of the agent's grant: repo's canStill (an auto-merge's
     // enabler) judges from it, with no seal.
-    const lastGrant = async (): Promise<unknown> =>
+    const told = async (): Promise<unknown[]> =>
       (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person)))
         .filter((sent) => sent.path === "/replication/deliver")
         .flatMap((sent) => {
@@ -235,7 +235,9 @@ describe("revoking and restoring an agent", () => {
           return Array.isArray(events)
             ? events.map((e: unknown): unknown => e)
             : [];
-        })
+        });
+    const lastGrant = async (): Promise<unknown> =>
+      (await told())
         .filter(
           (e) =>
             field(e, "type") === "account/grant" &&
@@ -253,11 +255,25 @@ describe("revoking and restoring an agent", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     });
     expect(
       (await call(agentStub(id), "person", "POST", "/restore")).status,
     ).toBe(200);
     expect(await lastGrant()).toEqual(before);
+    // Retired, its home is told that too: an organization's agent leaves its members by it.
+    const retired = async () =>
+      (await told()).filter(
+        (e) =>
+          field(e, "type") === "account/retired" &&
+          field(e, "accountId") === id,
+      ).length;
+    expect(await retired()).toBe(0);
+    expect(
+      (await call(agentStub(id), "person", "POST", "/retire", { reason: null }))
+        .status,
+    ).toBe(202);
+    expect(await retired()).toBe(1);
   });
 
   it("is adopted by an org's owner when its creator left the org, and by no one else", async () => {
