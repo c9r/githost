@@ -8,6 +8,7 @@ import { capPerms, type JobPerms } from "@githost/lib/claims";
 import { pastCounting } from "@githost/lib/page-skip";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as Reach from "../tenant/reach/reach.ts";
 import type * as Events from "../events/events.ts";
 import type * as Ci from "./ci.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
@@ -267,6 +268,7 @@ interface RunInsert {
   readonly pulls: readonly number[];
   /** Its dispatch's. */
   readonly standing: Events.Standing;
+  /** Whom a required review counts the actor as (its dispatch's); null or absent, itself. */
 }
 
 /** Whose act run `runId` is, for register.ts's hooks. */
@@ -304,8 +306,7 @@ function insertRun(
     .exec<{ runId: number }>(
       "INSERT INTO ci_runs (workflow_id, run_number, title, event, head_oid, head_branch, actor_id, " +
         "actor_owner_id, triggering_actor_id, triggering_actor_owner_id, status, suite_id, pulls, created_at, " +
-        "updated_at, started_at, standing) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
-        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14) " +
+        "FROM ci_runs WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14, ?15, ?15) " +
         "RETURNING run_id AS runId",
       run.workflowId,
       run.title,
@@ -340,15 +341,24 @@ function insertRun(
  */
 function selectPeople(sql: SqlStorage, runId: number): Repo.AccountId[] {
   const row = sql
-    .exec<{ actorId: number | null; triggeringActorId: number | null }>(
-      "SELECT actor_id AS actorId, triggering_actor_id AS triggeringActorId FROM ci_runs WHERE run_id = ?",
+    .exec<{
+      actorId: number | null;
+      triggeringActorId: number | null;
+    }>(
       runId,
     )
     .toArray()[0];
   if (row === undefined) return [];
-  const ids = [row.actorId, row.triggeringActorId].filter(
-    (id): id is number => id !== null,
-  );
+  // Each as themselves, and as whom a required review counts them (an agent nobody gave a role, as the
+  // agent above it that was given one), so neither approves what the run wrote.
+  const sideOf = (text: string | null): number | null =>
+    text === null
+      ? null
+      : (Reach.countsAsOf(JSON.parse(text))?.accountId ?? null);
+  const ids = [
+    row.actorId,
+    row.triggeringActorId,
+  ].filter((id): id is number => id !== null);
   return [...new Set(ids)];
 }
 
@@ -759,7 +769,6 @@ function startAttempt(
 ): void {
   sql.exec(
     "UPDATE ci_runs SET attempt = ?, status = 'queued', conclusion = NULL, cancel_requested = 0, " +
-      "triggering_actor_id = ?, triggering_actor_owner_id = ?, version = version + 1, updated_at = ?, " +
       // Asking for it again makes a hook's build someone's own; a stranger's code stays a stranger's.
       "standing = CASE standing WHEN 'mod' THEN 'writer' ELSE standing END, " +
       "started_at = ? WHERE run_id = ?",

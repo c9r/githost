@@ -551,6 +551,7 @@ async function commitFiles(
           {
             type: "refs.pushed",
             actor,
+            countsAs: write.countsAs,
             subject: { kind: "ref", id: ref },
             payload: {
               ref,

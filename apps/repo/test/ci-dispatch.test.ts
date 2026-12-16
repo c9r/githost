@@ -536,6 +536,66 @@ describe("ci/dispatch", () => {
     expect(await rows(w)).toMatchObject([{ eventId: "e41", state: "pending" }]);
   });
 
+  it("keeps whom its actor counts as, from the push to the dispatch, the run and a re-run", async () => {
+    const w = await world();
+    // The pusher, an agent nobody gave a role here, counts as its lead; Q runs it again, as itself.
+    const agent = person.accountId;
+    const lead = { accountId: 2 ** 40 + 77, login: "acme/lead" };
+    const Q = { accountId: 31, ownerId: null };
+    const people = await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        const { sql } = context;
+        return state.storage.transactionSync(() => {
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            {
+              type: "refs.pushed",
+              actor: person,
+              countsAs: lead,
+              subject: { kind: "ref", id: "refs/heads/main" },
+              payload: { ref: "refs/heads/main", old: ZERO, new: A },
+              seq: 51,
+            },
+            "writer",
+            1,
+          );
+          const [d] = sql
+            .exec<{ id: string }>(
+              "SELECT dispatch_id AS id FROM ci_dispatches WHERE event_id = 'e51'",
+            )
+            .toArray();
+          const made =
+            d === undefined
+              ? undefined
+              : CiDispatchSql.select(sql, { dispatchId: d.id });
+          if (made === undefined) throw new Error("no dispatch");
+          const run = CiDispatchOps.insertQueued(
+            context,
+            made,
+            { path: ".github/workflows/ci.yml", name: "CI" },
+            2,
+          );
+          if (run === undefined) throw new Error("no run");
+          const first = CiRunsSql.selectPeople(sql, run.runId);
+          CiRunsSql.startAttempt(sql, run.runId, 2, Q, 3, null);
+          return {
+            first,
+            rerun: CiRunsSql.selectPeople(sql, run.runId),
+          };
+        });
+      },
+    );
+    expect(people).toEqual({
+      countsAs: lead,
+      first: [agent, lead.accountId],
+      rerun: [agent, lead.accountId, Q.accountId],
+    });
+  });
+
   it("refuses a dispatch when the payer is over its CI minutes, sending nothing", async () => {
     const w = await world();
     w.admit = {
@@ -4730,9 +4790,15 @@ describe("the default branch's events", () => {
   }
 
   /** `ref` at `oid` by `by`, and its line in the log, with no event. */
-  const setRef = (w: World, ref: string, oid: string, by: Repo.Actor | null) =>
+  const setRef = (
+    w: World,
+    ref: string,
+    oid: string,
+    by: Repo.Actor | null,
+    countsAs: object | null = null,
+  ) =>
     withAccess(w, (a) => {
-      writeRef(a.context, ref, oid, by);
+      writeRef(a.context, ref, oid, by, countsAs);
     });
 
   function writeRef(
@@ -4740,6 +4806,7 @@ describe("the default branch's events", () => {
     ref: string,
     oid: string,
     by: Repo.Actor | null,
+    countsAs: object | null = null,
   ): void {
     sql.exec(
       "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL) ON CONFLICT (name) DO UPDATE SET oid = excluded.oid",
@@ -4747,12 +4814,12 @@ describe("the default branch's events", () => {
       oid,
     );
     sql.exec(
-      "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at) VALUES (?, ?, ?, ?, ?, 1)",
       ref,
       A,
       oid,
       by?.accountId ?? null,
       by?.ownerId ?? null,
+      countsAs === null ? null : JSON.stringify(countsAs),
     );
   }
 
@@ -4928,6 +4995,35 @@ describe("the default branch's events", () => {
     await drain(w, at("2031-03-10T12:00:00Z"));
     expect(await nextRuns(w)).toEqual([]);
     expect(await made(w)).toHaveLength(2);
+  });
+
+  it("keeps whom a schedule's pusher counts as, and each of its runs does", async () => {
+    const t0 = at("2031-03-01T00:00:00Z");
+    const w = await withFiles([]);
+    await drain(w, t0);
+    // An agent nobody gave a role here, which counts as its lead, sets the schedule.
+    const agent = { accountId: 2 ** 40 + 78, ownerId: OWNER };
+    const lead = { accountId: 2 ** 40 + 77, login: "acme/lead" };
+    w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+    await setRef(w, "refs/heads/main", B, agent, lead);
+    await pushed(w, "refs/heads/main", A, B, agent);
+    await drain(w, t0);
+    await drain(w, at("2031-03-01T04:00:10Z"));
+    const kept = await withAccess(w, (a) => ({
+      schedule: a.context.sql
+        .exec<{ countsAs: string | null }>(
+        )
+        .toArray(),
+      dispatches: a.context.sql
+        .exec<{ countsAs: string | null }>(
+        )
+        .toArray(),
+    }));
+    const text = JSON.stringify(lead);
+    expect(kept).toEqual({
+      schedule: [{ countsAs: text }],
+      dispatches: [{ countsAs: text }],
+    });
   });
 
   it("gives each schedule to whoever pushed it, however many pushes wait to be read", async () => {

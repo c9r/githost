@@ -742,6 +742,7 @@ function applyReceive(
           {
             type: "refs.pushed",
             actor,
+            countsAs: write.countsAs,
             subject: { kind: "ref", id: u.name },
             payload: {
               ref: u.name,

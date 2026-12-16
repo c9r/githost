@@ -326,8 +326,7 @@ function applyRefCommands(
       );
     const { seq } = sql
       .exec<{ seq: number }>(
-        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at, replaced) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at, replaced, " +
         c.name,
         c.old,
         c.new,
@@ -338,6 +337,7 @@ function applyRefCommands(
         write.session,
         now,
         keeps(c) ? 1 : 0,
+        write.countsAs === null ? null : JSON.stringify(write.countsAs),
       )
       .one();
     if (keeps(c)) {
