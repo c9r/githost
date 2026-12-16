@@ -72,9 +72,9 @@ still have a next one.
 
 ### From the ref log
 
-Each row of the ref log (`GET /api/repos/:repo/log`) carries `archived`: the name of the tip that
-update kept, while it's still kept, or null. `?ref=refs/heads/main` reads one ref's history, so
-a branch's page can show every tip it had and offer to put any of them back.
+`GET /api/v3/repos/:owner/:repo/activity?ref=refs/heads/main` reads one ref's history, newest first. An
+update that replaced a tip githost still keeps is `force_push`, with the old tip as `before`: find
+that tip in the list above to put it back.
 
 ## Putting one back
 
