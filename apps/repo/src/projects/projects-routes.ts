@@ -51,9 +51,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. The Tenant (1), the directory (1).",
+      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. The Tenant (1), a folder's repository letting go of it, judged on the person's paths (1), the directory (1).",
   },
   {
     aspect: "projects",
@@ -72,6 +72,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "unlinkProjectV2FromRepository (an admin's). 204. The Tenant (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/folder",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "githost's own: the Project becomes the board of folder {repoId, path} (an admin's; the folder's repository takes contents:write within the person's paths, 403 else) → Projects.ProjectVal. Its items' writers are then held to the folder (the path rule). The Tenant (1), a folder's repository judging the write on the person's paths (1) when its own Repo doesn't, the new folder's Repo (1), the old one's (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/folder",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "githost's own: the Project is no folder's board → Projects.ProjectVal. The Tenant (1), the old folder's Repo (1), the directory (1).",
   },
   {
     aspect: "projects",
@@ -140,9 +158,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/drafts",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), the directory's counts (1).",
+      "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
   },
   {
     aspect: "projects",
@@ -157,27 +175,27 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/items/:itemId(\\d+)",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 4,
     summary:
-      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), the directory's counts when archiving (1).",
+      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts when archiving (1), an issue's Repo told its Status when Status changed (1).",
   },
   {
     aspect: "projects",
     method: "PUT",
     path: "/items/:itemId(\\d+)/position",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Projects.ItemMove {after: item id | null, expect} (updateProjectV2ItemPosition; a writer's) → Projects.ChangedItem, or 409 conflict. The Tenant (1).",
+      "Projects.ItemMove {after: item id | null, expect} (updateProjectV2ItemPosition; a writer's) → Projects.ChangedItem, or 409 conflict. The Tenant (1), a folder's repository judging the write on the person's paths (1).",
   },
   {
     aspect: "projects",
     method: "DELETE",
     path: "/items/:itemId(\\d+)",
     accepts: WRITE,
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "The item goes, with its values (a writer's). 204. The Tenant (1), the directory's counts (1), an issue's Repo forgetting the membership (1).",
+      "The item goes, with its values (a writer's). 204; from a folder's Project, 403 unless the person's paths cover its folder (the path rule). The Tenant (1), an issue's Repo forgetting the membership first (1), the directory's counts (1).",
   },
   {
     aspect: "projects",

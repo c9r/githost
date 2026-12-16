@@ -727,6 +727,45 @@ describe("can: an agent's ended work", () => {
           }),
         ).toEqual(refused(403, "forbidden"));
   });
+
+  it("is no person's to make, update or delete, unless an administrator updates or deletes it", async () => {
+    const ref = "refs/heads/ended/builder-7/20261213T2315Z";
+    for (const how of [{ create: true }, {}, { force: true }, { delete: true }])
+      expect(
+        await decide({
+          claims: person(PERSON),
+          action: "contents:write",
+          params: push(ref, how),
+          reach: writer,
+        }),
+        JSON.stringify(how),
+      ).toEqual(refused(403, "forbidden"));
+    const skipped: (readonly string[])[] = [];
+    const tell = (a: Answer) => {
+      skipped.push(a.skipped);
+    };
+    const asAdmin = { ...writer, role: "admin" as const };
+    for (const how of [{}, { force: true }, { delete: true }])
+      expect(
+        await decide({
+          claims: person(PERSON),
+          action: "contents:write",
+          params: push(ref, how),
+          reach: asAdmin,
+          tell,
+        }),
+        JSON.stringify(how),
+      ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/ended/*" });
+    expect(skipped).toEqual([["ended_work"], ["ended_work"], ["ended_work"]]);
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: push(ref, { create: true }),
+        reach: asAdmin,
+      }),
+    ).toEqual(refused(403, "forbidden"));
+  });
 });
 
 const isAction = (a: string): a is Action => Object.hasOwn(ACTIONS, a);

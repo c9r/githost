@@ -952,6 +952,28 @@ function mayHoldToken(
   return agent.revokedAt === null;
 }
 
+/**
+ * May `session` of `agent` sign a browser in, or a browser it signed in see a page, at `now`? Only
+ * while it runs: starting, running or asleep between turns. Not once it's stopping (unlike a token,
+ * which pushes the work home then), ended, or its agent revoked or retired (docs/api/runners.md).
+ */
+function mayBrowse(
+  agent: Account.Val,
+  session: SessionVal | undefined,
+  now: number,
+): boolean {
+  return (
+    agent.type === "Bot" &&
+    session !== undefined &&
+    (session.state === "starting" ||
+      session.state === "running" ||
+      session.state === "asleep") &&
+    agent.retiredAt === null &&
+    agent.revokedAt === null &&
+    mayHoldToken(agent, session, now)
+  );
+}
+
 /** The wait before a session/listed push's next try, after `attempt` failures before this one. */
 function listedRetryMs(attempt: number): number {
   return Math.min(
@@ -1040,6 +1062,7 @@ export {
   isLive,
   isRecord,
   parseRepos,
+  mayBrowse,
   mayHoldToken,
   isSessionState as isState,
   listedRetryMs,
