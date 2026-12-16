@@ -5157,7 +5157,9 @@ try {
       expect(
         pr.html.includes("Project: Coast path") &&
           pr.html.includes("project/coast-path") &&
-          pr.html.includes("opened this pull request to add it"),
+          pr.html.includes(
+            "main takes changes by pull request, so Coast path starts here. Merge it to start the project.",
+          ),
         "the pull request page doesn't show the proposed project",
       );
     },

@@ -979,7 +979,7 @@ export async function boardPage(
           // A default branch that takes only pull requests: the project's pull request, opened.
           if (made.pull !== null)
             return Astro.redirect(
-              `${pullPath(name, made.pull)}?${new URLSearchParams({ done: `Started ${values.name} on ${made.branch ?? "its own branch"}, and opened this pull request to add it.` })}`,
+              `${pullPath(name, made.pull)}?${new URLSearchParams({ done: `${repo.defaultBranch ?? "The default branch"} takes changes by pull request, so ${values.name} starts here. Merge it to start the project.` })}`,
               303,
             );
           return Astro.redirect(
