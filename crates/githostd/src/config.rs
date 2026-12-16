@@ -171,6 +171,13 @@ impl Config {
                     Some(_) => return Err("GITHOST_CLAUDE is `key` or `token`".into()),
                 },
             }),
+            // The stand-ins for the agent's saved keys, and what makes programs trust githost's key
+            // door: set by the engine only when the agent has a key (apps/engine/src/agent-keys.ts).
+            pass_env: env("GITHOST_PASS_ENV")
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(String::from)
+                .collect(),
             ..Config::default()
         })
     }
@@ -205,4 +212,33 @@ pub fn runner_token(home: &Path) -> Result<String, String> {
     let t = std::fs::read_to_string(&p)
         .map_err(|e| format!("{}: {e} (run `githostd register` first)", p.display()))?;
     Ok(t.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn container(extra: &[(&str, &str)]) -> Config {
+        let mut vars = vec![
+            ("GITHOST_URL", "https://githost.example"),
+            ("GITHOSTD_PLUGIN_DIR", "/opt/githost/plugin"),
+            ("GITHOST_GATEWAY", "http://gateway.internal"),
+        ];
+        vars.extend_from_slice(extra);
+        Config::in_container(|k| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_container_passes_on_what_the_engine_names_and_nothing_without_it() {
+        assert!(container(&[]).pass_env.is_empty());
+        assert_eq!(
+            container(&[("GITHOST_PASS_ENV", " NPM_TOKEN  NODE_EXTRA_CA_CERTS ")]).pass_env,
+            vec!["NPM_TOKEN".to_string(), "NODE_EXTRA_CA_CERTS".to_string()]
+        );
+    }
 }

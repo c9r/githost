@@ -2916,6 +2916,9 @@ const CASES: readonly Case[] = [
       ["GET", "/:runner_id", undefined],
       ["PATCH", "/:runner_id", { capacity: 2 }],
       ["DELETE", "/:runner_id", undefined],
+      ["GET", "/:runner_id/allowed", undefined],
+      ["PUT", "/:runner_id/allowed/:login", undefined],
+      ["DELETE", "/:runner_id/allowed/:login", undefined],
     ] as const
   ).flatMap(([method, suffix, body]) =>
     (
@@ -2933,7 +2936,13 @@ const CASES: readonly Case[] = [
         await call(
           w,
           method,
-          path + (suffix === "" ? "" : "/0123456789abcdef"),
+          path +
+            (suffix === ""
+              ? ""
+              : "/0123456789abcdef" +
+                suffix
+                  .replace("/:runner_id", "")
+                  .replace(":login", "mona/scout")),
           {
             auth: "Bearer " + w.accounts.person.token,
             ...(body === undefined ? {} : { body }),
