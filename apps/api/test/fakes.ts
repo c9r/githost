@@ -21,7 +21,17 @@ import type * as Credential from "@githost/auth/credential";
 import type { PitrAnswer } from "@githost/lib/pitr";
 import type * as Rate from "@githost/lib/ratelimit";
 import type { State as RateState } from "@githost/lib/ratelimit";
-import type { D1Like } from "@githost/directory/read";
+import type {
+  D1Like,
+  Query,
+  accountsByIdsQuery,
+  accountsByLoginsQuery,
+  agentsByIdsQuery,
+  agentsByLoginsQuery,
+  repoByNameQuery,
+  repoTenantQuery,
+  reposByIdsQuery,
+} from "@githost/directory/read";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -33,10 +43,19 @@ import {
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
-import type { ReclaimState } from "@githost/repo/packs";
+import type { read as codeRead } from "@githost/repo/code-client";
+import type {
+  CodeFailed,
+  CodeReadRequest,
+  ReclaimState,
+  Refused,
+} from "@githost/repo/packs";
 import type * as Refs from "@githost/repo/refs";
 import { COLLAB_FIXTURES } from "../../repo/test/fixtures/collab.ts";
 import type * as Repo from "@githost/repo/repo";
+import type * as Ci from "@githost/repo/ci";
+import type { CheckPage, listArtifacts } from "@githost/repo/ci-client";
+import type * as Protection from "@githost/repo/protection";
 import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -1246,6 +1265,12 @@ const NOT_FOUND: Answer = { status: 404, body: { message: "Not Found" } };
 
 // ---- repo ----
 
+/** RepoService's answer to POST /code/:action for action `A`, as repo's code client reads it. */
+type CodeAnswer<A extends CodeReadRequest["action"]> = Extract<
+  Awaited<ReturnType<typeof codeRead<A>>>,
+  { ok: true }
+>;
+
 /** The repository repo's fake makes. */
 const NEW_REPO_ID = 601;
 
@@ -1294,11 +1319,15 @@ function fakeCode(s: Sent): Answer | undefined {
               object: { sha: "c".repeat(40), type: "commit" },
               signature: null,
             },
-          },
+          } satisfies CodeAnswer<"gitTag">,
         }
       : {
           status: 200,
-          body: { ok: false, status: 404, value: { error: "Not Found" } },
+          body: {
+            ok: false,
+            status: 404,
+            value: { error: "Not Found" },
+          } satisfies CodeFailed,
         };
   if (action === "log") {
     const after = field(params, "after");
@@ -1308,7 +1337,10 @@ function fakeCode(s: Sent): Answer | undefined {
       typeof after === "string" ? all.findIndex((c) => c.oid === after) + 1 : 0;
     return {
       status: 200,
-      body: { ok: true, value: all.slice(from, from + limit) },
+      body: {
+        ok: true,
+        value: all.slice(from, from + limit),
+      } satisfies CodeAnswer<"log">,
     };
   }
   if (action === "contents")
@@ -1327,7 +1359,7 @@ function fakeCode(s: Sent): Answer | undefined {
           ref: "refs/heads/main",
           commit: "c".repeat(40),
         },
-      },
+      } satisfies CodeAnswer<"contents">,
     };
   if (action === "readme")
     return {
@@ -1338,10 +1370,14 @@ function fakeCode(s: Sent): Answer | undefined {
           html: "<h1>Kiosk</h1>",
           truncated: false,
           path: "README.md",
+          name: "README.md",
+          oid: "a".repeat(40),
+          size: 8,
+          markup: "markdown",
           ref: "refs/heads/main",
           commit: "c".repeat(40),
         },
-      },
+      } satisfies CodeAnswer<"readme">,
     };
   if (action === "archive")
     return {
@@ -1370,7 +1406,11 @@ function fakeCode(s: Sent): Answer | undefined {
   }
   return {
     status: 200,
-    body: { ok: false, status: 404, value: { error: "not found" } },
+    body: {
+      ok: false,
+      status: 404,
+      value: { error: "not found" },
+    } satisfies CodeFailed,
   };
 }
 
@@ -1496,17 +1536,20 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     const params = (field(s.body, "params") ?? {}) as Record<string, unknown>;
     const page = Number(params["page"] ?? 1);
     const perPage = Number(params["perPage"] ?? 100);
-    const all = Array.from({ length: 31 }, (_, i) => ({
-      path: "f" + String(i).padStart(2, "0"),
-      oldPath: null,
-      status: "modified",
-      additions: 1,
-      deletions: 1,
-      changes: 2,
-      binary: false,
-      patch: "@@ -1 +1 @@\n-x\n+y",
-      sha: "d".repeat(40),
-    }));
+    const all = Array.from(
+      { length: 31 },
+      (_, i): CodeAnswer<"diff">["value"]["files"][number] => ({
+        path: "f" + String(i).padStart(2, "0"),
+        oldPath: null,
+        status: "modified",
+        additions: 1,
+        deletions: 1,
+        changes: 2,
+        binary: false,
+        patch: "@@ -1 +1 @@\n-x\n+y",
+        sha: "d".repeat(40),
+      }),
+    );
     return {
       status: 200,
       body: {
@@ -1516,7 +1559,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           files: all.slice((page - 1) * perPage, page * perPage),
           totalFiles: all.length,
         },
-      },
+      } satisfies CodeAnswer<"diff">,
     };
   }
   if (
@@ -1527,6 +1570,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
     const commit = (oid: string, parents: string[]) => ({
       oid,
+      tree: "d".repeat(40),
       parents,
       author: sig,
       committer: sig,
@@ -1559,7 +1603,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           filesTruncated: false,
           totalFiles: null,
         },
-      },
+      } satisfies CodeAnswer<"compare">,
     };
   }
   // A pull request as text (POST /code/rawdiff with `pull`): pull 5's diff, streamed with its head's
@@ -1573,7 +1617,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           ok: false,
           status: 406,
           value: { error: "too_large", files: 301, maxFiles: 300 },
-        },
+        } satisfies CodeFailed,
       };
     return {
       status: 200,
@@ -1605,12 +1649,18 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           items: [],
           indexed: "c".repeat(40),
         },
-      },
+      } satisfies CodeAnswer<"searchCommits">,
     };
   // The code index's status: acceptance/hidden is one the caller can't read.
   if (s.method === "POST" && s.path === "/code/searchIndex")
     return JSON.stringify(s.body).includes('"name":"hidden"')
-      ? { status: 200, body: { ok: false, status: 404, message: "not found" } }
+      ? {
+          status: 200,
+          body: {
+            refused: "not-found",
+            message: "not found",
+          } satisfies Refused,
+        }
       : {
           status: 200,
           body: {
@@ -1623,7 +1673,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
               bytes: 150,
               stats: null,
             },
-          },
+          } satisfies CodeAnswer<"searchIndex">,
         };
   if (s.method === "POST" && s.path === "/code/search")
     return {
@@ -1637,7 +1687,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           indexed: "c".repeat(40),
           behind: false,
         },
-      },
+      } satisfies CodeAnswer<"search">,
     };
   const code = fakeCode(s);
   if (code !== undefined) return code;
@@ -2816,65 +2866,80 @@ function fakeWebhooks(s: Sent): Answer | undefined {
   return NOT_FOUND;
 }
 
+/** Who writes the fake's CI: the person. */
+const CI_CREATOR = { accountId: 101, ownerId: null };
+
+/** Check run 3 at `headOid`, named `name`, as the Repo answers it: completed, passing. */
+function checkRun(headOid: string, name: string): Ci.CheckVal {
+  return {
+    repoId: 501,
+    checkId: 3,
+    version: "1",
+    kind: "check",
+    runId: null,
+    attempt: null,
+    suiteId: 2,
+    key: null,
+    needs: [],
+    headOid,
+    headBranch: null,
+    name,
+    status: "completed",
+    conclusion: "success",
+    steps: [],
+    startedAt: null,
+    completedAt: null,
+    creator: CI_CREATOR,
+    detailsUrl: null,
+    externalId: null,
+    output: {
+      title: null,
+      summary: null,
+      text: null,
+      annotations: 0,
+      annotationsDropped: 0,
+    },
+    log: "none",
+    annotationsExpiredAt: null,
+    logExpiresAt: null,
+    logParts: 0,
+    workflowName: null,
+    runEvent: null,
+    summaryBytes: null,
+    waitsFor: null,
+    createdAt: 0,
+    updatedAt: 0,
+  };
+}
+
+/** A status's state as asked, or pending for anything else. */
+function statusState(v: unknown): Ci.StatusVal["state"] {
+  return v === "error" || v === "failure" || v === "success" ? v : "pending";
+}
+
 /** A Repo's check runs, statuses, protection rules and CI log retention, its writer the person. */
 function fakeCi(s: Sent): Answer | undefined {
-  const asked = (s.body ?? {}) as Record<string, unknown>;
-  const creator = { accountId: 101, ownerId: null };
+  const creator = CI_CREATOR;
   const listed = /^\/ci\/commits\/([0-9a-f]+)\/checks(\?|$)/.exec(s.path);
-  if (s.method === "GET" && listed !== null) {
-    const one = fakeCi({
-      ...s,
-      method: "POST",
-      path: "/ci/checks",
-      body: { headOid: listed[1], name: "test" },
-    });
-    return { status: 200, body: { items: [one?.body], next: "3", total: 2 } };
-  }
+  if (s.method === "GET" && listed !== null)
+    return {
+      status: 200,
+      body: {
+        items: [checkRun(listed[1] ?? "", "test")],
+        next: "3",
+        total: 2,
+      } satisfies CheckPage,
+    };
   if (s.method === "POST" && s.path === "/ci/checks")
     return {
       status: 201,
-      body: {
-        repoId: 501,
-        checkId: 3,
-        version: "1",
-        kind: "check",
-        runId: null,
-        attempt: null,
-        suiteId: 2,
-        key: null,
-        needs: [],
-        headOid: asked["headOid"],
-        headBranch: null,
-        name: asked["name"],
-        status: "completed",
-        conclusion: "success",
-        steps: [],
-        startedAt: null,
-        completedAt: null,
-        creator,
-        detailsUrl: null,
-        externalId: null,
-        output: {
-          title: null,
-          summary: null,
-          text: null,
-          annotations: 0,
-          annotationsDropped: 0,
-        },
-        log: "none",
-        annotationsExpiredAt: null,
-        logExpiresAt: null,
-        logParts: 0,
-        workflowName: null,
-        runEvent: null,
-        summaryBytes: null,
-        waitsFor: null,
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      body: checkRun(
+        textOf(field(s.body, "headOid")),
+        textOf(field(s.body, "name")),
+      ),
     };
   // Suite 5 at commit a…a, by the person: one failing check of two.
-  const suite = {
+  const suite: Ci.SuiteVal = {
     repoId: 501,
     suiteId: 5,
     headOid: "a".repeat(40),
@@ -2898,22 +2963,25 @@ function fakeCi(s: Sent): Answer | undefined {
       body: s.path.includes("a".repeat(40)) ? [suite] : [],
     };
   // Workflow 3 (ci.yml) and its run 8, attempt 1.
-  const workflow = {
+  const workflow: Ci.WorkflowVal = {
     repoId: 501,
     workflowId: 3,
     path: ".github/workflows/ci.yml",
     name: "CI",
     state: "active",
+    canStart: true,
+    unsupportedEvents: [],
     createdAt: 1000,
     updatedAt: 2000,
   };
-  const run = {
+  const run: Ci.RunVal = {
     repoId: 501,
     runId: 8,
     version: "1",
     workflowId: 3,
     workflowPath: ".github/workflows/ci.yml",
     workflowName: "CI",
+    workflowState: "active",
     runNumber: 1,
     attempt: 1,
     title: "a change",
@@ -2929,33 +2997,53 @@ function fakeCi(s: Sent): Answer | undefined {
     noSecrets: null,
     approved: null,
     dispatch: null,
+    pulls: [],
     createdAt: 1000,
     updatedAt: 2000,
     startedAt: 1000,
   };
   if (s.method === "GET" && s.path.startsWith("/ci/workflows")) {
     if (/^\/ci\/workflows\/3\/runs/.test(s.path))
-      return { status: 200, body: { items: [run], next: null, total: 1 } };
+      return {
+        status: 200,
+        body: { items: [run], next: null, total: 1 } satisfies Ci.RunsPage,
+      };
     if (s.path.startsWith("/ci/workflows/3"))
       return { status: 200, body: workflow };
     if (/^\/ci\/workflows(\?|$)/.test(s.path))
-      return { status: 200, body: { items: [workflow], next: null, total: 1 } };
+      return {
+        status: 200,
+        body: {
+          items: [workflow],
+          next: null,
+          total: 1,
+        } satisfies Ci.WorkflowsPage,
+      };
   }
   if (s.method === "GET" && /^\/ci\/runs(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [run], next: null, total: 1 } };
+    return {
+      status: 200,
+      body: { items: [run], next: null, total: 1 } satisfies Ci.RunsPage,
+    };
   if (s.method === "GET" && s.path === "/ci/runs/8")
     return { status: 200, body: run };
   if (
     s.method === "GET" &&
     /^\/ci\/runs\/8(\/attempts\/\d+)?\/jobs/.test(s.path)
   )
-    return { status: 200, body: { items: [], next: null, total: 0 } };
+    return {
+      status: 200,
+      body: { items: [], next: null, total: 0 } satisfies Ci.JobsPage,
+    };
   if (
     s.method === "POST" &&
     (/^\/ci\/runs\/8\/(rerun|rerun-failed-jobs|approve)$/.test(s.path) ||
       s.path === "/ci/jobs/7/rerun")
   )
-    return { status: 200, body: { runId: 8, attempt: 2, dispatchId: "d-8" } };
+    return {
+      status: 200,
+      body: { runId: 8, attempt: 2, dispatchId: "d-8" } satisfies Ci.Rerun,
+    };
   if (s.method === "POST" && s.path === "/ci/runs/8/cancel")
     return { status: 202, body: run };
   // Job 7, running, its log live in three parts; any other id is a check run, not a job.
@@ -3000,7 +3088,7 @@ function fakeCi(s: Sent): Answer | undefined {
         waitsFor: null,
         createdAt: 1000,
         updatedAt: 1000,
-      },
+      } satisfies Ci.CheckVal,
     };
   if (s.method === "GET" && s.path.startsWith("/ci/jobs/7/log/live")) {
     const after = Number(
@@ -3015,7 +3103,7 @@ function fakeCi(s: Sent): Answer | undefined {
         parts: 3,
         next: 3,
         text: ["one\n", "two\n", "three\n"].slice(after).join(""),
-      },
+      } satisfies Ci.LiveLog,
     };
   }
   // A check run's annotations: check run 3 has one, past which it's the last page.
@@ -3045,7 +3133,7 @@ function fakeCi(s: Sent): Answer | undefined {
         headOid: "e".repeat(40),
         total: 1,
         dropped: 0,
-      },
+      } satisfies Ci.CheckAnnotations,
     };
   if (s.method === "GET" && /^\/ci\/checks\/\d+\/annotations/.test(s.path))
     return {
@@ -3059,27 +3147,28 @@ function fakeCi(s: Sent): Answer | undefined {
         repoId: 501,
         statusId: 4,
         oid: s.path.slice("/ci/statuses/".length),
-        context: asked["context"] ?? "default",
-        state: asked["state"],
+        context: textOf(field(s.body, "context") ?? "default"),
+        state: statusState(field(s.body, "state")),
         description: null,
         targetUrl: null,
         creator,
         createdAt: 0,
         updatedAt: 0,
-      },
+      } satisfies Ci.StatusVal,
     };
   // Check run 3 at commit a…a, read or moved on; suite 5's check runs are it.
-  const check = (): unknown =>
-    fakeCi({
-      ...s,
-      method: "POST",
-      path: "/ci/checks",
-      body: { headOid: "a".repeat(40), name: "test" },
-    })?.body;
+  const check = (): Ci.CheckVal => checkRun("a".repeat(40), "test");
   if ((s.method === "GET" || s.method === "PATCH") && s.path === "/ci/checks/3")
     return { status: 200, body: check() };
   if (s.method === "GET" && s.path.startsWith("/ci/suites/5/checks"))
-    return { status: 200, body: { items: [check()], next: null, total: 1 } };
+    return {
+      status: 200,
+      body: {
+        items: [check()],
+        next: null,
+        total: 1,
+      } satisfies Ci.SuiteChecks,
+    };
   // A commit's statuses: one, `ci`, passing.
   const commit =
     /^\/ci\/commits\/([0-9a-f]{40})\/(annotations|status|statuses|rollup)(\?|$)/.exec(
@@ -3087,7 +3176,7 @@ function fakeCi(s: Sent): Answer | undefined {
     );
   if (s.method === "GET" && commit !== null) {
     const oid = commit[1] ?? "";
-    const status = {
+    const status: Ci.StatusVal = {
       repoId: 501,
       statusId: 4,
       oid,
@@ -3101,7 +3190,15 @@ function fakeCi(s: Sent): Answer | undefined {
     };
     switch (commit[2]) {
       case "annotations":
-        return { status: 200, body: { oid, items: [], total: 0, dropped: 0 } };
+        return {
+          status: 200,
+          body: {
+            oid,
+            items: [],
+            total: 0,
+            dropped: 0,
+          } satisfies Ci.CommitAnnotations,
+        };
       case "status":
         return {
           status: 200,
@@ -3111,10 +3208,16 @@ function fakeCi(s: Sent): Answer | undefined {
             state: "success",
             statuses: [status],
             totalCount: 1,
-          },
+          } satisfies Ci.CombinedStatus,
         };
       case "statuses":
-        return { status: 200, body: { items: [status], next: null } };
+        return {
+          status: 200,
+          body: {
+            items: [status],
+            next: null,
+          } satisfies Repo.Page<Ci.StatusVal>,
+        };
       default:
         return {
           status: 200,
@@ -3127,7 +3230,7 @@ function fakeCi(s: Sent): Answer | undefined {
             checks: [check()],
             statuses: [status],
             next: null,
-          },
+          } satisfies Ci.Rollup,
         };
     }
   }
@@ -3142,11 +3245,11 @@ function fakeCi(s: Sent): Answer | undefined {
           failing: 0,
           pending: 0,
         },
-      ],
+      ] satisfies Ci.CommitState[],
     };
   // Actions caches, as the Repo answers them: one entry, 3, keyed npm-linux.
   if (s.path.startsWith("/ci/caches")) {
-    const entry = {
+    const entry: Ci.CacheEntry = {
       id: 3,
       ref: "refs/heads/main",
       key: "npm-linux",
@@ -3158,28 +3261,42 @@ function fakeCi(s: Sent): Answer | undefined {
     if (s.path === "/ci/caches/usage")
       return {
         status: 200,
-        body: { activeCachesSizeInBytes: 4, activeCachesCount: 1 },
+        body: {
+          activeCachesSizeInBytes: 4,
+          activeCachesCount: 1,
+        } satisfies Ci.CacheUsage,
       };
     if (s.path === "/ci/caches/policy")
       return {
         status: 200,
-        body: { maxBytes: s.method === "PUT" ? 5 * 1024 ** 3 : 10 * 1024 ** 3 },
+        body: {
+          maxBytes: s.method === "PUT" ? 5 * 1024 ** 3 : 10 * 1024 ** 3,
+        } satisfies Ci.CachePolicy,
       };
     if (s.method === "DELETE")
-      return { status: 200, body: { deleted: [entry], remaining: 0 } };
-    return { status: 200, body: { totalCount: 1, caches: [entry] } };
+      return {
+        status: 200,
+        body: { deleted: [entry], remaining: 0 } satisfies Ci.CachesDeleted,
+      };
+    return {
+      status: 200,
+      body: { totalCount: 1, caches: [entry] } satisfies Ci.Caches,
+    };
   }
   // Actions secrets and variables, as the Repo answers them: TOKEN exists, a PUT of NEW makes one.
   if (s.path.startsWith("/ci/secrets")) {
     if (s.path === "/ci/secrets/public-key")
-      return { status: 200, body: { keyId: "1234", key: "a2V5" } };
+      return {
+        status: 200,
+        body: { keyId: "1234", key: "a2V5" } satisfies Ci.SecretsKey,
+      };
     if (s.path.startsWith("/ci/secrets?"))
       return {
         status: 200,
         body: {
           totalCount: 1,
           secrets: [{ name: "TOKEN", createdAt: 0, updatedAt: 1000 }],
-        },
+        } satisfies Ci.Secrets,
       };
     if (s.method === "PUT")
       return s.path.endsWith("/NEW")
@@ -3188,7 +3305,11 @@ function fakeCi(s: Sent): Answer | undefined {
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
       status: 200,
-      body: { name: "TOKEN", createdAt: 0, updatedAt: 1000 },
+      body: {
+        name: "TOKEN",
+        createdAt: 0,
+        updatedAt: 1000,
+      } satisfies Ci.SecretVal,
     };
   }
   if (s.path.startsWith("/ci/variables")) {
@@ -3200,12 +3321,17 @@ function fakeCi(s: Sent): Answer | undefined {
           variables: [
             { name: "REGION", value: "eu", createdAt: 0, updatedAt: 0 },
           ],
-        },
+        } satisfies Ci.Variables,
       };
     if (s.method === "GET")
       return {
         status: 200,
-        body: { name: "REGION", value: "eu", createdAt: 0, updatedAt: 0 },
+        body: {
+          name: "REGION",
+          value: "eu",
+          createdAt: 0,
+          updatedAt: 0,
+        } satisfies Ci.VariableVal,
       };
     return s.method === "POST"
       ? { status: 201, body: {} }
@@ -3215,10 +3341,7 @@ function fakeCi(s: Sent): Answer | undefined {
   if (s.path.startsWith("/ci/running/"))
     return { status: 200, body: { asked: s.method + " " + s.path } };
   // A workflow_dispatch: taken, at the branch asked.
-  if (
-    (s.path === "/ci/workflows/dispatches" && s.method === "POST") ||
-    (s.path === "/ci/workflows/enabled" && s.method === "PUT")
-  )
+  if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
     return {
       status: 201,
       body: {
@@ -3226,11 +3349,14 @@ function fakeCi(s: Sent): Answer | undefined {
         workflow: ".github/workflows/ci.yml",
         ref: "refs/heads/main",
         sha: "a".repeat(40),
-      },
+      } satisfies Ci.WorkflowDispatched,
     };
+  // A workflow turned on or off: the workflow as it now is.
+  if (s.path === "/ci/workflows/enabled" && s.method === "PUT")
+    return { status: 200, body: workflow };
   // Artifacts: one ready artifact, 12, of run 8.
   if (s.path.startsWith("/ci/artifacts")) {
-    const one = {
+    const one: Ci.ArtifactVal = {
       repoId: 501,
       artifactId: 12,
       runId: 8,
@@ -3248,16 +3374,21 @@ function fakeCi(s: Sent): Answer | undefined {
     };
     if (s.method === "DELETE") return { status: 204, body: null };
     if (s.path === "/ci/artifacts/12") return { status: 200, body: one };
-    return { status: 200, body: { total: 1, artifacts: [one] } };
+    return {
+      status: 200,
+      body: { total: 1, artifacts: [one] } satisfies Awaited<
+        ReturnType<typeof listArtifacts>
+      >,
+    };
   }
   // The CI log retention: 30 days set; a PUT answers the days asked, as the Repo would.
   if (s.path === "/ci/retention")
     return {
       status: 200,
       body: {
-        days: s.method === "PUT" ? asked["days"] : 30,
+        days: s.method === "PUT" ? Number(field(s.body, "days")) : 30,
         maxDays: 90,
-      },
+      } satisfies Ci.LogRetention,
     };
   if (s.path.startsWith("/protection/")) {
     if (s.method === "DELETE") return { status: 200, body: {} };
@@ -3283,7 +3414,7 @@ function fakeCi(s: Sent): Answer | undefined {
         migrated: false,
         updatedBy: 101,
         updatedAt: 0,
-      },
+      } satisfies Protection.Val,
     };
   }
   return undefined;
@@ -3763,7 +3894,13 @@ const SCOUT_ID = DIRECTORY.agents[2].id;
 type D1SessionLike = ReturnType<D1Like["withSession"]>;
 type D1StatementLike = ReturnType<D1SessionLike["prepare"]>;
 
-function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
+/** The row a directory query's statement answers, as its typed query says. */
+type RowOf<F extends (...args: never[]) => Query<unknown[]>> =
+  ReturnType<F> extends Query<(infer R)[]> ? R : never;
+
+function accountRow(
+  a: (typeof DIRECTORY.accounts)[number],
+): RowOf<typeof accountsByIdsQuery> {
   return {
     id: a.id,
     login: a.login,
@@ -3776,7 +3913,9 @@ function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
   };
 }
 
-function agentRow(g: (typeof DIRECTORY.agents)[number]) {
+function agentRow(
+  g: (typeof DIRECTORY.agents)[number],
+): RowOf<typeof agentsByIdsQuery> {
   const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
   return {
     id: g.id,
@@ -3785,6 +3924,25 @@ function agentRow(g: (typeof DIRECTORY.agents)[number]) {
     owner_type: owner?.type ?? "User",
     name: g.name,
     retired_at: "retired_at" in g ? g.retired_at : null,
+    revoked: 0,
+    created_at: 1,
+  };
+}
+
+/** A repository's row as the directory's reads by id and by name answer it. */
+function repoRow(
+  r: FakeRepoRow,
+  owner: (typeof DIRECTORY.accounts)[number],
+): RowOf<typeof reposByIdsQuery> {
+  return {
+    id: r.id,
+    owner_id: r.owner_id,
+    owner: owner.login,
+    owner_type: owner.type,
+    name: r.name,
+    created_at: 1,
+    login_v: 0,
+    redirected: 0,
   };
 }
 
@@ -3818,24 +3976,13 @@ function directoryRows(
   if (sql.includes("FROM repo_tenants WHERE id = ?"))
     return repos
       .filter((r) => r.id === params[0])
-      .map((r) => ({ tenant: r.owner_id }));
+      .map((r): RowOf<typeof repoTenantQuery> => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)
-        ? [
-            {
-              id: r.id,
-              owner_id: r.owner_id,
-              owner: o.login,
-              owner_type: o.type,
-              name: r.name,
-              created_at: 1,
-              login_v: 0,
-              redirected: 0,
-            },
-          ]
+        ? [repoRow(r, o) satisfies RowOf<typeof repoByNameQuery>]
         : [];
     });
   }
@@ -3846,20 +3993,7 @@ function directoryRows(
     const ids = jsonParam(params);
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
-      return o !== undefined && ids.includes(r.id)
-        ? [
-            {
-              id: r.id,
-              owner_id: r.owner_id,
-              owner: o.login,
-              owner_type: o.type,
-              name: r.name,
-              created_at: 1,
-              login_v: 0,
-              redirected: 0,
-            },
-          ]
-        : [];
+      return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
     });
   }
   if (sql.includes("FROM json_each(?) p"))
@@ -3873,7 +4007,12 @@ function directoryRows(
         return row.owner === owner &&
           g.name === name &&
           (live || row.retired_at === null)
-          ? [{ ...row, asked: row.owner + "/" + g.name }]
+          ? [
+              {
+                ...row,
+                asked: row.owner + "/" + g.name,
+              } satisfies RowOf<typeof agentsByLoginsQuery>,
+            ]
           : [];
       });
     });
@@ -3881,7 +4020,10 @@ function directoryRows(
     const asked = jsonParam(params).map(lc);
     return DIRECTORY.accounts
       .filter((a) => asked.includes(a.login))
-      .map((a) => ({ ...accountRow(a), asked: a.login }));
+      .map((a): RowOf<typeof accountsByLoginsQuery> => ({
+        ...accountRow(a),
+        asked: a.login,
+      }));
   }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
