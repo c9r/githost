@@ -5,7 +5,9 @@
 //
 //   /api/runner/…      the runner protocol, with the engine's claim for this agent's container
 //   /claude/v1/…       Claude's API, with the Claude key its owner gave
-//   /disk/<name>       the agent's saved home folder, under its own prefix in R2
+//   /disk/<name>       the agent's saved home folder, under its own prefix in R2: each object's
+//                      SHA-256 checked by R2 as it's written (x-githost-sha256), and an etag with
+//                      If-Match / If-None-Match, so a write lands only over the version its writer saw
 //
 // Anyone in the container can call these: the agent's code can read all that githostd can. So they
 // answer whose container it is (the props, set by ContainerDomain at the start), never what a call
@@ -13,7 +15,7 @@
 //
 // Subrequests: the runner protocol 1, the disk 1 (R2), Claude 3 (may it, the call, and what it used,
 // told after the answer ends).
-import type { R2Bucket } from "@cloudflare/workers-types";
+import type { R2Bucket, R2Object } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as AgentGithost from "./agent-githost.ts";
 import { GATEWAY_HOST } from "./agent-start.ts";
@@ -219,6 +221,12 @@ function counted(answer: Response, egress: AgentEgress): Response {
   });
 }
 
+/** The object's SHA-256, hex: sent with a write, and answered with a read of one written so. */
+const SHA256 = "x-githost-sha256";
+
+const hexOf = (b: ArrayBuffer): string =>
+  [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+
 /** One object of the agent's saved folder: read, written whole, or deleted. One R2 call. */
 async function disk(
   request: Request,
@@ -237,10 +245,14 @@ async function disk(
           type: "not-found",
           message: "Nothing is saved by that name",
         });
+      const sha256 = found.checksums.sha256;
       return new Response(found.body, {
         headers: {
           "content-length": String(found.size),
           "content-type": "application/octet-stream",
+          etag: found.httpEtag,
+          // What R2 checked as it took the object: the container checks what it got against it.
+          ...(sha256 === undefined ? {} : { [SHA256]: hexOf(sha256) }),
         },
       });
     }
@@ -257,8 +269,47 @@ async function disk(
           message: "Say how long it is (Content-Length)",
         });
       }
-      await egress.folders.put(key, request.body);
-      return new Response(null, { status: 204 });
+      // R2 refuses bytes that aren't what the container hashed: nothing damaged on the way is kept.
+      const sha256 = request.headers.get(SHA256);
+      if (sha256 !== null && !/^[0-9a-f]{64}$/.test(sha256)) {
+        await request.body?.cancel();
+        throw new HttpError({
+          status: 400,
+          type: "contract",
+          message: SHA256 + " is 64 lowercase hex digits",
+        });
+      }
+      // Written only over the version the container last saw (or only where there's none), so two
+      // containers saving one agent can't both win: githostd's manifest (memory.rs).
+      const onlyIf = new Headers();
+      for (const h of ["if-match", "if-none-match"]) {
+        const v = request.headers.get(h);
+        if (v !== null) onlyIf.set(h, v);
+      }
+      let put: R2Object | null;
+      try {
+        put = await egress.folders.put(key, request.body, {
+          ...(sha256 === null ? {} : { sha256 }),
+          ...([...onlyIf.keys()].length === 0 ? {} : { onlyIf }),
+        });
+      } catch (e) {
+        if (sha256 === null) throw e;
+        throw new HttpError({
+          status: 422,
+          type: "damaged",
+          message: `Not kept: R2 didn't take it as the bytes hashed (${e instanceof Error ? e.message : String(e)})`,
+        });
+      }
+      if (put === null)
+        throw new HttpError({
+          status: 412,
+          type: "precondition",
+          message: "Not kept: it was written since by someone else",
+        });
+      return new Response(null, {
+        status: 204,
+        headers: { etag: put.httpEtag },
+      });
     }
     case "DELETE":
       await egress.folders.delete(key);

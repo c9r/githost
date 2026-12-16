@@ -1964,6 +1964,27 @@ const CASES: readonly Case[] = [
   })),
   ...(
     [
+      ["GET", "", undefined],
+      ["PUT", "", { remote: "github.com/c9r/pin", key: "SITE_TOKEN" }],
+      ["DELETE", "", undefined],
+      ["POST", "/push", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route: "/api/repos/:owner/:repo/mirror" + below,
+    name: "a repository's mirror: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin/mirror" + below, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
+  ...(
+    [
       [
         "POST",
         "",
@@ -3626,6 +3647,8 @@ describe("each route's subrequest bound", () => {
       "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "/api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "/api/repos/:owner/:repo/mirror": 3 + 2,
+      "/api/repos/:owner/:repo/mirror/push": 3 + 2,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -4078,6 +4101,10 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "PUT /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
       "DELETE /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "GET /api/repos/:owner/:repo/mirror": 3 + 2,
+      "PUT /api/repos/:owner/:repo/mirror": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/mirror": 3 + 2,
+      "POST /api/repos/:owner/:repo/mirror/push": 3 + 2,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
