@@ -1361,7 +1361,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:947",
       check:
         "The author's side (the author, its owned agents, agents whose chain holds it) can't approve its own change, even when delegated; merge and run approvals need write (a review without write doesn't count).",
-      system: "apps/repo/src/decisions/decisions-rules.ts:79",
+      system: "apps/repo/src/decisions/decisions-rules.ts:93",
       anchor: "if (isAuthorish(who, d.author))",
       status: "same",
       how: "",
@@ -3047,7 +3047,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:947",
       check:
         "POST /decisions/:id approve: the change's author, an agent the author owns, or an agent whose chain holds the author can't approve (even when delegated).",
-      system: "apps/repo/src/decisions/decisions-rules.ts:79",
+      system: "apps/repo/src/decisions/decisions-rules.ts:93",
       anchor: "if (isAuthorish(who, d.author))",
       status: "different",
       how: "isAuthorish by account id (:21-31) where main matched logins and ids. As strong.",
@@ -3059,7 +3059,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:954",
       check:
         "POST /decisions/:id approve of merge/run_approval needs the write role (a site administrator bypasses); a review approval without write is kept but doesn't count.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:86",
+      system: "apps/repo/src/decisions/decisions-rules.ts:100",
       anchor: "const need = DECISION_ROLE[d.kind];",
       status: "different",
       how: "Same role rule, without main's site-administrator bypass: stricter.",
@@ -6839,7 +6839,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:947",
       check:
         "The author's side (the author, an agent the author owns, or an agent whose chain holds the author) can't approve its own change, even when delegated.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:79",
+      system: "apps/repo/src/decisions/decisions-rules.ts:93",
       anchor: "if (isAuthorish(who, d.author))",
       status: "same",
       how: "",
@@ -6851,7 +6851,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:955",
       check:
         "Approving a merge or run decision needs the write role (a site admin also passes); a review approval without write is recorded but doesn't count.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:87",
+      system: "apps/repo/src/decisions/decisions-rules.ts:101",
       anchor: "if (need !== null && rank(who.role) < rank(need)) {",
       status: "different",
       how: "Same role rule without main's site-admin exception, so it is stricter.",
