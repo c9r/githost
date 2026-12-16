@@ -164,7 +164,6 @@ describe("answers: passing one on", () => {
       number: 1,
       open: true,
       readsHere: true,
-      readsHere: true,
     });
     expect(out.again).toEqual({
       how: "already",
@@ -243,6 +242,7 @@ describe("answers: passing one on", () => {
       accountId: OTHER,
       number: 1,
       open: true,
+      readsHere: true,
     });
     expect([out.here, out.again, out.comments]).toEqual(["told", "already", 1]);
     expect(out.heard[0]).toContain("acme/code");
@@ -285,6 +285,28 @@ describe("answers: passing one on", () => {
       why: "It opens the SQLite file directly.",
       reached: true,
     });
+  });
+
+  it("sends a later answer to nobody who can't read here: the next answer's words stay here too", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      pass(
+        access,
+        { repo: "acme/widget", number: 3, accountId: OTHER },
+        asker,
+        false,
+        false,
+      );
+      const before = AnswersOps.toldOf(access.context.sql, { path: PATH }, 10);
+      // Once they read here (their work told again by someone, now that they do), they're sent the next.
+      pass(access, { repo: "acme/widget", number: 4, accountId: OTHER });
+      return {
+        before,
+        after: AnswersOps.toldOf(access.context.sql, { path: PATH }, 10),
+      };
+    });
+    expect(out.before).not.toContain(OTHER);
+    expect(out.after).toContain(OTHER);
   });
 
   it("asks for the pull request when whoever is named has one open, and takes their word when it's elsewhere", async () => {

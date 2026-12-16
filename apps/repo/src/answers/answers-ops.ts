@@ -179,6 +179,7 @@ function answered(sql: SqlStorage, a: Answered, now: number): void {
       why: null,
       byId: null,
       reached,
+      readsHere: true,
       at: now,
     });
   if (a.askerId !== null)
@@ -362,7 +363,8 @@ function toldOf(
   const answer = AnswersSql.select(sql, ref);
   if (answer === undefined || answer.choice === null) return [];
   const ids = AnswersSql.selectTold(sql, answer, Answers.TOLD_MAX)
-    .filter((t) => t.reached)
+    // Someone who can't read here was never sent this answer's words, and isn't sent the next one's.
+    .filter((t) => t.reached && t.readsHere)
     .map((t) => t.accountId);
   return [...new Set(ids)].slice(0, limit);
 }
@@ -593,6 +595,7 @@ function tell(
           why: input.why,
           byId: acting.actor.accountId,
           reached: !target.gone,
+          readsHere: target.readsHere,
           at: now,
         });
     const answer = {

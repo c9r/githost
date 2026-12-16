@@ -4,11 +4,18 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/answers/0001-answers.sql";
+import migration0002 from "../../migrations/answers/0002-told-reads-here.sql";
 import type * as Repo from "../repo/repo.ts";
 import type * as Answers from "./answers.ts";
 
 const answersMigrations: readonly Migration[] = [
   { aspect: "answers", version: 1, name: "answers", sql: migration0001 },
+  {
+    aspect: "answers",
+    version: 2,
+    name: "told-reads-here",
+    sql: migration0002,
+  },
 ];
 
 type AnswerRow = {
@@ -108,6 +115,7 @@ type ToldRow = {
   readonly why: string | null;
   readonly byId: number | null;
   readonly reached: number;
+  readonly readsHere: number;
   readonly at: number;
 };
 
@@ -126,6 +134,7 @@ const toldOf = (r: ToldRow): Answers.ToldVal => ({
   why: r.why,
   byId: r.byId,
   reached: r.reached !== 0,
+  readsHere: r.readsHere !== 0,
   at: r.at,
 });
 
@@ -149,7 +158,7 @@ function selectTold(
   return sql
     .exec<ToldWorkRow>(
       "SELECT t.told_id AS toldId, t.account_id AS accountId, t.number, t.repo, t.why, t.by_id AS byId, " +
-        "t.reached, t.at, i.title, i.is_pull AS isPull, i.state, i.merged_at AS mergedAt " +
+        "t.reached, t.reads_here AS readsHere, t.at, i.title, i.is_pull AS isPull, i.state, i.merged_at AS mergedAt " +
         "FROM answer_told t LEFT JOIN issues i ON i.number = t.number AND t.repo IS NULL " +
         "WHERE t.path = ? AND t.version = ? ORDER BY t.told_id LIMIT ?",
       answer.path,
@@ -200,13 +209,13 @@ function insertTold(
 ): Answers.ToldVal | undefined {
   const row = sql
     .exec<ToldRow>(
-      "INSERT INTO answer_told (path, version, account_id, number, repo, why, by_id, reached, at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO answer_told (path, version, account_id, number, repo, why, by_id, reached, reads_here, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (path, version, account_id, ifnull(number, 0), ifnull(repo, '')) DO UPDATE " +
         "SET why = excluded.why, by_id = excluded.by_id, at = excluded.at " +
         "WHERE answer_told.by_id IS NULL AND excluded.by_id IS NOT NULL " +
         "RETURNING told_id AS toldId, account_id AS accountId, " +
-        "number, repo, why, by_id AS byId, reached, at",
+        "number, repo, why, by_id AS byId, reached, reads_here AS readsHere, at",
       answer.path,
       answer.version,
       told.accountId,
@@ -215,6 +224,7 @@ function insertTold(
       told.why,
       told.byId,
       told.reached ? 1 : 0,
+      told.readsHere ? 1 : 0,
       told.at,
     )
     .toArray()[0];

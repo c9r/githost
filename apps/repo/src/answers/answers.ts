@@ -55,6 +55,11 @@ interface ToldVal {
   readonly byId: Repo.AccountId | null;
   /** False: the account is revoked or retired, so nobody was told. */
   readonly reached: boolean;
+  /**
+   * False: their work is in another repository and they can't read this one. Nothing here was sent to
+   * them (the comment on their work told them), and a later answer isn't either.
+   */
+  readonly readsHere: boolean;
   readonly at: Repo.Millis;
 }
 
