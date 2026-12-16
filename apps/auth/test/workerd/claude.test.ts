@@ -87,7 +87,7 @@ describe("a Claude key", () => {
       "GET",
       "/claude-key",
     );
-    expect(none.body).toEqual({ key: null, containers: true });
+    expect(none.body).toEqual({ key: null, containers: true, tokens: false });
 
     const given = await give("person", "person", "  " + KEY + "\n");
     expect(given.status).toBe(200);
@@ -105,6 +105,7 @@ describe("a Claude key", () => {
         addedAt: expect.any(Number) as number,
       },
       containers: true,
+      tokens: false,
     });
 
     const rows = await runInDurableObject(stubOf("person"), (_i, state) =>
@@ -187,6 +188,7 @@ describe("a Claude key", () => {
     const given = await give("admin", "admin", token);
     expect(given.status).toBe(200);
     expect(field(field(given.body, "key"), "kind")).toBe("token");
+    expect(field(given.body, "tokens")).toBe(true);
     const rows = await runInDurableObject(stubOf("admin"), (_i, state) =>
       state.storage.sql.exec("SELECT box, kind FROM ClaudeKey").toArray(),
     );
