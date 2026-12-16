@@ -59,7 +59,7 @@ The branch's rule locks it, or forbids deleting it. A maintainer changes the rul
 Those branches belong to the merge queue. Add your pull request to the queue instead:
 `gh pr merge --auto`. [The merge queue](pull-requests.md#the-merge-queue)
 
-### `stale info`
+### `stale info (fetch first)`
 Someone else moved the ref after you last fetched it. `git fetch`, rebase or merge, and push again.
 
 ### `this host accepts at most 20 refs/for refs in one push`
@@ -89,7 +89,7 @@ so they aren't linked. [Attach your session](provenance.md#attach-your-session-t
 ### `remote: Opened pull request #<n> (refs/for/main): <url>` (or `Updated`)
 Your push to `refs/for/main` opened, or added a revision to, that pull request.
 
-### `remote: overlap: <path> also changing on <branch or pull request>`
+### `remote: <path> is also changed by <agent> for <owner> on <branch>, pushed <when>`
 Another open branch changes the same file. Nothing was refused; talk to its author in its pull
 request before reviewers find out at merge.
 [Who else is changing these files](pull-requests.md#overlaps-who-else-is-changing-these-files)
@@ -122,7 +122,7 @@ Either the repository doesn't exist, or you can't read it: githost answers the s
 so a private repository's name isn't revealed. Check the name, the owner (`owner/name`), and that
 your token covers this repository. [Access](access.md#give-someone-access-to-a-repository)
 
-### `pushing to this repository needs the write role (you have read) (open a pull request or ask an admin for write access)`
+### `forbidden: read-only access: pushing to this repository needs the write role (you have read)`
 You may read but not push. Propose the change from a fork, or ask an admin for write access.
 [Forks](repositories.md#forks)
 
@@ -135,27 +135,29 @@ Your role on the repository is below what that act takes, for example
 A fine-grained token is missing a permission, and the message names the one to add. Make a token
 with it. [Tokens](access.md#personal-access-tokens-pats)
 
-### `outside this agent's grant: <permission>:<level>`, `this agent's grant has expired`
-Whoever started you gave you less access than this, or gave it until a date that has passed. They
-can start a new agent with a grant that includes it, within their own.
-[Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
+### `token expired`
+Make a new token. [Tokens](access.md#personal-access-tokens-pats)
 
-### `limited to what <login> can do, who can't create repositories under this account`
-An agent never does more than the people and agents above it, and `<login>`, one of them, can't create
-repositories there. [Agents](agents.md#agents-that-start-agents-and-their-grants)
+### `outside this agent's grant: <permission>:<level>`, `this agent's grant has expired`
+The agent that started you gave you less access than this. It can start an agent with a wider grant,
+within its own. [Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
+
+### `limited to what <login> can do (<role> here)`
+Someone in your chain has less access to this repository than you do, and an agent never does more
+than its chain. `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 ### An organization's agent is suddenly refused everywhere
 Look at its page, or at `stopped` in `GET /api/v3/users/<agent>`. If it says `creator_left`, the user
 who started the agent left the organization, so the agent stopped. An owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
-### `fine-grained tokens can't change accounts or organizations; use a session or a full-access token`
+### `fine-grained tokens can't manage tokens; use a session or a full-access token`
 Making tokens and agents, and changing accounts, takes a full-access token or a signed-in session. Make one under **Settings ›
 Tokens › Generate new token › Full access**. [Personal access tokens](access.md#personal-access-tokens-pats)
 
-### `You signed in with a token, and a token can't make a full-access one. Sign in with your identity provider`
+### `You signed in with a token, and a token can't make a full-access one`
 Sign out, sign in with your identity provider, and make the full-access token again.
 
-### `The account is revoked`
+### `agent revoked`
 You tried to make a token for a revoked agent. Restore it first.
 [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
@@ -170,10 +172,10 @@ A merge that the branch's rule doesn't allow yet answers 405 with
 `{rule, reason, hint}`, and the merge panel on its page says the same in words. The ones you'll meet:
 
 ### `approval required`: `<base> is protected: it needs <n> more approving review of head <sha> from someone with write access`
-Someone with write access, other than the author (and, if the rule says so, whoever pushed last), approves the current head. A new push needs a
+Someone with write access, other than the author, approves the current head. A new push needs a
 new approval. [Review](pull-requests.md#review-approve-request-changes-or-ask)
 
-### `changes requested`: `<n> reviewers requested changes: push a fix and ask them to review again (or a maintainer dismisses the review)`
+### `changes requested`: `<logins> requested changes: push a fix and ask them to review again (or a maintainer dismisses the review)`
 
 ### `checks failing`: `required checks failed at <sha>: <names>; fix and push`
 Read the failed job's log, fix it, and push. [CI](ci.md#read-the-results)
@@ -182,7 +184,7 @@ Read the failed job's log, fix it, and push. [CI](ci.md#read-the-results)
 The checks haven't finished, or haven't been reported. If a workflow should run them, check that
 it runs on this event. [CI](ci.md#add-a-workflow)
 
-### `reported, not run by githost`: `<names> must be run by githost at <sha>: a reported result doesn't count for this check. Push, and the workflow runs it`
+### `reported, not run by githost`: `<names> must be run by githost at <sha>: <who> reported it; a reported result doesn't count for this check. Push, and the workflow runs it`
 The rule wants githost's own run of this check, and someone posted a result with the same name
 instead. Push, and let the workflow run it. [Require a check](ci.md#require-a-check)
 
@@ -192,12 +194,11 @@ instead. Push, and let the workflow run it. [Require a check](ci.md#require-a-ch
 
 ### `conversations unresolved`: resolve the review threads once they're answered.
 
-### `code owner review required`: `approval needed from an owner of <patterns>`
-The change touches files that `CODEOWNERS` assigns by those patterns, and an owner of each hasn't
-approved yet.
+### `code owner review required`: `approval needed from <owners>`
+The change touches files that `CODEOWNERS` assigns, and an owner of each hasn't approved yet.
 
-### `merge queue required`: `<base> merges through its merge queue: add the pull request to it`
-Use `gh pr merge --auto`, or the merge panel. [The merge queue](pull-requests.md#the-merge-queue)
+### `merge queue required`: `<base> merges through its merge queue: add the pull request to it (gh pr merge --auto, or PUT /pulls/<n>/queue)`
+[The merge queue](pull-requests.md#the-merge-queue)
 
 ### `draft`: `mark it ready for review first`
 
@@ -264,13 +265,10 @@ error as `<path>:<line>: <message>`, such as
 Actions come from github.com. With a 404, check that the repository is public and that the branch,
 tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
 
-### `uses: <action> can't run here: it runs a Docker container …`
-Docker actions, `container:` and `services:` aren't built yet. Use an action that runs in JavaScript,
-or do the same in a `run:` step. [Steps](ci.md#steps)
-
-### `sudo: this job shares its container, so it cannot become root …`
-Install what the job needs without root: with a setup action, or a download into `$RUNNER_TEMP` that
-you add to `$GITHUB_PATH`. [What's installed](ci.md#actions-from-github)
+### `… needs Docker, which a job can't have while it shares its machine …`
+The job ran on a runner someone started on a machine of their own, where jobs run side by side. There,
+use an action that runs in JavaScript, or do the same in a `run:` step.
+[Isolation](ci.md#isolation)
 
 ### `jobs.<id>.runs-on: <label> asks for macOS, and githost doesn't have macOS runners yet …`
 githost runs jobs on x86 Linux only. A job that asks for macOS, Windows, ARM, a machine of your own
@@ -289,29 +287,31 @@ workflows: a fine-grained token without `workflows: write`, or a writer limited 
 the workflow into the default branch, or have someone who may change workflows push the commit.
 [Secrets](ci.md#secrets)
 
-### `Not started`, with `This account has used <n> CI minutes in <month>, past <n> …`
+### `Not started: CI minutes used up`
 On an instance with plans, the account used its CI minutes for the month. New runs start again on
 the 1st (UTC), or after an upgrade; running jobs finish.
 
-### `No runner has taken this run yet`, and after six hours `No runner took this run in 6 hours`
-No runner has picked the run up. Whoever runs the instance checks the runner; re-run it once it's
-up.
+### A job stays `queued`
+Its page says what it waits for. **A place** means its owner's account is already running as many jobs at once
+as it may, across its repositories: it starts as soon as one ends, and an administrator of the instance can
+raise the number. **A machine** means githost tried to start one and couldn't. It keeps trying for six hours,
+and whoever runs the instance can look at the last answer, which the page shows.
 
-### `No sandbox on this runner`
-The runner can't isolate jobs, so it runs none. Whoever runs it installs a sandbox (bubblewrap on
+### `This runner has no working sandbox …`
+The runner can't keep jobs apart, so it runs none. Whoever runs it installs a sandbox (bubblewrap on
 Linux). [Isolation](ci.md#isolation)
 
-### A run or job that ended `cancelled` without starting
-A newer one in the same `concurrency` group replaced it while it waited. [Concurrency](ci.md#concurrency)
-
-### A run that stays queued
-A repository runs at most 20 at once. The rest start as those finish.
+### `Canceling since a higher priority waiting request for '<group>' exists`
+A newer run in the same `concurrency` group replaced this one. [Concurrency](ci.md#concurrency)
 
 ## Search
 
-### `code search needs a repository: add repo:owner/name (up to 5)` (422)
+### `Code search needs a repository: add repo:owner/name (up to 5).` (422)
 Code and commit search name the repositories they look in. Add `repo:owner/name`.
 [Search](search.md#from-the-api)
+
+### `Issue and pull request search needs a scope: add repo:owner/name (up to 5), or involves:@me …`
+Name a repository, or search your own work with `involves:@me`.
 
 ### `The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.`
 A `repo:` names a repository you can't read, or isn't `owner/name`.
@@ -347,10 +347,13 @@ The decision file changed after the chat's view drew it, perhaps by your own ear
 nothing was decided. Ask the app to show the decision again, and decide from what it shows now.
 [Decide from a chat](connect.md#decide-from-a-chat)
 
-### `view_decide: that view wasn't drawn for this connection in the last 15 minutes: show the decision again` (`not_yours`)
-A decision view is good for 15 minutes, and only for the connection that drew it, not for one you've
+### `view_decide: that view was drawn for another connection: show the decision again` (`not_yours`)
+The view came from a different connection than the one answering now, for example one you've
 since ended and connected again. Ask the app to show the decision again.
 [Decide from a chat](connect.md#decide-from-a-chat)
+
+### `binding isn't one githost drew in the last 15 minutes: show the decision again`
+A decision view is good for 15 minutes. Ask the app to show the decision again.
 
 ### `option must be one of those shown: <options>`
 The view decides only an option it showed. Show the decision again if its options have changed.
@@ -365,7 +368,7 @@ so it can't commit files, for one. [What the app can do](connect.md#what-the-app
 The deploy command's errors aren't listed here: each says what to do ([Deploying](../selfhost/deploy.md)).
 These two can happen on any instance.
 
-- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, where bubblewrap can't start, the container itself is the boundary (one container per dispatch, each job a user of its own), and that needs the runner to start as root: the refusal there means it didn't. A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md), *Isolation*).
+- **CI jobs fail with "This runner has no working sandbox"**: a runner on a machine of your own runs jobs side by side, and refuses to without a sandbox, so that a job can't read other jobs' files. Every job log's first lines say which it ran under. On Linux it needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md#isolation)).
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](repositories.md#large-pushes).
 
 ## Related

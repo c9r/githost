@@ -84,12 +84,23 @@ function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   return ReachSql.selectMember(access.context.sql, p.id)?.role === "owner";
 }
 
-/** The owner, or any member of the org: who may read the Tenant's people and teams. */
+/**
+ * The owner, or any member of the org: who may read the Tenant's people and teams. An agent is inside
+ * an org only as its role is judged: it, everyone in its chain and its person are each members, and
+ * its grant and token read every repository, so one narrowed to some doesn't read who's here.
+ */
 function isInside(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   if (isOwner(access, p)) return true;
   const t = access.context.entity;
   if (t.kind === "User") return p.kind === "agent" && p.owner === t.tenantId;
-  return ReachSql.selectMember(access.context.sql, p.id) !== undefined;
+  const { sql } = access.context;
+  if (p.kind !== "agent") return ReachSql.selectMember(sql, p.id) !== undefined;
+  const owner = p.owner === null || p.owner === t.tenantId ? [] : [p.owner];
+  return (
+    [p.id, ...p.chain, ...owner].every(
+      (id) => ReachSql.selectMember(sql, id) !== undefined,
+    ) && refusalWithin(access, p, null, "metadata", "read") === null
+  );
 }
 
 /**
@@ -351,17 +362,14 @@ function heldGrant(context: Tenant.Context, accountId: number): HomeGrant {
  * `GET /reach/grants/:accountId` (one Tenant → Tenant call, repo's own seal). An agent whose home
  * holds no grant row (or one that doesn't parse) is refused, 403 `no-grant`: auth delivers every
  * agent's grant at its construction, so a missing row is never read as unrestricted.
- * `writes`: the repository it's asked for a write in, or null.
  */
 async function homeGrant(
   context: Tenant.Context,
   accountId: number,
   homeId: number,
-  writes: number | null,
 ): Promise<HomeGrant> {
   if (homeId === context.entity.tenantId) {
-    const held = heldGrant(context, accountId);
-    return held;
+    return heldGrant(context, accountId);
   }
   const home: Tenant.Ref = { tenantId: homeId };
   const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
@@ -373,7 +381,6 @@ async function homeGrant(
       { TenantDomain: context.env.TenantDomain, token },
       home,
       accountId,
-      writes,
     );
     return {
       version: answer.version,

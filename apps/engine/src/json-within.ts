@@ -1,4 +1,4 @@
-// A JSON answer read up to a byte cap (engine-client.ts's code actions): refused past it, whether
+// A body read up to a byte cap (engine-client.ts's code actions, plan-route.ts): refused past it, whether
 // its length is declared or only seen as it streams, before parsing. Typed by what it reads, so it
 // checks under Node's types (its test) and Workers' alike.
 
@@ -27,13 +27,26 @@ function chunkOf(read: unknown): Uint8Array | null {
  * as the stream crosses it, before parsing.
  */
 export async function jsonWithin(res: JsonBody, max: number): Promise<unknown> {
+  const bytes = await bytesWithin(res, max, {
+    status: 502,
+    type: "engine",
+    message: "engine: the answer is over " + String(max / 1024 / 1024) + " MiB",
+  });
+  return bytes === null ? null : JSON.parse(new TextDecoder().decode(bytes));
+}
+
+/** A body's bytes, up to `max` of them, else `over` thrown; null for none. */
+export async function bytesWithin(
+  res: JsonBody,
+  max: number,
+  over: {
+    readonly status: number;
+    readonly type: string;
+    readonly message: string;
+  },
+): Promise<Uint8Array | null> {
   const tooLarge = (): never => {
-    throw new HttpError({
-      status: 502,
-      type: "engine",
-      message:
-        "engine: the answer is over " + String(max / 1024 / 1024) + " MiB",
-    });
+    throw new HttpError(over);
   };
   const declared = Number(res.headers.get("content-length") ?? NaN);
   if (Number.isFinite(declared) && declared > max) {
@@ -60,5 +73,5 @@ export async function jsonWithin(res: JsonBody, max: number): Promise<unknown> {
     bytes.set(p, at);
     at += p.byteLength;
   }
-  return JSON.parse(new TextDecoder().decode(bytes));
+  return bytes;
 }

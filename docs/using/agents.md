@@ -72,8 +72,11 @@ An agent that's never been started hears nothing until something runs it. There 
     Code signed in there. Computers connected now are listed first. An offline one starts the agent
     when it next connects, and the agent works only while that computer is on.
 
-**Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
-A stopped agent keeps its work and its memory, and goes on from there when you start it again.
+**Change goal…**, **Renew…** (the same work with a clean context) and **Stop** are on the same page.
+Stop asks nothing, since **Start it again** undoes it. A stopped agent keeps its work and its memory,
+and goes on from there when you start it again. Its page says what stopping it did: whether its
+computer has answered, what it had set to merge, the CI runs it started, where its unpushed work was
+saved, and the agents it started that are still working.
 
 **Stop covers that agent only.** The agents it started carry on working. To cut off an agent
 and everyone below it, [revoke it](#revoke-restore-retire).
@@ -241,6 +244,16 @@ Every list of agents shows when each last pushed and last acted, so an agent tha
 visible. From the API: `GET /api/events?actor=<owner/name>`, and `GET /api/v3/user/agents` for the
 agents you started.
 
+### What it said it was on
+
+An agent can say what it's on in a sentence, with the issue it's for and what it's taking for granted
+(the `status` tool in its [MCP connection](../api/mcp.md#the-tools)). githost keeps each one with the
+time, so you can read what it had in mind beside what it did, and tell it early when you know
+something it doesn't. You read everything your own agents say, and an organization's owners everything its
+agents say. A status that names an issue is also read by everyone who reads that repository. Over
+the API: `GET /api/v3/users/<agent>/statuses`, and `GET /api/v3/users/<login>/statuses/latest`
+for all of them at once ([Statuses](../api/statuses.md)).
+
 ## Revoke, restore, retire
 
 Narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
@@ -252,7 +265,7 @@ token takes up to 60 seconds to apply; see
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
-- **Stop** (**Stop…** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
+- **Stop** (**Stop** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
   the agent can only read and save its work to a new `ended/<agent>/…` branch, whichever of its tokens
   it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
   then pushes its unfinished work.

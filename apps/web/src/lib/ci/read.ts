@@ -16,10 +16,7 @@
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import type * as Ci from "@githost/repo/ci";
 import { HttpError } from "@githost/lib/http-error";
-import {
-  dispatchInputsOf,
-  type DispatchInput,
-} from "@githost/repo/ci-triggers";
+import { dispatchInputsOf, type DispatchInput } from "@githost/repo/ci-inputs";
 import * as CiClient from "@githost/repo/ci-client";
 import { rerunClosed } from "@githost/repo/ci-rerun";
 import { downloadJobSummary } from "@githost/repo/ci-service-client";
@@ -120,17 +117,6 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
       r.status === "completed"
         ? { state: r.dispatch.state, error: r.dispatch.error }
         : null,
-    // Not yet handed to a runner: githost keeps trying.
-    waiting_for_runner:
-      r.dispatch !== null &&
-      r.dispatch.state !== "sent" &&
-      r.status !== "completed"
-        ? {
-            tries: r.dispatch.tries,
-            next_try_at: isoOrNull(r.dispatch.nextAt),
-            last_error: r.dispatch.error,
-          }
-        : null,
   };
 }
 
@@ -152,6 +138,7 @@ export function jobOf(c: Ci.CheckVal): CiJob {
     completed_at: isoOrNull(c.completedAt),
     workflow_name: c.workflowName,
     summary_bytes: c.summaryBytes,
+    waits_for: c.waitsFor,
     steps: c.steps.map((s) => ({
       number: s.number,
       name: s.name,
@@ -490,6 +477,21 @@ export async function commitChecks(
   oid: string,
   after: string | undefined,
 ): Promise<CommitChecks> {
+  const read = await readChecks(s, repoId, oid, after);
+  return read.drawn(await people(s, read.people));
+}
+
+/** The same, for a page that names its checks' people beside its own: one call fewer, and no names yet. */
+export async function readChecks(
+  s: Services,
+  repoId: number,
+  oid: string,
+  after: string | undefined,
+): Promise<{
+  /** Whom the checks name. */
+  readonly people: readonly number[];
+  readonly drawn: (who: People) => CommitChecks;
+}> {
   const checks = (cursor: string | undefined) =>
     onRepo(s, "repo ci checks", (a) =>
       CiClient.listChecks(a, repoId, oid, {
@@ -508,18 +510,11 @@ export async function commitChecks(
   const next = first.next === null ? null : (slice ?? first).next;
   const cut =
     first.next !== null || combined.totalCount > combined.statuses.length;
-  const [who, states] = await Promise.all([
-    people(s, [
-      ...first.items.map((c) => c.creator.accountId),
-      ...chunk.map((c) => c.creator.accountId),
-      ...combined.statuses.map((st) => st.creator.accountId),
-    ]),
-    cut
-      ? onRepo(s, "repo ci states", (a) =>
-          CiClient.commitStates(a, repoId, [oid]),
-        )
-      : null,
-  ]);
+  const states = cut
+    ? await onRepo(s, "repo ci states", (a) =>
+        CiClient.commitStates(a, repoId, [oid]),
+      )
+    : null;
   const rollup = states?.[0] === undefined ? null : commitStateOf(states[0]);
   // The roll-up counts statuses too: the check runs are the rest.
   const hidden =
@@ -527,17 +522,24 @@ export async function commitChecks(
       ? null
       : rollup.total - combined.totalCount - first.items.length - chunk.length;
   return {
-    head: first.items.map((c) => checkRunOf(c, who)),
-    chunk: chunk.map((c) => checkRunOf(c, who)),
-    more:
-      next === null
-        ? null
-        : {
-            n: hidden === null ? null : exactly(Math.max(0, hidden)),
-            after: next,
-          },
-    statuses: combined.statuses.map((st) => statusOf(st, who)),
-    rollup,
+    people: [
+      ...first.items.map((c) => c.creator.accountId),
+      ...chunk.map((c) => c.creator.accountId),
+      ...combined.statuses.map((st) => st.creator.accountId),
+    ],
+    drawn: (who) => ({
+      head: first.items.map((c) => checkRunOf(c, who)),
+      chunk: chunk.map((c) => checkRunOf(c, who)),
+      more:
+        next === null
+          ? null
+          : {
+              n: hidden === null ? null : exactly(Math.max(0, hidden)),
+              after: next,
+            },
+      statuses: combined.statuses.map((st) => statusOf(st, who)),
+      rollup,
+    }),
   };
 }
 

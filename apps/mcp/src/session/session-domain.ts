@@ -108,7 +108,6 @@ async function callerOf(
         return acting.claims;
       case "runner":
       case "job":
-      case "dispatch":
         break;
     }
   throw new HttpError({

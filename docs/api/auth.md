@@ -83,7 +83,8 @@ already has as many identities as allowed.
 `{"role": "member"|"owner"}` → `{"login", "role", "restore": true}`. Restores an organization's
 member as a backup recorded them: added at once, where the owners' `PUT /api/v3/orgs/:org/memberships/:username`
 invites anyone who isn't the org's or the inviter's own agent (organization invitations, below).
-The `member_added` event carries `"restore": true`. `404` for an unknown org or account.
+The `member_added` event carries `"restore": true`. An agent is restored
+as `member` only, and a person's agent after its person (422). `404` for an unknown org or account.
 
 ### `POST /api/admin/repos` (admin)
 

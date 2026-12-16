@@ -182,6 +182,29 @@ class KeysDomain extends DurableObject<Env> {
         return noContent();
       case "GET /agents/:agentId(\\d+)":
         return json(KeysOps.givenTo(access, agentId, Date.now()));
+      case "POST /asks":
+        return json(
+          KeysOps.ask(
+            access,
+            KeysParse.parseAsk(await readObject(request)),
+            Date.now(),
+          ),
+          201,
+        );
+      case "GET /asks":
+        return json(KeysOps.asks(access));
+      case "PUT /asks/:id(\\d+)":
+        return json(
+          await KeysOps.answer(
+            access,
+            Number(params["id"]),
+            KeysParse.parseAnswer(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "DELETE /asks/:id(\\d+)":
+        KeysOps.decline(access, Number(params["id"]));
+        return noContent();
       case "GET /held":
         return json(await KeysOps.held(access));
       case "POST /use": {

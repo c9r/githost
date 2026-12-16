@@ -9,6 +9,7 @@
 //   bypass. The accounts half of backup.ts restores team grants by slug.
 // JSON that embeds ids is rewritten by its column's shape (JSON_SHAPES), never guessed: an id left
 // as it was would name whoever has that id here, and in a protection rule's bypass list that grants.
+import * as Said from "../said/said.ts";
 import { withoutWords } from "../events/words.ts";
 import type { IdKind } from "./export.ts";
 
@@ -28,6 +29,7 @@ const ACCOUNT_KEYS = new Set([
   "ownerId",
   "agentId",
   "askedBy",
+  "byId",
   "holder",
   "from",
   "to",
@@ -62,7 +64,8 @@ type Shape =
  * rewrites itself (watches_versions.thing_id, packs.key and merged).
  */
 const JSON_SHAPES: Readonly<Record<string, Readonly<Record<string, Shape>>>> = {
-  commit_pushes: { chain: "accounts" },
+  said: { answered: "walk" },
+  acts: { chain: "accounts" },
   repo_events: { payload: "walk", mentions: "accounts" },
   issue_events: { data: "walk" },
   issue_comments: { reach: "keyed" },
@@ -180,6 +183,12 @@ function remapRow(
     const i = at(column);
     const v = out[i];
     if (i >= 0 && typeof v === "string") out[i] = rewriteJson(r, shape, v);
+  }
+  // A status's number is its old home's: renumbered by its row, so it's never taken for one a home
+  // here said, nor for another restored one whose home became the ghost too.
+  if (table === "said") {
+    const seq = out[at("seq")];
+    if (typeof seq === "number") out[at("status_id")] = Said.RESTORED + seq;
   }
   // An archive made while events still kept words doesn't bring them back.
   const said = at(
