@@ -1,7 +1,13 @@
 // The claude aspect's wire types: the Claude API key a person or an organization gives githost, which
 // its agents run on in githost's containers. The account pays Anthropic for it directly. auth keeps
 // it sealed to the engine Worker and can't read it back, so nothing answers it: a view says only that
-// there is one, who gave it, and when.
+// there is one, which kind, who gave it, and when.
+//
+// The other kind is a Claude subscription's long-lived token (`claude setup-token`), which only the
+// instance's own administrators may give, for their own agents. Anthropic asks that nobody else keep
+// a subscriber's sign-in ("developers may not collect, store, or intermediate Claude.ai credentials
+// or session tokens"; program projects/product/notebooks/claude-keys.md), and an administrator's
+// subscription on githost they run is theirs on their own machines.
 
 /** A key, at most, in characters: Anthropic's are about 110. */
 const MAX_CLAUDE_KEY = 512;
@@ -9,10 +15,16 @@ const MAX_CLAUDE_KEY = 512;
 const CLAUDE_KEY = /^sk-ant-[\x21-\x7e]+$/;
 /** A Claude subscription's token, which api.anthropic.com doesn't take as an API key. */
 const CLAUDE_OAUTH = /^sk-ant-o[ar]t/;
+
+/** Which a key is: an Anthropic API key, or a subscription's token. */
+type ClaudeKeyKind = "key" | "token";
 /** Anthropic's API, the one place a real key is sent. */
 const ANTHROPIC = "https://api.anthropic.com";
-/** A key nobody could take for a real one, as the engine's MADE_UP: what a stand-in for Claude is sent. */
-const MADE_UP = /^(?:sk-ant-)?stand-in-/;
+/**
+ * A key nobody could take for a real one, as the engine's MADE_UP: what a stand-in for Claude is sent.
+ * A made-up token is `sk-ant-oat01-stand-in-…`.
+ */
+const MADE_UP = /^(?:sk-ant-(?:oat01-)?)?stand-in-/;
 
 /** What a key's box is bound to (lib's sealed-box.ts): its use, and the account it's kept at. */
 function boxContext(accountId: number): string {
@@ -39,10 +51,12 @@ function containersOn(setting: string): boolean {
 /** PUT /claude-key. */
 interface ClaudeKeyBody {
   readonly key: string;
+  readonly kind: ClaudeKeyKind;
 }
 
 /** The key as its account sees it: never the key. */
 interface ClaudeKeyView {
+  readonly kind: ClaudeKeyKind;
   readonly addedBy: number;
   readonly addedAt: number;
 }
@@ -57,6 +71,7 @@ interface ClaudeKeyAnswer {
 type ClaudeKeyRow = {
   readonly accountId: number;
   readonly box: string;
+  readonly kind: ClaudeKeyKind;
   readonly addedBy: number;
   readonly addedAt: number;
 };
@@ -78,6 +93,7 @@ type ClaudeSpend =
 export type {
   ClaudeKeyAnswer as KeyAnswer,
   ClaudeKeyBody as KeyBody,
+  ClaudeKeyKind as KeyKind,
   ClaudeKeyRow as KeyRow,
   ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,

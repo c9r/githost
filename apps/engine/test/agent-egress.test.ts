@@ -271,6 +271,25 @@ void describe("ContainerEgress", () => {
     assert.equal(asked.length, 2);
   });
 
+  void it("calls Claude with an administrator's subscription token as a bearer, and the container never sees it", async () => {
+    const token = "sk-ant-oat01-stand-in-mine";
+    spend = {
+      status: 200,
+      body: JSON.stringify({
+        may: true,
+        ownerId: MINE.ownerId,
+        box: await sealBox(CLAUDE_PUBLIC_KEYS, boxContext(MINE.ownerId), token),
+      }),
+    };
+    says = { status: 200, body: `you sent ${token}` };
+    const r = await call("POST", "/claude/v1/messages", SENT);
+    assert.deepEqual(r, { status: 200, body: "you sent [hidden]" });
+    const sent = claude.at(-1);
+    assert.ok(sent !== undefined);
+    assert.equal(sent.headers.authorization, "Bearer " + token);
+    assert.equal(sent.headers["x-api-key"], undefined);
+  });
+
   void it("keeps the key from every other Claude route", async () => {
     for (const [method, path] of [
       ["POST", "/claude/v1/messages/batches"],
@@ -377,7 +396,8 @@ void describe("ContainerEgress", () => {
     // Made up, but not plainly so; CLAUDE_API here is a stand-in.
     for (const key of [
       "sk-ant-api03-abc",
-      "sk-ant-oat01-stand-in-",
+      "sk-ant-oat01-abc",
+      "sk-ant-oat02-stand-in-",
       "standin-token",
     ]) {
       spend = {
