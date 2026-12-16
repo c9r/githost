@@ -1346,6 +1346,8 @@ const SERVICE_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "POST",
     path: "/service/rate/charge",
+    // As /rate/charge: a stopped agent still saves its work to ended/<login>/ over git.
+    whileStopped: true,
     accepts: [service(["git"], "rate")],
     subrequests: 1,
     summary:

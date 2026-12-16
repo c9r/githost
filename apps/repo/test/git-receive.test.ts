@@ -2551,7 +2551,12 @@ describe("RepoService POST /git/receive", () => {
     );
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
-      n: [".github/workflows/", ".githost/workflows/", ".githost/register.ts"],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
     });
     expect(narrow).toMatchObject({
       report: {
@@ -2568,7 +2573,8 @@ describe("RepoService POST /git/receive", () => {
       branches,
       engine,
     );
-    expect(calls[1]?.head.pathGrant).toBeNull();
+    // Still held off the repository's config, which takes administration: write.
+    expect(calls[1]?.head.pathGrant).toEqual({ s: [], n: [".githost/config"] });
     expect(wide).toMatchObject({
       report: {
         refs: branches.map(({ ref }) => ({ ref, ok: true })),
@@ -3530,6 +3536,7 @@ describe("a stopped agent's push", () => {
   it("saves its work to its own ended/ branch, and that starts no workflow and no push hook", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
+    const logged = vi.spyOn(console, "log");
     expect(
       await push(
         await pushClaim(stopped),
@@ -3540,6 +3547,26 @@ describe("a stopped agent's push", () => {
     ).toEqual({ report: { unpack: "ok", refs: [{ ref: SAVED, ok: true }] } });
     expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toBeDefined();
     expect(await started(r.repoId)).toEqual([]);
+    // The save is audited on its own line: what, where, and under whose stop.
+    const audit = logged.mock.calls
+      .map(([line]: unknown[]) => line)
+      .filter(
+        (line): line is string =>
+          typeof line === "string" && line.includes('"stopped-save"'),
+      )
+      .map((line): unknown => JSON.parse(line));
+    logged.mockRestore();
+    expect(audit).toEqual([
+      expect.objectContaining({
+        event: "stopped-save",
+        repoId: r.repoId,
+        ref: SAVED,
+        commit: A,
+        login: "helper",
+        stoppedBy: "mona",
+        stoppedAt: 1_700_000_000_000,
+      }),
+    ]);
   });
 
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
