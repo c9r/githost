@@ -17,6 +17,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
+import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type {
   CodeAction,
@@ -3519,12 +3520,12 @@ describe("a stopped agent's push", () => {
     stopped: { at: 1_700_000_000_000, by: "mona" },
   };
   const SAVED = "refs/heads/ended/helper/20261215T2315Z";
-  /** What the write queued that would start something: a workflow, or a `push` hook. */
+  /** What the write queued that would set something off: a workflow, a `push` hook, a webhook. */
   const started = (repoId: number): Promise<string[]> =>
     sql(repoId, (q) =>
       q
         .exec<{ type: string }>(
-          "SELECT type FROM actor_queue WHERE type IN ('ci/dispatch', 'pushhooks/event') ORDER BY type",
+          "SELECT type FROM actor_queue WHERE type IN ('ci/dispatch', 'pushhooks/event', 'webhooks/fanout') ORDER BY type",
         )
         .toArray()
         .map((row) => row.type),
@@ -3569,10 +3570,25 @@ describe("a stopped agent's push", () => {
         Date.now(),
       ),
     );
+    // And a webhook that hears every push and every branch made.
+    await sql(r.repoId, (q) =>
+      WebhooksSql.insert(
+        q,
+        {
+          active: true,
+          events: ["push", "create"],
+          url: "https://hooks.example/acme",
+          contentType: "json",
+          insecureSsl: false,
+          sealedSecret: null,
+        },
+        Date.now(),
+      ),
+    );
     return r;
   };
 
-  it("saves its work to its own ended/ branch, and that starts no workflow and no push hook", async () => {
+  it("saves its work to its own ended/ branch, kept in the log, and that sets off no workflow, push hook or webhook", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
     const logged = vi.spyOn(console, "log");
@@ -3606,6 +3622,54 @@ describe("a stopped agent's push", () => {
         stoppedAt: 1_700_000_000_000,
       }),
     ]);
+    // The push is in the repository's log (and so its feed), as any push is.
+    expect(
+      await sql(r.repoId, (q) =>
+        q
+          .exec<{ id: string }>(
+            "SELECT subject_id AS id FROM repo_events WHERE type = 'refs.pushed'",
+          )
+          .toArray()
+          .map((e) => e.id),
+      ),
+    ).toEqual([SAVED]);
+  });
+
+  it("keeps saved work as it was: no update or deletion of it, stopped or running", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    await push(
+      await pushClaim(stopped),
+      r.name,
+      [{ ref: SAVED, old: ZERO_OID, new: A }],
+      engine,
+    );
+    // An update (forced or not: either way it isn't a new ref) and a deletion.
+    for (const who of [stopped, helper])
+      for (const next of [B, ZERO_OID])
+        expect(
+          await push(
+            await pushClaim(who),
+            r.name,
+            [{ ref: SAVED, old: A, new: next }],
+            engine,
+          ),
+          `${who.stopped === undefined ? "running" : "stopped"} ${next}`,
+        ).toMatchObject({
+          report: {
+            refs: [
+              {
+                ref: SAVED,
+                error: expect.stringContaining(
+                  "never updated or deleted",
+                ) as unknown,
+              },
+            ],
+          },
+        });
+    expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toMatchObject({
+      oid: A,
+    });
   });
 
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
@@ -3639,7 +3703,11 @@ describe("a stopped agent's push", () => {
         engine,
       ),
     ).toMatchObject({ report: { refs: [{ ok: true }] } });
-    expect(await started(r.repoId)).toEqual(["ci/dispatch", "pushhooks/event"]);
+    expect(await started(r.repoId)).toEqual([
+      "ci/dispatch",
+      "pushhooks/event",
+      "webhooks/fanout",
+    ]);
   });
 
   it("is refused at a route of its own: an issue, a comment, a merge", async () => {
