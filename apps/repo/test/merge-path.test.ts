@@ -14,6 +14,8 @@ import type {
   HookChanges,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
+import { HttpError } from "@githost/lib/http-error";
+import { BRANCH_LOCKED } from "../src/repo/can.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
@@ -1348,6 +1350,29 @@ describe("MergePath", () => {
     expect(out.by).not.toBeNull();
   });
 
+  it("turns auto-merge off for an enabler whose access went, and waits out a refusal that passes", () => {
+    const lost = (init: ConstructorParameters<typeof HttpError>[0]) =>
+      MergeActor.enablerLost(new HttpError(init));
+    expect([
+      lost({ status: 401, type: "grant-expired", message: "expired" }),
+      lost({ status: 404, message: "Not Found" }),
+      lost({ status: 403, type: "forbidden", message: "needs pulls:merge" }),
+      // A locked base (an admin unlocks it), a rate refusal.
+      lost({
+        status: 403,
+        type: "forbidden",
+        message: BRANCH_LOCKED + " (a maintainer unlocks it)",
+      }),
+      lost({ status: 429, message: "slow down" }),
+    ]).toEqual([
+      "their grant ended: expired",
+      "the enabler may no longer merge here",
+      "the enabler may no longer merge: needs pulls:merge",
+      null,
+      null,
+    ]);
+  });
+
   it("merge/auto merges as an agent by what it may do now, and turns off once that isn't merging", async () => {
     const attempt = (role: "write" | "read") =>
       withCollab(async (base) => {
@@ -1409,11 +1434,19 @@ describe("MergePath", () => {
         return {
           tip: tipOf(access),
           auto: MergeSql.selectAutoMerge(context.sql, n),
+          off: EventsSql.selectAfter(context.sql, 0, 1000)
+            .map((e) => e.type)
+            .filter((t) => t.startsWith("merge.auto_merge_")),
         };
       });
-    expect((await attempt(3)).tip).toBe(C);
-    // Narrowed or revoked since (A-91): nothing lands, and auto-merge is off.
-    expect(await attempt(4)).toEqual({ tip: A, auto: null });
+    expect((await attempt("write")).tip).toBe(C);
+    // Narrowed since (A-91): nothing lands, and auto-merge is off, disabled as GitHub says it when
+    // whoever turned it on loses write, not refused.
+    expect(await attempt("read")).toEqual({
+      tip: A,
+      auto: null,
+      off: ["merge.auto_merge_enabled", "merge.auto_merge_disabled"],
+    });
   });
 });
 
