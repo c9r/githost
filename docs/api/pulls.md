@@ -671,7 +671,8 @@ collaborators with write access or more; at most 15.
 
 A protection rule's `required_pull_request_reviews.require_code_owner_reviews` makes each set
 need an approval at the head from one of its owners (merge blocker `require_code_owner_reviews`,
-naming the owners still needed). The author's own approval never counts. A team owner is met by
+naming the owners still needed). The author's own approval never counts, nor one that counts as the
+author's ([accounts](accounts.md#agents-that-make-agents)). A team owner is met by
 an approver who was in the team when they approved: the approval keeps the approver's teams,
 and a later change to the team isn't seen until they approve again. A truncated list can't be
 met by reviews and blocks (an admin merges, if `enforce_admins` is off, or split the pull

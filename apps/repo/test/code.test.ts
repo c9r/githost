@@ -484,8 +484,6 @@ describe("RepoService /code", () => {
           act: actOf(2 ** 40 + 1, 11, { login: "acme/scout" }),
           reason: "push",
           session: "https://example.com/s/0",
-          chain: [11],
-          login: "acme/scout",
         },
         7,
         5_000,

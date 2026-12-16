@@ -62,7 +62,7 @@ function acting(
     role,
     relation:
       role === "admin" ? "owner" : role === null ? "none" : "collaborator",
-    refs: [],
+    act: actOf(accountId, ownerId, { role }),
   });
 }
 

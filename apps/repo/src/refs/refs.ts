@@ -2,6 +2,7 @@
 // them, and their results. The compare-and-swap runs inside the caller's transactionSync, with the
 // pack row (plat-pack's receive) or the merge's commit, so refs never point at objects not listed.
 import type * as Repo from "../repo/repo.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
 
 /** The all-zero id: a ref that doesn't exist (as `old`, a create; as `new`, a delete). */
 const ZERO_OID = "0".repeat(40);
@@ -107,6 +108,11 @@ interface RefWrite {
   /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
   readonly chain: readonly Repo.AccountId[];
+  /**
+   * can()'s `countsAs`: whom a required review counts `by` as; null, itself. Never left out: a write
+   * that forgot it would count an agent nobody gave a role as itself.
+   */
+  readonly countsAs: Reach.CountsAs | null;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
   /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */

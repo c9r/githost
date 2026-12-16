@@ -452,6 +452,7 @@ async function commitFiles(
           reason: "push",
           session: null,
           chain: answer.subject.chain,
+          countsAs: answer.countsAs,
           login,
           // Its edits are inside the caller's paths, and its parent is or was a tip.
           accepted: true,

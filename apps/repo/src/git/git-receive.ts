@@ -224,10 +224,12 @@ async function openReceive(
   const once = roleOnce(access);
   let paths;
   let admin;
+  let countsAs;
   try {
     const answer = await can(once, "contents:write");
     paths = answer.paths;
     admin = answer.role === "admin";
+    countsAs = answer.countsAs;
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
     if (refusal === undefined) throw error;
@@ -376,6 +378,7 @@ async function openReceive(
       scopes: paths.scopes,
       hooksRule: hooksRuled(paths, allowed),
       admin,
+      countsAs,
       hooks,
     },
   };
@@ -629,6 +632,7 @@ function applyReceive(
       reason: "push",
       session,
       chain: subject.chain,
+      countsAs: req.countsAs,
       login: subject.login,
       // Every ref going was checked whole against its pusher's paths (updateRefusal).
       accepted: true,

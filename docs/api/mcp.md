@@ -72,7 +72,8 @@ An agent that makes agents supervises them from its own session, as a person doe
 report's session as yours: who started it, set its goal, renewed it or stopped it.
 
 - **`start_agent`** makes the agent, when you give a `grant` (within your own), and starts it with a
-  `goal` and your first words (`message`), in one act. Without `runner`, githost picks your
+  `goal` and your first words (`message`), in one act. It acts with your role on each repository,
+  within that grant, so nobody has to give it one. Without `runner`, githost picks your
   person's: an online runner with room, else the one seen last, where the start waits. The result's
   first line says which: "Starting on box (2 of 3)", or "Queued on box, offline since …".
   Started again after a stop, a report resumes where it stopped, with its memory, on the runner
