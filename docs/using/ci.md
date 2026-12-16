@@ -160,8 +160,11 @@ even by YAML 1.1 tools that make it `true`.
     compared with the commit's first parent; a root commit counts every file as changed.
     Path filters aren't evaluated for tag pushes (as on GitHub).
   - Branch deletions don't run workflows.
-- **pull_request**: `types` (default `opened`, `synchronize`, `reopened`), `branches`,
-  `branches-ignore` (matched against the **base** branch), `paths`, `paths-ignore`.
+- **pull_request**: `types` (default `opened`, `synchronize`, `reopened`; any of GitHub's, such as
+  `labeled`, `closed` or `ready_for_review`), `branches`, `branches-ignore` (matched against the
+  **base** branch), `paths`, `paths-ignore`. `github.event` is the body GitHub's webhook has, so
+  `github.event.pull_request.merged` and `github.event.label.name` read as they do there. The run is
+  at the pull's head, whatever the type.
 - **merge_group**: `types` (only `checks_requested`, the default), `branches`,
   `branches-ignore` (matched against the branch the group merges into). No `paths` filters, as
   on GitHub.
@@ -175,8 +178,7 @@ even by YAML 1.1 tools that make it `true`.
 - **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
   requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
 - **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
-  are accepted so existing files parse, and don't start anything yet. Nor do `pull_request`'s other
-  types (`labeled`, `closed`, ...). The workflow's page under **Actions** names the ones its file asks
+  are accepted so existing files parse, and don't start anything yet. The workflow's page under **Actions** names the ones its file asks
   for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
 
 #### Schedules and issues
@@ -716,7 +718,8 @@ and the run shows it is waiting for a runner; past that the run fails saying no 
   name, so `GET …/commits/<sha>/check-runs` shows CI jobs and agents' own check runs together.
   Branch protection requires check names or status contexts.
 - **Re-run** makes a new attempt. Re-running failed jobs runs them and the jobs that need them;
-  the rest keep their results and logs. **Cancel** tells the runner at once, and again in reply to its
+  the rest keep their results and logs. **Re-run this job**, on a job's page, does the same for
+  that one job. **Cancel** tells the runner at once, and again in reply to its
   next report.
 - **Concurrency groups** ([above](#concurrency)) are kept by the repository: the runner evaluates
   a group and asks for a place when it registers a run (or before it starts a job), then asks

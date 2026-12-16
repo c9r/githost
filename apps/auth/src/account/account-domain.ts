@@ -277,6 +277,8 @@ class AccountDomain extends DurableObject<Env> {
         return await RateLimitDomain.postCharge(access, request);
       case "POST /rate/late":
         return await RateLimitDomain.postLate(access, request);
+      case "POST /rate/lease":
+        return await RateLimitDomain.postLease(access, request);
       case "GET /rate":
         return await RateLimitDomain.getRate(access);
       case "PUT /rate":
@@ -393,6 +395,8 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getList(access, url);
       case "GET /session/token":
         return await SessionDomain.getToken(access, url);
+      case "POST /session/mod":
+        return await SessionDomain.postMod(access, request);
       case "GET /session/ends":
         return SessionDomain.getEnds(access);
       case "POST /session/moved":
@@ -448,6 +452,8 @@ class AccountDomain extends DurableObject<Env> {
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":
         return await BudgetDomain.postFund(access, request);
+      case "POST /budget/above":
+        return await BudgetDomain.postAbove(access, request);
       case "POST /connector/codes":
         return await ConnectorDomain.postCodes(access, request);
       case "POST /connector/token":

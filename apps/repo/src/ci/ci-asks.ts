@@ -2,6 +2,8 @@
 // parse and never fire, so a workflow that waits for one would otherwise wait in silence. The table
 // below is the one to change when an event starts firing.
 
+import { WEBHOOK_EVENTS } from "@githost/github-shapes/webhooks";
+
 /** An event under `on:`, with its `types:`; null for GitHub's default ones. */
 type Ask = readonly [event: string, types: readonly string[] | null];
 
@@ -18,7 +20,7 @@ const STARTS: ReadonlyMap<string, ReadonlySet<string> | null> = new Map([
   ["push", null],
   ["workflow_dispatch", null],
   ["schedule", null],
-  ["pull_request", new Set(["opened", "synchronize", "reopened"])],
+  ["pull_request", new Set(WEBHOOK_EVENTS.pull_request)],
   ["merge_group", new Set(["checks_requested"])],
   [
     "issues",

@@ -38,13 +38,16 @@ import { COMMITS_PER_CAUSE, EFFECTS_PER_CAUSE } from "./pushhooks.ts";
 /** The Tenant's roles, accounts a call (reach.ts MAX_ROLES_ACCOUNTS). */
 const ROLES_PAGE = 64;
 
+/** What's done here: starting an agent is asked of auth, in a message of its own. */
+type OwnEffect = Exclude<Effect, { kind: "start" }>;
+
 /** What one hook asked for about one event. */
 interface EffectsMessage {
   readonly type: "pushhooks/effects";
   /** The hook's run (push_hook_runs.seq), which says what couldn't be done. */
   readonly run: number;
   readonly hook: string;
-  readonly effects: readonly Effect[];
+  readonly effects: readonly OwnEffect[];
   /** What the limits on it are counted over: the event, or the commit whose builds it's one of. */
   readonly cause: string;
   /** What its notices link to. */
@@ -376,5 +379,5 @@ const effectsPolicies: Queue.Policies<EffectsMessage | CommentFileMessage> = {
   },
 };
 
-export type { CommentFileMessage, EffectsMessage, Writer };
+export type { CommentFileMessage, EffectsMessage, OwnEffect };
 export { effectsPolicies as policies, receiveCommentFile, receiveEffects };

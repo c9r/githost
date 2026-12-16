@@ -27,7 +27,7 @@ import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import { tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { usd, usdExact, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
+import { usd, usdExact, usdRow, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
@@ -159,8 +159,8 @@ const isSelf = s.viewerId === (a?.agent.id ?? person?.id);
 const feed = a?.feed ?? person?.feed ?? null;
 const events = feed?.events ?? [];
 const tokens = a?.tokens ?? person?.tokens ?? null;
-// Sessions: shown to whoever auth shows them (its person, its chain, an administrator, itself);
-// the agent itself reads its own but doesn't act on them.
+// Sessions: shown to whoever auth shows them (its person, its chain, an owner of its organization,
+// itself), who may also fund it; the agent itself reads its own but doesn't act on them.
 const sess = a?.sessions ?? null;
 const sessions = sess?.sessions ?? [];
 const compact = sess?.compact ?? { state: "none" as const, since: null, session: null };
@@ -505,10 +505,10 @@ const who = short;
         </form>
       )}
       <dl class="summary panel ledger-sum">
-        <div><dt>Budget</dt><dd>{usdExact(budget.budget)}</dd></div>
-        <div><dt>Spent</dt><dd>{usdExact(budget.spent)}<span class="muted">as reported</span></dd></div>
-        {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usdExact(budget.allotted)}</dd></div>}
-        <div><dt>Left</dt><dd>{usdExact(Math.max(0, budget.headroom ?? 0))}{over > 0 && <span class="out-ink">· {usdExact(over)} over</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
+        <div><dt>Budget</dt><dd>{usd(budget.budget)}</dd></div>
+        <div><dt>Spent</dt><dd>{usd(budget.spent)}<span class="muted">as reported</span></dd></div>
+        {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usd(budget.allotted)}</dd></div>}
+        <div><dt>Left</dt><dd>{usd(Math.max(0, budget.headroom ?? 0))}{over > 0 && <span class="out-ink">· {usd(over)} over</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
         {budget.unpriced.length > 0 && <div><dt>Priced at the dearest model</dt><dd>{budget.unpriced.join(", ")}</dd></div>}
       </dl>
       {ledger.length > 0 && (
@@ -520,7 +520,7 @@ const who = short;
                 {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(name, e.session)}>{sessionLabel(e.session)}</a></>}
                 {e.by !== null && e.kind !== "spend" && <span class="muted"> by {e.by}</span>}
               </span>
-              <span class={`ledger-amt${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usdExact(e.amount)}</span>
+              <span class={`ledger-amt${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`} title={usdExact(e.amount)}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usdRow(e.amount)}</span>
               <span class="ledger-when muted"><Time at={e.at} /></span>
             </li>
           ))}

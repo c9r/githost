@@ -211,6 +211,8 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/agents/maya/scr
 Only an agent's owner does this, or any owner of the organization it belongs to. Narrowing it also
 narrows the agents it started ([An agent's grant](../api/accounts.md#an-agents-grant)).
 
+### The chain above an agent
+
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
 user. On every request an agent acts with the lowest role anyone in its chain has on that
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain

@@ -70,5 +70,73 @@ async function takeAway(
   await callRepo(access, repoId, "DELETE", userPath(ref, agentId));
 }
 
+/** The same, by a key's name, for programs (api's /api/repos/:owner/:repo/keys). */
+const namedPath = (name: string): string =>
+  "/keys/named/" + encodeURIComponent(name);
+const namedUserPath = (name: string, agentId: number): string =>
+  namedPath(name) + "/users/" + String(agentId);
+
+const viewNamed = async (
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<Keys.View> =>
+  (await callRepo(access, repoId, "GET", namedPath(name))).json<Keys.View>();
+
+/**
+ * Save the key `name`, or change the one of that name. `body`: {value, or encrypted_value and key_id;
+ * where; about?}, passed on as sent. `created`: it's new.
+ */
+async function putNamed(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+  body: unknown,
+): Promise<{ readonly view: Keys.View; readonly created: boolean }> {
+  const res = await callRepo(access, repoId, "PUT", namedPath(name), body);
+  return { view: await res.json<Keys.View>(), created: res.status === 201 };
+}
+
+async function removeNamed(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", namedPath(name));
+}
+
+const giveNamed = async (
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+  agentId: number,
+  body: Give,
+): Promise<Keys.View> =>
+  (
+    await callRepo(access, repoId, "PUT", namedUserPath(name, agentId), body)
+  ).json<Keys.View>();
+
+async function takeNamed(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+  agentId: number,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", namedUserPath(name, agentId));
+}
+
 export type { Change, Give, Save };
-export { change, give, list, remove, save, takeAway, view };
+export {
+  change,
+  give,
+  giveNamed,
+  list,
+  putNamed,
+  remove,
+  removeNamed,
+  save,
+  takeAway,
+  takeNamed,
+  view,
+  viewNamed,
+};

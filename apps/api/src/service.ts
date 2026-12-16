@@ -32,6 +32,7 @@ import * as GitObjectsOps from "./rest/git-objects-ops.ts";
 import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
+import * as RepoKeysOps from "./rest/repo-keys-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
@@ -71,6 +72,7 @@ import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { apiMaxSubrequests } from "./routes.ts";
 import { planLimitResponse } from "./rest/rest-http.ts";
+import { stampCredential } from "./rest/credential-http.ts";
 import { asRead, conventional, withoutBody } from "./rest/conventions.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
@@ -1126,6 +1128,18 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => CiOps.getJobLogs(call, b, c, jobId));
     }
     if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "jobs" &&
+      tail[2] !== undefined &&
+      tail[3] === "rerun"
+    ) {
+      const jobId = tail[2];
+      return routing.request.method === "POST"
+        ? await CiOps.postJobRerun(call, b, c, jobId)
+        : notAllowed();
+    }
+    if (
       tail.length === 2 &&
       tail[0] === "actions" &&
       tail[1] === "commit-states"
@@ -1881,6 +1895,15 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     );
   if (owner !== undefined && name !== undefined && area === "imports")
     return await importsRoute(call, owner, name, s.slice(3));
+  // A repository's keys, by name: /api/repos/:owner/:repo/keys/:name, and /agents/:login below it.
+  if (owner !== undefined && name !== undefined && area === "keys")
+    return await RepoKeysOps.routeRepoKeys(
+      call,
+      routing.request.method,
+      owner,
+      name,
+      s.slice(3),
+    );
   // Export and restore: /api/repos/:owner%2Fname/export/…, as backup.ts names a repository, or the
   // owner form.
   const full = owner?.split("/") ?? [];
@@ -2309,6 +2332,7 @@ async function handleApiRequest(
   // A copy: a response passed on from another Worker has headers that can't be set.
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
+  stampCredential(read, out.headers);
   return out;
 }
 

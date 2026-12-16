@@ -731,6 +731,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   [
+    "POST",
+    R_ + "/actions/jobs/:job_id/rerun",
+    PIN_ + "/actions/jobs/7/rerun",
+    {},
+  ],
+  [
     "GET",
     R_ + "/actions/jobs/:job_id/summary",
     PIN_ + "/actions/jobs/7/summary",
@@ -1865,6 +1871,35 @@ const CASES: readonly Case[] = [
         auth: "Bearer " + w.accounts.person.token,
         ...(body === undefined ? {} : { body }),
       });
+      return w;
+    },
+  })),
+  ...(
+    [
+      ["GET", "", undefined],
+      ["PUT", "", { value: "made-up", where: { hosts: ["api.example.com"] } }],
+      ["DELETE", "", undefined],
+      ["PUT", "/agents/deployer", { until: null }],
+      ["DELETE", "/agents/deployer", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/keys/:name" +
+      (below === "" ? "" : "/agents/:login"),
+    name: "a signed-in caller's key, by name: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        method,
+        "/api/repos/acceptance/pin/keys/SITE_TOKEN" + below,
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        },
+      );
       return w;
     },
   })),
@@ -3518,6 +3553,8 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "/api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "/api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -3608,6 +3645,7 @@ describe("each route's subrequest bound", () => {
         3 + Actions.BOUNDS.rerunRun,
       "POST /actions/runs/:run_id/cancel": 3 + Actions.BOUNDS.cancelRun,
       "POST /actions/runs/:run_id/approve": 3 + Actions.BOUNDS.approveRun,
+      "POST /actions/jobs/:job_id/rerun": 3 + Actions.BOUNDS.rerunJob,
       "GET /check-suites/:check_suite_id": 3 + Ci.BOUNDS.getCheckSuite,
       "GET /check-runs/:check_run_id": 3 + Ci.BOUNDS.getCheckRun,
       "PATCH /check-runs/:check_run_id": 3 + Ci.BOUNDS.updateCheckRun,
@@ -3953,6 +3991,11 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "DELETE /api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "GET /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
+      "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup": 1,
