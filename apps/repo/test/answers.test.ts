@@ -365,6 +365,54 @@ describe("answers: what's said back", () => {
   });
 });
 
+describe("answers: one that replaces another", () => {
+  it("doesn't repeat why the old one reached someone, and lets the first to say why the new one does", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      openWork(access);
+      decide(access, { decided: "sqlite" });
+      pass(access, { why: "It's one file." });
+      decide(access, postgres);
+      const told = () =>
+        AnswersOps.after(sql, { path: PATH })?.told.map((t) => [
+          t.accountId,
+          t.number,
+          t.why,
+          t.byId,
+        ]);
+      const replaced = told();
+      const after = EventsSql.lastSeq(sql);
+      const again = pass(access, { why: "It's several now." }).how;
+      return {
+        replaced,
+        again,
+        heard: heard(access, after).map((h) => h.to),
+        now: told(),
+        twice: pass(access, { why: "And once more." }).how,
+        asker: pass(
+          access,
+          { number: null, accountId: AGENT },
+          acting(PERSON, "write"),
+        ).how,
+      };
+    });
+    expect(out).toEqual({
+      replaced: [
+        [AGENT, null, null, null],
+        [OTHER, 1, null, null],
+      ],
+      again: "told",
+      heard: ["inbox:" + String(OTHER)],
+      now: [
+        [AGENT, null, null, null],
+        [OTHER, 1, "It's several now.", AGENT],
+      ],
+      twice: "already",
+      asker: "already",
+    });
+  });
+});
+
 describe("answers: something an agent was assuming", () => {
   const said = {
     assumed_by: "Acme/Asker",
