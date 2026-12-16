@@ -112,8 +112,16 @@ async function page(
       ? [e.agentId, e.fromId, e.toId]
       : e.kind === "status" && e.status.removed !== null
         ? [e.agentId, e.status.removed.by]
-        : e.kind === "act" && e.by !== null
-          ? [e.agentId, e.by.id]
+        : e.kind === "act"
+          ? [
+              e.agentId,
+              ...(e.by === null ? [] : [e.by.id]),
+              ...e.words.flatMap((w) =>
+                w.removed === null || w.removed.by === null
+                  ? []
+                  : [w.removed.by],
+              ),
+            ]
           : [e.agentId],
   );
   const login = await loginsOf(call, ids);
@@ -174,6 +182,17 @@ async function page(
             why: e.why,
             before: e.before,
             after: e.after,
+            words: e.words.map((w) => ({
+              kind: w.kind,
+              text: w.text,
+              removed:
+                w.removed === null
+                  ? null
+                  : {
+                      at: iso(w.removed.at),
+                      by: w.removed.by === null ? null : login(w.removed.by),
+                    },
+            })),
           },
         ];
     }

@@ -5762,7 +5762,7 @@ describe("the feed and reviews, as a reader sees them", () => {
           AuditSql.insertCopy(
             state.storage.sql,
             "a" + String(A.agent),
-            { seq: i + 1, entry: e, names: [] },
+            { seq: i + 1, entry: e, names: [], words: [] },
             now,
           ),
         );
@@ -5831,6 +5831,148 @@ describe("the feed and reviews, as a reader sees them", () => {
     );
     expect(stranger.status).toBe(404);
     await stranger.text();
+  });
+
+  it("keeps what was said with an act beside its copy, and shows it with the act", async () => {
+    const home = tenantName("person");
+    await deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.person],
+      },
+    ]);
+    const now = Date.now();
+    const entry = (act: string, on: { kind: string; id: number }) =>
+      JSON.stringify({
+        v: 1,
+        act,
+        at: now - 60_000,
+        by: { kind: "user", id: A.person, owner: null, chain: [] },
+        admin: false,
+        through: null,
+        from: null,
+        what: on.kind === "agent" ? "goal" : "token",
+        who: { kind: "account", id: A.agent },
+        on,
+        before: null,
+        after: { session: "s-1", version: 1, set: true },
+      });
+    const goal = {
+      seq: 1,
+      entry: entry("act-goal", { kind: "agent", id: A.agent }),
+      names: [],
+      words: [
+        { kind: "goal", text: "githost/program#357" },
+        { kind: "brief", text: "Land the timeline, then watch a real agent." },
+      ],
+    };
+    await ok(home, "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "a" + String(A.agent),
+      copies: [
+        goal,
+        // Not on an agent: its words aren't an agent's act's, and aren't kept.
+        {
+          seq: 2,
+          entry: entry("act-token", { kind: "account", id: A.agent }),
+          names: [],
+          words: [{ kind: "why", text: "rotated" }],
+        },
+        // An older sender, with no words at all.
+        {
+          seq: 3,
+          entry: entry("act-old", { kind: "agent", id: A.agent }),
+          names: [],
+        },
+      ],
+    });
+    // Sent again with other words: what's kept stays.
+    await ok(home, "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "a" + String(A.agent),
+      copies: [{ ...goal, words: [{ kind: "goal", text: "something else" }] }],
+    });
+    const page = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=act",
+      as("person"),
+    )) as Timeline.Page;
+    const byAct = new Map(
+      page.events.flatMap((e) => (e.kind === "act" ? [[e.act, e]] : [])),
+    );
+    expect(byAct.get("act-goal")?.words).toEqual([
+      {
+        kind: "brief",
+        text: "Land the timeline, then watch a real agent.",
+        removed: null,
+      },
+      { kind: "goal", text: "githost/program#357", removed: null },
+    ]);
+    expect(byAct.get("act-old")?.words).toEqual([]);
+    const words = await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_instance: TenantDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ act: string }>("SELECT act FROM act_words ORDER BY act")
+          .toArray()
+          .map((r) => r.act),
+    );
+    expect(words).toEqual(["act-goal", "act-goal"]);
+    // Too long, or of a kind there isn't: refused whole.
+    const long = await call(home, "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "a" + String(A.agent),
+      copies: [
+        {
+          ...goal,
+          seq: 9,
+          words: [{ kind: "goal", text: "x".repeat(16 * 1024 + 1) }],
+        },
+      ],
+    });
+    expect(long.status).toBe(400);
+    await long.text();
+  });
+
+  it("keeps an entry's words at the writer only until every copy has gone home", async () => {
+    const home = tenantName("person");
+    await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const def: Audit.Def = {
+          what: "token",
+          who: { kind: "account", id: A.agent },
+          on: { kind: "account", id: A.agent },
+          before: null,
+          after: {},
+        };
+        const said: Audit.Words[] = [{ kind: "why", text: "rotated" }];
+        // Copied to two homes: its words go with each copy.
+        AuditSql.act(
+          state.storage,
+          { actor: Audit.NOBODY, now: 1, homes: [7, 8] },
+          () => AuditSql.entry(sql, def, said),
+        );
+        // Copied nowhere: nowhere keeps them, so they aren't kept here either.
+        AuditSql.act(state.storage, { actor: Audit.NOBODY, now: 2 }, () =>
+          AuditSql.entry(sql, def, said),
+        );
+        const count = () =>
+          sql.exec("SELECT 1 FROM audit_words").toArray().length;
+        expect(count()).toBe(1);
+        const out = AuditSql.selectOut(sql, 10);
+        expect(out.map((c) => c.words)).toEqual([said]);
+        const seq = out[0]?.seq ?? 0;
+        AuditSql.ackOut(sql, out[0]?.home ?? 0, seq);
+        // One home still to send to.
+        expect(count()).toBe(1);
+        expect(AuditSql.selectOut(sql, 10).map((c) => c.words)).toEqual([said]);
+        AuditSql.ackOut(sql, AuditSql.selectOut(sql, 10)[0]?.home ?? 0, seq);
+        expect(count()).toBe(0);
+      },
+    );
   });
 
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {

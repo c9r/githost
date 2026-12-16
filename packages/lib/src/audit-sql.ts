@@ -6,11 +6,13 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import migration0001 from "../migrations/audit/0001-log.sql";
+import migration0002 from "../migrations/audit/0002-words.sql";
 import type * as Audit from "./audit.ts";
 import type { Migration } from "./migrate.ts";
 
 const auditMigrations: readonly Migration[] = [
   { aspect: "audit", version: 1, name: "log", sql: migration0001 },
+  { aspect: "audit", version: 2, name: "words", sql: migration0002 },
 ];
 
 /** What an act says beyond who: all but the actor may be left out. */
@@ -76,8 +78,15 @@ function currentCause(sql: SqlStorage): Audit.Cause | null {
   return { act, by, admin, through };
 }
 
-/** Write an entry under the act in force; throws when there is none. */
-function insertAuditEntry(sql: SqlStorage, def: Audit.Def): void {
+/**
+ * Write an entry under the act in force; throws when there is none. `words` go beside it, and only
+ * where a copy of it goes to a Tenant, which keeps them: an object that copies nowhere keeps none.
+ */
+function insertAuditEntry(
+  sql: SqlStorage,
+  def: Audit.Def,
+  words: readonly Audit.Words[] = [],
+): void {
   sql.exec(
     "INSERT INTO audit_entry (what, who_kind, who_id, on_kind, on_id, before, after) " +
       "VALUES (?, ?, json_extract(?, '$'), ?, json_extract(?, '$'), ?, ?)",
@@ -90,6 +99,14 @@ function insertAuditEntry(sql: SqlStorage, def: Audit.Def): void {
     def.before === null ? null : JSON.stringify(def.before),
     def.after === null ? null : JSON.stringify(def.after),
   );
+  for (const w of words)
+    sql.exec(
+      "INSERT INTO audit_words (seq, kind, text) SELECT seq, ?, ? FROM audit_log " +
+        "WHERE seq = (SELECT MAX(seq) FROM audit_log) " +
+        "AND EXISTS (SELECT 1 FROM audit_out o WHERE o.seq = audit_log.seq)",
+      w.kind,
+      w.text,
+    );
 }
 
 /** Say what `id` is called now. The same name again changes nothing. */
@@ -210,12 +227,23 @@ function selectAuditOut(sql: SqlStorage, limit: number): Audit.Copy[] {
     .map((r) => ({
       ...r,
       names: accountsNamed(sql, JSON.parse(r.entry) as Audit.Entry),
+      words: sql
+        .exec<{ readonly kind: Audit.Words["kind"]; readonly text: string }>(
+          "SELECT kind, text FROM audit_words WHERE seq = ? ORDER BY kind",
+          r.seq,
+        )
+        .toArray()
+        .map((w): Audit.Words => ({ kind: w.kind, text: w.text })),
     }));
 }
 
-/** `home` has its copies up to `seq`. */
+/** `home` has its copies up to `seq`. Words whose entry has no copy left to send go with them. */
 function ackAuditOut(sql: SqlStorage, home: number, seq: number): void {
   sql.exec("DELETE FROM audit_out WHERE home = ? AND seq <= ?", home, seq);
+  sql.exec(
+    "DELETE FROM audit_words WHERE seq <= ? AND seq NOT IN (SELECT seq FROM audit_out)",
+    seq,
+  );
 }
 
 /** Whether every copy has arrived: what a purge waits for. */

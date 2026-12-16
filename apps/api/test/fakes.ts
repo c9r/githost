@@ -1909,6 +1909,7 @@ async function fakeTenant(
             why: null,
             before: null,
             after: { at: at - 1, by: 1, rank: 0 },
+            words: [{ kind: "why", text: "Waiting on review", removed: null }],
           },
         ],
         next: null,

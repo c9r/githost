@@ -55,7 +55,12 @@ async function receiveAuditMessage(
       { tenantId: home },
       {
         origin: "a" + String(entity.accountId),
-        copies: copies.map(({ seq, entry, names }) => ({ seq, entry, names })),
+        copies: copies.map(({ seq, entry, names, words }) => ({
+          seq,
+          entry,
+          names,
+          words,
+        })),
       },
     );
   } catch (error) {

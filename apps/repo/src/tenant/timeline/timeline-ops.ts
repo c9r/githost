@@ -151,6 +151,7 @@ function actOf(r: TimelineSql.ActRow): Timeline.Act {
     why: textOrNull(from.why),
     before: stateOrNull(entry.before),
     after: stateOrNull(entry.after),
+    words: [],
   };
 }
 
@@ -332,8 +333,28 @@ function list(
   keyed.sort(newerFirst);
   const page = keyed.slice(0, q.limit);
   const last = page.at(-1);
+  // What was said with the page's acts: one read, the page bounds it.
+  const acts = page.flatMap((k) =>
+    k.event.kind === "act" ? [k.event.act] : [],
+  );
+  const words = new Map<string, Timeline.ActWords[]>();
+  if (acts.length > 0)
+    for (const w of TimelineSql.selectWords(sql, acts)) {
+      const list = words.get(w.act) ?? [];
+      list.push({
+        kind: w.kind,
+        text: w.text,
+        removed:
+          w.removedAt === null ? null : { at: w.removedAt, by: w.removedBy },
+      });
+      words.set(w.act, list);
+    }
   return {
-    events: page.map((k) => k.event),
+    events: page.map((k) =>
+      k.event.kind === "act"
+        ? { ...k.event, words: words.get(k.event.act) ?? [] }
+        : k.event,
+    ),
     next:
       keyed.length > q.limit && last !== undefined ? last.key.join(".") : null,
     retainedSince,

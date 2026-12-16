@@ -3,10 +3,12 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/timeline/0001-messages.sql";
+import migration0002 from "../../../migrations/timeline/0002-act-words.sql";
 import type * as Timeline from "./timeline.ts";
 
 const timelineMigrations: readonly Migration[] = [
   { aspect: "timeline", version: 1, name: "messages", sql: migration0001 },
+  { aspect: "timeline", version: 2, name: "act-words", sql: migration0002 },
 ];
 
 type MessageRow = {
@@ -109,6 +111,43 @@ function selectActsOf(
     .toArray();
 }
 
+type WordsRow = {
+  readonly act: string;
+  readonly kind: Timeline.ActWords["kind"];
+  readonly text: string | null;
+  readonly removedAt: number | null;
+  readonly removedBy: number | null;
+};
+
+/** Keep what was said with an act done to `agentId`. Kept already: nothing changes, a removal included. */
+function insertWords(
+  sql: SqlStorage,
+  act: string,
+  agentId: number,
+  kind: Timeline.ActWords["kind"],
+  text: string,
+): void {
+  sql.exec(
+    "INSERT INTO act_words (act, agent_id, kind, text) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (act, kind) DO NOTHING",
+    act,
+    agentId,
+    kind,
+    text,
+  );
+}
+
+/** The words of `acts` (a page's, so the caller bounds them): one seek each. */
+function selectWords(sql: SqlStorage, acts: readonly string[]): WordsRow[] {
+  return sql
+    .exec<WordsRow>(
+      "SELECT act, kind, text, removed_at AS removedAt, removed_by AS removedBy FROM act_words " +
+        "WHERE act IN (SELECT value FROM json_each(?)) ORDER BY act, kind",
+      JSON.stringify(acts),
+    )
+    .toArray();
+}
+
 /** Whether `accountId` has a message with `other`, either way: one index seek. */
 function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
   return (
@@ -122,10 +161,12 @@ function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
   );
 }
 
-export type { ActRow, MessageRow };
+export type { ActRow, MessageRow, WordsRow };
 export {
   insertMessage,
+  insertWords,
   selectActsOf,
+  selectWords,
   selectMessages,
   spokeWith,
   timelineMigrations as migrations,

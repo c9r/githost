@@ -80,10 +80,18 @@ interface TimelinePush extends TimelineBase {
   readonly after: string | null;
 }
 
+/** What was said with an act (lib's Audit.Words), as kept here: null text once removed, with who and when. */
+interface TimelineActWords {
+  readonly kind: Audit.Words["kind"];
+  readonly text: string | null;
+  readonly removed: { readonly at: number; readonly by: number | null } | null;
+}
+
 /**
  * Something done to the agent, as the audit log has it (copies from auth, `on` the agent): made,
- * retired, its grant, its goal set, stopped, funded, handed to another creator. Ids and states only:
- * no words (a goal's text isn't in the log).
+ * retired, its grant, its goal set, stopped, funded, handed to another creator. Ids and states, and
+ * beside them what was said with it (`words`: what a goal asks, a brief, a reason), kept apart from
+ * the log so they can be removed.
  */
 interface TimelineAct extends TimelineBase {
   readonly kind: "act";
@@ -102,6 +110,8 @@ interface TimelineAct extends TimelineBase {
   readonly before: Audit.State | null;
   /** Null: it was taken away. */
   readonly after: Audit.State | null;
+  /** By kind; empty when nothing was said, or the writer was older than words. */
+  readonly words: readonly TimelineActWords[];
 }
 
 type TimelineEvent =
@@ -142,6 +152,7 @@ interface TimelinePage {
 export type {
   TimelineAccountKind as AccountKind,
   TimelineAct as Act,
+  TimelineActWords as ActWords,
   TimelineEvent as Event,
   TimelineKind as Kind,
   TimelineMessage as Message,

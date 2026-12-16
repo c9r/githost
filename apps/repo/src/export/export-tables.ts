@@ -232,6 +232,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   audit_names: "what the accounts in the source's audit log were called",
   audit_act: "the audit log's act in force: empty between changes",
   audit_out: "audit entries in flight to the source's Tenant",
+  audit_words:
+    "what was said with audit entries in flight to the source's Tenant, which keeps it",
   // Objects made through the API that no ref reaches yet.
   made_objects:
     "objects nothing points at, which go after 7 days: an export carries what its refs reach",

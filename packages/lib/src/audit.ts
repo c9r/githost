@@ -203,6 +203,19 @@ type AuditEntry = AuditAct & AuditDef;
 /** What a name in audit_names names. */
 type AuditNamed = "account" | "repository" | "team" | "token" | "key";
 
+/**
+ * Words that go with an entry and never in it: what a goal asks (`goal`), an agent's first words
+ * (`brief`), a reason someone gave (`why`). Kept beside the entry, so they can be removed alone.
+ */
+interface AuditWords {
+  readonly kind: "brief" | "goal" | "why";
+  readonly text: string;
+}
+
+const WORDS_KINDS: readonly AuditWords["kind"][] = ["brief", "goal", "why"];
+/** The most one entry's words of one kind may be, in bytes: a goal's message, as sessions take it. */
+const MAX_WORDS = 16 * 1024;
+
 /** A copy on its way to a Tenant: the entry's text as it was written, and its seq here. */
 interface AuditCopy {
   readonly seq: number;
@@ -210,6 +223,8 @@ interface AuditCopy {
   readonly entry: string;
   /** What the accounts in it were called then, as far as this object knows. */
   readonly names: readonly AuditNamedAccount[];
+  /** Its words, which the Tenant keeps beside its copy. */
+  readonly words: readonly AuditWords[];
 }
 
 /** What an object sends a Tenant (`POST /audit/copies`): `origin`, its own name, as `r7`. */
@@ -287,5 +302,14 @@ export type {
   AuditCopy as Copy,
   AuditCopiesBody as CopiesBody,
   AuditNamedAccount as NamedAccount,
+  AuditWords as Words,
 };
-export { NOBODY, actorOf, actorOfClaims, causeOf, parseCause };
+export {
+  MAX_WORDS,
+  NOBODY,
+  WORDS_KINDS,
+  actorOf,
+  actorOfClaims,
+  causeOf,
+  parseCause,
+};

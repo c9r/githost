@@ -3333,6 +3333,7 @@ const CASES: readonly Case[] = [
             why: null,
             before: null,
             after: { at: Date.UTC(2026, 11, 3) - 1, by: 1, rank: 0 },
+            words: [{ kind: "why", text: "Waiting on review", removed: null }],
           },
         ],
         next: null,
