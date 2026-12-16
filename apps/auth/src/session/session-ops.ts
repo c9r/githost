@@ -2280,7 +2280,10 @@ function momentOf(
 
 /** An end as its supervisors read it: asked for (stopped, retired, revoked, renewed), or not. */
 function endedMoment(before: Session.Val, why: string): Moment {
-  const ended = (w: Ingest.SessionWhy, detail: string | null = null): Moment => ({
+  const ended = (
+    w: Ingest.SessionWhy,
+    detail: string | null = null,
+  ): Moment => ({
     moment: "ended",
     why: w,
     until: null,
@@ -2348,8 +2351,7 @@ async function tellWaited(
   }
   // The wait stays on the session until it runs (its running move clears it), so that move is said
   // to be back at work. Past `until`, it no longer holds a wake.
-  const over = (): void =>
-    SessionSql.setWaitsUntil(context.sql, live, null);
+  const over = (): void => SessionSql.setWaitsUntil(context.sql, live, null);
   try {
     const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
     if (budget.spentAt !== null) return over();
@@ -2461,9 +2463,9 @@ async function sessionMoved(
       now,
     );
   if (
-    moment?.moment === "failed" && moment.why === "start" ||
-    moment?.moment === "ended" &&
-      (moment.why === "runner-lost" || moment.why === "start")
+    (moment?.moment === "failed" && moment.why === "start") ||
+    (moment?.moment === "ended" &&
+      (moment.why === "runner-lost" || moment.why === "start"))
   )
     await tellMaker(
       access,

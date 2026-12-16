@@ -159,7 +159,11 @@ const tokensOut = (t: Session.ModelTokens) => ({
 /** A session's failure as it's answered; absent from an auth older than it, as none. */
 function failedOut(
   f:
-    | { readonly why: string; readonly detail: string | null; readonly at: number }
+    | {
+        readonly why: string;
+        readonly detail: string | null;
+        readonly at: number;
+      }
     | null
     | undefined,
 ): { why: string; detail: string | null; at: string } | null {

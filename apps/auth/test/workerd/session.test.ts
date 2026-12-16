@@ -2504,7 +2504,11 @@ describe("a session's moments, for its supervisors", () => {
   const toMaker = async (): Promise<string[]> =>
     (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
       .filter((s) => s.path === "/deliver")
-      .map((s) => String(Reflect.get(Object(Reflect.get(Object(s.body), "subject")), "title")));
+      .map((s) =>
+        String(
+          Reflect.get(Object(Reflect.get(Object(s.body), "subject")), "title"),
+        ),
+      );
 
   it("are its start, a wait, being back at work, a failure said once while it lasts, and its end", async () => {
     await world();
@@ -2523,9 +2527,13 @@ describe("a session's moments, for its supervisors", () => {
     });
     await move(moveOf(id, 7, "running"));
     // Woken, it's refused: running, then asleep with why. While it's refused, nothing more is said.
-    await move(moveOf(id, 8, "asleep", { why: "failed: githost couldn't run it" }));
+    await move(
+      moveOf(id, 8, "asleep", { why: "failed: githost couldn't run it" }),
+    );
     await move(moveOf(id, 9, "running"));
-    await move(moveOf(id, 10, "asleep", { why: "failed: githost couldn't run it" }));
+    await move(
+      moveOf(id, 10, "asleep", { why: "failed: githost couldn't run it" }),
+    );
     // Woken, a turn goes through and it sleeps plainly: back at work.
     await move(moveOf(id, 11, "running"));
     await move(moveOf(id, 12, "asleep"));
@@ -2536,12 +2544,19 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "started", ...plain },
       { moment: "waiting", why: "limit", until, detail: null },
       { moment: "resumed", ...plain },
-      { moment: "failed", why: "turn", until: null, detail: "API Error: 400 away" },
+      {
+        moment: "failed",
+        why: "turn",
+        until: null,
+        detail: "API Error: 400 away",
+      },
       { moment: "resumed", ...plain },
       { moment: "ended", why: "stopped", until: null, detail: null },
     ]);
     expect(await toMaker()).toEqual([
-      expect.stringContaining("mona/scout is waiting on its owner's Claude usage limit until"),
+      expect.stringContaining(
+        "mona/scout is waiting on its owner's Claude usage limit until",
+      ),
       "mona/scout is back at work",
       "mona/scout couldn't be woken: its last turn failed: API Error: 400 away",
       "mona/scout is back at work",
@@ -2551,9 +2566,16 @@ describe("a session's moments, for its supervisors", () => {
   it("are a start that failed, or an end nobody asked for, and its maker hears", async () => {
     await world();
     const id = await started();
-    await move(moveOf(id, 1, "ended", { why: "failed: every container is in use" }));
+    await move(
+      moveOf(id, 1, "ended", { why: "failed: every container is in use" }),
+    );
     expect(await moments()).toEqual([
-      { moment: "failed", why: "start", until: null, detail: "every container is in use" },
+      {
+        moment: "failed",
+        why: "start",
+        until: null,
+        detail: "every container is in use",
+      },
     ]);
     expect(await toMaker()).toEqual([
       "mona/scout couldn't start: every container is in use",
@@ -2563,7 +2585,12 @@ describe("a session's moments, for its supervisors", () => {
     await move(moveOf(second, 2, "ended", { why: "ended on the runner" }));
     expect((await moments()).slice(1)).toEqual([
       { moment: "started", why: null, until: null, detail: null },
-      { moment: "ended", why: "runner-lost", until: null, detail: "ended on the runner" },
+      {
+        moment: "ended",
+        why: "runner-lost",
+        until: null,
+        detail: "ended on the runner",
+      },
     ]);
     expect((await toMaker()).slice(1)).toEqual([
       "mona/scout stopped without being asked: ended on the runner",
@@ -2573,10 +2600,17 @@ describe("a session's moments, for its supervisors", () => {
     await move(moveOf(third, 1, "running"));
     await move(moveOf(third, 2, "asleep"));
     await move(moveOf(third, 3, "running"));
-    await move(moveOf(third, 4, "asleep", { why: "failed: the disk is nearly full" }));
+    await move(
+      moveOf(third, 4, "asleep", { why: "failed: the disk is nearly full" }),
+    );
     expect((await moments()).slice(3)).toEqual([
       { moment: "started", why: null, until: null, detail: null },
-      { moment: "failed", why: "wake-refused", until: null, detail: "the disk is nearly full" },
+      {
+        moment: "failed",
+        why: "wake-refused",
+        until: null,
+        detail: "the disk is nearly full",
+      },
     ]);
   });
 });
