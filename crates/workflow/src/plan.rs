@@ -291,7 +291,8 @@ fn failed(path: &str, name: &str, error: String) -> Run {
 
 fn fires(wf: &Workflow, e: &Event, changed: Option<&[String]>) -> bool {
     let git_ref = match e.event.as_str() {
-        "pull_request" => e.pr.as_ref().map(|p| p.base_ref.as_str()).unwrap_or_default(),
+        // Both match their branch filters against the pull request's base.
+        "pull_request" | "pull_request_target" => e.pr.as_ref().map(|p| p.base_ref.as_str()).unwrap_or_default(),
         // As on GitHub: a merge group's branch filters match the branch it merges into.
         "merge_group" => e.merge_group.as_ref().map(|m| m.base_ref.as_str()).unwrap_or_default(),
         _ => &e.git_ref,
@@ -796,7 +797,9 @@ fn github_context(e: &Event, wf: &Workflow, commit: &Value, inputs: &Value) -> V
             "head_commit": commit,
             "pusher": {"name": e.actor},
         }),
-        "pull_request" => {
+        // pull_request_target's run is at the base's tip (e.sha), so its head sha is the payload's
+        // (eventBodyOf), which replaces this pull_request below.
+        "pull_request" | "pull_request_target" => {
             let pr = e.pr.clone().unwrap_or_default();
             json!({
                 "action": pr.action.unwrap_or_else(|| "synchronize".into()),
@@ -833,7 +836,7 @@ fn github_context(e: &Event, wf: &Workflow, commit: &Value, inputs: &Value) -> V
         o.extend(e.payload.clone().unwrap_or_default());
     }
     let (head_ref, base_ref) = match &e.pr {
-        Some(p) if e.event == "pull_request" => (p.head_ref.as_str(), p.base_ref.as_str()),
+        Some(p) if e.event == "pull_request" || e.event == "pull_request_target" => (p.head_ref.as_str(), p.base_ref.as_str()),
         _ => ("", ""),
     };
     let url = |path: &str| if e.server_url.is_empty() { String::new() } else { format!("{}{path}", e.server_url) };

@@ -58,6 +58,8 @@ type Row = {
   next?: string;
   flags: Flags;
   runs: number;
+  /** A copy a resume made: with resumeQuiet, like the session it copied, it writes nothing. */
+  copy?: boolean;
 };
 type Knobs = {
   resumeCopy?: boolean;
@@ -180,13 +182,20 @@ function withRoster<T>(f: (rows: Row[]) => T): T {
   }
 }
 
+/** A process that has exited isn't alive, even before its parent reaps it (a zombie): in a
+ * container whose process 1 reaps nothing, the sessions' orphans stay zombies. */
 function alive(pid: number | undefined): boolean {
   if (pid === undefined || pid === 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
+  }
+  try {
+    const stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+    return !/^\s*Z/.test(stat.slice(stat.lastIndexOf(")") + 1));
+  } catch {
+    return true;
   }
 }
 
@@ -411,7 +420,8 @@ async function session(id: string): Promise<void> {
   if (row === undefined) return;
   const tp = transcriptPath(row);
   const line = (o: object): void => {
-    if (row.runs > 1 && knobs.resumeQuiet === true) return;
+    if ((row.runs > 1 || row.copy === true) && knobs.resumeQuiet === true)
+      return;
     appendFileSync(
       tp,
       JSON.stringify({
@@ -630,6 +640,8 @@ function stop(id: string): number {
 }
 
 function resume(a: Parsed, target: string): number {
+  // What each resume was asked for, in order, for a test to read.
+  appendFileSync(join(dir, "resumes"), `${target}\n`);
   const r0 = withRoster((rows) =>
     rows.find((x) => x.sessionId === target || x.id === target),
   );
@@ -665,6 +677,7 @@ function resume(a: Parsed, target: string): number {
         id: sessionId.slice(0, 8),
         sessionId,
         runs: 0,
+        copy: true,
       };
       rows.push(r);
     }
