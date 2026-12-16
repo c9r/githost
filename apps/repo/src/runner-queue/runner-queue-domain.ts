@@ -36,6 +36,10 @@ import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
+import * as BootActor from "./boot/boot-actor.ts";
+import * as CutOps from "./boot/cut-ops.ts";
+import * as ForgetActor from "./boot/forget-actor.ts";
+import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
@@ -56,26 +60,37 @@ const MIGRATIONS: readonly Migration[] = [
   ...JobsSql.migrations,
   ...SessionsSql.migrations,
   ...OutboxSql.migrations,
+  ...BootSql.migrations,
 ];
 
-/** The Domain's messages: only the outbox's send. */
-type RunnerQueueMessage = OutboxActor.Message;
+/** The Domain's messages: the outbox's send, and a `container` runner's boot. */
+type RunnerQueueMessage =
+  | OutboxActor.Message
+  | BootActor.Message
+  | ForgetActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
   message: RunnerQueueMessage,
 ): Promise<void> {
-  const slash = message.type.indexOf("/");
-  switch (slash === -1 ? undefined : message.type.slice(0, slash)) {
-    case "outbox":
+  switch (message.type) {
+    case "outbox/send":
       return OutboxActor.receive(access, message);
+    case "boot/ask":
+      return BootActor.receive(access, message);
+    case "boot/forget":
+      return ForgetActor.receive(access, message);
     default:
-      throw new Error("Unknown actor-queue prefix: " + message.type);
+      throw new Error(
+        "Unknown actor-queue message: " + JSON.stringify(message),
+      );
   }
 }
 
 const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...OutboxActor.policies,
+  ...BootActor.policies,
+  ...ForgetActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -176,6 +191,12 @@ class RunnerQueueDomain extends DurableObject<Env> {
     requireAccepted(route, opened);
     const key = route.method + " " + route.path;
     if (key === "POST /") return this.construct(request, opened);
+    // A `container` runner's first job makes its queue, so it's read before there's one to ask.
+    const enqueued =
+      key === "POST /jobs"
+        ? Parse.parseEnqueue(await readObject(request))
+        : undefined;
+    if (enqueued !== undefined) this.constructContainer(opened, enqueued);
     if (this.initContext() === undefined) return notFound();
     const kind = opened?.claims.kind;
     if (kind === "runner") this.requireRunner(opened, key !== "GET /");
@@ -208,17 +229,25 @@ class RunnerQueueDomain extends DurableObject<Env> {
         return json(context.entity);
       }
       case "POST /jobs": {
-        const body = Parse.parseEnqueue(await readObject(request));
-        const answer = storage.transactionSync(() =>
-          JobsOps.enqueue(context, body, now),
-        );
+        if (enqueued === undefined) return notFound();
+        const answer = storage.transactionSync(() => {
+          const queued = JobsOps.enqueue(context, enqueued, now);
+          BootActor.queueAsk(context, now);
+          return queued;
+        });
         this.ready(context);
         return json(answer, 201);
       }
       case "GET /channel":
         return this.channel(request, context);
       case "POST /jobs/take":
-        return json(storage.transactionSync(() => JobsOps.take(context, now)));
+        return json(
+          storage.transactionSync(() => {
+            // It asked for work, so its container is up: the boot is settled.
+            BootSql.settle(context.sql);
+            return JobsOps.take(context, now);
+          }),
+        );
       case "POST /jobs/:jobId/ack": {
         const result = Parse.parseResult(await readObject(request));
         const jobId = params.jobId ?? "";
@@ -229,10 +258,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "PUT /sessions/:sessionId/state": {
-        const state = Parse.parseState(await readObject(request));
+        const body = Parse.parseState(await readObject(request));
         const sessionId = params.sessionId ?? "";
         const out = storage.transactionSync(() =>
-          SessionsOps.sessionState(context, sessionId, state, now),
+          SessionsOps.sessionState(context, sessionId, body, now),
         );
         if (!out.found) return notFound();
         if (out.moved !== undefined) this.ready(context);
@@ -252,6 +281,25 @@ class RunnerQueueDomain extends DurableObject<Env> {
         );
         if (out.moved.length > 0) this.ready(context);
         return json(out.answer);
+      }
+      case "POST /ended": {
+        const { cut } = Parse.parseEnded(await readObject(request));
+        const moved = storage.transactionSync(() => [
+          // Before the reconcile, which would put them to sleep as if they'd finished.
+          ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
+          // A container's githostd always has the plugin: what it last said stands.
+          ...SessionsOps.reconcile(
+            context,
+            {
+              sessions: [],
+              folders: [],
+              budgets: context.entity.budgets ?? true,
+            },
+            now,
+          ).moved,
+        ]);
+        if (moved.length > 0) this.ready(context);
+        return noContent();
       }
       default:
         return notFound();
@@ -284,6 +332,42 @@ class RunnerQueueDomain extends DurableObject<Env> {
       });
     this.initContext();
     return json(made, 201);
+  }
+
+  /**
+   * A `container` runner's queue, made with its first job: auth chose the runner at its owner and
+   * says whose it is. Nothing when the queue exists, or the job isn't for a container. Anyone else
+   * naming one changes nothing, and is answered as for any queue that isn't there.
+   */
+  constructContainer(
+    opened: OpenedClaims | undefined,
+    body: RunnerQueue.EnqueueBody,
+  ): void {
+    const made = body.container;
+    if (made === undefined || opened?.iss !== "auth" || !isService(opened))
+      return;
+    if (RunnerQueue.objectName(made) !== this.self())
+      throw new HttpError({
+        status: 400,
+        type: "wrong-runner",
+        message: "The body names another runner.",
+      });
+    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.ctx.storage.transactionSync(() =>
+      RunnerSql.insert(
+        this.ctx.storage.sql,
+        {
+          runnerId: made.runnerId,
+          ownerId: body.ownerId,
+          ownerType: made.ownerType,
+          name: made.name,
+          kind: "container",
+          capacity: 1,
+          agentId: body.agentId,
+        },
+        Date.now(),
+      ),
+    );
   }
 
   /**
@@ -344,6 +428,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       sessions: SessionsSql.selectLive(sql).map(SessionsSql.view),
       folders: SessionsSql.selectFolders(sql),
       jobs: JobsSql.selectRecent(sql, 20).map(JobsSql.stored),
+      openJobs: JobsSql.countOpen(sql),
       jobsPrunedBefore: JobsSql.selectPrunedBefore(sql),
     };
   }

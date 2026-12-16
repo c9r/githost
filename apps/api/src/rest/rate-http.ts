@@ -19,7 +19,13 @@ const DOCS_SECONDARY =
 
 /** Who was charged: an account (by id, for GitHub's message), a CI job by its token, or an address. */
 type Charged =
-  | { readonly kind: "account"; readonly id: number | undefined }
+  | {
+      readonly kind: "account";
+      readonly id: number | undefined;
+      // Who it is, for the request's log line (requestLine); unknown when refused before a seal.
+      readonly login: string | undefined;
+      readonly owner: number | null | undefined;
+    }
   | { readonly kind: "job" }
   | { readonly kind: "anonymous" };
 
@@ -55,6 +61,36 @@ function recordLate(request: Request, late: LateCharge): void {
 /** Record what `request` was charged, for its headers. */
 function recordRate(request: Request, who: Charged, rate: RateState): void {
   charges.set(request, { who, rate });
+}
+
+/**
+ * The request's log line: who made it (never a credential), what it asked and how it was answered,
+ * and what it was charged. One per request, so an hour's requests can be summed by caller or by
+ * owner (the owner's shared bucket is sized from them). The path goes without its query.
+ */
+function requestLine(
+  request: Request,
+  status: number,
+): Record<string, string | number | null> {
+  const charge = charges.get(request);
+  const who = charge?.who;
+  const rate = charge?.rate;
+  return {
+    front: "api",
+    method: request.method,
+    path: new URL(request.url).pathname,
+    status,
+    caller: who?.kind ?? "unauthenticated",
+    id: who?.kind === "account" ? (who.id ?? null) : null,
+    login: who?.kind === "account" ? (who.login ?? null) : null,
+    owner: who?.kind === "account" ? (who.owner ?? null) : null,
+    resource: rate?.resource ?? null,
+    used:
+      rate === undefined
+        ? null
+        : rate[rate.resource === "web" ? "core" : rate.resource].used,
+    refused: rate?.refused ?? null,
+  };
 }
 
 /** The state recorded for `request`, if it was charged. */
@@ -98,7 +134,7 @@ function rateHeaders(charge: Charge): Record<string, string> {
   const out: Record<string, string> = { "X-RateLimit-Limit": String(b.limit) };
   if (who.kind !== "anonymous" || rate.refused !== null) {
     out["X-RateLimit-Remaining"] = String(
-      rate.refused === "primary" ? 0 : b.remaining,
+      rate.refused === "primary" || rate.refused === "owner" ? 0 : b.remaining,
     );
     out["X-RateLimit-Used"] = String(b.used);
   }
@@ -117,13 +153,18 @@ class RateRefused extends Error {
     super(
       secondary
         ? "You have exceeded a secondary rate limit. Please wait a few minutes before you try again. If you reach out to GitHub Support for help, please include the request ID."
-        : who.kind === "anonymous"
-          ? "API rate limit exceeded for your IP address. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)"
-          : "API rate limit exceeded for " +
-            (who.kind === "job"
-              ? "this job's GITHUB_TOKEN"
-              : "user ID " + String(who.id ?? 0)) +
-            ". If you reach out to GitHub Support for help, please include the request ID.",
+        : rate.refused === "owner" && who.kind === "account"
+          ? // The bucket an owner's agents share (auth's ratelimit-ops.ts), not the agent's own.
+            "API rate limit exceeded for the owner of user ID " +
+            String(who.id ?? 0) +
+            ": this hour's requests by all of its owner's agents, which share one bucket, have used it. The agent's own limit still has room. A site administrator can raise the owner's limit."
+          : who.kind === "anonymous"
+            ? "API rate limit exceeded for your IP address. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)"
+            : "API rate limit exceeded for " +
+              (who.kind === "job"
+                ? "this job's GITHUB_TOKEN"
+                : "user ID " + String(who.id ?? 0)) +
+              ". If you reach out to GitHub Support for help, please include the request ID.",
     );
     this.name = "RateRefused";
     this.status = secondary ? 429 : 403;
@@ -148,6 +189,7 @@ function refusedResponse(error: RateRefused): Response {
   return json(
     {
       message: error.message,
+      code: "rate_limited",
       documentation_url: error.documentationUrl,
       status: String(error.status),
     },
@@ -231,5 +273,6 @@ export {
   recordRate,
   refuseRate,
   refusedResponse,
+  requestLine,
   settleRate,
 };

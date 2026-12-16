@@ -6,11 +6,21 @@
 //   GET  /api/runner                         → the runner, as githost has it
 //   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
-//   POST /api/runner/sessions/:id/state {state: running|asleep}
-//   POST /api/runner/report {sessions, folders, disk_free} → {stop, unknown}
+//   POST /api/runner/sessions/:id/state {state: running|asleep, why?}   why: its last turn failed
+//   POST /api/runner/report {sessions, folders, disk_free, budgets} → {stop, unknown}
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
+//   POST /api/runner/claude                  → may this container's agent call Claude, and with what key
+//   POST /api/runner/claude/used {agent, call, at, usage} → what one of its calls used: its spend
+//   POST /api/runner/ended {cut?}            → {}: this container is gone
+//
+// A container githost runs an agent in has no credential. The engine Worker stands between it and here
+// (apps/engine/src/agent-egress.ts) and signs a claim for each call it passes on, naming the agent, with
+// the owner's id in OWNER_HEADER: auth's POST /runner/container at that owner turns it into the same
+// seal. The header grants nothing: another account has no container for that agent. `claude`,
+// `claude/used` and `ended` are the engine's alone: the first's answer holds the key sealed to the
+// engine, the second is the agent's spend, and the last starts the container again.
 //
 // Every request first turns the credential into the runner's seal at its owner's Account (auth's
 // POST /runner/verify, 1): the credential's tail names the owner, its hash a runner there not
@@ -22,10 +32,11 @@
 // which checks the session is on this runner.
 //
 // Subrequests, each bounded by construction: verify 1 (and the limiter 1 on a failure); view 1 + the
-// directory's names 1; ack, state and report 1; token and transcript 1 + the agent's Account 1. A
+// directory's names 1, and for a container its agent's Account 1; ack, state, report and ended 1; token and transcript 1 + the agent's Account 1. A
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
+import * as ClaudeClient from "@githost/auth/claude-client";
 import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
 import * as Credential from "@githost/auth/credential";
@@ -43,6 +54,11 @@ const WAIT_MAX_S = 50;
 const TAKE_RETRIES = 4;
 /** An append's most bytes (auth's Transcript.MAX_PIECE, which checks it again). */
 const MAX_PIECE = 4 * 1024 * 1024;
+
+/** Whose container an engine's claim is for: the account's id. */
+const OWNER_HEADER = "x-githost-owner";
+/** A claim, where a runner's credential would be (lib's claims.ts). */
+const CLAIM = /^v\d+\./;
 
 /** A runner call: the request and api's bindings. */
 interface ProtocolCall {
@@ -70,13 +86,101 @@ function answer(body: unknown, status = 200): Response {
   });
 }
 
-/** The credential to the runner's seal; 401 for none or a bad one, 429 when its address is over. */
-async function verify(call: ProtocolCall): Promise<Verified> {
+function credentialOf(call: ProtocolCall): string {
   const credential = /^(?:Bearer|token) (.+)$/i
     .exec(call.request.headers.get("authorization") ?? "")?.[1]
     ?.trim();
   if (credential === undefined || credential === "")
     throw refuse(401, "a runner credential is required");
+  return credential;
+}
+
+/** The engine's claim for a container, and the account whose it is; undefined for anything else. */
+function containerOf(
+  call: ProtocolCall,
+  credential: string,
+):
+  | {
+      readonly access: {
+        readonly AccountDomain: Bindings["AccountDomain"];
+        readonly token: string;
+      };
+      readonly ref: { readonly accountId: number };
+    }
+  | undefined {
+  const owner = call.request.headers.get(OWNER_HEADER) ?? "";
+  return CLAIM.test(credential) && /^[1-9]\d{0,14}$/.test(owner)
+    ? {
+        access: { AccountDomain: call.env.AccountDomain, token: credential },
+        ref: { accountId: Number(owner) },
+      }
+    : undefined;
+}
+
+/** A credential that doesn't verify charges its address, as everywhere: past the limit, 429. */
+async function badCredential(call: ProtocolCall): Promise<HttpError> {
+  const ip = call.request.headers.get("cf-connecting-ip");
+  return (await chargeVerify(call.env.AnonLimiter, ip))
+    ? refuse(401, "bad runner credential")
+    : refuse(429, "too many bad runner credentials from this address");
+}
+
+const isRefusedCredential = (error: unknown): boolean =>
+  error instanceof HttpError && (error.status === 401 || error.status === 403);
+
+/** POST /api/runner/claude: the engine's ask for a container's agent, on its claim and nothing else. */
+async function claude(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  try {
+    return answer(await ClaudeClient.spend(container.access, container.ref));
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/**
+ * POST /api/runner/claude/used: the engine's count of what one call of a container's agent to Claude
+ * used, read from Claude's answer: that agent's spend, at its own Account (auth's POST /usage/claude),
+ * on the engine's claim for that container alone.
+ */
+async function claudeUsed(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  const { agent, ...used } = await bodyOf(call.request);
+  if (typeof agent !== "number" || !Number.isSafeInteger(agent) || agent < 1)
+    throw refuse(400, "agent: the container's agent's id");
+  try {
+    return answer(
+      await SessionClient.claudeUsed(
+        container.access,
+        { accountId: agent },
+        used,
+      ),
+    );
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/** The credential to the runner's seal; 401 for none or a bad one, 429 when its address is over. */
+async function verify(call: ProtocolCall): Promise<Verified> {
+  const credential = credentialOf(call);
+  const container = containerOf(call, credential);
+  if (container !== undefined) {
+    try {
+      const v = await RunnerClient.verifyContainer(
+        container.access,
+        container.ref,
+      );
+      return { seal: v.seal, runnerId: v.runner, ownerId: v.ownerId };
+    } catch (error) {
+      if (isRefusedCredential(error)) throw await badCredential(call);
+      throw error;
+    }
+  }
   const parsed = Credential.parse(credential);
   if (parsed !== undefined && parsed.kind === "n") {
     try {
@@ -89,11 +193,7 @@ async function verify(call: ProtocolCall): Promise<Verified> {
       if (!(error instanceof HttpError) || error.status !== 401) throw error;
     }
   }
-  // A credential that doesn't verify charges its address, as everywhere: past the limit, 429.
-  const ip = call.request.headers.get("cf-connecting-ip");
-  if (!(await chargeVerify(call.env.AnonLimiter, ip)))
-    throw refuse(429, "too many bad runner credentials from this address");
-  throw refuse(401, "bad runner credential");
+  throw await badCredential(call);
 }
 
 async function bodyOf(request: Request): Promise<Record<string, unknown>> {
@@ -229,6 +329,7 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
       return { agent, bytes };
     }),
     disk_free: typeof diskFree === "number" ? diskFree : undefined,
+    budgets: b["budgets"] === true,
   };
 }
 
@@ -250,18 +351,39 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     ...v.sessions.map((s) => s.agentId),
   ]);
   const owner = named.accounts.get(v.runner.ownerId);
+  const { agentId } = v.runner;
+  const ends =
+    agentId === null
+      ? undefined
+      : await SessionClient.getEnds(
+          { AccountDomain: call.env.AccountDomain, token: who.seal },
+          { accountId: agentId },
+        );
   return answer({
     id: v.runner.runnerId,
     name: v.runner.name,
     kind: v.runner.kind,
     capacity: v.runner.capacity,
     owner: { login: owner?.login ?? "", type: v.runner.ownerType },
+    mcp_url: `${call.env.MCP_ORIGIN.trim().replace(/\/+$/, "")}/mcp`,
     sessions: v.sessions.map((s) => ({
       session: s.id,
       agent: named.agents.get(s.agentId)?.login ?? "",
       state: s.state,
       native_id: s.nativeId,
     })),
+    open_jobs: v.openJobs,
+    // A container's one agent, for the engine, which ends the container (its container-life.ts).
+    ...(ends === undefined
+      ? {}
+      : {
+          ends: {
+            revoked_at: ends.revokedAt,
+            retired_at: ends.retiredAt,
+            stopped_at: ends.stoppedAt,
+            spent_at: ends.spentAt,
+          },
+        }),
   });
 }
 
@@ -358,7 +480,7 @@ async function ack(
   }
 }
 
-/** POST /api/runner/sessions/:id/state {state}. */
+/** POST /api/runner/sessions/:id/state {state, why?}. */
 async function state(
   call: ProtocolCall,
   who: Verified,
@@ -373,7 +495,7 @@ async function state(
       queueAccess(call, who),
       { runnerId: who.runnerId },
       session,
-      { state: to },
+      { state: to, why: to === "asleep" ? str(b["why"], 500) : undefined },
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 404)
@@ -392,6 +514,17 @@ async function report(call: ProtocolCall, who: Verified): Promise<Response> {
     body,
   );
   return answer({ stop: out.stop, unknown: out.unknown });
+}
+
+/** POST /api/runner/ended: the engine's word that a container is gone, on its claim and nothing else. */
+async function ended(call: ProtocolCall, who: Verified): Promise<Response> {
+  const b = await bodyOf(call.request);
+  await RunnerQueueClient.ended(
+    queueAccess(call, who),
+    { runnerId: who.runnerId },
+    { cut: str(b["cut"], 500) },
+  );
+  return answer({});
 }
 
 /** The agent whose session it is on this runner; 404 when it isn't one of this runner's. */
@@ -503,7 +636,20 @@ async function dispatch(
   parts: readonly string[],
 ): Promise<Response> {
   const m = call.request.method;
+  if (parts.length === 1 && parts[0] === "claude" && m === "POST")
+    return await claude(call);
+  if (
+    parts.length === 2 &&
+    parts[0] === "claude" &&
+    parts[1] === "used" &&
+    m === "POST"
+  )
+    return await claudeUsed(call);
+  const isEnded = parts.length === 1 && parts[0] === "ended" && m === "POST";
+  if (isEnded && containerOf(call, credentialOf(call)) === undefined)
+    throw refuse(404, "Not Found");
   const who = await verify(call);
+  if (isEnded) return await ended(call, who);
   const [p0, p1, p2] = parts;
   if (parts.length === 0) {
     if (m === "GET") return await view(call, who);

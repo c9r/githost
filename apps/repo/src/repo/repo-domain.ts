@@ -37,8 +37,12 @@ import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
+import { routeAnswers } from "../answers/answers-http.ts";
+import * as AnswersSql from "../answers/answers-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { routeSaid } from "../said/said-http.ts";
+import * as SaidSql from "../said/said-sql.ts";
 import { routeProvenance } from "../provenance/provenance-http.ts";
 import { routeRecord } from "../record/record-http.ts";
 import * as RecordSql from "../record/record-sql.ts";
@@ -59,8 +63,10 @@ import * as MergeSql from "../merge/merge-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
+import * as RetentionSql from "../retention/retention-sql.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ActsSql from "../acts/acts-sql.ts";
 import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -72,12 +78,19 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  applyAspectMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { portsFromEnv } from "./ports.ts";
 import * as RepoActor from "./repo-actor.ts";
+import * as Parse from "../issues/issues-parse.ts";
+import * as AgentWorkOps from "../agent-work/agent-work-ops.ts";
 import * as Messages from "./repo-messages.ts";
 import { REPO_ROUTES } from "./repo-routes.ts";
 import { can, forgetRoles } from "./can.ts";
@@ -98,6 +111,8 @@ import { RECEIVE_HEADER } from "../git/git-receive.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  // Before every aspect whose triggers write to it.
+  ...AuditSql.migrations,
   ...RepoSql.migrations,
   ...ActsSql.migrations,
   ...EventsSql.migrations,
@@ -108,7 +123,9 @@ const MIGRATIONS: readonly Migration[] = [
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
   ...DecisionsSql.migrations,
+  ...SaidSql.migrations,
   ...RecordSql.migrations,
+  ...AnswersSql.migrations,
   ...CiSql.migrations,
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
@@ -123,6 +140,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...WebhooksSql.migrations,
   ...PushHooksSql.migrations,
   ...ObjectsSql.migrations,
+  ...RetentionSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -150,6 +168,8 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
         : routePulls(access, routing),
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
+  answers: routeAnswers,
+  statuses: routeSaid,
   record: routeRecord,
   provenance: routeProvenance,
   "push-hooks": routePushHooks,
@@ -177,8 +197,6 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
-/** A site administrator's purge: api decides who that is. */
-const PURGE = { iss: ["api"], purpose: "purge" } as const;
 const CONSTRUCT = { iss: ["repo"], purpose: "construct" } as const;
 /** Account's retire hand-back and its deletion saga (auth → repo). */
 const FROM_AUTH_RETIRE = { iss: ["auth"], purpose: "retire" } as const;
@@ -278,6 +296,8 @@ class RepoDomain extends DurableObject<Env> {
 
   /** The Domain's context if constructed (whatever its state), else undefined. */
   initContext(): Repo.Context | undefined {
+    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
+    if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
@@ -362,6 +382,17 @@ class RepoDomain extends DurableObject<Env> {
         );
         forgetRoles(context);
         return new Response(null, { status: 204 });
+      case "agent-work": {
+        const { route, params } = matchRoute(
+          REPO_ROUTES,
+          routing.request.method,
+          routing.url.pathname,
+        );
+        requireAccepted(route, opened);
+        return json(
+          AgentWorkOps.held(access, Parse.numberParam(params, "agentId")),
+        );
+      }
       case "transfer":
         return this.routeTransfer(access, next, opened);
       case "events":
@@ -421,7 +452,7 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const { def, reservationId, fork, by, makers, restorer } =
+      const { def, reservationId, fork, act, makers, cause, restorer } =
         Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
@@ -430,6 +461,7 @@ class RepoDomain extends DurableObject<Env> {
         now,
         fork === null ? null : { init: fork, act },
         makers,
+        cause,
         restorer,
       );
       const context = this.initContext();
@@ -490,9 +522,20 @@ class RepoDomain extends DurableObject<Env> {
     };
     if (segment === "restore")
       return json(await RepoOps.restoreRepo(access, Date.now()));
-    const siteAdmin = opened?.claims.kind === "service";
-    if (siteAdmin) requireService(opened, PURGE);
-    await RepoOps.purgeRepo(access, siteAdmin, Date.now());
+    // The name the caller confirmed, when it says one: a stale form never purges another repository.
+    const body: unknown =
+      routing.request.headers.get("content-type")?.includes("json") === true
+        ? await readJson(routing.request)
+        : null;
+    const named =
+      typeof body === "object" && body !== null && "name" in body
+        ? body.name
+        : undefined;
+    await RepoOps.purgeRepo(
+      access,
+      Date.now(),
+      typeof named === "string" ? named : undefined,
+    );
     return new Response(null, { status: 202 });
   }
 

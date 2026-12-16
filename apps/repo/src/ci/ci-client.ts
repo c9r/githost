@@ -2,7 +2,12 @@
 // call to the repository's object `r<repoId>`. The caller passes the seal it acts with (a person's,
 // an agent's or a job's, or a front's on one), or none for an anonymous read.
 import type { Meter, State as RateState } from "@githost/lib/ratelimit";
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pageQuery,
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -12,9 +17,6 @@ import { jobBase } from "./ci-path.ts";
 interface CheckListParams extends Repo.PageParams {
   readonly order?: "name" | "state" | undefined;
 }
-
-const pageQuery = (q: Repo.PageParams): string =>
-  query({ cursor: q.cursor ?? null, limit: q.limit ?? null });
 
 /** `POST /ci/checks`: report a check run at a commit; its creator is the caller. */
 async function createCheck(
@@ -59,6 +61,7 @@ async function suiteChecks(
   const params = query({
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
     filter: q.filter ?? null,
   });
   return (
@@ -150,6 +153,7 @@ async function listChecks(
   const params = query({
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
     order: q.order === "state" ? "state" : null,
   });
   return (
@@ -289,6 +293,7 @@ async function listRuns(
     actor: q.actorId ?? null,
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
   });
   const path =
     q.workflowId === undefined
@@ -327,24 +332,23 @@ async function listJobs(
   ).json<Ci.JobsPage>();
 }
 
-/** Which jobs a re-run runs: every job, the failed ones, or one job (by its id). */
+/** Which jobs a re-run runs: a run's every job or its failed ones, or one job (its run is the job's). */
 type RerunWhich =
-  | { readonly kind: "all" }
-  | { readonly kind: "failed" }
+  | { readonly kind: "all"; readonly runId: number }
+  | { readonly kind: "failed"; readonly runId: number }
   | { readonly kind: "job"; readonly jobId: number };
 
 /** `POST /ci/runs/:id/rerun`, `/rerun-failed-jobs`, or `/ci/jobs/:id/rerun`: run it again. */
 async function rerun(
   access: CollabAccess,
   repoId: number,
-  runId: number,
   which: RerunWhich,
 ): Promise<Ci.Rerun> {
   const path =
     which.kind === "job"
       ? "/ci/jobs/" + seg(which.jobId) + "/rerun"
       : "/ci/runs/" +
-        seg(runId) +
+        seg(which.runId) +
         (which.kind === "all" ? "/rerun" : "/rerun-failed-jobs");
   return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
 }
@@ -375,6 +379,17 @@ async function workflowDispatch(
   return (
     await callRepo(access, repoId, "POST", "/ci/workflows/dispatches", ask)
   ).json<Ci.WorkflowDispatched>();
+}
+
+/** `PUT /ci/workflows/enabled`: a workflow on or off. */
+async function enableWorkflow(
+  access: CollabAccess,
+  repoId: number,
+  ask: Ci.WorkflowEnable,
+): Promise<Ci.WorkflowVal> {
+  return (
+    await callRepo(access, repoId, "PUT", "/ci/workflows/enabled", ask)
+  ).json<Ci.WorkflowVal>();
 }
 
 /** `POST /ci/runs/:id/cancel`: its runner stops at its next report. */
@@ -1121,6 +1136,7 @@ export {
   combinedStatus,
   commitAnnotations,
   listCheckAnnotations,
+  enableWorkflow,
   commitStates,
   createCheck,
   createStatus,

@@ -402,6 +402,26 @@ describe("a workflow_dispatch", () => {
   });
 });
 
+describe("a workflow turned on or off", () => {
+  it("tells the Repo which, and answers 204", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const at = PIN + "/actions/workflows/";
+    for (const path of ["ci.yml/disable", "7/enable"])
+      expect((await call(w, "PUT", at + path, { auth })).status).toBe(204);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      ["PUT", "/ci/workflows/enabled", { workflow: "ci.yml", enabled: false }],
+      ["PUT", "/ci/workflows/enabled", { workflow: "7", enabled: true }],
+    ]);
+    expect((await call(w, "PUT", at + "7/enable", {})).status).toBe(401);
+    expect((await call(w, "POST", at + "7/enable", { auth })).status).toBe(405);
+  });
+});
+
 describe("a running job's calls about itself", () => {
   const path = "/api/runner/ci/jobs/501/7";
 

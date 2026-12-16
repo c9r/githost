@@ -65,17 +65,34 @@ impl Row {
         }
     }
 
-    /// The harness says the session isn't in a turn: not `working`, not `busy`. (Mid-turn,
-    /// even on a long tool call, it's working.)
-    pub fn idle(&self) -> bool {
-        self.state.as_deref() != Some("working") && self.status.as_deref() != Some("busy")
+    /// Whether the session, its transcript quiet for `quiet` seconds, may be put to sleep after
+    /// `after` of them. Never in a turn: even on a long tool call the harness says `busy` or
+    /// `working`.
+    ///
+    /// `status` is the harness's own fact. `state` is a model's reading of the last thing the
+    /// session said, and `working` there can mean it's waiting on something it started (a build, a
+    /// timer), which sleep would end, or that the reading failed. So that holds sleep off for
+    /// `WAITING_SECS` and no longer: a session nobody can wake from outside would keep its
+    /// container, and its cost, for good.
+    pub fn may_sleep(&self, quiet: i64, after: i64) -> bool {
+        match (self.status.as_deref(), self.state.as_deref()) {
+            (Some("busy"), _) => false,
+            (Some("idle"), Some("working")) => quiet >= after.max(WAITING_SECS),
+            (_, Some("working")) => false,
+            _ => quiet >= after,
+        }
     }
 }
+
+/// How long a session that isn't in a turn, but is read as still waiting on something, is left up.
+const WAITING_SECS: i64 = 30 * 60;
 
 pub struct Claude {
     pub program: String,
     pub plugin_dir: Option<PathBuf>,
     pub permission_mode: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub resume_repeats_flags: bool,
     pub setting_sources: Option<String>,
     pub strict_mcp: bool,
@@ -170,6 +187,13 @@ impl Claude {
         if let Some(m) = &self.permission_mode {
             args.extend(["--permission-mode".into(), m.clone()]);
         }
+        // Like the rest, kept by Claude Code and used again at each resume.
+        if let Some(m) = &self.model {
+            args.extend(["--model".into(), m.clone()]);
+        }
+        if let Some(e) = &self.effort {
+            args.extend(["--effort".into(), e.clone()]);
+        }
         args.extend(self.config_flags(l));
         let (code, out, err) = run(
             &self.program,
@@ -262,8 +286,34 @@ impl Claude {
             .lines()
             .find(|x| x.contains("backgrounded"))
             .and_then(|x| x.split('·').nth(1))
+            // "b87ea46e (idle — send a prompt to start)" when it has nothing to do yet.
+            .and_then(|x| x.split_whitespace().next())
         {
-            next.id = s.trim().to_string();
+            next.id = s.to_string();
+        }
+        // A session's short id begins its long one. Another is a copy of the conversation, which
+        // Claude Code 2.1.348 makes whenever a resume is given its flags again, saying nothing. With
+        // githost's flags it's the session from here on. Without them, it's one nobody would watch.
+        if !next.id.is_empty()
+            && !next.session_id.starts_with(&next.id)
+            && self.resume_repeats_flags
+        {
+            let rows = self.list(&l.env).unwrap_or_default();
+            if let Some(sid) = rows
+                .iter()
+                .find(|r| r.id.as_deref() == Some(next.id.as_str()))
+                .and_then(|r| r.session_id.clone())
+            {
+                next.session_id = sid;
+            }
+        }
+        if !next.id.is_empty() && !next.session_id.starts_with(&next.id) {
+            let _ = self.stop(&next, &l.env);
+            return Err(format!(
+                "Claude Code opened a copy of the conversation ({}) instead of going on with it: {}",
+                next.id,
+                last_lines(&out, &err)
+            ));
         }
         Ok(next)
     }
@@ -307,4 +357,26 @@ fn last_lines(a: &str, b: &str) -> String {
     let s = if a.trim().is_empty() { b } else { a };
     let lines: Vec<&str> = s.trim().lines().collect();
     lines[lines.len().saturating_sub(3)..].join(" / ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(status: Option<&str>, state: Option<&str>) -> Row {
+        serde_json::from_value(serde_json::json!({ "status": status, "state": state })).unwrap()
+    }
+
+    #[test]
+    fn sleeps_when_quiet_and_never_in_a_turn() {
+        assert!(row(Some("idle"), Some("done")).may_sleep(120, 120));
+        assert!(!row(Some("idle"), Some("done")).may_sleep(119, 120));
+        assert!(row(None, Some("done")).may_sleep(120, 120));
+        assert!(!row(Some("busy"), Some("working")).may_sleep(100_000, 120));
+        assert!(!row(Some("busy"), Some("done")).may_sleep(100_000, 120));
+        assert!(!row(None, Some("working")).may_sleep(100_000, 120));
+        // Out of a turn, but read as still working: left for a while, not for good.
+        assert!(!row(Some("idle"), Some("working")).may_sleep(WAITING_SECS - 1, 120));
+        assert!(row(Some("idle"), Some("working")).may_sleep(WAITING_SECS, 120));
+    }
 }

@@ -21,6 +21,7 @@
 //                                             pages), with its expected status, signed out where it says
 //   --visual-only                             pixels alone: skip the overflow and line checks
 //   --no-selftest                             skip step 1 (ui-same runs it once, not per tree)
+//   $UI_SESSION                               with --base: the githost_session cookie of somebody signed in there
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
 // 0. tests/ui/inline-baseline.ts: no inline box with overflow (Safari lifts its text off the line).
@@ -498,13 +499,16 @@ try {
     browsers.push(again);
   }
   const seed = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
-  const session = (await (
-    await fetch(`${BASE}/api/session`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: seed.human, token: seed.token }),
-    })
-  ).json()) as { session: string };
+  // The deployed system signs people in through their provider, and has no /api/session.
+  const session = given(process.env.UI_SESSION)
+    ? { session: process.env.UI_SESSION }
+    : ((await (
+        await fetch(`${BASE}/api/session`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: seed.human, token: seed.token }),
+        })
+      ).json()) as { session: string });
   if (EVERY_PAGE) {
     const cookie = `githost_session=${session.session}`;
     seed.commits = await findCommits(BASE, seed, cookie);

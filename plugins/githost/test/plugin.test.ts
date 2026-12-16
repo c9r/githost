@@ -17,7 +17,9 @@ import {
   MAX_TURNS,
   Meter,
   Purse,
+  Refused,
   SPENT,
+  type Store,
   type Step,
   type StepHook,
   type Turn,
@@ -34,8 +36,23 @@ import {
   port,
   register,
   render,
+  renderMessage,
+  keeper,
+  resend,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
+
+/** Claude Code's `$.store`, in memory. */
+function memoryStore(): Store & { held: Map<string, unknown> } {
+  const held = new Map<string, unknown>();
+  return {
+    held,
+    get: async (key) => structuredClone(held.get(key)),
+    set: async (key, value) => void held.set(key, structuredClone(value)),
+    delete: async (key) => void held.delete(key),
+    keys: async () => [...held.keys()],
+  };
+}
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -114,6 +131,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
         return {};
       },
     },
+    store: memoryStore(),
     session: {
       messages: async () => session.transcript.map((text) => ({ text })),
     },
@@ -146,7 +164,11 @@ void describe("the message", () => {
       paths: ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md"],
     },
     message: undefined,
+    answers: [],
+    request: "",
+    replies: [],
     reach: undefined,
+    meantFor: undefined,
   };
 
   /** githost's line for a message (notify-core's Inbox): the sender, the text whole. */
@@ -155,6 +177,7 @@ void describe("the message", () => {
     kind: string,
     text: string,
     yours = kind === "user",
+    other = false,
   ) => ({
     thread: `m-${from}`,
     reason: "message",
@@ -165,8 +188,77 @@ void describe("the message", () => {
       url: `https://git.example.com/agents/${from}`,
     },
     change: "message",
-    from: { login: from, kind, your_person: yours },
+    from: {
+      login: from,
+      kind,
+      your_person: yours,
+      ...(other ? { other_owner: true } : {}),
+    },
     text,
+  });
+
+  void test("replies to an answer: each in its writer's words, what it asks said first", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "r1",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          {
+            thread: "9",
+            reason: "reply",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/pause.md",
+              title: "Pausing ends an outage",
+              url: "https://git.example.com/acme/web/decisions/decisions/pause.md",
+            },
+            change: "replies",
+            replies: [
+              {
+                by: "rue",
+                text: "I fixed #4 and told elm.",
+                question: "Should the monthly totals change too?",
+              },
+              { by: "wyn", text: "I told joss about #5." },
+            ],
+          },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const out = render(d);
+    assert.ok(
+      out.includes(
+        [
+          "  rue asks you: Should the monthly totals change too?",
+          "  rue replied:",
+          "  > I fixed #4 and told elm.",
+          "  wyn replied:",
+          "  > I told joss about #5.",
+        ].join("\n"),
+      ),
+      out,
+    );
+  });
+
+  void test("a message from an agent of another owner says so", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "m9",
+        lease_s: 120,
+        more: 0,
+        lines: [said("ana/scout", "agent", "Is the kiosk yours?", false, true)],
+      },
+    });
+    const m = d?.lines[0]?.message;
+    assert.ok(m !== undefined);
+    assert.equal(m.otherOwner, true);
+    assert.equal(
+      renderMessage(m).split("\n")[0],
+      "- Message from ana/scout (an agent of another owner):",
+    );
   });
 
   void test("a message: its sender labeled, every line of its text quoted, spacing kept", () => {
@@ -229,6 +321,31 @@ void describe("the message", () => {
     );
     assert.equal(from, "- Message from maya (your person):");
     assert.equal(text, "  > Look at #4.");
+  });
+
+  void test("what was meant for a retired agent says whose it was", () => {
+    const meant = { retired_mention: { login: "acme/wren" } };
+    const d = parseDelivery({
+      delivery: {
+        id: "m3",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          { ...said("maya", "user", "Is it in?"), ...meant },
+          { ...line, message: undefined, ...meant },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const [, from, , subject] = render(d).split("\n");
+    assert.equal(
+      from,
+      "- Message from maya (your person) (meant for acme/wren, now retired, so it comes to you):",
+    );
+    assert.match(
+      subject ?? "",
+      /\(meant for acme\/wren, now retired, so it comes to you\)\. Read: /,
+    );
   });
 
   void test("a message line without its sender or text is counted, not guessed at", () => {
@@ -361,6 +478,38 @@ void describe("the message", () => {
     } finally {
       await s.close();
     }
+  });
+
+  void test("an answer a connected app recorded says through which", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "a",
+        lines: [
+          {
+            thread: "9",
+            reason: "answer",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/ship.md",
+              title: "Ship it?",
+              url: "https://g.example/acme/web/decisions/ship.md",
+            },
+            change: "answered hold by ana",
+            answers: [
+              { answer: "hold", by: "ana", through: "Claude (claude.ai)" },
+            ],
+            request: "",
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.equal(
+      render(d).split("\n")[2],
+      "  ana, through Claude (claude.ai), answered: hold",
+    );
   });
 
   void test("nothing a title says starts a line of its own", () => {
@@ -1093,6 +1242,76 @@ void describe("metering", () => {
     assert.equal(counted, 260);
   });
 
+  void test("what githost hasn't counted waits on disk, and the next session sends it, once", async () => {
+    const store = memoryStore();
+    const $ = { store };
+    const at = new Date("2026-12-15T10:00:00Z");
+    let down = true;
+    const counted: Turn[] = [];
+    const report = async (session: string, turns: Turn[]) => {
+      if (down) throw new Error("githost is away");
+      if (session !== "s1") throw new Refused("report_usage: not your session");
+      counted.push(...turns);
+      return undefined;
+    };
+    const m = new Meter(
+      report,
+      () => "s1",
+      () => at,
+      undefined,
+      keeper($, () => at),
+    );
+    await m.started();
+    m.add(used("claude-opus-5-5", 3), undefined);
+    await m.completed();
+    // The session dies here, with githost away: what it used is on disk, and only that.
+    assert.deepEqual([...store.held.keys()], ["unsent/s1"]);
+    // Another agent's left on the same computer is refused, and stays for that agent's next session.
+    await store.set("unsent/s2", {
+      at: at.toISOString(),
+      turns: [
+        {
+          turn: "x",
+          state: "idle",
+          at: at.toISOString(),
+          usage: [used("m")],
+        },
+      ],
+    });
+    // One older than a week is dropped unsent.
+    await store.set("unsent/s0", { at: "2026-12-01T00:00:00Z", turns: [] });
+    down = false;
+    assert.equal(await resend(store, report, "s9", () => at), 1);
+    assert.equal(counted.length, 1);
+    assert.deepEqual(counted[0]?.usage, [used("claude-opus-5-5", 3)]);
+    assert.deepEqual([...store.held.keys()], ["unsent/s2"]);
+    // Sent again by another session: nothing left to send.
+    assert.equal(await resend(store, report, "s9", () => at), 0);
+    assert.equal(counted.length, 1);
+  });
+
+  void test("once githost counts a session's turns, its copy on disk goes", async () => {
+    const store = memoryStore();
+    let down = true;
+    const m = new Meter(
+      async () => {
+        if (down) throw new Error("away");
+        return undefined;
+      },
+      () => "s1",
+      undefined,
+      undefined,
+      keeper({ store }),
+    );
+    await m.started();
+    m.add(used("claude-opus-5-5"), undefined);
+    await m.completed();
+    assert.equal(store.held.size, 1);
+    down = false;
+    await m.started();
+    assert.equal(store.held.size, 0);
+  });
+
   void test("helpers' tokens count with the main conversation's; what's used after the last turn goes as the session ends", async () => {
     const sent: Turn[] = [];
     const m = new Meter(
@@ -1275,6 +1494,14 @@ void describe("the budget", () => {
     await run(0.5, 4);
     g.down = true;
     assert.equal(await run(0.5), 16);
+  });
+
+  void test("stops under its number, not over, when its requests don't divide it", async () => {
+    // $0.40 at 3 cents a request: 13 go ($0.39), and the 14th, which would pass it, doesn't.
+    const { g, ask, run } = purse(0.4);
+    assert.equal(await run(0.03), 13);
+    assert.ok(g.spent <= 0.4, `spent $${String(g.spent)}`);
+    assert.equal(await ask(false), SPENT);
   });
 
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {
@@ -1549,6 +1776,7 @@ void describe("in Claude Code", () => {
         env: { get: async () => "a-runner-started-this" },
         clock: { every: (_ms, fn) => void ticks.push(fn), sleep },
         ui: { log: () => undefined },
+        store: memoryStore(),
       };
       /** Lets `ms` pass, a quarter second at a time, with the plugin's own loop running. */
       const pass = async (ms: number) => {

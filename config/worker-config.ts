@@ -46,8 +46,9 @@ export const MCP_ORIGIN = "MCP_ORIGIN";
 
 /**
  * mcp's origin in an instance, for every Worker that declares MCP_ORIGIN: mcp serves the protected
- * resource `<origin>/mcp`, and auth grants connector tokens for exactly that resource, so both read
- * it from one setting, mcp's host. A var can't set it, or the two could name different resources.
+ * resource `<origin>/mcp`, auth grants connector tokens for exactly that resource, and api sends
+ * runners' sessions there, so all read it from one setting, the instance's own host, where mcp takes
+ * /mcp by an apex route. A var can't set it, or they could name different resources.
  */
 export function mcpOriginOf(
   role: Role,
@@ -55,14 +56,13 @@ export function mcpOriginOf(
 ): string {
   if (instance?.workers?.[role]?.vars?.[MCP_ORIGIN] !== undefined)
     throw new Error(
-      `${role}: MCP_ORIGIN comes from mcp's host, the one setting auth and mcp share; remove it from ${role}'s vars`,
+      `${role}: MCP_ORIGIN comes from the instance's host, the one setting every Worker shares; remove it from ${role}'s vars`,
     );
-  const host = instance?.workers?.mcp?.host;
-  if (host === undefined)
+  if (instance === undefined || instance.host === "")
     throw new Error(
-      `${role}: MCP_ORIGIN is mcp's host, and the instance gives mcp none`,
+      `${role}: MCP_ORIGIN is the instance's host, and it has none`,
     );
-  return `https://${host}`;
+  return `https://${instance.host}`;
 }
 
 /** A Worker's resources in `mode`: the instance's, resolved by selfhost, or its own. */
@@ -246,7 +246,13 @@ export function workerConfig(
               : {}),
             workersDev: false,
             previewUrls: false,
-            observability: { enabled: true },
+            // Workers Logs, without Cloudflare's invocation logs: those carry each request's headers,
+            // and so every caller's token and cookie. What a Worker logs itself never holds one. Set
+            // on each deploy, so the dashboard can't leave it on.
+            observability: {
+              enabled: true,
+              logs: { enabled: true, invocationLogs: false },
+            },
           }
         : {}),
     },

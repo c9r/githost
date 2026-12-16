@@ -10,14 +10,14 @@ import type {
 import { describe, expect, it } from "vitest";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import { MIGRATED } from "../src/protection/protection.ts";
-import * as PacksSql from "../src/packs/packs-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import { keptName, ZERO_OID } from "../src/refs/refs.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type { HooksService } from "@githost/hooks/client";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { engineHooks, type EngineCall } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -467,6 +467,46 @@ describe("refs", () => {
     expect((await open.fetch("https://repo/refs/nope")).status).toBe(404);
   });
 
+  it("says which branches and tags a path starts with, whole segments only", async () => {
+    const open = await fresh("refs-leads", "public");
+    await runInDurableObject(
+      open,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [
+            { name: "refs/heads/docs/folding", old: ZERO_OID, new: A },
+            { name: "refs/heads/docs/fold", old: ZERO_OID, new: B },
+            { name: "refs/tags/docs", old: ZERO_OID, new: C },
+          ],
+          pushBy(7, 11),
+          1,
+          true,
+        );
+      },
+    );
+    const leads = async (path: string): Promise<string[]> =>
+      (
+        await (
+          await open.fetch(
+            "https://repo/refs?leads=" + encodeURIComponent(path),
+          )
+        ).json<RefPage>()
+      ).items.map((r) => r.name);
+    expect(await leads("docs/folding/src/a.ts")).toEqual([
+      "refs/heads/docs/folding",
+      "refs/tags/docs",
+    ]);
+    expect(await leads("refs/heads/docs/fold/a.ts")).toEqual([
+      "refs/heads/docs/fold",
+    ]);
+    expect(await leads("main/a.ts")).toEqual([]);
+    // Longer than any ref may be: no more names than that are looked for.
+    expect(await leads("docs/" + "x/".repeat(4000))).toEqual([
+      "refs/tags/docs",
+    ]);
+  });
+
   it("keeps what a deletion or a force push replaced, never a fast-forward or the queue's refs, and arms one expiry", async () => {
     const stub = await fresh("refs-kept", "public");
     await runInDurableObject(
@@ -634,7 +674,7 @@ describe("refs", () => {
     );
   });
 
-  it("removes a kept tip for good, named whole, or every one, by the repository's administrator, with reclaim due now", async () => {
+  it("removes a kept tip for good, named whole, or every one, by the repository's administrator, a root until what only it reached is listed", async () => {
     const stub = await fresh("refs-kept-remove", "public");
     await runInDurableObject(
       stub,
@@ -666,7 +706,6 @@ describe("refs", () => {
         method: "DELETE",
         headers: by,
       });
-    /** When reclaim is next due, and the tips its scan would keep. */
     const reclaim = (): Promise<{ due: number | undefined; kept: string[] }> =>
       runInDurableObject(
         stub,
@@ -994,13 +1033,7 @@ describe("refs", () => {
           ["refs/heads/guarded", C],
         ] as const)
           RefsSql.apply(sql, [{ name, old: ZERO_OID, new: oid }], by, 1, true);
-        ProtectionSql.put(
-          sql,
-          "guarded",
-          { ...MIGRATED, reviews: null },
-          11,
-          1,
-        );
+        Rules.put(sql, "guarded", { ...MIGRATED, reviews: null }, 11, 1);
       },
     );
     const remove = async (
@@ -1148,7 +1181,7 @@ describe("refs", () => {
                 {
                   module: "register.ts",
                   name: "freeze",
-                  event: "push",
+                  event: "pre-receive",
                   ref: null,
                   // No path filter: every update to any ref, a deletion's too.
                   paths: null,
@@ -1200,7 +1233,7 @@ describe("refs", () => {
       (_instance: RepoDomain, s: DurableObjectState) => ({
         topic: RefsSql.select(s.storage.sql, "refs/heads/topic")?.oid,
         old: RefsSql.select(s.storage.sql, "refs/heads/old")?.oid,
-        runs: PushHooksSql.selectRuns(s.storage.sql, 10, null).map(
+        runs: PushHooksSql.selectRuns(s.storage.sql, 10, null, true).map(
           (r) => r.outcome,
         ),
       }),
@@ -1210,7 +1243,7 @@ describe("refs", () => {
       old: undefined,
       runs: ["refuse", "refuse"],
     });
-    expect(asked).toEqual(["/push", "/push"]);
+    expect(asked).toEqual(["/pre-receive", "/pre-receive"]);
   });
 
   it("refuses a restore over a protected branch that doesn't allow force pushes", async () => {
@@ -1220,7 +1253,7 @@ describe("refs", () => {
       (_instance: RepoDomain, state: DurableObjectState) => {
         const sql = state.storage.sql;
         const by = pushBy(7, 11);
-        ProtectionSql.put(sql, "main", { ...MIGRATED, reviews: null }, 11, 1);
+        Rules.put(sql, "main", { ...MIGRATED, reviews: null }, 11, 1);
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: ZERO_OID, new: A }],

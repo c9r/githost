@@ -23,6 +23,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as Protection from "../protection/protection.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
@@ -94,6 +95,9 @@ function gate(
     IssuesSql.selectRow(sql, number) ??
     notFound("pull request " + String(number) + " not found");
   const protection = ruleFor(sql, pull.baseRef);
+  const tip = RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null;
+  const check = MergeSql.selectCheck(sql, number);
+  const opened = ActsSql.select(sql, pull.act);
   return evaluate({
     number,
     protection,
@@ -106,7 +110,12 @@ function gate(
       revision: pull.revision,
       draft: pull.draft !== 0,
     },
-    tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
+    code: ProvenanceSql.standsFor(sql, pull.headOid),
+    tip,
+    hasTipCode:
+      tip !== null &&
+      check?.base != null &&
+      ProvenanceSql.sameCode(sql, check.base, tip),
     ...verdictsOf(sql, number),
     pusher: PullsSql.selectPusher(sql, number, pull.revision),
     // The rule's required contexts, each read exactly, and the other failing ones (CiSql).
@@ -117,7 +126,7 @@ function gate(
       protection?.rule.checks?.runner ?? [],
     ),
     unresolvedThreads: PullsSql.countUnresolvedThreads(sql, number),
-    check: MergeSql.selectCheck(sql, number),
+    check,
     who,
   });
 }
@@ -378,6 +387,9 @@ function emitFor(
       payload,
     },
     now,
+    {
+      act: by === null ? Acts.NOBODY : ActsSql.put(access.context.sql, by.act),
+    },
   );
 }
 
@@ -474,7 +486,9 @@ function enableAutoMerge(
 ): Pulls.AutoMerge {
   const { context } = access;
   if (!context.entity.settings.allowAutoMerge)
-    invalid("auto-merge is turned off for this repository");
+    invalid(
+      "auto-merge is turned off for this repository: an admin of it can turn it on, with allow_auto_merge set to true (PATCH /api/v3/repos/{owner}/{repo})",
+    );
   if (!IssuesOps.atLeast(acting, "write"))
     forbidden("auto-merge needs write access");
   const auto: Pulls.AutoMerge = {

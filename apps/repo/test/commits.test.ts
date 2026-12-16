@@ -23,6 +23,8 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type { HooksService } from "@githost/hooks/client";
+import * as AuditSql from "@githost/lib/audit-sql";
+import type { Claims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
@@ -129,18 +131,14 @@ function owner(scopes: PathScope[] = []): CanAnswer {
     pushes: true,
     withheld: [],
     bypass: null,
+    skipped: [],
     act: actOf(OWNER, null, {
       login: "octo",
       role: scopes.length > 0 ? "write" : "admin",
     }),
     on: () => null,
     refs: [],
-    paths: pathGate(
-      scopes,
-      scopes.length > 0 ? "write" : "admin",
-      (ref) => ref === "refs/heads/main",
-      false,
-    ),
+    paths: pathGate(scopes),
   };
 }
 
@@ -217,6 +215,48 @@ describe("POST /commits", () => {
     expect(await after({ ...owner(), refs: [["refs/heads/trunk"]] })).toBe(
       "main",
     );
+  });
+
+  it("writes a commit can() let past its branch's rule to the audit log with it, and nothing for one it didn't", async () => {
+    const caller: Claims = {
+      kind: "user",
+      id: OWNER,
+      login: "octo",
+      owner: null,
+      chain: [],
+      token: null,
+      grantVersion: null,
+      credential: { kind: "signed-in" },
+      session: null,
+    };
+    const skips = (by: CanAnswer) =>
+      withCollab(async (base) => {
+        const w = world(base);
+        const access = { ...w.access, claims: caller };
+        await CommitsOps.commitFiles(access, by, {
+          branch: "main",
+          expect: null,
+          message: "Start\n",
+          edits: [edit("README.md", "# web\n")],
+        });
+        return AuditSql.selectAfter(access.context.sql, 0, 50)
+          .map((e) => e.entry)
+          .filter((e) => e.what === "bypass")
+          .map((e) => [e.by?.id, e.after]);
+      });
+    const past = await skips({
+      ...owner(),
+      bypass: "refs/heads/main",
+      skipped: ["pull_request"],
+    });
+    expect(past).toHaveLength(1);
+    expect(past[0]?.[0]).toBe(OWNER);
+    expect(past[0]?.[1]).toMatchObject({
+      ref: "refs/heads/main",
+      skipped: ["pull_request"],
+      pull: null,
+    });
+    expect(await skips(owner())).toEqual([]);
   });
 
   it("makes the first commit of an empty repository, then one on it against the file's base", async () => {
@@ -349,7 +389,7 @@ describe("POST /commits", () => {
                 {
                   module: "register.ts",
                   name: "no-notes",
-                  event: "push",
+                  event: "pre-receive",
                   ref: null,
                   paths: ["**"],
                   content: false,
@@ -457,14 +497,14 @@ describe("POST /commits", () => {
             .exec<{ reason: string }>("SELECT reason FROM pack_garbage")
             .toArray()
             .map((r) => r.reason),
-          runs: PushHooksSql.selectRuns(access.context.sql, 10, null).map(
+          runs: PushHooksSql.selectRuns(access.context.sql, 10, null, true).map(
             (r) => [r.hook, r.outcome],
           ),
         };
       });
     const no = await judge({ refuse: "no notes on Fridays", by: "no-notes" });
     expect(no.asked[0]).toMatch(/^push-hooks \[\["refs\/heads\/main",/);
-    expect(no.asked[1]).toBe("/push");
+    expect(no.asked[1]).toBe("/pre-receive");
     expect(no.made).toMatchObject({ ok: false, status: 422, type: "hooks" });
     expect(no.made.ok === false && no.made.message).toContain(
       "no notes on Fridays",
@@ -494,7 +534,7 @@ describe("POST /commits", () => {
               {
                 module: "register.ts",
                 name: "tell",
-                event: "pushed",
+                event: "push",
                 ref: null,
                 paths: null,
                 content: false,
@@ -558,16 +598,23 @@ describe("POST /commits", () => {
           .toArray()
           .map((r) => r.login),
         pushers: sql
-          .exec<{ name: string }>(
-            "SELECT payload ->> '$.pusher.name' AS name FROM actor_queue WHERE type = 'pushhooks/pushed'",
+          .exec<{ id: number; act: number }>(
+            "SELECT e.actor_id AS id, q.payload ->> '$.act' AS act FROM actor_queue q JOIN repo_events e ON e.seq = q.payload ->> '$.seq' WHERE q.type = 'pushhooks/event'",
           )
           .toArray()
-          .map((r) => r.name),
+          .map((r) => [
+            r.id,
+            Acts.standingOf(ActsSql.select(sql, r.act), false),
+          ]),
       };
     });
     expect(out.log).toEqual(["octo", "octo", "octo"]);
-    // The notes set off the `pushed` hook and a run, as the first commit did its run; the issue, neither.
-    expect(out.pushers).toEqual(["octo"]);
+    // The notes set off the `push` hook and a run, as the first commit did its run. The issue sets off
+    // the hook alone, as the act of someone who can't push.
+    expect(out.pushers).toEqual([
+      [OWNER, "writer"],
+      [OWNER, "stranger"],
+    ]);
     expect(out.runs).toBe(2);
     expect(out.marks).toEqual([
       ["octo", null, null, "admin"],
@@ -794,7 +841,7 @@ describe("POST /commits", () => {
                   {
                     module: "register.ts",
                     name: "any",
-                    event: "push",
+                    event: "pre-receive",
                     ref: null,
                     paths: ["**"],
                     content: false,
@@ -893,7 +940,9 @@ describe("POST /commits", () => {
       });
       expect(out.puts).toBe(puts);
       expect(out.judged).toEqual(
-        hooks ? ["push-hooks", "/push", "push-hooks", "/push"] : [],
+        hooks
+          ? ["push-hooks", "/pre-receive", "push-hooks", "/pre-receive"]
+          : [],
       );
       expect(out.all).toBeLessThanOrEqual(CommitsOps.COMMIT_CALLS);
       // Nothing is kept of it: the payer's reservation is settled at 0.
@@ -987,6 +1036,16 @@ describe("POST /record/projects", () => {
     expect(RecordProjects.projectSlug("x".repeat(59) + " y")).toBe(
       "x".repeat(59),
     );
+  });
+
+  it("titles a project with its status heading only when its folder is named for that heading", () => {
+    expect(RecordProjects.titleOf("coast-path", "Coast path")).toBe(
+      "Coast path",
+    );
+    // The program's own status files: a heading that isn't the folder's name is no title.
+    expect(RecordProjects.titleOf("design", "Design: status")).toBe(null);
+    expect(RecordProjects.titleOf("design", "design")).toBe(null);
+    expect(RecordProjects.titleOf("coast-path", null)).toBe(null);
   });
 
   it("refuses an empty repository, then commits <parent>/<slug>/STATUS.md on the default branch's tip", async () => {

@@ -19,6 +19,7 @@
 // /api/admin/repos/:r/kept/expire.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -27,7 +28,13 @@ import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
-import { isRefName, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX } from "./refs.ts";
+import {
+  isRefName,
+  leadingNames,
+  LOG_LIMIT_DEFAULT,
+  LOG_LIMIT_MAX,
+} from "./refs.ts";
+import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
@@ -127,13 +134,15 @@ function logQuery(url: URL): Refs.LogQuery {
       type: "contract",
       message: `limit must be 1 to ${String(LOG_LIMIT_MAX)}`,
     });
+  const skip = skipParam(url);
   const after = intParam(url, "after", null);
   const ref = url.searchParams.get("ref");
   return after !== null
-    ? { after, limit }
+    ? { after, limit, skip }
     : {
         before: intParam(url, "before", null),
         limit,
+        skip,
         ref: ref === null || ref === "" ? undefined : ref,
       };
 }
@@ -253,7 +262,11 @@ function keptPage(url: URL): {
   return { before: intParam(url, "before", null), limit };
 }
 
-/** `/refs/kept`, `/refs/kept/expire`, `/refs/kept/removed`, `/refs/kept/:seq`, `/refs/kept/:seq/restore`. */
+/**
+ * `/refs/kept`, `/refs/kept/expire`, `/refs/kept/removed`, `/refs/kept/removals` (removing a
+ * commit for good, by an administrator: packs/removal-ops.ts), `/refs/kept/:seq`,
+ * `/refs/kept/:seq/restore`.
+ */
 async function routeKept(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -280,9 +293,11 @@ async function routeKept(
       }
     const before = parseKeptExpire(body, now);
     const { context } = access;
-    const kept = context.storage.transactionSync(() =>
-      RefsSql.askExpireKept(context.sql, before, null, now),
-    );
+    const kept = context.storage.transactionSync(() => {
+      const tips = RefsSql.askExpireKept(context.sql, before, null, now);
+      if (tips > 0) ReclaimOps.noteExpired(context.sql, now);
+      return tips;
+    });
     const answer: Refs.KeptExpired = {
       before: new Date(before).toISOString(),
       kept,
@@ -318,6 +333,7 @@ async function routeKept(
         access.context.sql,
         before,
         limit,
+        skipParam(url),
       );
       const page: Repo.Page<Refs.KeptVal> = {
         items: deleted.items,
@@ -330,6 +346,7 @@ async function routeKept(
       ref: ref === null || ref === "" ? null : ref,
       before,
       limit,
+      skip: skipParam(url),
     });
     const last = items.at(-1);
     const page: Repo.Page<Refs.KeptVal> = {
@@ -424,6 +441,14 @@ async function routeRefs(
     });
   await allows(access, "contents:read");
   const url = routing.url;
+  const leads = url.searchParams.get("leads");
+  if (leads !== null) {
+    const page: Repo.Page<Refs.Val> = {
+      items: RefsSql.selectNamed(access.context.sql, leadingNames(leads)),
+      next: null,
+    };
+    return Response.json(page);
+  }
   const limit = intParam(url, "limit", MAX_PAGE) ?? MAX_PAGE;
   if (limit < 1 || limit > MAX_PAGE)
     throw new HttpError({
@@ -435,6 +460,7 @@ async function routeRefs(
     prefix: url.searchParams.get("prefix") ?? "",
     after: url.searchParams.get("after") ?? "",
     limit,
+    skip: skipParam(url),
   });
   const last = items.at(-1);
   const page: Repo.Page<Refs.Val> = {

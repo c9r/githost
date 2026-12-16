@@ -72,13 +72,12 @@ function tenantPort(env: Env): Tenant.Port {
         body,
       );
     },
-    async grant(homeId, accountId, writes) {
+    async grant(homeId, accountId) {
       const ref = { tenantId: homeId };
       return TenantClient.grant(
         await tenantAccess(env, ref, "authorize"),
         ref,
         accountId,
-        writes,
       );
     },
     async reserve(tenantId, r) {
@@ -89,10 +88,19 @@ function tenantPort(env: Env): Tenant.Port {
           ref,
           r,
         );
-        return { ok: true, reservationId: held.reservationId };
+        return {
+          ok: true,
+          reservationId: held.reservationId,
+          notice: held.notice,
+        };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: error.message };
+          return {
+            ok: false,
+            reason: "over-limit",
+            message: error.message,
+            limit: error.planLimit,
+          };
         throw error;
       }
     },
@@ -107,7 +115,12 @@ function tenantPort(env: Env): Tenant.Port {
         return { ok: true };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: error.message };
+          return {
+            ok: false,
+            reason: "over-limit",
+            message: error.message,
+            limit: error.planLimit,
+          };
         throw error;
       }
     },
@@ -143,12 +156,47 @@ function tenantPort(env: Env): Tenant.Port {
         body,
       );
     },
-    async unlist(tenantId, repoId) {
+    async removeStatus(homeId, statusId, from) {
+      const ref = { tenantId: homeId };
+      try {
+        await TenantClient.removeStatusFrom(
+          await tenantAccess(env, ref, "status"),
+          ref,
+          statusId,
+          from,
+        );
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) throw error;
+      }
+    },
+    async markAnswered(homeId, statusId, from) {
+      const ref = { tenantId: homeId };
+      try {
+        await TenantClient.markStatusAnswered(
+          await tenantAccess(env, ref, "status"),
+          ref,
+          statusId,
+          from,
+        );
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) throw error;
+      }
+    },
+    async unlist(tenantId, repoId, cause) {
       const ref = { tenantId };
       await TenantClient.unlist(
         await tenantAccess(env, ref, "unlist"),
         ref,
         repoId,
+        cause,
+      );
+    },
+    async audit(tenantId, body) {
+      const ref = { tenantId };
+      await TenantClient.audit(
+        await tenantAccess(env, ref, "audit"),
+        ref,
+        body,
       );
     },
     async teamIds(orgId, slugs) {
@@ -160,14 +208,22 @@ function tenantPort(env: Env): Tenant.Port {
       );
       return answer.teams;
     },
-    async expandTeams(orgId, slugs, actorId) {
+    async expandTeams(orgId, slugs, actorId, after) {
       const ref = { tenantId: orgId };
-      const answer = await TenantClient.expandTeams(
+      return TenantClient.expandTeams(
         await tenantAccess(env, ref, "teams"),
         ref,
-        { slugs, actorId },
+        { slugs, actorId, after },
       );
-      return answer.teams;
+    },
+    async owns(orgId, accountId) {
+      const ref = { tenantId: orgId };
+      const which = await TenantClient.membersWhich(
+        await tenantAccess(env, ref, "members"),
+        ref,
+        { ids: [accountId] },
+      );
+      return which.owners.includes(accountId);
     },
   };
 }
@@ -227,7 +283,8 @@ function directoryPort(env: Env): Directory.Port {
         DirectoryRead.reads(env.directory),
         [
           DirectoryRead.accountsByLoginsQuery(logins),
-          DirectoryRead.agentsByLoginsQuery(agents),
+          // A file that names a retired agent tells who stands in for it: its Inbox passes it on.
+          DirectoryRead.agentsByLoginsQuery(agents, "retired-too"),
           DirectoryRead.accountsByIdsQuery([ownerId]),
         ],
       );
@@ -245,6 +302,20 @@ function directoryPort(env: Env): Directory.Port {
               },
         ids,
       };
+    },
+    async siteAdmins(ownerId) {
+      const [owners, admins] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByIdsQuery([ownerId]),
+          DirectoryRead.siteAdminsBetweenQuery(
+            "",
+            null,
+            DirectoryRead.MAX_LOOKUP,
+          ),
+        ],
+      );
+      return { owner: owners[0]?.login ?? null, ids: admins.map((a) => a.id) };
     },
     async takenNames(ownerIds, names) {
       if (ownerIds.length === 0 || names.length === 0) return new Set();

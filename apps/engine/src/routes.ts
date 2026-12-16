@@ -224,6 +224,56 @@ const JOB_ROUTES: readonly Route[] = [
   },
 ];
 
+/** ContainerDomain (container-domain.ts): an agent's Container. */
+const CONTAINER_ROUTES: readonly Route[] = [
+  {
+    aspect: "container",
+    method: "POST",
+    path: "/boot",
+    accepts: [service(["repo"], "container.boot")],
+    subrequests: 6,
+    summary:
+      "Have an agent's Container up: the last one's end told to githost if it wasn't (1), whether the agent may call Claude (1), and the start's control calls (4). Its alarm makes 2 at most: whether there's still work, or an end told, and the Container's signal or end.",
+  },
+  {
+    aspect: "container",
+    method: "POST",
+    path: "/forget",
+    accepts: [service(["repo"], "container.forget")],
+    subrequests: 0,
+    summary:
+      "A retired agent's Container ended for good and its saved folder deleted, by the alarm: each makes 2 at most, one R2 list and one delete of up to 1,000 objects, or the Container's end.",
+  },
+];
+
+/** ContainerEgress (agent-egress.ts): an agent's Container's calls to gateway.internal. */
+const CONTAINER_EGRESS_PATHS: readonly (readonly [
+  Method,
+  string,
+  number,
+  string,
+])[] = [
+  ["GET", "/api/runner", 1, "The runner's view, as this Container's runner."],
+  ["POST", "/api/runner/*", 1, "githostd's jobs, reports and session tokens."],
+  ["PUT", "/api/runner/*", 1, "githostd's transcript appends."],
+  ["POST", "/claude/*", 2, "May the agent spend (1), then Claude's API (1)."],
+  ["GET", "/claude/*", 2, "May the agent spend (1), then Claude's models (1)."],
+  ["GET", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+  ["PUT", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+  ["DELETE", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+];
+const CONTAINER_EGRESS_ROUTES: readonly Route[] = CONTAINER_EGRESS_PATHS.map(
+  ([method, path, subrequests, summary]): Route => ({
+    aspect: "container-egress",
+    method,
+    path,
+    // Only the Container it's bound to reaches it, and whose that is comes from its props.
+    accepts: [],
+    subrequests,
+    summary,
+  }),
+);
+
 /** EngineEgress: the Container's calls out, each its own invocation and one R2 call. */
 /**
  * Its paths, `/internal/<space>/<key>[/uploads…]`: a key has slashes of its own (`r1/<id>.pack`), and
@@ -279,6 +329,8 @@ const ENGINE_ROUTES: readonly Route[] = [
   ...SERVICE_ROUTES,
   ...DOMAIN_ROUTES,
   ...JOB_ROUTES,
+  ...CONTAINER_ROUTES,
+  ...CONTAINER_EGRESS_ROUTES,
   ...EGRESS_ROUTES,
   ...RUNNER_EGRESS_ROUTES,
 ];

@@ -17,11 +17,14 @@ A connection is for you, as a user.
 
 ## Add githost to the app
 
-Give the app githost's MCP address, `https://<your githost>/mcp`:
+Give the app githost's MCP address. It's `/mcp` on githost's own address: `https://githost.ai/mcp` on githost.ai,
+`https://<its host>/mcp` on a githost you install, and `http://127.0.0.1:8787/mcp` on one running on
+your own computer. **Settings › Connections** shows it, with a button to copy it.
 
-- **In Claude**, add a custom connector with that URL.
-- **In Claude Code**, `claude mcp add --transport http githost https://<your githost>/mcp`.
-- **In any other MCP client**, add a remote (HTTP) server with that URL.
+
+- **In Claude**, add a custom connector with that address.
+- **In Claude Code**, `claude mcp add --transport http githost https://githost.ai/mcp`.
+- **In any other MCP client**, add a remote (HTTP) server with that address.
 
 The app finds out by itself that githost wants you to sign in, and sends you to githost to approve
 it. Your githost has to be reachable from the app: for Claude on the web, from the internet.
@@ -57,6 +60,7 @@ cancel it.
 
   So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
   app answers from the repository, with links to the pages on githost.
+
 - **What it does is yours, and says how it came.** A decision it makes is your commit, in the log
   and in provenance, and githost labels the commit as made through the app (below). Nothing the app
   writes can change that label.
@@ -118,9 +122,9 @@ view says why:
 - **"the decision changed since it was shown: show it again"**: someone (or your own earlier tap)
   changed the decision file after the view drew it. Ask the app to show the decision again, and
   decide from what it says now.
-- **"that view was drawn for another connection: show the decision again"**: the view came from
-  a different connection than the one asking now, for example after you connected the app again.
-  Ask it to show the decision again.
+- **"that view wasn't drawn for this connection in the last 15 minutes: show the decision again"**:
+  the view is too old, or came from a different connection than the one asking now, for example after
+  you connected the app again. Ask it to show the decision again.
 
 A decision that doesn't ask you shows its options as a list, with "This one isn't for you to
 decide." If it asks you but you can only read the repository, it says so: ask an admin for write

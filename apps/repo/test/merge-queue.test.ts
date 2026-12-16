@@ -15,7 +15,7 @@ import type * as Path from "../src/merge-queue/merge-queue-path.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -29,6 +29,7 @@ import {
   acting,
   eventTypes,
   queued,
+  PERSON,
   thrown,
   withAct,
   withCollab,
@@ -54,7 +55,7 @@ function protect(
   contexts: readonly string[] = [],
   more: Partial<Protection.Rule> = {},
 ): void {
-  ProtectionSql.put(
+  Rules.put(
     access.context.sql,
     "main",
     {
@@ -1102,6 +1103,62 @@ describe("merge queue: what moves under it", () => {
       code: "QUEUE_CLEARED",
       detail: "main was deleted",
     });
+  });
+
+  it("a comment on a queued pull's branch keeps its place: its group and those behind are built again", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config, ["ci/test"]);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      passing(access, G1, G2);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath(
+        ["6", "7", "8", "9"].map((c) => ({ ok: true, oid: c.repeat(40) })),
+        LANDS,
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      await drain(access, path);
+      const said = "5".repeat(40);
+      MergeQueueOps.pushedHead(
+        access,
+        path,
+        acting(PERSON, "read"),
+        {
+          branch: "a",
+          before: G1,
+          after: said,
+          forced: false,
+          quiet: true,
+          act: actOf(PERSON, null, { role: "read" }),
+        },
+        T0 + 1,
+      );
+      await drain(access, path);
+      return {
+        a,
+        b,
+        said,
+        entries: MergeQueueSql.selectBase(access.context.sql, "main").map(
+          (e) => [e.number, e.head, e.state],
+        ),
+        groups: calls.groups.map((g) => [g.number, g.head]),
+        lands: calls.lands.length,
+      };
+    });
+    expect(out.entries).toEqual([
+      [out.a, out.said, "awaiting_checks"],
+      [out.b, G2, "awaiting_checks"],
+    ]);
+    expect(out.groups).toEqual([
+      [out.a, G1],
+      [out.b, G2],
+      [out.a, out.said],
+      [out.b, G2],
+    ]);
+    expect(out.lands).toBe(0);
   });
 
   it("only the tick due now runs: a superseded one is a no-op", async () => {

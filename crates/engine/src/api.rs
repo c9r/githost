@@ -3,14 +3,14 @@
 //! `merge`, which merges, squashes or rebases a review (see `merge.rs`) and returns the new objects as a pack for the gateway
 //! to store like any pushed pack.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cfg, Res, ensure_packs, objects_dir};
+use super::{Cfg, Res, View, odb_at};
 
 #[derive(Deserialize)]
 pub struct Req {
@@ -34,8 +34,8 @@ pub enum Out {
 pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
     match (|| -> Res<Out> {
         let r: Req = serde_json::from_slice(body)?;
-        let _using = ensure_packs(cfg, repo, &r.packs)?;
-        let g = open(cfg, repo)?;
+        let view = View::of(cfg, repo, &r.packs)?;
+        let g = open(view.dir())?;
         let o = &r.op;
         Ok(match action {
             "log" => log(&g, o)?,
@@ -46,7 +46,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "diff" => diff(cfg, &g, o)?,
             "rawdiff" => super::rawdiff::rawdiff(&g, o)?,
             "merge" => merge(cfg, repo, g, o, None)?,
-            "mergeability" => mergeability(cfg, repo, g, o, None)?,
+            "mergeability" => mergeability(g, o, None)?,
             "hunks" => hunks(&g, o)?,
             "suggest" => suggest(cfg, repo, g, o)?,
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
@@ -81,16 +81,14 @@ fn write_once(path: &std::path::Path, data: &str) -> std::io::Result<()> {
     })
 }
 
-/// The cache is objects only; give it the minimum around them to open as a bare repository.
-pub(crate) fn open(cfg: &Cfg, repo: &str) -> Res<gix::Repository> {
-    let objects = objects_dir(cfg, repo);
-    let dir: PathBuf = objects.parent().ok_or("bad path")?.to_owned();
-    std::fs::create_dir_all(objects.join("pack"))?;
+/// A view (`View`) is objects only; give it the minimum around them to open as a bare repository.
+pub(crate) fn open(dir: &Path) -> Res<gix::Repository> {
+    std::fs::create_dir_all(dir.join("objects/pack"))?;
     std::fs::create_dir_all(dir.join("refs/heads"))?;
     std::fs::create_dir_all(dir.join("refs/tags"))?;
     write_once(&dir.join("HEAD"), "ref: refs/heads/main\n")?;
     write_once(&dir.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")?;
-    let mut r = gix::open_opts(&dir, gix::open::Options::isolated())?;
+    let mut r = gix::open_opts(dir, gix::open::Options::isolated())?;
     r.object_cache_size_if_unset(64 << 20);
     Ok(r)
 }
@@ -649,7 +647,7 @@ pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_ob
     let dry = o.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let carry = o.get("carry").and_then(Value::as_bool) == Some(true);
     if carry
-        && let Some(refusal) = carry_capped(cfg, repo, &g, ours, theirs, max_objects)?
+        && let Some(refusal) = carry_capped(&g, ours, theirs, max_objects)?
     {
         return Ok(Out::Json(422, refusal));
     }
@@ -682,7 +680,7 @@ pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_ob
             let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "conflictsTotal": 0, "commit": described(t)?, "rewritten": []});
             // A fork's fast-forward: the head's own objects, which the base doesn't hold.
             if carry && !dry {
-                v["pack"] = store_pack(cfg, repo, o, &[t], &[ours])?;
+                v["pack"] = store_pack(cfg, repo, &g, o, &[t], &[ours])?;
             }
             merge_hooks(&g, o, ours, t, &mut v);
             return Ok(Out::Json(200, v));
@@ -699,7 +697,7 @@ pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_ob
         },
     };
     // A fork's pull carries the head's objects; within one repository the base holds them.
-    let pack = if carry { store_pack(cfg, repo, o, &[commit, theirs], &[ours])? } else { store_pack(cfg, repo, o, &[commit], &[ours, theirs])? };
+    let pack = if carry { store_pack(cfg, repo, &g, o, &[commit, theirs], &[ours])? } else { store_pack(cfg, repo, &g, o, &[commit], &[ours, theirs])? };
     let mut v = json!({
         "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "conflictsTotal": 0, "commits": commits, "pack": pack,
         "commit": described(commit)?,
@@ -741,7 +739,7 @@ fn new_commit_time(o: &Value) -> Res<i64> {
 
 /// Past `max`, objects reachable from `theirs` and not from `ours`: the 422 body, without
 /// counting further (the walk stops at the cap, so a fork that rewrote everything costs no more).
-fn carry_capped(cfg: &Cfg, repo: &str, g: &gix::Repository, ours: ObjectId, theirs: ObjectId, max: Option<u64>) -> Res<Option<Value>> {
+fn carry_capped(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, max: Option<u64>) -> Res<Option<Value>> {
     let Some(max) = max else { return Ok(None) };
     let max = usize::try_from(max).unwrap_or(usize::MAX);
     let mut commits = Vec::new();
@@ -754,7 +752,7 @@ fn carry_capped(cfg: &Cfg, repo: &str, g: &gix::Repository, ours: ObjectId, thei
     let n = if commits.len() > max {
         commits.len()
     } else {
-        super::count(&super::odb(cfg, repo)?, commits, gix_pack::data::output::count::objects::ObjectExpansion::TreeAdditionsComparedToAncestor)?.len()
+        super::count(&odb_at(g.objects.store_ref().path())?, commits, gix_pack::data::output::count::objects::ObjectExpansion::TreeAdditionsComparedToAncestor)?.len()
     };
     if n <= max {
         return Ok(None);
@@ -765,8 +763,10 @@ fn carry_capped(cfg: &Cfg, repo: &str, g: &gix::Repository, ours: ObjectId, thei
     })))
 }
 
-fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tips: &[ObjectId], common: &[ObjectId]) -> Res<Value> {
-    let db = super::odb(cfg, repo)?;
+/// Store what `tips` reach and `common` don't, as the key `o` names: read from `g`, where a merge's new
+/// objects are, and kept in the repository's cache.
+fn store_pack(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value, tips: &[ObjectId], common: &[ObjectId]) -> Res<Value> {
+    let db = odb_at(g.objects.store_ref().path())?;
     store(cfg, repo, o, |file| super::write_pack_between(&db, tips, common, file))
 }
 
@@ -817,7 +817,7 @@ fn too_far(e: Box<dyn std::error::Error + Send + Sync>) -> Res<Out> {
     }
 }
 
-pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_objects: Option<u64>) -> Res<Out> {
+pub(crate) fn mergeability(g: gix::Repository, o: &Value, max_objects: Option<u64>) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
@@ -825,7 +825,7 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
     // class's object limit it would refuse; this answers that refusal, so the pull page never
     // offers a merge that refuses.
     if o.get("carry").and_then(Value::as_bool) == Some(true)
-        && let Some(refusal) = carry_capped(cfg, repo, &g, ours, theirs, max_objects)?
+        && let Some(refusal) = carry_capped(&g, ours, theirs, max_objects)?
     {
         return Ok(Out::Json(422, refusal));
     }
@@ -861,6 +861,10 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
         let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
         let (a, del, partial) = d.stats.unwrap_or((0, 0, false));
         let mut size = json!({"files": d.total, "additions": a, "deletions": del});
+        // What both sides share: whether the base moved on in code since is the caller's to say.
+        if let Some(c) = mb {
+            size["base"] = json!(c.to_string());
+        }
         if let Some(n) = super::code::commits_ahead(&g, ours, theirs)? {
             size["commits"] = json!(n);
         }
@@ -1010,7 +1014,7 @@ fn suggest(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     match apply(&g, head, &edits, &message, &by, &co, now)? {
         Applied::Conflict { path, reason } => Ok(Out::Json(409, json!({"error": "conflict", "path": path, "reason": reason}))),
         Applied::Commit(c) => {
-            let pack = store_pack(cfg, repo, o, &[c], &[head])?;
+            let pack = store_pack(cfg, repo, &g, o, &[c], &[head])?;
             let mut v = json!({"oid": c.to_string(), "pack": pack});
             // Push hooks on the head branch's move (the gateway judges it before it lands).
             merge_hooks(&g, o, head, c, &mut v);
@@ -1038,14 +1042,14 @@ mod open_tests {
                     std::thread::spawn(move || {
                         barrier.wait();
                         // Read HEAD as the request did (open alone doesn't).
-                        open(&cfg, &repo).map_err(|e| e.to_string()).and_then(|g| g.head_name().map(|_| ()).map_err(|e| e.to_string()))
+                        open(&cfg.data.join(&repo)).map_err(|e| e.to_string()).and_then(|g| g.head_name().map(|_| ()).map_err(|e| e.to_string()))
                     })
                 })
                 .collect();
             for t in threads {
                 t.join().unwrap().unwrap_or_else(|e| panic!("round {round}: {e}"));
             }
-            let dir = objects_dir(&cfg, &repo).parent().unwrap().to_owned();
+            let dir = cfg.data.join(&repo);
             assert_eq!(std::fs::read_to_string(dir.join("HEAD")).unwrap(), "ref: refs/heads/main\n");
             assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')), "temp files left");
         }
@@ -1092,7 +1096,7 @@ mod tests {
         // The base moves on too, so nothing fast-forwards and a rebase would replay every commit.
         let ours = r.commit("c.txt", "main\n", "main moves");
         let Out::Json(status, v) =
-            mergeability(&crate::upload_tests::cfg("http://127.0.0.1:9"), "r", r.open(), &json!({"ours": ours.to_string(), "theirs": head.to_string()}), None).unwrap()
+            mergeability(r.open(), &json!({"ours": ours.to_string(), "theirs": head.to_string()}), None).unwrap()
         else {
             panic!("mergeability answers JSON");
         };
@@ -1173,7 +1177,7 @@ mod carry_tests {
         let mut ask = |method: &str, carry: bool, dry: bool, max: Option<u64>| -> (u16, Value) {
             n += 1;
             let o = json!({"key": format!("{repo}/{n}-merge.pack"), "ours": ours.to_string(), "theirs": theirs.to_string(), "method": method, "dryRun": dry, "carry": carry, "now": 1_700_000_000});
-            match merge(&cfg, repo, open(&cfg, repo).unwrap(), &o, max).unwrap() {
+            match merge(&cfg, repo, open(&cfg.data.join(repo)).unwrap(), &o, max).unwrap() {
                 Out::Json(s, v) => (s, v),
                 _ => panic!("not JSON"),
             }
@@ -1226,7 +1230,7 @@ mod carry_tests {
         // Mergeability, which the pull page asks before it offers Merge, answers the same.
         let able = |carry: bool, max: u64| -> (u16, Value) {
             let o = json!({"ours": ours.to_string(), "theirs": theirs.to_string(), "methods": ["squash"], "carry": carry});
-            match mergeability(&cfg, repo, open(&cfg, repo).unwrap(), &o, Some(max)).unwrap() {
+            match mergeability(open(&cfg.data.join(repo)).unwrap(), &o, Some(max)).unwrap() {
                 Out::Json(s, v) => (s, v),
                 _ => panic!("not JSON"),
             }
@@ -1236,4 +1240,5 @@ mod carry_tests {
         assert_eq!(able(true, count).0, 200);
         assert_eq!(able(false, 1).0, 200, "only a carrying pull is capped");
     }
+
 }

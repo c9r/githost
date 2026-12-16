@@ -2,6 +2,7 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -17,6 +18,7 @@ import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
+import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -52,6 +54,12 @@ const refsMigrations: readonly Migration[] = [
     version: 12,
     name: "commit-written-as",
     sql: migration0012,
+  },
+  {
+    aspect: "refs",
+    version: 13,
+    name: "commit-stands-for",
+    sql: migration0013,
   },
 ];
 
@@ -115,11 +123,22 @@ const TOP = "\u{10FFFF}";
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
   return sql
     .exec<RefRow>(
-      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ?",
+      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",
       q.prefix,
       q.after,
       q.prefix + TOP,
       q.limit,
+      q.skip ?? 0,
+    )
+    .toArray();
+}
+
+/** Which of `names` the repository has, by name: a seek each, however many refs there are. */
+function selectNamed(sql: SqlStorage, names: readonly string[]): Refs.Val[] {
+  return sql
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name IN (SELECT value FROM json_each(?)) ORDER BY name",
+      JSON.stringify(names),
     )
     .toArray();
 }
@@ -155,6 +174,18 @@ function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
   if (first === undefined) return [];
   const second = seek(">", first);
   return second === undefined ? [first] : [first, second];
+}
+
+/** Every object a ref shows its readers: each one's target, and an annotated tag's own object. */
+function selectTargets(sql: SqlStorage): Set<string> {
+  const rows = sql
+    .exec<{ oid: string; peeled: string | null }>(
+      "SELECT oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
+    )
+    .toArray();
+  return new Set(
+    rows.flatMap((r) => (r.peeled === null ? [r.oid] : [r.oid, r.peeled])),
+  );
 }
 
 /** The branches whose tip is `oid`, by name, at most `limit`: a seek of refs_target. */
@@ -296,8 +327,8 @@ function applyRefCommands(
       );
     const { seq } = sql
       .exec<{ seq: number }>(
-        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at, replaced) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, act, reason, session, at, replaced) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
         c.name,
         c.old,
         c.new,
@@ -386,21 +417,24 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
   const rows =
     "after" in q
       ? sql.exec<RefLogRow>(
-          `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq > ? ORDER BY l.seq LIMIT ?`,
+          `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq > ? ORDER BY l.seq LIMIT ? OFFSET ?`,
           q.after,
           q.limit,
+          q.skip ?? 0,
         )
       : q.ref === undefined
         ? sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ?`,
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
             before,
             q.limit,
+            q.skip ?? 0,
           )
         : sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ?`,
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
             q.ref,
             before,
             q.limit,
+            q.skip ?? 0,
           );
   const page = rows.toArray();
   const acts = ActsSql.selectMany(
@@ -479,6 +513,53 @@ function selectAcceptanceLog(
     .toArray();
 }
 
+/** The act that last put `oid` at the tip of `ref`, as its log says; undefined when none did. */
+function selectPushAct(
+  sql: SqlStorage,
+  ref: string,
+  oid: string,
+): Acts.Val | undefined {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM ref_log WHERE new = ? AND ref = ? ORDER BY seq DESC LIMIT 1",
+      oid,
+      ref,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : ActsSql.select(sql, row.act);
+}
+
+/** The act that last moved `ref`, as its log says; nobody's when no account did, or it never moved. */
+function lastMover(sql: SqlStorage, ref: string): Acts.Val {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM ref_log WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+      ref,
+    )
+    .toArray()[0];
+  return ActsSql.select(sql, row?.act ?? Acts.NOBODY);
+}
+
+/**
+ * When `ref` first moved on from `from`, as its log says; from null, or a tip it never had: when it
+ * last moved. Null: it never did.
+ */
+function movedFromAt(
+  sql: SqlStorage,
+  ref: string,
+  from: Repo.Oid | null,
+): number | null {
+  return sql
+    .exec<{ at: number | null }>(
+      "SELECT coalesce(" +
+        "(SELECT at FROM ref_log WHERE ref = ?1 AND seq > (SELECT max(seq) FROM ref_log WHERE ref = ?1 AND new = ?2) ORDER BY seq LIMIT 1), " +
+        "(SELECT at FROM ref_log WHERE ref = ?1 ORDER BY seq DESC LIMIT 1)) AS at",
+      ref,
+      from,
+    )
+    .one().at;
+}
+
 /** The log's last seq now, 0 for none. */
 function lastLogSeq(sql: SqlStorage): number {
   return (
@@ -547,15 +628,17 @@ function selectKeptMany(sql: SqlStorage, q: Refs.KeptQuery): Refs.KeptVal[] {
   const rows =
     q.ref === null
       ? sql.exec<KeptRow>(
-          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.seq < ? ORDER BY k.seq DESC LIMIT ? OFFSET ?`,
           before,
           q.limit,
+          q.skip ?? 0,
         )
       : sql.exec<KeptRow>(
-          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.ref = ? AND k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.ref = ? AND k.seq < ? ORDER BY k.seq DESC LIMIT ? OFFSET ?`,
           q.ref,
           before,
           q.limit,
+          q.skip ?? 0,
         );
   return rows.toArray().map((r) => fromKeptRow(sql, r));
 }
@@ -572,6 +655,7 @@ function selectKeptDeleted(
   sql: SqlStorage,
   before: number | null,
   limit: number,
+  skip = 0,
 ): Refs.KeptDeletedPage {
   const rows = sql
     .exec<KeptRow & { readonly live: number }>(
@@ -583,6 +667,7 @@ function selectKeptDeleted(
     .toArray();
   const items: Refs.KeptVal[] = [];
   const seen = new Set<string>();
+  let passed = 0;
   let next: number | null = null;
   for (const r of rows) {
     if (items.length === limit) {
@@ -591,10 +676,13 @@ function selectKeptDeleted(
     }
     if (r.new === ZERO_OID && r.live === 0 && !seen.has(r.ref)) {
       seen.add(r.ref);
+      if (passed++ < skip) continue;
       items.push(fromKeptRow(sql, r));
     }
     next = rows.length === DELETED_SCAN ? r.seq : null;
   }
+  if (skip > 0 && items.length < limit && rows.length === DELETED_SCAN)
+    throw pastCounting();
   return { items, next };
 }
 
@@ -675,9 +763,17 @@ function askExpireKept(
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
-/** Forget one kept tip now. The expiry pass, if armed for it, finds it gone. */
-function deleteKept(sql: SqlStorage, seq: number): void {
-  sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray();
+/** How many tips are kept. */
+function countKept(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
+}
+
+/** Remove kept tip `seq` for good; the expiry pass, if armed for it, finds it gone. → whether it was there. */
+function deleteKept(sql: SqlStorage, seq: number): boolean {
+  return (
+    sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray()
+      .length > 0
+  );
 }
 
 /** Record a removal of kept tips before they expired: who, when and which ref, never the ids. */
@@ -771,31 +867,22 @@ export type {
   KeptRow,
   AcceptanceLogRow,
 };
-/**
- * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
- * each one's peeled target. Kept tips count while they're kept, so a restore finds its objects.
- * Each a SELECT of `oid`, and its row's `rowid` as `k` (what the copy pages by), that reclaim runs inside its own SQL (into pack_job_roots, and to check a
- * moved root), so no list of them is ever held: one per column, as a DO's SQLite caps a compound
- * SELECT's terms.
- */
-const ROOTS: readonly string[] = [
-  "SELECT rowid AS k, oid FROM refs",
-  "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL",
-  "SELECT rowid AS k, oid FROM kept_tips",
-  "SELECT rowid AS k, peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL",
-];
+const ROOTS: readonly string[] = [...REF_ROOTS, ...KEPT_ROOTS];
 
 export {
   iterateBranches,
   ROOTS,
+  countKept,
   refsMigrations as migrations,
   selectRef as select,
   selectHead,
   hasRefs,
   hasBranches,
   selectRefs as selectMany,
+  selectNamed,
   targetsWithPrefix,
   branchesAt,
+  selectTargets,
   selectTips,
   selectKeptOids,
   countRefs as count,
@@ -813,6 +900,8 @@ export {
   selectRefLog as selectLog,
   selectAcceptanceLog,
   lastLogSeq,
+  lastMover,
+  movedFromAt,
   selectKept,
   selectKeptMany,
   selectKeptDeleted,

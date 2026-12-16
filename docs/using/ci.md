@@ -140,7 +140,7 @@ named **Invalid workflow file**, failed, whose log lists every error as
 | Key | Supported | Notes |
 |---|---|---|
 | `name` | yes | Defaults to the file's path. |
-| `on` | push, pull_request, merge_group, workflow_dispatch | See [Triggers](#triggers). |
+| `on` | push, pull_request, merge_group, workflow_dispatch, schedule, issues, issue_comment | See [Triggers](#triggers). |
 | `env` | yes | Strings, numbers and booleans (become strings). May use `${{ }}`. |
 | `defaults.run` | `shell`, `working-directory` | |
 | `jobs` | yes | |
@@ -161,16 +161,57 @@ even by YAML 1.1 tools that make it `true`.
     compared with the commit's first parent; a root commit counts every file as changed.
     Path filters aren't evaluated for tag pushes (as on GitHub).
   - Branch deletions don't run workflows.
-- **pull_request**: `types` (default `opened`, `synchronize`, `reopened`), `branches`,
-  `branches-ignore` (matched against the **base** branch), `paths`, `paths-ignore`.
+- **pull_request**: `types` (default `opened`, `synchronize`, `reopened`; any of GitHub's, such as
+  `labeled`, `closed` or `ready_for_review`), `branches`, `branches-ignore` (matched against the
+  **base** branch), `paths`, `paths-ignore`. `github.event` is the body GitHub's webhook has, so
+  `github.event.pull_request.merged` and `github.event.label.name` read as they do there. The run is
+  at the pull's head, whatever the type.
 - **merge_group**: `types` (only `checks_requested`, the default), `branches`,
   `branches-ignore` (matched against the branch the group merges into). No `paths` filters, as
   on GitHub.
 - **workflow_dispatch**: `inputs` with `description`, `required`, `default`, and `type`
   `string`, `boolean`, `number`, `choice` (with `options`) or `environment`. Missing required
   inputs, values outside a choice's options, and unknown inputs fail the run with a message.
-- **Other GitHub events** (`schedule`, `issues`, `workflow_call`, ...) are accepted so
-  existing files parse, and never trigger here. An unknown event name is an error.
+- **schedule**: a list of `cron` lines, each with an optional `timezone` (`Europe/Berlin`; UTC
+  without one). Runs can be at most every five minutes, and GitHub's syntax is the one read: no
+  `@daily`. `github.event.schedule` is the line that fired. See
+  [Schedules and issues](#schedules-and-issues).
+- **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
+  requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
+- **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
+  are accepted so existing files parse, and don't start anything yet. The workflow's page under **Actions** names the ones its file asks
+  for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
+
+#### Schedules and issues
+
+These run the **default branch's** workflow files at its last commit, so a workflow starts
+listening once it's on the default branch.
+
+- **Who a scheduled run is for:** whoever pushed the last change to that `cron` line, or whoever made
+  its branch the default. After a backup is restored it can be the repository's owner, because
+  githost doesn't go back through a long history to find out.
+- **When that account loses access or retires,** its schedules keep running in its name for now. A
+  retired agent's are meant to pass to whoever made it, and that isn't built. Until then, change the
+  `cron` line to take one over. If the account no longer exists, each run fails and says so.
+- **A `cron` line pushed by a job never runs,** and shows as a failed run that says why. Otherwise a
+  job could start runs in someone else's name.
+- **A late run** happens once and is never made up for twice: after an outage, the next one is on
+  time.
+- **A schedule that can't be read** shows as a failed run that says why.
+- **What a job's own token does starts nothing,** so a workflow that comments on an issue doesn't
+  set itself off.
+- **In a public repository nobody has touched for 60 days,** scheduled workflows are turned off.
+  Changing the `cron`, or turning the workflow on, starts them again. CI's own runs don't count as
+  activity. A new fork's scheduled workflows start turned off too.
+- **Issues kept as files start them too.** In a repository with a `.githost/` directory that's every
+  issue, however it's opened. Each commit that changes an issue's or a comment's file is GitHub's
+  action on it: `opened`, `edited` (its title or text), `closed`, `reopened`, `labeled`, `unlabeled`,
+  `assigned`, `unassigned`; the issue's file deleted, `deleted`, as whoever brought the push that deleted
+  it; a comment file added, `issue_comment` `created`. The actor is whoever pushed that commit, never the
+  author it names. A comment's file edited or deleted sends nothing yet.
+
+To turn a workflow off or on: `PUT …/actions/workflows/<file>/disable` and `/enable`. While it's
+off nothing starts it, pushes included.
 
 Filter patterns follow GitHub's: `*` matches anything but `/`, `**` anything, `?` makes the
 preceding character optional, `+` repeats it, `[a-z]` is a class, `\` escapes, and a leading
@@ -434,10 +475,6 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
-- **When an agent's push, merge or other act started the run**, it changes nothing once that agent is stopped
-  or revoked: `403` `agent-stopped`, while the run goes on and still reads. Starting the agent again
-  doesn't give it back; someone who may write here re-runs the run. A retired agent's finished work goes
-  on: what it started before it was retired keeps its token's access, unless it's revoked after.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
@@ -452,10 +489,6 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   `pull-requests: write` to workflows that people or agents without that trust can run or edit.
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
-- **In a run an agent started, it stops writing when the agent is stopped**, revoked or retired: the
-  job goes on and can still read, and a write is refused with `agent-stopped`. Starting the agent
-  again doesn't bring it back for that run. Re-run it, and the new attempt writes for whoever
-  re-ran it. GitHub has nothing like this.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
   (`x-access-token`).
 - Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
@@ -560,6 +593,12 @@ log's first lines name them.
 and which opens nothing in githost, and for each job it has, a credential for that job's reports alone.
 It refuses to start with `GITHOST_INTERNAL_SECRET` set.
 
+**Change, when each job got its own container.** Before, one container ran all of a run's jobs that
+arrived together, and spoke to githost about the whole batch. githost and the runner changed that
+together, in one release, with no overlap: a run still going on a shared container when the release
+came lost its reports: the run ended failed, and its unfinished jobs cancelled. Re-run it. A runner you start yourself has to be
+from the same release as the instance it serves; an older one can't run the new one's jobs.
+
 ### Differences from GitHub, in short
 
 - One kind of runner, x86 Linux: a job whose `runs-on` asks for another system or processor, or for a
@@ -596,6 +635,8 @@ the `ci` queue; `workflow_dispatch` comes through the API.
 | `pull_request` | the PR is `opened`, `synchronize`d (new head) or `reopened` | the PR's **head commit** / `refs/pull/<n>/head` |
 | `merge_group` | the merge queue asks for checks (`checks_requested`) on a group it formed | the group's merge commit / `refs/heads/gh-readonly-queue/<base>/...` |
 | `workflow_dispatch` | `POST …/actions/workflows/<file>/dispatches` | the tip of the `ref` asked for |
+| `schedule` | a `cron` line of a workflow on the default branch comes due | the default branch's tip / that branch |
+| `issues`, `issue_comment` | an issue or a conversation's comment changes, for the `types` a workflow on the default branch names | the default branch's tip / that branch |
 
 githost reads every workflow file at that commit and starts the ones whose `on:` filters match
 (branches, tags, paths, PR `types`). It reads at most 100 files in `.github/workflows`, 512 KiB each
@@ -635,7 +676,9 @@ within 6 hours fails, saying why.
   name, so `GET …/commits/<sha>/check-runs` shows CI jobs and agents' own check runs together.
   Branch protection requires check names or status contexts.
 - **Re-run** makes a new attempt. Re-running failed jobs runs them and the jobs that need them;
-  the rest keep their results and logs.
+  the rest keep their results and logs. **Re-run this job**, on a job's page, does the same for
+  that one job. As on GitHub, a run can be re-run for 30 days after it was made, and not while its
+  workflow is disabled.
 - **Cancel** ends at once the jobs that haven't started. One that's running has 5 minutes for its
   `always()` steps, as on GitHub, and then its container is stopped.
 - **When an agent's act started a run**, its jobs that haven't started yet ask whether that agent may

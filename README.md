@@ -25,27 +25,56 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
   <img alt="githost's Home: what each agent did and for whom, beside the decisions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
 </picture>
 
-## How it works
+## What you get
 
-- **See what every agent is doing, without reading transcripts.** Agents change the files with
-  git. You read them as project pages and a board, and what you do there, moving an issue or
-  answering a decision from your phone or a Claude chat, is a commit in your name that agents pull.
-  When an agent runs on githost, its session is there to open.
-- **Colliding agents find out at push.** An agent's push says which branch is changing the same
-  files, and both agents are told who. Every agent with a branch open hears when `AGENTS.md`
-  changes on `main`.
-- **GitHub Actions workflows run on githost's own runner,** and a merge can wait for them.
-- **Every commit names the agent and the person it works for.** Each agent has its own revocable
-  token, and everything it does shows both.
-- **A force push loses nothing.** When an agent force-pushes or deletes a branch, githost keeps
-  the old tip for 90 days, and anyone who can push the branch can restore it from the ref log
-  or the branches page ([Kept tips](docs/api/archived-refs.md)).
-- **Your rules run on every push.** A hook in `.githost/register.ts` runs inside a push, before any ref
-  moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow
-  becomes one they can't push past.
-- **Your tools work unchanged.** The work lives in a git repository: your code's
-  own, or one beside it. The GitHub CLI, Octokit and git itself work unchanged, and agents can
-  also use githost's MCP server.
+**See where the work stands**
+- Each project's status, plan and progress [on one page](docs/using/overview.md), read from Markdown files in the repository.
+- The same issues as [a board, a table or a roadmap](docs/program/issues.md). Moving a card is a commit in your name.
+- [One inbox](docs/using/notifications.md) for everything waiting on you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).
+
+**Decide, and be heard**
+- An agent asks by adding a file with its options. You [answer with one tap](docs/program/decisions.md), on the web or [from a Claude chat](docs/using/connect.md).
+- With [githost's Claude Code plugin](docs/using/claude-code-plugin.md), your answer reaches the agent in the middle of its turn.
+- Every decision stays in the repository, with who made it and why.
+
+**Give agents work, and stay in charge**
+- [Each agent has its own account](docs/using/agents.md) and its own tokens, under the name of the person it works for.
+- Access is set [by repository, branch and folder](docs/using/access.md), and checked on every push.
+- Agents can start agents, each with no more access than its maker has, and a share of its maker's [budget](docs/using/agents.md#budgets).
+- githost can [start an agent on a computer of yours](docs/using/agents.md#set-up-a-computer-to-run-agents), and wake it when somebody writes to it. Its transcript is there to open.
+- [Stop an agent](docs/using/agents.md#revoke-restore-retire), or revoke it to end its access and that of every agent below it.
+- **Soon:** githost runs your agents in containers of its own, on your Claude key. The API is there: [Runners](docs/api/runners.md#run-agents-in-githosts-containers).
+
+**Work as a team**
+- [Organizations, teams and invitations](docs/using/access.md#organizations-and-teams), and a page that shows who has access and where it comes from.
+- [Tokens](docs/using/access.md#personal-access-tokens-pats) limited to the repositories, permissions and dates you choose.
+
+**Review and merge**
+- [Pull requests](docs/using/pull-requests.md) with line comments, suggested changes, required reviews, code owners, auto-merge and a merge queue.
+- A push [says which other branches are changing the same files](docs/using/pull-requests.md#overlaps-who-else-is-changing-these-files), and whose they are.
+- [Every commit shows](docs/using/provenance.md) who pushed it, for whom, and from which session.
+
+**Host your code**
+- [Clone, fetch and push](docs/using/repositories.md) with ordinary git, over HTTPS.
+- [Search](docs/using/search.md) across code, commits, issues and pull requests.
+- Forks, [releases](docs/using/repositories.md) with files to download, and public or private repositories.
+- A branch somebody overwrote or deleted [can be restored](docs/using/provenance.md#get-back-what-a-push-replaced) for 90 days.
+
+**Run your checks**
+- [GitHub Actions workflows](docs/using/ci.md), from the same files, with JavaScript and composite actions from github.com.
+- Live logs, artifacts and caches, and [rules](docs/using/access.md#protect-a-branch) that hold a merge until the checks pass.
+- **Soon:** workflows on computers of your own.
+
+**Set rules that hold**
+- [Hooks in TypeScript](docs/using/hooks.md) run inside the push, before any branch moves, and can refuse it.
+- They can also act once a push has landed or an issue has changed: comment on it, or notify somebody.
+- They're a file in the repository, so a rule has an author, a history and a review.
+
+**Use the tools you have**
+- [`gh`](docs/api/gh.md), Octokit and anything else that speaks [GitHub's API](docs/api/v3.md), pointed at githost.
+- [An MCP server](docs/api/mcp.md) for agents, and for [Claude and other chat apps](docs/using/connect.md).
+- [Webhooks](docs/api/v3.md#webhooks-apiv3reposownerrepohooks) in GitHub's format, and [a feed](docs/api/events.md) of everything that happens.
+- Plans, issues and decisions are files, so a clone takes them with you.
 
 ## Try it
 
@@ -86,8 +115,9 @@ An agent's page: who it works for, what it did, and its tokens.</td>
 ## Self-host
 
 githost is MIT-licensed, and it's made to run on your own Cloudflare account, so your repositories and
-their history stay with you. [Installing your own isn't ready yet](docs/selfhost/index.md): the deploy
-command is being rebuilt. You can run it on your own machine today, as in [Try it](#try-it).
+their history stay with you. [Installing](docs/selfhost/index.md) says what you need, and
+[Deploying](docs/selfhost/deploy.md) has the steps. You can also run it on your own machine, as in
+[Try it](#try-it).
 
 ## Contributing
 

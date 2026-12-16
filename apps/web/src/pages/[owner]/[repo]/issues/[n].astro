@@ -2,6 +2,7 @@
 // One issue: its description and conversation (comments and events in time order), reactions,
 // and the sidebar (assignees, labels, milestone). Every control shows only to someone who may use
 // it; where one is withheld, a line says why. A pull request's number redirects to its page.
+import { formLeftOut } from "../../../../lib/mentions";
 import { issueEntries } from "../../../../lib/entries";
 import MoreRow from "../../../../components/MoreRow.astro";
 import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_AFTER, TIMELINE_CHUNK, timelineCursor } from "../../../../lib/timeline";
@@ -34,6 +35,7 @@ import { issuePath, newIssuePath, plural, pullPath, repoParam } from "../../../.
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { linkedPulls } from "../../../../lib/linked";
+import TitleText from "../../../../components/TitleText.astro";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
@@ -52,7 +54,7 @@ if (Astro.request.method === "POST") {
   try {
     const r = await issueAction(repoIssueWrites(s, place, num), form, "issue");
     if (!r) return Astro.redirect(after(here, { failed: "Unknown action." }), 303);
-    return Astro.redirect(after(here, r), 303);
+    return Astro.redirect(after(here, { ...r, done: formLeftOut(r.done, repo.name, form) }), 303);
   } catch (e) {
     return Astro.redirect(after(here, { failed: failure(e) }), 303);
   }
@@ -158,10 +160,10 @@ const open = issue.state === "open";
         </Box>
       ) : (
         <div class="item-head-row">
-          <h1 class="item-head-title title-with-number">{issue.title} <span class="muted num">#{issue.number}</span></h1>
+          <h1 class="item-head-title title-with-number"><TitleText text={issue.title} /> <span class="muted num">#{issue.number}</span></h1>
           <p class="item-head-meta">
             <IssueState state={issue.state} reason={issue.state_reason} />
-            <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind forWhom={owners.get(issue.user.login)} /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
+            <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind forWhom={owners.get(issue.user.login)} /> opened this{issue.created_at !== null && <> <Time at={ms(issue.created_at)} /></>} · {plural(issue.comments, "comment")}</span>
           </p>
           {open && (isMine ? (
             <NextBand tone="author" icon="person" mine>
@@ -195,7 +197,7 @@ const open = issue.state === "open";
             {timeline.map((x) => "more" in x ? (
               <MoreRow list="timeline" n={x.more.n} noun={["item", "items"]} href={x.more.href} kind={x.more.kind} tone="rail" />
             ) : ((it, chunk) => it.k === "comment" ? (
-              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
+              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={it.c.created_at !== null && ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                 actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                 editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                 deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} /></li>

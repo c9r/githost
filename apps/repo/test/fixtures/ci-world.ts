@@ -58,6 +58,8 @@ interface World {
   start: (job: Jobs.Job) => Promise<Jobs.Started>;
   stopFails: boolean;
   readonly admits: number[];
+  /** Each names read a body made (webhooks' port): a pull dispatch's GitHub body. */
+  readonly names: number[];
   /** The CI charges the payer's Tenant took. */
   readonly charges: Usage.CiChargeBody[];
   readonly engineCalls: [string, unknown][];
@@ -80,8 +82,16 @@ interface World {
   reserve: Tenant.Reserved;
   /** The workflow files the engine answers at any commit; null: the engine fails. */
   files: Dispatch.Workflows["files"] | null;
+  /** What the engine answers at these commits instead. */
+  readonly filesAt: Map<string, Dispatch.Workflows["files"]>;
+  /** What the engine says a commit changed. */
+  changed: readonly string[] | null;
+  /** Runs once in the Repo while the engine reads, before it answers. */
+  onCode: ((context: Repo.Context) => void) | null;
   /** Files were left out of the engine's answer. */
   truncated: boolean;
+  /** Accounts the directory doesn't know. */
+  readonly gone: Set<number>;
 }
 
 /** A directory whose only use here is logins: anything else is a mistake in the test. */
@@ -96,6 +106,7 @@ const unusedDirectory: Repo.Ports["directory"] = {
   codeOwners: unused,
   logins: unused,
   ended: unused,
+  siteAdmins: unused,
   takenNames: unused,
   ids: unused,
 };
@@ -121,6 +132,7 @@ async function world(): Promise<World> {
     stopFails: false,
     truncated: false,
     admits: [],
+    names: [],
     charges: [],
     engineCalls: [],
     logs: new Map(),
@@ -134,13 +146,33 @@ async function world(): Promise<World> {
     reserves: [],
     reserve: { ok: true, reservationId: "res-1" },
     files: [workflow({})],
+    filesAt: new Map(),
+    changed: null,
+    onCode: null,
+    gone: new Set(),
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
-      webhooks: NO_WEBHOOKS,
-      forks: unusedForks,
+      webhooks: {
+        ...NO_WEBHOOKS,
+        // The names in an event's body, as `github.event` carries them.
+        names: (ids) => {
+          w.names.push(ids.length);
+          return Promise.resolve({
+            people: new Map(
+              ids.map((id) => [
+                id,
+                { id, login: "u" + String(id), type: "User" as const },
+              ]),
+            ),
+            forks: new Map(),
+          });
+        },
+      },
+      // A fork pull's head lends its packs for its workflow files' read: none, in this world.
+      forks: { ...unusedForks, lend: () => Promise.resolve({ keys: [] }) },
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         // The lowest role over the principal and every link of its chain, as the Tenant answers.
@@ -181,6 +213,7 @@ async function world(): Promise<World> {
                 version: 1,
                 grant: null,
                 stopped: null,
+                stoppedBy: null,
                 resumedAt: null,
                 retiredAt: null,
                 ...home,
@@ -232,17 +265,23 @@ async function world(): Promise<World> {
             warnings: [],
           }),
         teamIds: () => Promise.resolve([]),
-        expandTeams: () => Promise.resolve([]),
+        expandTeams: () => Promise.resolve({ members: [], next: null }),
+        owns: () => Promise.resolve(false),
+        audit: () => Promise.resolve(),
+        removeStatus: () => Promise.resolve(),
+        markAnswered: () => Promise.resolve(),
       },
       directory: {
         ...unusedDirectory,
         logins: (ids: readonly number[]) =>
           Promise.resolve(
             new Map(
-              ids.map((id): [number, string] => [
-                id,
-                id === OWNER ? "acme" : "u" + String(id),
-              ]),
+              ids
+                .filter((id) => !w.gone.has(id))
+                .map((id): [number, string] => [
+                  id,
+                  id === OWNER ? "acme" : "u" + String(id),
+                ]),
             ),
           ),
       },
@@ -277,10 +316,16 @@ async function world(): Promise<World> {
           w.engineCalls.push([action, params]);
           if (w.files === null)
             return Promise.reject(new Error("the engine is down"));
+          const { commit } = params as { readonly commit?: string };
+          const files = w.filesAt.get(commit ?? "") ?? w.files;
+          const during = w.onCode;
+          w.onCode = null;
+          if (during !== null && instance.context !== undefined)
+            during(instance.context);
           return Promise.resolve({
             ok: true as const,
             value: {
-              files: w.files,
+              files,
               truncated: w.truncated,
               head: { message: "a subject" },
               changed: w.changed,

@@ -87,6 +87,12 @@ function stopOf(v: unknown): Reach.AgentStop | null | undefined {
     : undefined;
 }
 
+/** What auth tells the home of an agent revoked or retired: a grant of nothing. */
+const isNoGrant = (grant: Reach.AgentGrant): boolean =>
+  grant.repos !== "all" &&
+  grant.repos.length === 0 &&
+  Object.keys(grant.scopes).length === 0;
+
 /** A stored row's `limits` column: its JSON, or NULL for unrestricted. */
 function storedGrant(
   limits: string | null,
@@ -131,4 +137,4 @@ function noGrant(): never {
   });
 }
 
-export { grantOf, isCutOff, noGrant, stopOf, storedGrant };
+export { grantOf, isCutOff, isNoGrant, noGrant, stopOf, storedGrant };

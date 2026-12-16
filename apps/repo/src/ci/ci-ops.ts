@@ -290,7 +290,7 @@ function createCheck(
     );
     const made = withAnnotations(
       inserted,
-      CiSql.appendAnnotations(context.sql, inserted.checkId, annotations),
+      CiSql.appendAnnotations(context.sql, inserted.checkId, annotations, now),
     );
     RecordEvent.event(
       context,
@@ -302,6 +302,7 @@ function createCheck(
         payload: payloadOf(made),
       },
       now,
+      { act: ActsSql.put(context.sql, acting.act) },
     );
     MergeQueueOps.checksChanged(
       access,
@@ -372,7 +373,7 @@ function updateCheck(
     // Appended to those it has (GitHub's), in the same transaction as the update.
     const after = withAnnotations(
       updated,
-      CiSql.appendAnnotations(context.sql, updated.checkId, annotations),
+      CiSql.appendAnnotations(context.sql, updated.checkId, annotations, now),
     );
     const completed =
       after.status === "completed" && before.status !== "completed";
@@ -386,6 +387,7 @@ function updateCheck(
           payload: payloadOf(after),
         },
         now,
+        { act: ActsSql.put(context.sql, acting.act) },
       );
     if (
       CiSql.checkRank(after.status, after.conclusion) !==
@@ -467,6 +469,7 @@ function createStatus(
         payload: { oid: at, context, state: made.state },
       },
       now,
+      { act: ActsSql.put(ctx.sql, acting.act) },
     );
     MergeQueueOps.checksChanged(access, MergeQueuePath.domainPath, at, now);
     return made;

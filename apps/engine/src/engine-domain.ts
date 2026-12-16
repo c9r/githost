@@ -22,12 +22,20 @@ import {
   type EngineSecrets,
   engineInbound,
   engineProxyKey,
+  containerKey,
+  type ContainerKey,
+  kidOf,
+  secretsFrom,
   mintEgress,
   mintKeyGrants,
 } from "./egress-auth.ts";
-import { JOB_DEADLINE_MS, SEARCH_MAX_SEGMENTS } from "./engine.ts";
+import {
+  JOB_DEADLINE_MS,
+  SEARCH_MAX_SEGMENTS,
+} from "./engine.ts";
 import type {
   CheckResult,
+  ReachesResult,
   IndexResult,
   Job,
   JobAccepted,
@@ -81,6 +89,8 @@ import { HEALTH_WAITS_MS } from "./routes.ts";
 const PORT = 8080;
 /** How long a stop (engine-size.ts) waits for calls in flight before it cuts them off. */
 const STOP_WAIT_MS = 60_000;
+/** Seconds a call a stop cut says to wait: the engine's next start. */
+const ENGINE_RESTART_RETRY_S = 10;
 /** The host the Container calls for R2 (its --gateway): EngineEgress. */
 export const EGRESS_HOST = "gateway.internal";
 
@@ -166,6 +176,26 @@ const JOB_ID = /^[A-Za-z0-9-]{1,64}$/;
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
 const OID = /^[0-9a-f]{40}$/;
+/**
+ * A code call's `lazy` (CodeRequest): granted packs the Container fills only if the read names an
+ * object the others lack (code.rs view_for). It narrows what a cold engine fills, never what the
+ * grant reaches, so it rides beside the signed scope; a key the grant doesn't list is the caller's
+ * bug, refused.
+ */
+function lazyOf(body: unknown, keys: readonly string[]): readonly string[] {
+  const lazy: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "lazy")
+      : undefined;
+  if (!strings(lazy) || !lazy.every((k) => keys.includes(k)))
+    throw new HttpError({
+      status: 400,
+      type: "lazy",
+      message: "A code call's lazy packs are some of its grant's keys",
+    });
+  return lazy;
+}
+
 /** A code search segment's R2 key (search.rs key_name), and an index build's prefix for its new one. */
 const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;
 const SEGMENT_PREFIX = /^search\/[^/]+\/[A-Za-z0-9-]+$/;
@@ -230,6 +260,15 @@ function jobOf(raw: unknown, v: Verified): Job {
     case "scan":
     case "check":
       return { kind, rootsKey: rootsKey() };
+    case "reaches": {
+      const commit = get("commit");
+      const files = get("files");
+      if (typeof commit !== "string" || !OID.test(commit))
+        return bad("The job's commit isn't an object id");
+      if (typeof files !== "boolean")
+        return bad("The job doesn't say whether to look for copies of files");
+      return { kind, rootsKey: rootsKey(), commit, files };
+    }
     case "rewrite": {
       const pack = get("pack");
       if (typeof pack !== "string" || !live.has(pack))
@@ -313,7 +352,7 @@ async function withRoots(
 
 /** The engine's answer as the report's: its JSON, which repo reads by kind (engine.ts). */
 function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
-  // The engine's own JSON for each job (main.rs repack, reclaim.rs scan, rewrite and check), as typed.
+  // The engine's own JSON for each job (main.rs repack, reclaim.rs scan, rewrite and check, reaches.rs), as typed.
   switch (kind) {
     case "repack":
       return { ok: true, kind, value: value as RepackResult };
@@ -329,6 +368,8 @@ function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
         ? { ok: false, error: "the engine's check answer isn't one" }
         : { ok: true, kind, value: checked };
     }
+    case "reaches":
+      return { ok: true, kind, value: value as ReachesResult };
   }
 }
 
@@ -830,16 +871,25 @@ export class EngineDomain extends DurableObject<EngineEnv> {
             }
           : job.kind === "scan" || job.kind === "check"
             ? { body: { packs: v.scope.keys }, rootsKey: job.rootsKey }
-            : {
-                body: {
-                  packs: v.scope.keys,
-                  pack: job.pack,
-                  key: job.key,
-                  extra: job.extra,
-                  wait: true,
-                },
-                rootsKey: job.rootsKey,
-              };
+            : job.kind === "reaches"
+              ? {
+                  body: {
+                    packs: v.scope.keys,
+                    commit: job.commit,
+                    files: job.files,
+                  },
+                  rootsKey: job.rootsKey,
+                }
+              : {
+                  body: {
+                    packs: v.scope.keys,
+                    pack: job.pack,
+                    key: job.key,
+                    extra: job.extra,
+                    wait: true,
+                  },
+                  rootsKey: job.rootsKey,
+                };
     const kv = this.ctx.storage.kv;
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
     if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
@@ -1175,7 +1225,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * POST /adopt: what `head` reaches in another repository of the network (`source`, its live packs
    * `from`) and this one's tips (`have`) don't, stored as one pack at `key` (forks.rs adopt). On a
    * push grant that writes this repository, for a key under its prefix; the grant's scope reads
-   * the source (`from` among its keys, under the source's prefix), so its egress reaches them.
+   * the source's packs (`from` among its keys, none the target's own), so its egress reaches them.
    */
   private async adopt(body: unknown, keys: IssuerKeys): Promise<Response> {
     const v = await this.verified(body, keys, "adopt");
@@ -1192,6 +1242,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const head = field("head");
     const have = field("have");
     const ancestor = field("ancestor") ?? null;
+    const maxBytes = field("maxBytes");
     if (
       v.claim.write !== repo ||
       typeof key !== "string" ||
@@ -1205,9 +1256,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (
       typeof source !== "string" ||
       source === repo ||
-      !v.scope.read.includes(source) ||
       !strings(from) ||
-      !from.every((k) => k.startsWith(`${source}/`) && v.scope.keys.includes(k))
+      // The grant's keys decide what's read; `source` only names whose cache to look in first. A
+      // fork of a fork lists packs of every repository above it, and may have none of its own.
+      !from.every((k) => !k.startsWith(`${repo}/`) && v.scope.keys.includes(k))
     )
       throw new HttpError({
         status: 403,
@@ -1218,11 +1270,16 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       !strings(head) ||
       head.length === 0 ||
       !strings(have) ||
-      (ancestor !== null && typeof ancestor !== "string")
+      (ancestor !== null && typeof ancestor !== "string") ||
+      (maxBytes !== undefined &&
+        (typeof maxBytes !== "number" ||
+          !Number.isSafeInteger(maxBytes) ||
+          maxBytes < 0))
     )
       throw new HttpError({
         status: 400,
-        message: "adopt takes {source, from, head, have, ancestor?, key}",
+        message:
+          "adopt takes {source, from, head, have, ancestor?, key, maxBytes?}",
       });
     const egress = await this.egressFor(v, true);
     const headers = new Headers({
@@ -1241,6 +1298,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         have,
         ancestor,
         key,
+        maxBytes,
         egress_grants: Object.fromEntries(egress.grants),
       }),
     );
@@ -1400,12 +1458,33 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c === undefined) return this.standIn(path, size, headers, body);
     // Past the running class's limits (its disk, by bytes): stop it once no call is using it, and
     // this call starts the class that holds the repository.
+    const key = this.containerKey();
+    // A Container started before EngineDomain kept its kid: the ring's first (containerKey).
+    if (c.running && key.keep && key.kid !== undefined)
+      this.ctx.storage.kv.put("container-kid", key.kid);
     if (c.running && outgrown(this.running(), size)) this.stop(c);
+    // Started on a key a rotation has since switched from: start it again on the ring's first at the
+    // first moment no call is open, which cuts nothing, long before retire (6 h on). One still on the
+    // retired key never had such a moment: it's stopped as an outgrown one is, its calls drained
+    // first (STOP_WAIT_MS), since nothing can call it otherwise.
+    else if (c.running && key.retired) this.stop(c);
+    else if (
+      c.running &&
+      key.old &&
+      this.quiesce.idle() &&
+      // A polled job (check, reaches, index) runs between calls: wait for it, as the memory
+      // restart does, rather than drop it and its disk.
+      this.jobRecords().length === 0
+    )
+      this.stop(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
     // One start, however many calls arrive while the engine comes up (container-start.ts); a start
     // the platform refuses is a 503 with Retry-After.
     await readyOrRefused(this.starts, c, this.plan(c));
+    // The secret the running Container was started with: derived from the key that was first in the
+    // ring then, which after a rotation's switch is still there, second (scripts/selfhost/rotate-key.ts).
+    headers.set("x-githost-secret", await this.inbound());
     this.quiesce.begin();
     let res: Response;
     try {
@@ -1415,7 +1494,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         body: this.pushBody(path, headers, body, c),
       });
     } catch (e) {
+      // A stop that cut this call (STOP_WAIT_MS passed: an outgrown class, or a key a rotation
+      // retired): the engine is starting again, so the caller is told to try again, not a 500.
+      // A response already streaming when it's cut can't change its status, and ends short.
+      const cut = this.isStopping();
       this.ended();
+      if (cut)
+        throw new HttpError({
+          status: 503,
+          type: "engine-restarting",
+          message: "The engine restarted during this call; retry shortly",
+          retryAfter: ENGINE_RESTART_RETRY_S,
+        });
       throw e;
     }
     const needs = countOf(res.headers.get(NEEDS_OBJECTS));
@@ -1469,6 +1559,29 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
   }
 
+  /** Whether a stop is under way: read fresh, as one may begin while a call awaits. */
+  private isStopping(): boolean {
+    return this.stopping !== null;
+  }
+
+  /** The running Container's key against the ring now (egress-auth.ts containerKey). */
+  private containerKey(): ContainerKey {
+    return containerKey(
+      this.ctx.storage.kv.get("container-kid"),
+      engineSecrets(this.env.SERVICE_KEYS),
+    );
+  }
+
+  /** GITHOST_ENGINE_SECRET as the running Container holds it: from the key it was started on. */
+  private async inbound(): Promise<string> {
+    return await engineInbound(
+      secretsFrom(
+        engineSecrets(this.env.SERVICE_KEYS),
+        this.containerKey().kid,
+      ),
+    );
+  }
+
   /** How this repository's engine starts: sized by its objects and bytes (engine-size.ts). */
   private plan(c: Container): StartPlan<Fetcher> {
     const secrets = engineSecrets(this.env.SERVICE_KEYS);
@@ -1496,6 +1609,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         const cls = classFor(this.size(), engineClasses(this.env));
         this.ctx.storage.kv.put("instance", cls.instance);
         this.ctx.storage.kv.put("ingested", 0);
+        // Which key this Container's secrets come from, for every call to it while it runs.
+        const kid = kidOf(secrets[0]);
+        if (kid !== undefined) this.ctx.storage.kv.put("container-kid", kid);
         return {
           ...(image !== undefined ? { image } : {}),
           instance: cls.instance,

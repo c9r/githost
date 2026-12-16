@@ -13,8 +13,11 @@ import type {
 import { describe, expect, it } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
@@ -32,6 +35,7 @@ import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as RetentionSql from "../src/retention/retention-sql.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import type * as Stream from "../src/inbox/stream/stream.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
@@ -80,7 +84,9 @@ async function withRepo<T>(
       applyAspectMigrations(state.storage, [
         ...ActsSql.migrations,
         ...QueueSql.migrations,
+        ...AuditSql.migrations,
         ...EventsSql.migrations,
+        ...RetentionSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
@@ -89,6 +95,8 @@ async function withRepo<T>(
         ...StoredSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
+        // Every event is offered to the default branch's workflows (ci-default-ops.ts recorded).
+        ...CiSql.migrations,
         // The ref-write door reads the push-hooks registration (pushhooks-actor.ts refMoved).
         ...PushHooksSql.migrations,
       ]);
@@ -108,7 +116,7 @@ async function withRepo<T>(
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
           jobs: NO_JOBS,
-      planner: NO_PLANNER,
+          planner: NO_PLANNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
             roles: () => Promise.reject(new Error("no roles batch here")),
@@ -118,6 +126,9 @@ async function withRepo<T>(
             places: () => Promise.reject(new Error("no places here")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
+            removeStatus: () => Promise.resolve(),
+            markAnswered: () => Promise.resolve(),
+            audit: () => Promise.resolve(),
             unlist: () => Promise.reject(new Error("unused")),
             usage: () =>
               Promise.resolve({
@@ -134,6 +145,7 @@ async function withRepo<T>(
               }),
             teamIds: () => Promise.reject(new Error("unused")),
             expandTeams: () => Promise.reject(new Error("unused")),
+            owns: async () => false,
             deliver: async (to, body) => {
               sent.push({ kind: "tenant", to, body });
               return script.answer(body);
@@ -151,6 +163,7 @@ async function withRepo<T>(
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
             ended: () => Promise.reject(new Error("unused")),
+            siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
             takenNames: () => Promise.reject(new Error("unused")),
             ids: () => Promise.reject(new Error("unused")),
             rename: () => Promise.resolve("renamed" as const),
@@ -526,7 +539,7 @@ describe("replication: recording", () => {
         .toArray()
         .map((r) => r.type);
     });
-    expect(types).toEqual(["replication/deliver"]);
+    expect(types).toEqual(["replication/deliver", "retention/step"]);
   });
 });
 
@@ -632,11 +645,14 @@ describe("replication: delivery", () => {
   it("ends the old payer's stream with removed and starts the new one's at seq 1 on a transfer", async () => {
     const out = await withRepo(async (access, sent) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
-      access.context.sql.exec(
-        "UPDATE repo SET tenant_id = ?, owner_id = ?, generation = 1",
-        77,
-        77,
-      );
+      const { storage, sql } = access.context;
+      AuditSql.act(storage, { actor: Audit.NOBODY, now: T0 }, () => {
+        sql.exec(
+          "UPDATE repo SET tenant_id = ?, owner_id = ?, generation = 1",
+          77,
+          77,
+        );
+      });
       RecordEvent.event(
         access.context,
         {
@@ -705,6 +721,42 @@ describe("replication: delivery", () => {
     });
     expect(out.result).toBe("done");
     expect(out.drained).toBe(true);
+  });
+});
+
+describe("replication: the feed", () => {
+  it("leaves out whom an event tells and what each hears, which are notify's", async () => {
+    const out = await withRepo((access) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      RecordEvent.event(
+        access.context,
+        {
+          type: "answers.told",
+          actor: { accountId: OWNER, ownerId: null },
+          subject: { kind: "file", id: "decisions/ship.md" },
+          payload: {
+            path: "decisions/ship.md",
+            title: "Ship?",
+            number: null,
+            tell: [{ accountId: AGENT, reason: "answer", reach: "send" }],
+            own: { [String(AGENT)]: { why: "It reads acme/secret#12." } },
+          },
+        },
+        T0 + 1,
+        byOf(access.context.sql),
+      );
+      return ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        parseEvent,
+      ).findLast((e) => isObject(e) && e.type === "feed/event");
+    });
+    expect(out).toMatchObject({
+      kind: "answers.told",
+      payload: { path: "decisions/ship.md", title: "Ship?", number: null },
+    });
+    expect(JSON.stringify(out)).not.toMatch(/tell|own|secret/);
   });
 });
 

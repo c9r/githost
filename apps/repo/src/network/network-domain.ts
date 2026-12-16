@@ -38,7 +38,9 @@ function parseHolding(body: Record<string, unknown>): Network.Holding {
   if (
     !Array.isArray(keys) ||
     keys.length > Network.MAX_LEDGER_KEYS ||
-    !keys.every((k) => typeof k === "string" && Network.ownerOf(k) !== undefined)
+    !keys.every(
+      (k) => typeof k === "string" && Network.ownerOf(k) !== undefined,
+    )
   )
     return contract(
       `keys must be at most ${String(Network.MAX_LEDGER_KEYS)} pack keys`,
@@ -73,9 +75,10 @@ class NetworkDomain extends DurableObject<Env> {
     const { route } = matchRoute(NETWORK_ROUTES, request.method, url.pathname);
     requireAccepted(route, opened);
     requireService(opened, NETWORK_SEAL);
-    const holding = parseHolding(await readObject(request));
+    const body = await readObject(request);
     const sql = this.ctx.storage.sql;
     applyAspectMigrations(this.ctx.storage, NetworkSql.migrations);
+    const holding = parseHolding(body);
     const now = Date.now();
     if (route.path === "/borrow") {
       this.ctx.storage.transactionSync(() =>

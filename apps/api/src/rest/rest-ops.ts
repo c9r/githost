@@ -7,7 +7,8 @@
 // Subrequests: the caller (CALLER_CALLS: the limiter, auth's verify on a miss), then the rest
 // function's own bound (its BOUNDS), each route's sum in routes.ts.
 import { credentialed, jobRefused } from "@githost/rest/names";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, acceptedPermissions } from "@githost/lib/http-error";
+import { recordCredential } from "./credential-http.ts";
 import { isSeal, type Principal } from "@githost/lib/claims";
 import type { Meter } from "@githost/lib/ratelimit";
 import { reads } from "@githost/directory/read";
@@ -144,14 +145,29 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   if (who.kind === "refused") throw badCredentials(who.message);
   if (who.kind === "limited") throw limited(who.retryAfter);
   if (who.kind === "over")
-    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+    refuseRate(
+      request,
+      {
+        kind: "account",
+        id: who.principal?.id,
+        login: who.principal?.login,
+        owner: who.principal?.owner,
+      },
+      who.rate,
+    );
+  recordCredential(request, who.caller.principal);
   refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
     recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
   if (who.caller.rate !== null)
     recordRate(
       request,
-      { kind: "account", id: who.caller.principal.id },
+      {
+        kind: "account",
+        id: who.caller.principal.id,
+        login: who.caller.principal.login,
+        owner: who.caller.principal.owner,
+      },
       who.caller.rate,
     );
   return {
@@ -196,7 +212,8 @@ async function jobCaller(
 /**
  * A fine-grained token's account- or org-level write, decided here once for every route, as main's
  * v3 router did (auth/can.ts fineGrainedWrite): its repositories and permissions describe
- * repositories, so a write that isn't a repository's is refused 403 unless it opts in. Creating a
+ * repositories, so a write that isn't a repository's is refused 403 unless it opts in. A repository's keys
+ * (/api/repos/:owner/:repo/keys) are its own, and its Repo decides. Creating a
  * repository does with every repository and administration: write (GitHub's rule; the Domain's
  * creator.ts checks it again); the caller's own inbox does. Managing an organization's agents does
  * for a token with its "agents: write", which auth checks against the agent. GraphQL is decided by its
@@ -212,8 +229,14 @@ function refuseFineGrainedWrite(
   if (token === null || request.method === "GET" || request.method === "HEAD")
     return;
   const path = url.pathname;
-  if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
+  // A deleted repository is one still, by its id: its Repo decides, as for a live one.
+  if (/^\/api\/v3\/(repos|repositories|deleted-repos)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  // A repository's keys: the Repo decides, by the token's secrets permission and its repositories.
+  if (/^\/api\/repos\/[^/]+\/[^/]+\/keys(\/|$)/.test(path)) return;
+  // An agent saying what it's on changes no account: a fine-grained token is what most agents hold.
+  if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
+    return;
   if (path === "/api/graphql") return;
   if (
     token.agentsOrg !== null &&
@@ -252,6 +275,7 @@ function refuseNarrowCreate(principal: Principal): void {
     type: "forbidden",
     message:
       'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
+    accepted: acceptedPermissions([[["administration", "write"]]]),
   });
 }
 

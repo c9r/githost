@@ -3,8 +3,9 @@
 // caller's `code` claim. The Repo object decides who may read (contents:read; others not found),
 // resolves the ref (a branch, a tag or a sha) and joins who pushed the commit; this shapes it.
 //
-// Bounded as the engine bounds it, and said where it is: a commit's files are the engine's first
-// MAX_FILES (by path), `total_files` all of them and `files_truncated` when some aren't listed; a
+// Bounded as the engine bounds it, and said where it is: a commit's files are its first MAX_FILES
+// (by path), and with `page` and `per_page` up to FILES_MAX of them, as GitHub's; `total_files` is
+// all of them and `files_truncated` says when the list stops short of them; a
 // file whose patch the engine didn't make (binary, or past its size) has no `patch`, and
 // `patch_too_large` says which.
 import { MAX_LOOKUP, namedByIds, type Named } from "@githost/directory/read";
@@ -23,9 +24,12 @@ import { codeClient } from "@githost/repo/code-client";
 import type { CodeAnswered, CodeFailed, Refused } from "@githost/repo/packs";
 import type { Deps } from "./deps.ts";
 
-/** Each function's subrequests at most: the code read, the people's 2 directory reads, the chain's names. */
+/**
+ * Each function's subrequests at most: the code read, the people's 2 directory reads, the chain's
+ * names; a commit of more files than one read lists, its page or its sums too.
+ */
 export const BOUNDS = {
-  getCommit: 4,
+  getCommit: 5,
   getProvenance: 2,
   listCommits: 4,
   compareCommits: 4,
@@ -41,7 +45,9 @@ export const PULL_FILES_MAX = 3000;
 /** A pull request's commits GitHub lists, at most (Repo's PULL_COMMITS). */
 export const PULL_COMMITS_MAX = 250;
 
-/** Files a commit lists, at most: the engine's cap on one commit's diff. */
+/** Files a commit lists over all its pages, at most: GitHub's, and the engine's change list. */
+export const FILES_MAX = 3000;
+/** Files a commit lists without paging, at most: the engine's cap on one commit's diff. */
 export const MAX_FILES = 300;
 /** Files one page lists, at most (GitHub's per_page cap). */
 export const MAX_PER_PAGE = 100;
@@ -184,16 +190,30 @@ function fileShape(
   };
 }
 
-/** `?page=&per_page=` of a commit's files: the whole first MAX_FILES without them. */
+/** `?page=&per_page=` of a commit's files: the first MAX_FILES without them. */
 export interface FilesPage {
   readonly page: number | null;
   readonly perPage: number | null;
 }
 
+/** A commit, and where its list of files goes on. */
+export interface CommitPage {
+  readonly body: Readonly<Record<string, unknown>>;
+  /** The page this is, of `listed` files in all; without paging, the pages of 100 it holds. */
+  readonly paging: {
+    readonly page: number;
+    readonly perPage: number;
+    readonly listed: number;
+  };
+  /** The commit changes more files than any page lists. */
+  readonly beyond: boolean;
+}
+
 /**
- * `GET /api/v3/repos/:owner/:repo/commits/:ref`: the commit at `ref` with its stats and files
- * (MAX_FILES at most, `files_truncated` past them; `?page=&per_page=` pages those). 4 calls: the
- * code read, the authors' accounts (2), the provenance chain's names.
+ * `GET /api/v3/repos/:owner/:repo/commits/:ref`: the commit at `ref` with its stats, over every
+ * file, and its files: the first MAX_FILES, or the page asked for of the first FILES_MAX. 5 calls:
+ * the code read, the authors' accounts (2), the provenance chain's names, and for a commit of more
+ * than MAX_FILES files one read more, of the page or the sums.
  */
 export async function getCommit(
   deps: Deps,
@@ -201,7 +221,7 @@ export async function getCommit(
   name: string,
   ref: string,
   q: FilesPage,
-): Promise<Readonly<Record<string, unknown>>> {
+): Promise<CommitPage> {
   const c = answered<CodeActions["commit"]["answer"]>(
     await codeClient.read(await deps.code(), {
       repo: { owner, name },
@@ -209,28 +229,63 @@ export async function getCommit(
       params: { oid: ref },
     }),
   );
-  const [people, named] = await Promise.all([
+  const paged = q.page !== null || q.perPage !== null;
+  const perPage = Math.min(Math.max(q.perPage ?? 30, 1), MAX_PER_PAGE);
+  const page = Math.max(q.page ?? 1, 1);
+  const from = (page - 1) * perPage;
+  const cut = c.filesTruncated || c.totalFiles > c.files.length;
+  // Past what the first read lists, the page asked for (none past FILES_MAX), and every file's sums.
+  const inReach = paged && from < FILES_MAX;
+  const [people, named, more] = await Promise.all([
     commitPeople(deps.directory, deps.origin, [
       c.author.email,
       c.committer.email,
     ]),
     namedByIds(deps.directory, chainIds(c.provenance)),
+    cut
+      ? deps
+          .code()
+          .then((code) =>
+            codeClient.read(code, {
+              repo: { owner, name },
+              action: "diff",
+              params: {
+                head: c.oid,
+                page: inReach ? page : 1,
+                perPage: inReach ? perPage : 0,
+                stats: true,
+              },
+            }),
+          )
+          .then((r) => answered<CodeActions["diff"]["answer"]>(r))
+      : undefined,
   ]);
   const links = linksOf(deps.origin, owner, name);
-  const listed = c.files.slice(0, MAX_FILES);
-  const paged = q.page !== null || q.perPage !== null;
-  const perPage = Math.min(Math.max(q.perPage ?? 30, 1), MAX_PER_PAGE);
-  const page = Math.max(q.page ?? 1, 1);
-  const files = paged
-    ? listed.slice((page - 1) * perPage, page * perPage)
-    : listed;
+  const files = !paged
+    ? c.files.slice(0, MAX_FILES)
+    : more === undefined
+      ? c.files.slice(from, from + perPage)
+      : more.files.slice(0, Math.max(0, FILES_MAX - from));
+  const additions = more?.additions ?? c.stats.additions;
+  const deletions = more?.deletions ?? c.stats.deletions;
+  const total = more?.totalFiles ?? c.totalFiles;
+  const beyond = more?.truncated === true || total > FILES_MAX;
   return {
-    ...commitShape(links, c, people, named),
-    stats: c.stats,
-    files: files.map((f) => fileShape(links, c.oid, f)),
-    // Ours: how many files the commit changes, and whether the list stops short of them.
-    total_files: c.totalFiles,
-    files_truncated: c.filesTruncated || c.totalFiles > listed.length,
+    body: {
+      ...commitShape(links, c, people, named),
+      stats: { additions, deletions, total: additions + deletions },
+      files: files.map((f) => fileShape(links, c.oid, f)),
+      // Ours: how many files the commit changes (at least this many, past FILES_MAX), and whether
+      // the list, or all its pages when paged, stops short of them.
+      total_files: total,
+      files_truncated: paged ? beyond : cut,
+    },
+    paging: {
+      page: paged ? page : MAX_FILES / MAX_PER_PAGE,
+      perPage: paged ? perPage : MAX_PER_PAGE,
+      listed: Math.min(total, FILES_MAX),
+    },
+    beyond,
   };
 }
 

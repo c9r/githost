@@ -14,7 +14,11 @@ interface RunnerQueueRef {
   readonly runnerId: string;
 }
 
-const RUNNER_KINDS = ["local"] as const;
+/**
+ * What a runner is: a computer somebody registered (`local`), or a container githost starts for one
+ * agent when a job waits (`container`; program projects/runner/notebooks/hosted.md).
+ */
+const RUNNER_KINDS = ["local", "container"] as const;
 type RunnerKind = (typeof RUNNER_KINDS)[number];
 
 /** Most sessions a runner runs at once. */
@@ -31,10 +35,14 @@ interface RunnerQueueDef extends RunnerQueueRef {
 }
 
 interface RunnerQueueVal extends RunnerQueueDef {
+  /** The one agent a `container` runner runs; null for a registered computer. */
+  readonly agentId: number | null;
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
   readonly diskFree: number | null;
+  /** Whether it can keep a budget, as it last reported; null until it has. */
+  readonly budgets: boolean | null;
 }
 
 function runnerQueueObjectName(ref: RunnerQueueRef): string {
@@ -56,11 +64,12 @@ type Goal =
   | { readonly repo: string; readonly number: number }
   | { readonly repo: string; readonly path: string };
 
-/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. */
+/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it. */
 interface JobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
+  readonly budget: boolean;
 }
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
@@ -89,6 +98,8 @@ interface Job {
   /** Whose act queued it; none for a wake a delivery asked for. */
   readonly by?: string | undefined;
   readonly transcripts?: false | undefined;
+  /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
+  readonly cut?: string | undefined;
   readonly lease_until: number;
 }
 
@@ -101,17 +112,30 @@ interface EnqueueBody {
   readonly agentId: number;
   /** The agent's owner: checked against the runner row's owner. */
   readonly ownerId: number;
+  /**
+   * For a `container` runner, which nobody registers: what its queue is made from when this is its
+   * first job. It's the agent's alone. Ignored once the queue exists, and taken only from auth.
+   */
+  readonly container?: ContainerDef | undefined;
+}
+
+/** A `container` runner's own part of its row; the rest is the job's agent and owner. */
+interface ContainerDef extends RunnerQueueRef {
+  readonly ownerType: "User" | "Organization";
+  readonly name: string;
 }
 
 type EnqueueRefusal =
   | "revoked"
   | "wrong-owner"
+  | "wrong-agent"
   | "jobs-full"
   | "sessions-full"
   | "busy"
   | "no-session"
   | "session-exists"
-  | "ended";
+  | "ended"
+  | "no-plugin";
 
 /** 201 `{ jobId }`; a refusal is 409 with its type. */
 interface EnqueueAnswer {
@@ -180,6 +204,8 @@ interface AckAnswer {
 /** `PUT /sessions/:id/state`. */
 interface StateBody {
   readonly state: "running" | "asleep";
+  /** Asleep because its last turn failed for good, and how. Absent: it finished what it was doing. */
+  readonly why?: string | undefined;
 }
 
 /** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */
@@ -201,6 +227,17 @@ interface Report {
     readonly bytes: number;
   }[];
   readonly disk_free?: number | undefined;
+  /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
+  readonly budgets: boolean;
+}
+
+/**
+ * `POST /ended`: the container is gone, from the engine alone. Apart from the report, which code in the
+ * container can send: a `cut` starts the container again.
+ */
+interface EndedBody {
+  /** Nobody asked it to end: how it did. What was running was cut off. */
+  readonly cut?: string | undefined;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
@@ -222,6 +259,8 @@ interface ViewAnswer {
     readonly at: number;
   }[];
   readonly jobs: readonly StoredJob[];
+  /** Jobs queued or leased, not done: with none, and no session up, the runner has nothing to do. */
+  readonly openJobs: number;
   /** Done jobs at or before this (ms) may be gone. */
   readonly jobsPrunedBefore: number | null;
 }
@@ -232,23 +271,6 @@ interface CapacityBody {
 
 /** A frame on `GET /channel`'s WebSocket: there's something to take. */
 type ChannelFrame = { readonly kind: "ready"; readonly queued: number };
-
-/**
- * The outbox's message on `githost-session-moved`, consumed in auth: a session moved. `seq`
- * increases per session; Account applies a move only past the last seq it applied.
- */
-interface SessionMovedMessage {
-  readonly kind: "session/moved";
-  readonly agentId: number;
-  readonly session: string;
-  readonly runner: string;
-  readonly seq: number;
-  readonly state: SessionState;
-  readonly why: string | null;
-  readonly nativeId: string | null;
-  readonly workdir: string | null;
-  readonly kept: readonly KeptWork[] | null;
-}
 
 /** What a client needs to call a RunnerQueue (backend-client): the namespace, and the caller's seal (the owner's, the runner's, or a service's for this call). */
 interface RunnerQueueDomainAccess {
@@ -269,6 +291,7 @@ export type {
   KeptWork,
   Job,
   JobSpec,
+  ContainerDef,
   EnqueueBody,
   EnqueueRefusal,
   EnqueueAnswer,
@@ -280,12 +303,12 @@ export type {
   AckAnswer,
   StateBody,
   SessionAgentAnswer,
+  EndedBody,
   Report,
   ReportAnswer,
   ViewAnswer,
   CapacityBody,
   ChannelFrame,
-  SessionMovedMessage,
 };
 export {
   JOB_KINDS,

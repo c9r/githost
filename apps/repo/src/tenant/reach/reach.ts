@@ -2,6 +2,7 @@
 // teams, the base role, direct grants and invitations are written (program design/tenant.md).
 // Principals are account ids. Every change to a rule input bumps the Tenant's `epoch`, so a cache
 // keyed by it can never serve an older answer.
+import type * as Keys from "../../keys/keys.ts";
 
 /** A role on a repository, lowest first. */
 type Role = "read" | "triage" | "write" | "maintain" | "admin";
@@ -22,8 +23,6 @@ interface RoleQuery {
   readonly chain: readonly number[];
   /** For an agent, its home Tenant (its owner's id, from the seal); null for a person. */
   readonly homeId: number | null;
-  /** It's asked for a write. */
-  readonly writes: boolean;
 }
 
 const MAX_CHAIN = 8;
@@ -58,11 +57,6 @@ interface RoleAnswer {
   /** Folders and files narrowing writes; empty when no grant narrows them. */
   readonly paths: readonly GrantScope[];
   /**
-   * The principal's own grant names the hooks (`.githost/` or `.githost/register.ts`). Grants add:
-   * it holds whatever else gives the principal write, so it isn't one of `paths`' limits, which a
-   * grant is only where nothing else gives write.
-   */
-  readonly hooks: boolean;
   /**
    * Whom a required review counts the principal as, where that isn't itself: an agent an agent made,
    * holding no role here that somebody gave it, counts as the nearest agent above it that was given
@@ -125,6 +119,8 @@ interface GrantAnswer {
   readonly version: number;
   readonly grant: AgentGrant | null;
   readonly stopped: AgentStop | null;
+  /** Who stopped it last, by login, kept once it begins again; null when it was revoked or retired. */
+  readonly stoppedBy: string | null;
   /**
    * When it last began again after a stop or a revocation, as its home heard it; null if never. What
    * it set going before then stays off.
@@ -146,17 +142,56 @@ interface KeyQuery {
   readonly homeId: number;
 }
 
-/** Cut off, itself or an agent above it; or without access to the repository. */
-type KeyRefusal = "agent" | "repository";
+/** Cut off, itself or an agent above it; stopped for now; or without access to the repository. */
+type KeyRefusal = "agent" | "stopped" | "repository";
 
+/** `endedAt`: when the agent last had no grant at all. What it was given before then isn't its any more. */
 type KeyStanding =
-  | { readonly may: true }
+  | { readonly may: true; readonly endedAt: number | null }
   | { readonly may: false; readonly why: KeyRefusal };
 
 /** `GET /reach/key-grant`, at the agent's home: its half of that, with who is above it. */
 type KeyGrant =
-  | { readonly may: true; readonly chain: readonly number[] }
+  | {
+      readonly may: true;
+      readonly chain: readonly number[];
+      readonly endedAt: number | null;
+    }
   | { readonly may: false; readonly why: KeyRefusal };
+
+/** `GET /reach/agent-keys/:accountId`: every repository where the agent may have a key, and maybe others. */
+interface AgentKeys {
+  readonly repoIds: readonly number[];
+  readonly more: boolean;
+  /** Whether an agent below it may have one: it can start those, and tell them what to do with it. */
+  readonly below: boolean;
+}
+
+/** One repository's keys an agent has. */
+interface AgentKeyRepo {
+  readonly repoId: number;
+  /** As `rhea/ledger`; null for one the directory doesn't have now, such as one being deleted. */
+  readonly fullName: string | null;
+  /**
+   * Whether the reader's role there lets them take these away: a hint for a page, which the repository
+   * settles when they try (an agent's own grant may refuse it). Null when the repository is another
+   * owner's, whose Tenant wasn't asked.
+   */
+  readonly mayTakeAway: boolean | null;
+  readonly keys: readonly Keys.Given[];
+}
+
+/**
+ * `GET /reach/agent-keys/:accountId/uses`: the keys an agent has, read from each repository as it is now.
+ * It doesn't say whether the agent may use them this moment: a stopped one may not, and has them again
+ * once it's started.
+ */
+interface AgentKeyUses {
+  /** Those with any; a page may have none and still have a `next`. */
+  readonly repos: readonly AgentKeyRepo[];
+  /** The `after` of the next page; null: that's all. */
+  readonly next: number | null;
+}
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
 interface WhichBody {
@@ -168,8 +203,8 @@ const MAX_WHICH = 100;
 
 /** The most teams one `/reach/teams/expand` expands (more is 422): main's MAX_TEAMS. A write's parse keeps its first ones. */
 const MAX_MENTION_TEAMS = 10;
-/** The most members it answers per team; past it, `truncated` (main's TEAM_MEMBERS). */
-const MAX_TEAM_MENTION_MEMBERS = 50;
+/** The most members one answer carries; `next` leads to the rest. */
+const MAX_TEAM_MENTION_PAGE = 100;
 
 /**
  * `POST /reach/roles`: who can do what on which of this Tenant's repositories, for an Inbox's settle
@@ -191,6 +226,8 @@ interface RolesBody {
    * a collaborator, as GitHub's `GET /repos/:o/:r/collaborators/:username` asks.
    */
   readonly granted?: boolean | undefined;
+  /** Each pair's writes too: the branches and paths its direct grant keeps it to. */
+  readonly limits?: boolean | undefined;
   /**
    * The chains of agents among `accounts`, where the caller knows them: an agent another agent made
    * acts with its maker's role, and its home may be elsewhere. This Tenant's own record of one wins.
@@ -232,6 +269,12 @@ interface RolesAnswer {
     readonly repoId: number;
     readonly accountId: number;
     readonly role: Role;
+    /**
+     * With `limits`: the patterns its direct grant keeps its writes to (null: every branch, every
+     * path). Null too where something else gives it write, since grants add.
+     */
+    readonly refs?: readonly string[] | null | undefined;
+    readonly paths?: readonly string[] | null | undefined;
   }[];
 }
 
@@ -253,25 +296,34 @@ interface TeamsWhichAnswer {
 }
 
 /**
- * `POST /reach/teams/expand`: the members of at most MAX_MENTION_TEAMS teams, by slug, in one call
- * (notify expanding an event's team mentions: one call per event, however many teams it names).
+ * `POST /reach/teams/expand`: whom at most MAX_MENTION_TEAMS teams, by slug, hold between them, a
+ * page at a time (notify telling a text's team mentions): someone on two of them is there once.
  */
 interface TeamsExpandBody {
   readonly slugs: readonly string[];
   /** Who wrote the mention: the teams expand only for the org's member. */
   readonly actorId: number;
+  /** The last page's `next`; absent for the first. */
+  readonly after?: number | undefined;
 }
 
-/** Each team this org has among the slugs, with at most MAX_TEAM_MENTION_MEMBERS of its members. */
 interface TeamsExpandAnswer {
-  readonly teams: readonly {
-    readonly slug: string;
-    readonly teamId: number;
-    /** Account ids, ascending; the first MAX_TEAM_MENTION_MEMBERS. */
-    readonly members: readonly number[];
-    /** True when the team has more members than it answered. */
-    readonly truncated: boolean;
-  }[];
+  /** Account ids, ascending, at most MAX_TEAM_MENTION_PAGE. */
+  readonly members: readonly number[];
+  /** Ask again with this `after` for the rest; null at the end. */
+  readonly next: number | null;
+}
+
+/** `POST /reach/together`: two accounts. */
+interface TogetherBody {
+  readonly accounts: readonly [number, number];
+}
+
+interface TogetherAnswer {
+  /** One repository here gave each of them a role. */
+  readonly together: boolean;
+  /** The other Tenants each stands in, in the body's order; empty for one not homed here. */
+  readonly elsewhere: readonly [readonly number[], readonly number[]];
 }
 
 interface WhichAnswer {
@@ -447,6 +499,8 @@ interface PageQuery {
   readonly after: number;
   /** 1–100. */
   readonly limit: number;
+  /** Items to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/members`: a page after an account id; with `role`, only owners or only members. */
@@ -484,6 +538,8 @@ interface PeopleQuery {
   readonly after: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** People to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/users`: the Users list, a page at a time by login. */
@@ -640,8 +696,11 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  AgentKeyUses,
+  AgentKeyRepo,
   KeyGrant,
   KeyQuery,
+  AgentKeys,
   KeyRefusal,
   KeyStanding,
   TeamRepo,
@@ -673,6 +732,8 @@ export type {
   GrantAnswer,
   RoleGrant,
   WhichBody,
+  TogetherAnswer,
+  TogetherBody,
   WhichAnswer,
   TeamsWhichBody,
   TeamsWhichAnswer,
@@ -707,7 +768,7 @@ export {
   countedAs,
   countsAsOf,
   MAX_MENTION_TEAMS,
-  MAX_TEAM_MENTION_MEMBERS,
+  MAX_TEAM_MENTION_PAGE,
   MAX_BULK_GRANTS,
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,

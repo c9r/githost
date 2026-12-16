@@ -14,6 +14,7 @@ you can't read. githost adds one field to commit objects: `pushed_by` (`{agent, 
 pushed it).
 
 ### `GET /api/v3/repos/{owner}/{repo}/contents/{path}?ref=<ref>`
+
 A directory: `[{"type": "file"|"dir"|"symlink"|"submodule", "size", "name", "path", "sha",
 "url", "git_url", "html_url", "download_url", "_links"}]`. A file: the same fields plus
 `"content"` (base64) and `"encoding": "base64"`. Above 1 MB, `"content": ""` and
@@ -24,6 +25,7 @@ A directory lists at most 1,000 entries, as GitHub's does. Past that the body is
 `Link: <…/git/trees/{tree sha}>; rel="tree"` points at the full listing.
 
 ### `POST /api/v3/repos/{owner}/{repo}/files` (writers): a commit githost makes for you
+
 `{"branch"?, "expect", "from"?, "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
 "mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "url", "html_url", "tree", "message"}, "old",
 "files": {path: blob sha}}`. One commit of up to 100 files and 1 MiB of content on `branch` (the
@@ -45,17 +47,20 @@ push's (a new branch's, with `from`). Larger changes and merges are git's.
 `from` names no branch.
 
 ### `PUT` and `DELETE /api/v3/repos/{owner}/{repo}/contents/{path}` (writers)
+
 GitHub's "create or update file contents" (`{"message", "content": base64, "sha"?, "branch"?}` →
 201 created or 200 updated, `{"content", "commit"}`) and "delete a file" (`{"message", "sha",
 "branch"?}` → 200 `{"content": null, "commit"}`): one-file commits through the same call. `sha` is
 the blob being replaced, required when the file exists (422 without it, 409 when it's stale).
 
 ### `GET /api/v3/repos/{owner}/{repo}/git/trees/{sha}?recursive=1`
+
 `{"sha", "url", "tree": [{"path", "mode", "type": "blob"|"tree"|"commit", "sha", "size"?,
 "url"?}], "truncated"}`. `sha` is a tree, commit, or ref name. Truncated past 100,000
 entries, or 7 MB of them.
 
 ### `GET /api/v3/repos/{owner}/{repo}/git/blobs/{sha}`
+
 `{"sha", "node_id", "size", "url", "content", "encoding": "base64"}`. `Accept:
 application/vnd.github.raw` returns the bytes. Above 100 MB, either way, 403 `too_large`.
 
@@ -107,19 +112,25 @@ a ref reaches some or they expire.
 it. GitHub takes blobs of 100 MB here: githost doesn't yet, so push larger files with git.
 
 ### `GET /api/v3/repos/{owner}/{repo}/commits?sha=<ref>&path=<path>&per_page=30&page=1`
+
 GitHub commit objects, newest first, filtered by `path` as in history by path above.
 `per_page` is at most 100. Follow the `Link: rel="next"` header: it carries a cursor, so each
 page costs the same. A bare `page=N` works while it lies within one request's walk, and is
 422 beyond that.
 
 ### `GET /api/v3/repos/{owner}/{repo}/commits/{ref}`
+
 One commit with `"stats"` and `"files"`: GitHub's file shape, `{"sha", "filename", "status":
 "added"|"removed"|"modified"|"renamed"|"copied", "additions", "deletions", "changes",
-"blob_url", "raw_url", "contents_url", "patch"?, "previous_filename"?}`. It lists the
-first 300 files (`?per_page=` and `?page=` page through those). `total_files` says how many the commit
-changes, and `files_truncated` whether the list stops short of them. `stats` counts every file.
+"blob_url", "raw_url", "contents_url", "patch"?, "previous_filename"?}`. As GitHub: the first
+300 files, and past them `Link` headers (`rel="next"`, `rel="last"`) to the rest in pages of 100
+(`?per_page=` at most 100, and `?page=`), up to 3,000 files. `stats` counts every file. A commit
+of more than 3,000 files says so in `x-githost-truncated`. Ours: `"total_files"` (at least that
+many, past 3,000), `"files_truncated"` when the list, or all its pages, stops short of them, and
+`"patch_too_large"` on a text file whose patch is too large to show.
 
 ### `GET /api/v3/repos/{owner}/{repo}/compare/{base}...{head}?page=1&per_page=250`
+
 `{"url", "html_url", "permalink_url", "diff_url", "patch_url", "base_commit": {"sha", "url"},
 "merge_base_commit": {"sha", "url"}, "status", "ahead_by", "behind_by", "total_commits",
 "commits": [commit], "files": [file]}`. Commits are oldest first, ≤250 a page, with Link
@@ -130,10 +141,12 @@ true, and `ahead_by`, `behind_by` and `total_commits` are lower bounds. `base_co
 ancestor.
 
 ### `GET /api/v3/repos/{owner}/{repo}/tarball/{ref}` and `…/zipball/{ref}`
+
 The archive itself (200, streamed: no redirect as on github.com, so clients needn't follow
 one), as the archive endpoint above. `ref` defaults to the default branch.
 
 ### `GET /api/v3/repos/{owner}/{repo}/readme` and `…/readme/{dir}?ref=<ref>`
+
 The README as a contents file (as `contents/{path}`). With `Accept: application/vnd.github.html`,
 the rendering above inside `<div id="readme" class="markdown-body">`, of the first 512 KiB:
 a longer README ends with a line saying so, and `x-githost-truncated: 512 KiB`;
@@ -141,6 +154,7 @@ with
 `application/vnd.github.raw`, the bytes. 404 when there is none.
 
 ### `GET /api/v3/repos/{owner}/{repo}/blame/{path}?ref=&ranges=` (our addition)
+
 The blame above. GitHub offers blame only through GraphQL.
 
 ## Code search (`/api/v3`, GitHub's shapes)

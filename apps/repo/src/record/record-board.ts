@@ -70,7 +70,7 @@ const BOARD_RANGE =
 /** The board's cards with their state, rank and due read from front matter by the schema's keys. */
 const BOARD_WITH =
   "WITH b AS (" +
-  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
+  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.added_at, f.branch, f.diverged, " +
   "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS raw, " +
   "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS rnk, " +
   "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS due " +
@@ -79,7 +79,9 @@ const BOARD_WITH =
   " ORDER BY path LIMIT ?) f " +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path" +
   "), c AS (" +
-  "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col, " +
+  "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw " +
+  // GitHub's open and closed, where the schema doesn't list them (RecordSchema.aliasesOf).
+  "ELSE (SELECT value FROM json_each(?) WHERE key = lower(raw)) END AS col, " +
   "CASE WHEN rnk IS NOT NULL AND " +
   NUMERIC("rnk") +
   " THEN CAST(rnk AS REAL) END AS num FROM b " +
@@ -92,16 +94,20 @@ const BOARD_OUTSIDE =
   " SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> '' " +
   "GROUP BY raw ORDER BY count DESC, raw LIMIT ?";
 
-/** The first cards of each column, by rank as a number, then path. */
+/**
+ * The first cards of each column: those with a rank by it as a number, then path; then the rest,
+ * newest added first, so a card someone just made is near the top, never past the page.
+ */
 const BOARD_CARDS =
   BOARD_WITH +
   ", p AS (" +
   "SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c" +
   "), n AS (" +
-  "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn, " +
+  "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, " +
+  "CASE WHEN num IS NULL THEN added_at END DESC, path) AS rn, " +
   "COUNT(*) OVER (PARTITION BY place) AS total FROM p" +
   ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
-  "FROM n WHERE rn <= ? ORDER BY rn";
+  "FROM n WHERE rn > ? AND rn <= ? AND (? = 0 OR place IS ?) ORDER BY rn";
 
 /** What a sum counts as a number: a plain decimal (`-?digits[.digits]`). boardSums keeps the same rule. */
 const DECIMAL = /^-?\d+(\.\d+)?$/;
@@ -158,7 +164,7 @@ function boardSums(n: number): string {
 
 /** Every issue file the board reads (a view's query filters them here, not in SQL). */
 const BOARD_ALL =
-  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
+  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.added_at, f.branch, f.diverged, " +
   "f.parent, f.parent_written FROM (SELECT * " +
   BOARD_RANGE +
   " ORDER BY path LIMIT ?) f " +
@@ -212,6 +218,8 @@ function readBoard(
   writes: Writes | null = null,
   /** Whether the viewer may push a path on the default branch, where a board's columns are written. */
   pushes: ((path: string) => boolean) | null = null,
+  /** One column's cards from an offset, instead of every column's first page. */
+  page: Page | null = null,
 ): Record_.Board {
   const pending = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
   const builtFrom = RecordSql.metaGet(sql, "issues_from") ?? null;
@@ -237,6 +245,7 @@ function readBoard(
   const startKey = keyOr(schema.start, "start");
   const sumKeys = schema.sums.filter((k) => KEY.test(k));
   const listed = schema.state.values;
+  const aliases = RecordSchema.aliasesOf(schema.state);
   const under = project === "" ? "" : project + "/";
   const args = [
     pathOf(column),
@@ -252,6 +261,7 @@ function readBoard(
     under,
     Record_.BOARD_SCAN,
     JSON.stringify(listed),
+    JSON.stringify(aliases),
     due,
     due,
   ];
@@ -270,7 +280,7 @@ function readBoard(
       .one().n > Record_.BOARD_SCAN;
   const gathered =
     view === null || view.q.trim() === ""
-      ? gatherSql(sql, args, sumKeys)
+      ? gatherSql(sql, args, sumKeys, page)
       : gatherQueried(sql, args.slice(6, 12), {
           column,
           order,
@@ -278,12 +288,14 @@ function readBoard(
           startKey,
           parentKey: schema.parent,
           closed: schema.state.closed,
+          aliases,
           listed,
           sumKeys,
           due,
           q: view.q,
           me: view.me,
           today: today(now),
+          page,
         });
   const { outsideRows, rows, sums } = gathered;
   // States projects below list in schemas of their own: the board's too, not unlisted (old main's).
@@ -369,7 +381,7 @@ function readBoard(
       pastDue:
         d !== null &&
         d < day &&
-        (schema.state.closed === null || r.raw !== schema.state.closed),
+        (schema.state.closed === null || r.place !== schema.state.closed),
       start: st !== null && DATE.test(st) ? st : null,
       fields: Object.fromEntries(
         sumKeys.flatMap((k) => {
@@ -477,6 +489,7 @@ function familyOf(
     startKey: keyOr(s.start, "start"),
     parentKey: keyOr(s.parent, "parent"),
     closed: s.state.closed,
+    aliases: RecordSchema.aliasesOf(s.state),
   });
   const titles = new Map<string, string>();
   const parents = new Map<string, string>();
@@ -587,10 +600,22 @@ interface Gathered {
 }
 
 /** Without a query: in SQL, three bounded queries over the board's range. */
+/**
+ * One column's cards from `offset`, PAGE_CARDS of them (an agent reading a column past its first
+ * page); the board's whole first page without one.
+ */
+type Page = { readonly column: string | null; readonly offset: number };
+
+/** BOARD_CARDS' last four: the rows after `offset`, `n` of them, in `page.column` when `only`. */
+function pageArgs(page: Page, n: number, only: boolean): SqlStorageValue[] {
+  return [page.offset, page.offset + n, only ? 1 : 0, page.column];
+}
+
 function gatherSql(
   sql: SqlStorage,
   args: readonly SqlStorageValue[],
   sumKeys: readonly string[],
+  page: Page | null,
 ): Gathered {
   // States in use that the schema doesn't list, most used first: columns of their own.
   const outsideRows = sql
@@ -606,7 +631,11 @@ function gatherSql(
       BOARD_CARDS,
       ...args,
       JSON.stringify(outside.map((o) => o.value)),
-      Record_.PAGE_CARDS,
+      ...pageArgs(
+        page ?? { column: null, offset: 0 },
+        Record_.PAGE_CARDS,
+        page !== null,
+      ),
     )
     .toArray();
   // Each column's sums, over every card the board read in it.
@@ -725,6 +754,8 @@ interface ItemKeys {
   readonly startKey: string;
   readonly parentKey: string;
   readonly closed: string | null;
+  /** GitHub's open and closed where the schema doesn't list them (RecordSchema.aliasesOf). */
+  readonly aliases: Readonly<Record<string, string>>;
 }
 
 /** An issue file as a view's query sees it (view-query's Item): its parent as written, untitled. */
@@ -755,7 +786,10 @@ function itemOf(
     path: r.path,
     project: r.project,
     state: raw,
-    closed: o.closed !== null && raw === o.closed,
+    closed:
+      o.closed !== null &&
+      raw !== null &&
+      (raw === o.closed || o.aliases[raw.toLowerCase()] === o.closed),
     assignees: strings(front["assignees"]),
     labels: strings(front["labels"]),
     parent: parent === null ? null : { path: parent, title: null },
@@ -783,12 +817,14 @@ function gatherQueried(
     readonly startKey: string;
     readonly parentKey: string;
     readonly closed: string | null;
+    readonly aliases: Readonly<Record<string, string>>;
     readonly listed: readonly string[];
     readonly sumKeys: readonly string[];
     readonly due: string | null;
     readonly q: string;
     readonly me: string | undefined;
     readonly today: string;
+    readonly page: Page | null;
   },
 ): Gathered {
   const all = sql
@@ -799,6 +835,7 @@ function gatherQueried(
       title: string;
       front: string;
       changed_at: number | null;
+      added_at: number | null;
       branch: string | null;
       diverged: number;
     }>(BOARD_ALL, ...range)
@@ -831,7 +868,11 @@ function gatherQueried(
   // States in use that the schema doesn't list, most used first, then by name.
   const unlisted = new Map<string, number>();
   for (const k of kept)
-    if (k.raw !== null && k.raw !== "" && !o.listed.includes(k.raw))
+    if (
+      k.raw !== null &&
+      k.raw !== "" &&
+      RecordSchema.columnOf(k.raw, o.listed, o.aliases) === null
+    )
       unlisted.set(k.raw, (unlisted.get(k.raw) ?? 0) + 1);
   const outsideRows = [...unlisted]
     .map(([value, count]) => ({ value, count }))
@@ -851,9 +892,8 @@ function gatherQueried(
   const places = new Map<string | null, typeof kept>();
   for (const k of kept) {
     const place =
-      k.raw !== null && (o.listed.includes(k.raw) || shownOutside.has(k.raw))
-        ? k.raw
-        : null;
+      RecordSchema.columnOf(k.raw, o.listed, o.aliases) ??
+      (k.raw !== null && shownOutside.has(k.raw) ? k.raw : null);
     const list = places.get(place) ?? [];
     list.push(k);
     places.set(place, list);
@@ -861,12 +901,15 @@ function gatherQueried(
   const rows: CardRow[] = [];
   const sums = new Map<string | null, Record<string, number>>();
   for (const [place, list] of places) {
+    // As BOARD_CARDS orders them: ranked by number, then the rest newest added first.
     list.sort((a, b) =>
       a.num === null
         ? b.num === null
-          ? a.r.path < b.r.path
-            ? -1
-            : 1
+          ? (a.r.added_at ?? null) !== (b.r.added_at ?? null)
+            ? (b.r.added_at ?? -Infinity) - (a.r.added_at ?? -Infinity)
+            : a.r.path < b.r.path
+              ? -1
+              : 1
           : 1
         : b.num === null
           ? -1
@@ -876,7 +919,9 @@ function gatherQueried(
               ? -1
               : 1,
     );
-    for (const k of list.slice(0, Record_.PAGE_CARDS))
+    if (o.page !== null && place !== o.page.column) continue;
+    const from = o.page?.offset ?? 0;
+    for (const k of list.slice(from, from + Record_.PAGE_CARDS))
       rows.push({
         path: k.r.path,
         project: k.r.project,
@@ -1048,10 +1093,17 @@ function columnTops(
       under,
       Record_.BOARD_SCAN,
       JSON.stringify(open),
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(RecordSchema.aliasesOf(schema.state)).filter(([, v]) =>
+            open.includes(v),
+          ),
+        ),
+      ),
       null,
       null,
       JSON.stringify([]),
-      n,
+      ...pageArgs({ column: null, offset: 0 }, n, false),
     )
     .toArray();
   const out = new Map<string, { path: string; front: string }[]>();
@@ -1064,7 +1116,7 @@ function columnTops(
   return out;
 }
 
-export type { ItemKeys, NamedParent, Writes };
+export type { Page, ItemKeys, NamedParent, Writes };
 export {
   moves,
   columnTops,

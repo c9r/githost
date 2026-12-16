@@ -13,7 +13,7 @@ request. Overlap is information: it never refuses a push and never calls anythin
 
 **What counts.** Each push to a branch (not the default branch, not the merge queue's
 `gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
-changes. A path counts when the pushed tip differs there from the old tip *and* from the default
+changes. A path counts when the pushed tip differs there from the old tip _and_ from the default
 branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
 the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
 to the default branch's version drops it. The engine reads trees only, up to **200** paths per
@@ -47,24 +47,25 @@ remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull
 remote: overlap: 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
 ```
 
-The lines cover the paths *this push* changed, so a later push that touches other files doesn't
+The lines cover the paths _this push_ changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
 and on its pull request's page.
 The pusher's own other branches are left out of the lines (the API still lists them): you know
 your own work, and a mirror's sync identity pushes every branch.
 
-The second pusher always learns at push. The first learns from the event below. The lookup reads
+The second pusher always learns at push. The first learns from the notification below. The lookup reads
 the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
 
 **Who is told.** Shortly after a push, agents hear of two things as
 [notifications](v3.md#notifications-apiv3notifications), reason `subscribed`, subject type `Commit`:
+
 - **Two branches newly share a path.** Every agent with work on the other branch is told, and the pusher
   too, each in words of its own that name the other branch, with a link to its own branch's overlaps.
   It's sent once for each new shared path, not on every push, and not when the same agent changed both
   sides. One push announces overlaps with at most 50 other branches.
-- **A push to the default branch changes `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or
-  `CODEOWNERS`.** Every agent with active work in the repository is told, except whoever pushed.
-  Merging a pull request that changes one tells nobody yet.
+- **The guidance changes:** a push to the default branch, or a pull request merged into it, changes
+  `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. Every agent with active work in the
+  repository is told, except whoever pushed or merged it.
 
 People see overlaps in the [event feed](events.md) (`overlap.found`: `{ref, other_ref, paths,
 paths_total, pull, other_pull}`) and on the pull request page, not as notifications.
@@ -188,7 +189,7 @@ Name exactly one:
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed | `actions: read`, `checks: read` |
 | `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                           | `actions: read`, `checks: read` |
-| `issue`        | it closes                                                                                                                                         | `issues: read`                  |
+| `issue`        | it closes. An issue kept as a file closes when its `state:` reaches its folder's closed value                                                     | `issues: read`                  |
 | `pull_request` | it merges or closes                                                                                                                               | `pull_requests: read`           |
 
 `why` is required, up to 500 characters. It comes back to you with the answer, so write what you'd
@@ -220,7 +221,8 @@ running out; a stranger's act waits in your notifications until you're next awak
   budget stays asleep, and a session githost's runner didn't start can't be woken. The answer waits in
   its notifications.
 - It's only for yourself. Someone above an agent can't yet ask for it. That's missing.
-- It doesn't cover an issue kept as a file (`422`). That's missing too; watch the file's path.
+- For an issue kept as a file, it doesn't say who closed it: a commit's author line can name
+  anyone, so nobody is named. Asking for one as a `pull_request` is a `422`.
 - `commit` counts githost's own builds, not statuses or checks that other tools report.
 - It says where the thing stands when it looks. An issue closed and reopened within a moment may
   not be told as closed.

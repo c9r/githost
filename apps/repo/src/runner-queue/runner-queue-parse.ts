@@ -14,7 +14,7 @@ import {
   MAX_CAPACITY,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
-  RUNNER_KINDS,
+  type ContainerDef,
   type Def,
   type EnqueueBody,
   type Goal,
@@ -22,14 +22,13 @@ import {
   type JobResult,
   type JobSpec,
   type KeptWork,
+  type EndedBody,
   type Report,
-  type RunnerKind,
+  type StateBody,
 } from "./runner-queue.ts";
 
 const isJobKind = (v: unknown): v is JobKind =>
   typeof v === "string" && (JOB_KINDS as readonly string[]).includes(v);
-const isRunnerKind = (v: unknown): v is RunnerKind =>
-  typeof v === "string" && (RUNNER_KINDS as readonly string[]).includes(v);
 
 /**
  * Every string on the runner's wire has a cap, so no one field takes a body into a row. The fields
@@ -93,8 +92,8 @@ function parseDef(body: Json): Def {
     return contract("ownerType must be User or Organization");
   if (!isText(body.name) || body.name.trim() === "" || body.name.length > 100)
     return contract("name must be 1 to 100 characters");
-  if (!isRunnerKind(body.kind))
-    return contract("kind must be one of " + RUNNER_KINDS.join(", "));
+  // A `container` runner is nobody's to register: githost makes one with its first job.
+  if (body.kind !== "local") return contract("kind must be local");
   return {
     runnerId: body.runnerId,
     ownerId: body.ownerId,
@@ -145,7 +144,14 @@ function specOf(v: unknown): JobSpec {
     return contract("spec.transcripts may only be false");
   return {
     kind: v.kind,
-    agent: { login: a.login, name: a.name, email: a.email },
+    agent: {
+      login: a.login,
+      name: a.name,
+      email: a.email,
+      // A job kept without it is taken as an agent with one, rather than not read at all: a job
+      // that can't be read would hold up those behind it.
+      budget: a.budget !== false,
+    },
     session: v.session,
     ends: optStr(v, "ends"),
     resumes: optStr(v, "resumes"),
@@ -155,17 +161,35 @@ function specOf(v: unknown): JobSpec {
     repos: reposOf(v.repos),
     by: optStr(v, "by"),
     transcripts: v.transcripts === false ? false : undefined,
+    cut: optStr(v, "cut"),
   };
 }
 
 /** `POST /jobs`. */
+/** What a `container` runner's queue is made from, with its first job. */
+function containerOf(v: unknown): ContainerDef | undefined {
+  if (v === undefined) return undefined;
+  if (!isObject(v) || !isText(v.runnerId) || v.runnerId === "")
+    return contract("container must name its runnerId");
+  if (v.ownerType !== "User" && v.ownerType !== "Organization")
+    return contract("container.ownerType must be User or Organization");
+  if (!isText(v.name) || v.name.trim() === "")
+    return contract("container.name must be a string");
+  return { runnerId: v.runnerId, ownerType: v.ownerType, name: v.name };
+}
+
 function parseEnqueue(body: Json): EnqueueBody {
   if (!isInt(body.agentId)) return contract("agentId must be an id");
   if (!isInt(body.ownerId)) return contract("ownerId must be an id");
+  const spec = specOf(body.spec);
+  const agent = isObject(body.spec) ? body.spec.agent : undefined;
+  if (!isObject(agent) || typeof agent.budget !== "boolean")
+    return contract("spec.agent.budget must say whether it has one");
   return {
-    spec: specOf(body.spec),
+    spec,
     agentId: body.agentId,
     ownerId: body.ownerId,
+    container: containerOf(body.container),
   };
 }
 
@@ -257,9 +281,9 @@ function parseResult(body: Json): JobResult {
   };
 }
 
-function parseState(body: Json): "running" | "asleep" {
+function parseState(body: Json): StateBody {
   return body.state === "running" || body.state === "asleep"
-    ? body.state
+    ? { state: body.state, why: cutStr(body, "why", MAX_WHY) }
     : contract("state must be running or asleep");
 }
 
@@ -308,13 +332,21 @@ function parseReport(body: Json): Report {
       return { agent: f.agent, bytes: f.bytes };
     }),
     disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
+    // Not said is no: a budget nothing keeps is worse than a refusal.
+    budgets: body.budgets === true,
   };
+}
+
+/** `POST /ended`. */
+function parseEnded(body: Json): EndedBody {
+  return { cut: cutStr(body, "cut", MAX_WHY) };
 }
 
 export {
   keptOf,
   parseCapacity,
   parseDef,
+  parseEnded,
   parseEnqueue,
   parseReport,
   parseResult,

@@ -4,6 +4,7 @@
 // answers how far it has applied, or where to resend from when the batch doesn't follow on. The
 // sender's retention never prunes an event the Tenant hasn't acked.
 
+import type * as Audit from "@githost/lib/audit";
 import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reach from "../reach/reach.ts";
@@ -67,13 +68,27 @@ interface AccountPlanEvent extends StreamEventBase {
   readonly limits: Usage.Limits;
 }
 
-/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+/**
+ * The most repositories the account may own on this instance, whatever its plan
+ * (docs/using/limits.md): the default, or what a site administrator raised it to. Account sends it
+ * when a raise changes it; a Tenant that never had one holds UsageOps.MAX_REPOSITORIES.
+ */
+interface AccountCapsEvent extends StreamEventBase {
+  readonly type: "account/caps";
+  readonly accountId: number;
+  readonly repositories: number;
+}
+
+/** An agent's credentials revoked. Applied as a no-op (a restore gives back what it held), never refused. */
 interface AccountRevokedEvent extends StreamEventBase {
   readonly type: "account/revoked";
   readonly accountId: number;
 }
 
-/** An agent retired (retire's hand-back follows): no list names it as its maker's. Never refused. */
+/**
+ * An agent retired (retire's hand-back follows). Its home's members, teams and lists of agents at work
+ * lose it, and no list names it as its maker's; never refused.
+ */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
   readonly accountId: number;
@@ -121,6 +136,7 @@ type AccountEvent =
   | AccountProfileEvent
   | AccountDeletedEvent
   | AccountPlanEvent
+  | AccountCapsEvent
   | AccountRevokedEvent
   | AccountRetiredEvent
   | AccountGrantEvent;
@@ -148,8 +164,10 @@ interface RepoCreatedEvent extends StreamEventBase {
 interface RepoMadeEvent extends StreamEventBase {
   readonly type: "repo/made";
   readonly repoId: number;
-  /** The agent that made it, then its chain's agents: at most 1 + MAX_CHAIN. */
+  /** The agent that made it, then its chain, creator first, up to the person: at most 1 + MAX_CHAIN. */
   readonly makers: readonly number[];
+  /** The act that made it, for the audit log's entries of the roles it gives here. */
+  readonly cause: Audit.Cause | null;
 }
 
 /**
@@ -209,6 +227,9 @@ interface RepoLabelEvent extends StreamEventBase {
 interface RepoRemovedEvent extends StreamEventBase {
   readonly type: "repo/removed";
   readonly repoId: number;
+  readonly why: "repository-purged" | "repository-transferred";
+  /** The act that did it, for the audit log's entries of the access it ends here. */
+  readonly cause: Audit.Cause | null;
 }
 
 /**

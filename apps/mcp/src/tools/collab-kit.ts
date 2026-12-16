@@ -80,6 +80,10 @@ const S = {
   },
 } as const;
 
+/** Where an answer leaves out what agents said because it couldn't be read: not that nobody said any. */
+const UNREAD =
+  "What agents said about this couldn't be read just now, so a guess it rests on may be missing here.";
+
 /** `owner/name`, split; the message when it isn't one. */
 function repoName(
   a: ToolArgs,
@@ -137,7 +141,8 @@ function idsOf(
 /**
  * Who a text @mentions, as ids, from the logins rest's bodies link (bodies.ts candidates). An
  * `owner/name` is that owned agent. A bare `@name` is the repository owner's agent of that name
- * when there is one, as the engine links it, else the person. Unknown names mention no one.
+ * when there is one, as the engine links it, else the person. A retired agent is
+ * named where no one live is: its Inbox passes the mention on. Unknown names mention no one.
  */
 function mentionIds(
   names: WriteNames,
@@ -149,12 +154,48 @@ function mentionIds(
   for (const login of mentionLogins(text, full)) {
     const key = login.toLowerCase();
     const id = key.includes("/")
-      ? names.agents.get(key)?.id
-      : (names.agents.get(owner + "/" + key)?.id ??
-        names.accounts.get(key)?.id);
+      ? (names.agents.get(key) ?? names.retired.get(key))?.id
+      : (
+          names.agents.get(owner + "/" + key) ??
+          names.accounts.get(key) ??
+          names.retired.get(owner + "/" + key)
+        )?.id;
     if (id !== undefined) ids.add(id);
   }
   return [...ids];
+}
+
+/**
+ * What a write's answer says of the retired agents its text mentions: who they are, and that
+ * someone else hears it. Not who: that's for whoever may see the agent's chain. Nothing when there
+ * are none.
+ */
+function retiredIn(
+  names: WriteNames,
+  text: string | undefined,
+  full: string,
+): {
+  readonly fields: { readonly retired?: readonly string[] };
+  readonly words: string;
+} {
+  const ids = new Set(mentionIds(names, text, full));
+  const retired = [
+    ...new Set(
+      [...names.retired.values()]
+        .filter((g) => ids.has(g.id))
+        .map((g) => g.login),
+    ),
+  ];
+  return retired.length === 0
+    ? { fields: {}, words: "" }
+    : {
+        fields: { retired },
+        words:
+          " (" +
+          retired.join(", ") +
+          (retired.length === 1 ? " is" : " are") +
+          " retired: the nearest active agent or person above hears it)",
+      };
 }
 
 /** The logins a text might mention, for the directory batch: rest's candidates. */
@@ -173,8 +214,9 @@ function loginOf(named: Named, id: number | null): string | null {
   );
 }
 
+/** A time as ISO 8601; null when unknown. 0 is unknown too: an issue file whose commit the record hasn't found yet, never 1970. */
 const iso = (ms: number | null): string | null =>
-  ms === null ? null : new Date(ms).toISOString();
+  ms === null || ms === 0 ? null : new Date(ms).toISOString();
 
 /** The page people read an issue or pull request on, under the repository's current name. */
 function pageOf(
@@ -219,7 +261,37 @@ function collab(ctx: ToolContext, token: string): CollabAccess {
 }
 
 export type { Resolved };
+/** Guesses someone answered: here, what a status says of them (status.ts and said.ts). */
+interface Answered {
+  readonly answered: readonly {
+    readonly n: number;
+    readonly at: number;
+    /** Where the answer is here; null when it's in another repository, absent from the agent's home. */
+    readonly path?: string | null | undefined;
+  }[];
+}
+
+/**
+ * The guesses someone answered, as the agent put them, with the decision file where the answer is
+ * when it's in the repository the status named. An agent that says one again hasn't read it yet.
+ */
+const answeredOf = (s: Answered & { readonly assuming: readonly string[] }) =>
+  s.answered.length === 0
+    ? {}
+    : {
+        answered: s.answered.map((a) => ({
+          assuming: s.assuming[a.n - 1],
+          at: iso(a.at),
+          ...(a.path === null || a.path === undefined
+            ? {}
+            : { decision: a.path }),
+        })),
+      };
+
+export type { Answered };
 export {
+  answeredOf,
+  UNREAD,
   COLLAB_PURPOSE,
   EDIT,
   INBOX_PURPOSE,
@@ -233,8 +305,8 @@ export {
   isResult,
   iso,
   loginOf,
-  mentionIds,
   mentionLogins,
+  retiredIn,
   pageOf,
   positive,
   repoName,

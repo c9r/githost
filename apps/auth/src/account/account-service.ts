@@ -4,13 +4,14 @@
 // (1), which constructs its Tenant and Inbox in its own invocation. A person or an ownerless
 // organization costs one more: the caller's Account says whether they administer.
 import { Conflict, reads } from "@githost/directory/d1";
-import { createAccount } from "@githost/directory/accounts";
+import { createAccount, TooManyMade } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { HttpError } from "@githost/lib/http-error";
 import type { Env } from "../cloudflare.ts";
 import type { Caller } from "../route-guard.ts";
 import type * as Service from "../service/service.ts";
 import { signService } from "../sign.ts";
+import * as CapsClient from "../caps/caps-client.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountOps from "./account-ops.ts";
 import { MAX_BIO } from "./account.ts";
@@ -28,7 +29,7 @@ function parseBody(body: unknown): Service.AccountCreateBody {
   if (typeof login !== "string" || !validLogin(login))
     throw invalid(
       invalidLogin(
-        "login: letters, digits, '.', '_' and '-', at most 39, starting with a letter or digit",
+        "login: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
         login,
       ),
     );
@@ -104,6 +105,29 @@ async function requireSiteAdmin(
     });
 }
 
+/**
+ * The most organizations `creator` may have made and not deleted: the cap on their Account (an
+ * administrator's raise, or the default), read with auth's own claim (1).
+ */
+async function organizationsCap(
+  env: Env,
+  rid: string,
+  creator: number,
+): Promise<number> {
+  const token = await signService({
+    keys: env.SERVICE_KEYS,
+    purpose: "caps",
+    aud: ["auth"],
+    acting: { for: creator },
+    rid,
+  });
+  const view = await CapsClient.getCaps(
+    { AccountDomain: env.AccountDomain, token },
+    { accountId: creator },
+  );
+  return view.caps.organizations.cap;
+}
+
 /** POST /service/accounts: the account made, its id and login. */
 async function postAccounts(
   env: Env,
@@ -118,12 +142,32 @@ async function postAccounts(
     await requireSiteAdmin(env, rid, creator);
   let id: number;
   try {
+    // A person's organizations count against them while they last (docs/using/limits.md): each is
+    // a payer of its own, with its own plan.
+    const capped = body.type === "Organization" && body.ownerless !== true;
     const made = await createAccount(
       { reads: reads(env.directory), expected: DIRECTORY_MIGRATIONS.length },
-      { login: body.login, type: body.type },
+      capped
+        ? {
+            login: body.login,
+            type: body.type,
+            creatorId: creator,
+            maxByCreator: await organizationsCap(env, rid, creator),
+          }
+        : { login: body.login, type: body.type },
     );
     id = made.id;
   } catch (error) {
+    if (error instanceof TooManyMade)
+      throw new HttpError({
+        status: 422,
+        type: "too_many_organizations",
+        message:
+          "You've made " +
+          String(error.max) +
+          " organizations, as many as one person may on this githost: delete one you no longer " +
+          "need, or ask a site administrator to raise the limit for you",
+      });
     if (!(error instanceof Conflict)) throw error;
     throw new HttpError({
       status: 422,

@@ -2,7 +2,12 @@
 // one call to `r<repoId>`, on issues-client.ts's callRepo. A pull's title, body, labels and
 // conversation go through the issues client with its number.
 import type { VersionSummary } from "@githost/lib/versions";
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pageQuery,
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   callRepo,
   type CollabAccess,
@@ -39,6 +44,7 @@ async function listPulls(
       direction: q.direction ?? null,
       cursor: q.cursor ?? null,
       limit: q.limit ?? null,
+      skip: skipOf(q),
     });
   return (await callRepo(access, repoId, "GET", path)).json<
     Issues.List<Pulls.Listed>
@@ -152,6 +158,7 @@ const orderedQuery = (page: OrderedPage): string =>
     cursor: page.cursor ?? null,
     limit: page.limit ?? null,
     order: page.order ?? null,
+    skip: skipOf(page),
   });
 
 /** `GET /pulls/:n/reviews`: submitted reviews. */
@@ -219,7 +226,10 @@ async function addPendingComment(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: Omit<Pulls.ReviewCommentCreate, "mentions" | "reach">,
+  comment: Omit<
+    Pulls.ReviewCommentCreate,
+    "mentions" | "mentionedTeams" | "reach"
+  >,
 ): Promise<Pulls.PendingReviewVal> {
   return (
     await callRepo(
@@ -228,6 +238,31 @@ async function addPendingComment(
       "POST",
       pullPath(number) + "/reviews/pending/comments",
       comment,
+    )
+  ).json<Pulls.PendingReviewVal>();
+}
+
+/**
+ * `POST /pulls/:n/reviews/pending/comments {comments, review}`: several drafts at once, all or
+ * none, to the caller's pending review `reviewId` (404 when that isn't it).
+ */
+async function addPendingComments(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  reviewId: number,
+  comments: readonly Omit<
+    Pulls.ReviewCommentCreate,
+    "mentions" | "mentionedTeams" | "reach"
+  >[],
+): Promise<Pulls.PendingReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      pullPath(number) + "/reviews/pending/comments",
+      { comments, review: reviewId },
     )
   ).json<Pulls.PendingReviewVal>();
 }
@@ -294,6 +329,7 @@ async function submitPending(
     readonly body?: string;
     /** Whom the whole review mentions, and how they hear it. */
     readonly mentions?: readonly number[];
+    readonly mentionedTeams?: readonly string[];
     readonly reach?: WireReach;
   },
 ): Promise<Pulls.ReviewVal> {
@@ -374,9 +410,7 @@ async function listLineComments(
       access,
       repoId,
       "GET",
-      pullPath(number) +
-        "/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      pullPath(number) + "/comments" + pageQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
@@ -450,7 +484,7 @@ async function listReviewLineComments(
         "/reviews/" +
         seg(reviewId) +
         "/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+        pageQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
@@ -479,13 +513,7 @@ async function listRepoLineComments(
   page: Repo.PageParams = {},
 ): Promise<Repo.Page<Pulls.ReviewCommentVal>> {
   return (
-    await callRepo(
-      access,
-      repoId,
-      "GET",
-      "/pulls/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
-    )
+    await callRepo(access, repoId, "GET", "/pulls/comments" + pageQuery(page))
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
 
@@ -526,14 +554,21 @@ async function listLineReactions(
   access: CollabAccess,
   repoId: number,
   commentId: number,
-  limit?: number,
+  page: Issues.ReactionsQuery = {},
 ): Promise<Repo.Page<Issues.ReactionVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      linePath(commentId) + "/reactions" + query({ limit: limit ?? null }),
+      linePath(commentId) +
+        "/reactions" +
+        query({
+          cursor: page.cursor ?? null,
+          limit: page.limit ?? null,
+          skip: skipOf(page),
+          content: page.content ?? null,
+        }),
     )
   ).json<Repo.Page<Issues.ReactionVal>>();
 }
@@ -654,6 +689,7 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  addPendingComments,
   applySuggestions,
   editPendingComment,
   deletePendingComment,

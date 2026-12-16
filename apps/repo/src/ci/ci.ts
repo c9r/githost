@@ -27,11 +27,22 @@ interface WorkflowRef extends Repo.Ref {
   readonly workflowId: number;
 }
 
+/** A workflow on, or why it is off: by hand, its repository idle for 60 days, or brought by a fork (GitHub's). */
+type WorkflowState =
+  | "active"
+  | "disabled_manually"
+  | "disabled_inactivity"
+  | "disabled_fork";
+
 interface WorkflowVal extends WorkflowRef {
   /** `.githost/workflows/ci.yml` (or `.github/workflows/…`). */
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: WorkflowState;
+  /** Whether anything its `on:` asks for on the default branch starts it. */
+  readonly canStart: boolean;
+  /** What it asks for there that starts nothing here: `release`, `pull_request: labeled`. */
+  readonly unsupportedEvents: readonly string[];
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
 }
@@ -58,6 +69,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly workflowId: number;
   readonly workflowPath: string;
   readonly workflowName: string;
+  /** Its workflow's state now: a run of a workflow that's off can't be re-run. */
+  readonly workflowState: WorkflowState;
   readonly runNumber: number;
   readonly attempt: number;
   /** A pull's title or the head commit's subject, when known. */
@@ -148,6 +161,8 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly logParts: number;
   /** When a stored log expires (the retention rule), else null. Its bytes are read under a grant. */
   readonly logExpiresAt: Repo.Millis | null;
+  /** When its annotations expired with the log; null while they haven't, or when it has none. */
+  readonly annotationsExpiredAt: Repo.Millis | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;
@@ -567,6 +582,12 @@ interface CiWorkflowDispatchAsk {
   readonly inputs: { readonly [key: string]: string | number | boolean };
 }
 
+/** PUT /ci/workflows/enabled's body: the workflow (id, file name or path), on or off. */
+interface CiWorkflowEnable {
+  readonly workflow: string;
+  readonly enabled: boolean;
+}
+
 /** A workflow_dispatch taken: its dispatch, and the workflow, ref and commit it runs. */
 interface CiWorkflowDispatched {
   readonly dispatchId: string;
@@ -577,8 +598,10 @@ interface CiWorkflowDispatched {
 
 export type {
   CiWait as Wait,
+  WorkflowState,
   CiWorkflowDispatchAsk as WorkflowDispatchAsk,
   CiWorkflowDispatched as WorkflowDispatched,
+  CiWorkflowEnable as WorkflowEnable,
   CiCheckCount as CheckCount,
   CiStatusCount as StatusCount,
   CiRollup as Rollup,

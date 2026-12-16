@@ -30,7 +30,11 @@ async function check(name: string, fn: () => Promise<void>) {
     console.log(`PASS ${name} (${String(Date.now() - t)} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${(e as Error).message}`);
+    const why = `${name}: ${(e as Error).message}`;
+    console.log(`FAIL ${why}`);
+    // On GitHub's machines, where the run's page lists it without opening the log.
+    if (process.env["GITHUB_ACTIONS"] === "true")
+      console.log(`::error::${why.replaceAll("\n", "%0A")}`);
   }
 }
 const sh = (args: readonly string[], cwd: string) =>
@@ -185,6 +189,34 @@ async function main(system: System): Promise<void> {
     },
   );
 
+  await check(
+    "a collaborator's permission shows the limits beside the role",
+    async () => {
+      const bot = await system.agentOf(pia, "shown");
+      const shown = async () => {
+        const r = await send(
+          "GET",
+          `/repos/${repo}/collaborators/${encodeURIComponent(bot.login)}/permission`,
+          pia.token,
+        );
+        expect(r.status === 200, `read: ${String(r.status)} ${r.text}`);
+        const { permission, limits } = obj(r.json);
+        return JSON.stringify([permission, limits]);
+      };
+      const refs = ["refs/heads/shown/**"];
+      await give(bot.login, { permission: "push", refs, paths: ["docs/"] });
+      const limited = await shown();
+      const want = JSON.stringify([
+        "write",
+        [{ login: bot.login, ref_patterns: refs, paths: ["docs/"] }],
+      ]);
+      expect(limited === want, `said ${limited}, not ${want}`);
+      await give(bot.login, { permission: "push", refs: null, paths: null });
+      const lifted = await shown();
+      expect(lifted === `["write",[]]`, `after null: ${lifted}`);
+    },
+  );
+
   await check("an invitation's limits hold once it's accepted", async () => {
     const r = await give(gus.login, {
       permission: "push",
@@ -202,6 +234,7 @@ async function main(system: System): Promise<void> {
   });
 
   await check("a token's refs hold, its owner unlimited", async () => {
+    // Signed in: a token can't make another.
     const r = await send("POST", "/user/tokens", pia.session, {
       name: "one branch",
       permissions: { contents: "write", metadata: "read" },

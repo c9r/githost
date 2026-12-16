@@ -13,12 +13,16 @@
 // A route that changes who may do what also tells up to TOLD_AT_ONCE repositories to forget the
 // role they hold (reach-askers-ops.ts), a call each.
 import {
+  FRONTS,
   anonymous,
   principal,
   service,
   type Route,
 } from "@githost/lib/route-table";
 import { TOLD_AT_ONCE } from "./reach/reach-askers.ts";
+
+/** `GET /reach/agent-keys/:accountId/uses`: how many repositories one page asks, at most. */
+const KEY_REPOS = 8;
 
 const TENANT_ROUTES: readonly Route[] = [
   // tenant
@@ -87,13 +91,22 @@ const TENANT_ROUTES: readonly Route[] = [
     summary: "Search the Tenant's repositories (?q=&cursor=&limit=), ranked.",
   },
   {
+    aspect: "audit",
+    method: "POST",
+    path: "/audit/copies",
+    accepts: [service(["repo"], "audit")],
+    subrequests: 0,
+    summary:
+      "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing.",
+  },
+  {
     aspect: "directory",
     method: "DELETE",
     path: "/directory/repos/:repoId",
     accepts: [service(["repo"], "unlist")],
     subrequests: 0,
     summary:
-      "Unlist (Repo's delete saga). 204 also when already gone; a newer repoId under the same name is untouched.",
+      "Unlist (Repo's delete saga), with the act that purged it ({cause}). 204 also when already gone; a newer repoId under the same name is untouched.",
   },
   {
     aspect: "directory",
@@ -117,7 +130,7 @@ const TENANT_ROUTES: readonly Route[] = [
     ],
     subrequests: 1,
     summary:
-      "{role, epoch} for ?repoId=&accountId=&chain=&writes= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
+      "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
   },
   {
     aspect: "reach",
@@ -144,7 +157,34 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "authorize")],
     subrequests: 0,
     summary:
-      "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or with no grant or chain kept, may not.",
+      "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or stopped, or with no grant or chain kept, may not.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/agent-keys/:accountId",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "At the agent's home, before a person's letting it use a key is written: {repoId}. 204; 404 when it isn't homed here.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/agent-keys/:accountId/uses",
+    accepts: [principal],
+    subrequests: KEY_REPOS + 1,
+    summary:
+      "The saved keys an agent has, at its home (?after=<repoId>): Reach.AgentKeyUses, by repository, from each one's keys object (at most 8 a page), named by the directory, with whether the reader may take them away. For the agent, its chain or the Tenant's owners, on a full credential. 503 rather than leave a repository out.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/agent-keys/:accountId",
+    accepts: [service(["auth", "api", "web"], "reach")],
+    subrequests: 0,
+    summary:
+      "At the agent's home: the repositories where it may have a saved key, Reach.AgentKeys, and whether an agent below it may have one. Never too few; each repository says whether it still has one.",
   },
   {
     aspect: "reach",
@@ -179,18 +219,18 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 2 + TOLD_AT_ONCE,
+    subrequests: 3 + TOLD_AT_ONCE,
     summary:
-      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
+      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). An agent the org or the caller owns joins at once, as a member only: its owner is read from the directory when it isn't known here (≤1). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
   },
   {
     aspect: "reach",
     method: "PUT",
     path: "/reach/members/:accountId/restore",
     accepts: [service(["api"], "admin")],
-    subrequests: 1 + TOLD_AT_ONCE,
+    subrequests: 2 + TOLD_AT_ONCE,
     summary:
-      "A member restored from a backup (a site administrator, whom api has asked auth about): added with the role it had, with no invitation; an open invitation to the org for them goes. The member's home hears it in the request (1). Refuses last-owner and not-a-user.",
+      "A member restored from a backup (a site administrator, whom api has asked auth about): added with the role it had, with no invitation; an open invitation to the org for them goes. An agent's owner is read from the directory (≤1), and must be a member here first. The member's home hears it in the request (1). Refuses last-owner and not-a-user.",
   },
   {
     aspect: "reach",
@@ -217,6 +257,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The org's teams by id, paged, each with its member count, and the total (a trigger-kept count).",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
+    path: "/reach/together",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "{accounts: [a, b]} to whether one repository here gave each a role (its owner's, an organization's owner's, a team's or a direct grant; never public or base read), and the other Tenants each stands in when homed here (≤200): an Inbox's check of who may message whom across owners.",
   },
   {
     aspect: "reach",
@@ -256,7 +305,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "teams")],
     subrequests: 0,
     summary:
-      "{slugs ≤10, actorId} to {teams: [{slug, teamId, members ≤50, truncated}]}, read live (notify's team mentions, one call per event); none unless actorId is the org's member. 422 too-many-slugs.",
+      "{slugs ≤10, actorId, after?} to {members ≤100, next}: whom the teams hold between them, read live, a page at a time (notify's team mentions, one call a page); none unless actorId is the org's member. 422 too-many-slugs.",
   },
   {
     aspect: "reach",
@@ -377,7 +426,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/teams",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer, or a site administrator's backup through api).",
@@ -386,7 +436,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/grants",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of a repository's direct grants as written, by account id (?after, ?limit ≤100): {grants: [{accountId, role, refs, paths}], next}, for its export (a repository admin, or a site administrator's backup through api).",
@@ -395,7 +446,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/shut-out",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of the agents shut out of a repository, by account id (?after, ?limit ≤100): {accountIds, next}, for its export (a repository admin, or a site administrator's backup through api).",
@@ -669,9 +721,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/stops/:accountId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 20,
     summary:
-      "What stopping an agent put down, at its home, while it's stopped, revoked or retired: {done, merging, pulls, running, runs}: how many pull requests it had set to merge by themselves, and how many CI runs it had started were still running then (at most 20 of each named). Counts are so far until done. For the agent, anyone in the chain the home keeps, or the Tenant's owners; the reader re-checks that it reads the repositories named. 404 for an agent that isn't stopped.",
+      "What an agent had going, at its home, while it's stopped, revoked or retired: {done, merging, pulls, running, runs}: how many pull requests it had set to merge by themselves, none of which will, and how many CI runs it had started haven't ended yet (at most 20 of each named), from the 20 repositories it last worked in, each asked (GET /agent-work/:agentId). `done` is false when it worked in more, or one didn't answer. For the agent, anyone in the chain the home keeps, or the Tenant's owners; the reader re-checks that it reads the repositories named. 404 for an agent that isn't stopped.",
   },
   {
     aspect: "views",
@@ -708,6 +760,83 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary: "Record the (sig, epoch) a source answered, after a miss.",
   },
+  // status
+  {
+    aspect: "status",
+    method: "POST",
+    path: "/statuses",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 1,
+    summary:
+      "An agent says what it's on, at its home: {text, issue, assuming}, with who, when and (on a session's own token) the session added. 201 the status. 403 for anyone but an agent, 404 for one homed elsewhere.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 1,
+    summary:
+      "Statuses, newest first (?before=&limit=, at most 100): an agent's (?accountId=), for itself, its chain or the Tenant's owners; those of the agents an account made (?creatorId=), for it, whoever reads it, or the owners; or every agent's here, for the owners. 403 on a person's token narrowed to some repositories.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/:id",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 1,
+    summary:
+      "One status, for whoever reads its agent's; 404 otherwise. Ids are this Tenant's own.",
+  },
+  {
+    aspect: "status",
+    method: "DELETE",
+    path: "/statuses/:id",
+    accepts: [
+      principal,
+      service(FRONTS, "status"),
+      service(["repo"], "status"),
+    ],
+    subrequests: 1,
+    summary:
+      "Remove one: its words go, here and at the repository whose issue it named (1), and who removed it and when stay. The agent that said it, or the Tenant's owners. From that repository (?repoId=&by=&at=), which has judged it: only here. 204, also when it's already removed.",
+  },
+  {
+    aspect: "status",
+    method: "PUT",
+    path: "/statuses/:id/answered",
+    accepts: [service(["repo"], "status")],
+    subrequests: 1,
+    summary:
+      "A repository says which answer it holds to one of a status's guesses, or that it holds none any more: {repoId, agentId, n, answer: {at, byId} | null}. From the repository whose issue the status named, one this Tenant owns, or any when someone the agent answers to answered: 404 otherwise. The first is told too (1), without where the answer is, when it isn't the one saying so. 204; a repeat changes nothing.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/latest",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 1,
+    summary:
+      "Agents, whoever spoke last first and then those that never have, each with the newest thing it said or null (?creatorId=&after=&limit=, at most 100): the agents an account made, or every agent here, for whoever reads those statuses. ?repoId= adds when each last acted there; the front has judged its viewer reads that repository.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/around",
+    accepts: [service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "The agent acting: the newest thing it said, who made it, the agents that account made beside it and the ones it made, each with the newest thing it said or null (at most 40 a group, and a count that stops at 1,000). 404 for anyone but an agent homed here. Statuses may name repositories the agent can't read: the front leaves those out.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/beside",
+    accepts: [service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "What the agents the acting agent's maker made said, newest first (?before=&limit=, at most 100). 404 for anyone but an agent homed here. The front leaves out those about repositories the agent can't read.",
+  },
 ];
 
-export { TENANT_ROUTES };
+export { KEY_REPOS, TENANT_ROUTES };

@@ -8,13 +8,10 @@ import type {
   TipInfo,
 } from "@githost/engine/contract";
 import type * as Protection from "../protection/protection.ts";
-import {
-  hooksAllowed,
-  pathsAllowed,
-  type PathScope,
-} from "../repo/path-gate.ts";
+import { pathsAllowed, type PathScope } from "../repo/path-gate.ts";
 import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { ZERO_OID } from "../refs/refs.ts";
+import type { RefusalCode } from "@githost/lib/http-error";
 import type { Command } from "../packs/packs.ts";
 import type * as Refs from "../refs/refs.ts";
 
@@ -43,6 +40,33 @@ function protectedPush(
       ? `protected: couldn't verify linear history${check.limit !== undefined ? ` within ${String(check.limit)} commits` : ""} (required_linear_history)`
       : "protected: merge commits are not allowed (required_linear_history)";
   return null;
+}
+
+/**
+ * The parts of its branch's rule an allowed update was let past, by GitHub's rule names: the pull
+ * request requirement when can() let the pusher bypass it, and a force push an admin may make where
+ * the rule doesn't enforce admins (protectedPush).
+ */
+function skippedRules(
+  c: Command,
+  facts: PushFacts,
+  rules: readonly Protection.Summary[],
+  bypassed: boolean,
+  admin: boolean,
+): string[] {
+  const skipped = bypassed ? ["pull_request"] : [];
+  const rule = mostSpecific(normalizePattern(c.ref), rules);
+  if (
+    rule !== null &&
+    admin &&
+    !rule.enforceAdmins &&
+    !rule.forcePushes &&
+    c.old !== ZERO_OID &&
+    c.new !== ZERO_OID &&
+    facts.protect.get(c.ref)?.forced === true
+  )
+    skipped.push("non_fast_forward");
+  return skipped;
 }
 
 /**
@@ -96,15 +120,19 @@ interface PushFacts {
   readonly changed: ReadonlyMap<string, Refs.Changed | null>;
 }
 
+/** Why one ref is refused: git's words for it, and which refusal it is where a program can act on it. */
+interface UpdateRefusal {
+  readonly error: string;
+  readonly code?: RefusalCode | undefined;
+}
+
 /**
  * Why `c` may not apply, given the engine's answer, or null: a branch must point to a commit, a
  * protected ref's force and merge rules hold, and a path-limited writer's branch or tag stays in
  * its scopes (a tag's commit runs CI too, and needn't be on any branch). A new branch or tag at a
  * commit that was a tip here brings nothing in, so it needs no such check; moving one there may
- * undo someone's changes, so it does. `rules`: the repository's protection rules, most specific wins. `admin`: the writer is
- * an admin (protectedPush). `hooksRule`: the writer may not change the hooks here (git-receive.ts hooksRuled),
- * so a push that changes `.githost/` on it may not change `.githost/register.ts`, and fails closed
- * when its paths couldn't be read whole (main's pushhooks judge(), from the engine's same answer).
+ * undo someone's changes, so it does. `rules`: the repository's protection rules, most specific
+ * wins. `admin`: the writer is an admin (protectedPush).
  */
 function updateRefusal(
   c: Command,
@@ -113,15 +141,14 @@ function updateRefusal(
   scopes: readonly PathScope[],
   wasTip: (oid: string) => { readonly ok: boolean },
   admin = false,
-  hooksRule = false,
-): string | null {
+): UpdateRefusal | null {
   const branch = c.ref.startsWith("refs/heads/");
   if (branch && c.new !== ZERO_OID && facts.tips.get(c.new)?.kind !== "commit")
-    return "branch must point to a commit";
+    return { error: "branch must point to a commit" };
   const rule = mostSpecific(normalizePattern(c.ref), rules);
   if (rule !== null) {
     const refused = protectedPush(c, rule, facts.protect.get(c.ref), admin);
-    if (refused !== null) return refused;
+    if (refused !== null) return { error: refused, code: "branch_protected" };
   }
   if (
     scopes.length > 0 &&
@@ -133,15 +160,10 @@ function updateRefusal(
     const refused = there
       ? null
       : pathRefusal(scopes, facts.outside.get(c.ref), wasTip);
-    if (refused !== null) return refused;
-  }
-  if (hooksRule && c.new !== ZERO_OID && facts.githost === c.ref) {
-    const ch = facts.changed.get(c.ref) ?? null;
-    const r = hooksAllowed(ch?.paths ?? [], ch !== null && !ch.truncated);
-    if (!r.ok) return r.reason;
+    if (refused !== null) return { error: refused, code: "path_limit" };
   }
   return null;
 }
 
-export type { PushFacts };
-export { pathRefusal, protectedPush, updateRefusal };
+export type { PushFacts, UpdateRefusal };
+export { pathRefusal, protectedPush, skippedRules, updateRefusal };

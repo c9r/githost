@@ -22,7 +22,9 @@ import migration0011 from "../../../migrations/reach/0011-invitations-made.sql";
 import migration0012 from "../../../migrations/reach/0012-role-askers.sql";
 import migration0013 from "../../../migrations/reach/0013-agents-made.sql";
 import migration0014 from "../../../migrations/reach/0014-agent-stops.sql";
-import migration0015 from "../../../migrations/reach/0015-agent-resumed.sql";
+import migration0015 from "../../../migrations/reach/0015-agent-keys.sql";
+import migration0016 from "../../../migrations/reach/0016-audit.sql";
+import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -52,7 +54,10 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 12, name: "role-askers", sql: migration0012 },
   { aspect: "reach", version: 13, name: "agents-made", sql: migration0013 },
   { aspect: "reach", version: 14, name: "agent-stops", sql: migration0014 },
-  { aspect: "reach", version: 15, name: "agent-resumed", sql: migration0015 },
+  { aspect: "reach", version: 15, name: "agent-keys", sql: migration0015 },
+  // After the audit log's own (tenant-domain.ts MIGRATIONS): its triggers write there.
+  { aspect: "reach", version: 16, name: "audit", sql: migration0016 },
+  { aspect: "reach", version: 17, name: "agent-resumed", sql: migration0017 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -365,6 +370,18 @@ function removeMember(
     .toArray()[0];
 }
 
+/** A person's own agents that are members here: they leave when the person does. */
+function memberAgentsOf(sql: SqlStorage, ownerId: number): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT m.account_id AS accountId FROM members m " +
+        "JOIN agent_homes h ON h.account_id = m.account_id WHERE h.home_id = ?",
+      ownerId,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 function selectMember(
   sql: SqlStorage,
   accountId: number,
@@ -391,23 +408,26 @@ function listMembers(
   after: number,
   limit: number,
   role: Reach.MemberRole | null,
+  skip = 0,
 ): MemberRow[] {
   if (role !== null)
     return sql
       .exec<MemberRow>(
         "SELECT account_id AS accountId, role FROM members WHERE role = ? AND account_id > ? " +
-          "ORDER BY account_id LIMIT ?",
+          "ORDER BY account_id LIMIT ? OFFSET ?",
         role,
         after,
         limit,
+        skip,
       )
       .toArray();
   return sql
     .exec<MemberRow>(
       "SELECT account_id AS accountId, role FROM members WHERE account_id > ? " +
-        "ORDER BY account_id LIMIT ?",
+        "ORDER BY account_id LIMIT ? OFFSET ?",
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -468,6 +488,18 @@ function staleMemberLogins(
     )
     .toArray()
     .map((r) => r.accountId);
+}
+
+/** Whether the directory was asked for this login before. */
+function loginAsked(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM logins WHERE account_id = ? AND refreshed_at > 0",
+        accountId,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** A person's login as the directory has it now (null: the directory doesn't know it). */
@@ -699,14 +731,20 @@ function removeTeam(sql: SqlStorage, teamId: number): TeamRow | undefined {
     .toArray()[0];
 }
 
-function listTeams(sql: SqlStorage, after: number, limit: number): TeamRow[] {
+function listTeams(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+  skip = 0,
+): TeamRow[] {
   return sql
     .exec<TeamRow>(
       "SELECT " +
         TEAM_COLUMNS +
-        " FROM teams WHERE team_id > ? ORDER BY team_id LIMIT ?",
+        " FROM teams WHERE team_id > ? ORDER BY team_id LIMIT ? OFFSET ?",
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -756,14 +794,16 @@ function listTeamMembers(
   teamId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): number[] {
   return sql
     .exec<{ readonly accountId: number }>(
       "SELECT account_id AS accountId FROM team_members WHERE team_id = ? AND account_id > ? " +
-        "ORDER BY account_id LIMIT ?",
+        "ORDER BY account_id LIMIT ? OFFSET ?",
       teamId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => r.accountId);
@@ -840,16 +880,18 @@ function repoTeams(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): (TeamRow & { readonly role: Reach.Role })[] {
   return sql
     .exec<TeamRow & { readonly role: Reach.Role }>(
       "SELECT t.team_id AS teamId, t.slug AS slug, t.name AS name, t.members AS members, " +
         "g.role AS role " +
         "FROM team_grants g JOIN teams t ON t.team_id = g.team_id " +
-        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ?",
+        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ? OFFSET ?",
       repoId,
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -864,6 +906,7 @@ function teamRepos(
   teamId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Reach.TeamRepo[] {
   return sql
     .exec<Reach.TeamRepo>(
@@ -871,10 +914,11 @@ function teamRepos(
         "r.description AS description, r.default_branch AS defaultBranch, " +
         "r.created_at AS createdAt, r.updated_at AS updatedAt, r.pushed_at AS pushedAt, " +
         "g.role AS role FROM team_grants g JOIN repos r ON r.repo_id = g.repo_id " +
-        "WHERE g.team_id = ? AND g.repo_id > ? ORDER BY g.repo_id LIMIT ?",
+        "WHERE g.team_id = ? AND g.repo_id > ? ORDER BY g.repo_id LIMIT ? OFFSET ?",
       teamId,
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -1735,10 +1779,14 @@ interface GrantRow {
   readonly version: number;
   readonly limits: string | null;
   readonly stopped: Reach.AgentStop | null;
+  /** Who stopped it last, kept once it begins again; null when it was revoked or retired. */
+  readonly stoppedBy: string | null;
   /** When it last began again after being cut off, as heard here; null if it never was. */
   readonly resumedAt: number | null;
   /** When it was retired, as heard here, if it might act until then; null otherwise. */
   readonly retiredAt: number | null;
+  /** When it last had no grant at all; null: never. */
+  readonly endedAt: number | null;
 }
 
 type StoredGrantRow = {
@@ -1748,20 +1796,32 @@ type StoredGrantRow = {
   stoppedBy: string | null;
   resumedAt: number | null;
   retiredAt: number | null;
+  endedAt: number | null;
 };
 
 const GRANT_COLUMNS =
-  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy, resumed_at AS resumedAt, retired_at AS retiredAt";
+  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy, resumed_at AS resumedAt, " +
+  "retired_at AS retiredAt, ended_at AS endedAt";
 
 function grantRowOf(row: StoredGrantRow): GrantRow {
-  const { version, limits, stoppedAt, stoppedBy, resumedAt, retiredAt } = row;
+  const {
+    version,
+    limits,
+    stoppedAt,
+    stoppedBy,
+    resumedAt,
+    retiredAt,
+    endedAt,
+  } = row;
   return {
     version,
     limits,
+    endedAt,
     stopped:
       stoppedAt === null || stoppedBy === null
         ? null
         : { at: stoppedAt, by: stoppedBy },
+    stoppedBy,
     resumedAt,
     retiredAt,
   };
@@ -1776,12 +1836,13 @@ function putGrant(
   accountId: number,
   grant: Omit<GrantRow, "retiredAt">,
 ): GrantRow {
-  const { version, limits, stopped, resumedAt } = grant;
+  const { version, limits, stopped, resumedAt, endedAt } = grant;
   sql
     .exec(
-      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by, resumed_at) VALUES (?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by, resumed_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, " +
-        "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by, resumed_at = excluded.resumed_at " +
+        "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by, resumed_at = excluded.resumed_at, " +
+        "ended_at = COALESCE(excluded.ended_at, agent_grants.ended_at) " +
         "WHERE excluded.version >= agent_grants.version RETURNING account_id",
       accountId,
       version,
@@ -1789,6 +1850,7 @@ function putGrant(
       stopped?.at ?? null,
       stoppedBy,
       resumedAt,
+      endedAt,
     )
     .toArray();
   return grantRowOf(
@@ -1820,6 +1882,65 @@ function clearRetired(sql: SqlStorage, accountId: number): void {
       accountId,
     )
     .toArray();
+}
+
+/** A repository where the agent was given a key. Again, it changes nothing. */
+function insertAgentKeys(
+  sql: SqlStorage,
+  agentId: number,
+  repoId: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO agent_keys (agent_id, repo_id) VALUES (?, ?) " +
+        "ON CONFLICT DO NOTHING RETURNING repo_id",
+      agentId,
+      repoId,
+    )
+    .toArray();
+}
+
+/** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
+function deleteAgentKeys(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM agent_keys WHERE agent_id = ? RETURNING repo_id",
+      agentId,
+    )
+    .toArray();
+}
+
+/** Whether any agent below `agentId` was ever given a key. One whose chain isn't kept counts as below. */
+function hasAgentKeysBelow(sql: SqlStorage, agentId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT k.agent_id FROM agent_keys k LEFT JOIN accounts a ON a.account_id = k.agent_id " +
+          "WHERE k.agent_id <> ? AND (a.chain IS NULL OR json_type(a.chain) <> 'array' OR " +
+          "EXISTS (SELECT 1 FROM json_each(a.chain) WHERE value = ?)) LIMIT 1",
+        agentId,
+        agentId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The repositories where the agent was ever given a key, by id past `after`, up to `limit`. */
+function selectAgentKeys(
+  sql: SqlStorage,
+  agentId: number,
+  after: number,
+  limit: number,
+): readonly number[] {
+  return sql
+    .exec<{ repoId: number }>(
+      "SELECT repo_id AS repoId FROM agent_keys WHERE agent_id = ? AND repo_id > ? ORDER BY repo_id LIMIT ?",
+      agentId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((row) => row.repoId);
 }
 
 /** An agent's grant row here; undefined when none was delivered. */
@@ -1866,10 +1987,12 @@ export {
   putMember,
   removeMember,
   selectMember,
+  memberAgentsOf,
   countOwners,
   listMembers,
   listMembersByLogin,
   oldestMemberLogin,
+  loginAsked,
   selectLoginsDue,
   setLoginsDue,
   setMemberLogin,
@@ -1929,6 +2052,10 @@ export {
   selectRepoInvitations,
   listInvitations,
   putGrant,
+  hasAgentKeysBelow,
+  deleteAgentKeys,
+  insertAgentKeys,
+  selectAgentKeys,
   selectGrant,
   clearRetired,
   setRetired,

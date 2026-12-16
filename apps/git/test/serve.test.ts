@@ -16,10 +16,12 @@ import refsReceiveV0 from "@githost/repo/fixtures/packs/refs-receive-v0.json" wi
 import {
   basicCredential,
   type Charged,
+  failedResponse,
   unverifiedKind,
   MALFORMED,
   gitRoute,
   type GitDeps,
+  loggedCaller,
   MAX_PUSH_BODY,
   MAX_REPLAY,
   PUSH_TOO_LARGE,
@@ -28,6 +30,7 @@ import {
 } from "../src/serve.ts";
 import { maxSubrequests, SUBREQUEST_CEILING } from "../src/routes.ts";
 import { pkt } from "../src/wire/wire.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { AS_IT_ARRIVES } from "../src/protocol.ts";
 
 const enc = new TextEncoder();
@@ -312,6 +315,33 @@ describe("who's asked for credentials", () => {
     );
     expect(res2.status).toBe(403);
     expect(await res2.text()).toBe("forbidden: read-only access\n");
+  });
+
+  it("names who made a request for its log line, from the seal auth gave, never the credential", async () => {
+    const sub = { kind: "agent", id: 1025, login: "mona/scout", owner: 101 };
+    const payload = btoa(JSON.stringify({ sub }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    const { deps } = world({
+      verify: () => ({ seal: "h." + payload + ".s", exp: Date.now() + 60_000 }),
+    });
+    const req = new Request(URL_REFS, {
+      headers: { authorization: basic("u", "ghp_x") },
+    });
+    await serveGit(req, deps, "r");
+    expect(loggedCaller(req)).toEqual({
+      caller: "agent",
+      id: 1025,
+      login: "mona/scout",
+      owner: 101,
+    });
+    const anonymous = new Request(URL_REFS);
+    await serveGit(anonymous, deps, "r");
+    expect(loggedCaller(anonymous)).toMatchObject({
+      caller: "anonymous",
+      login: null,
+    });
   });
 
   it("serves the advertisement on the seal auth gave", async () => {
@@ -774,6 +804,33 @@ describe("a push over the request cap", () => {
     return ndjson([{ report: { unpack: "ok", refs: [] } }]);
   }
 
+  it("refused before its pack is read: the rest is taken first, so git hears why", async () => {
+    const words = "acme's storage is full";
+    const { deps } = world({
+      receive: async () => ndjson([{ report: { unpack: words, refs: [] } }]),
+    });
+    let sent = false;
+    const body = chunkedPush(20_000_000).pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        flush() {
+          sent = true;
+        },
+      }),
+    );
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body,
+      }),
+      deps,
+      "r",
+    );
+    expect(sent).toBe(true);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain(words);
+  });
+
   it("declaring its length: 413 at once, nothing sent to repo", async () => {
     const { deps, asked } = world({ receive: readsAll });
     const res = await serveGit(
@@ -821,5 +878,33 @@ describe("a push over the request cap", () => {
     );
     expect(res.status).toBe(200);
     await res.arrayBuffer();
+  });
+});
+
+describe("failedResponse", () => {
+  it("keeps a changeover's 503 and its Retry-After, and makes anything else a 500", async () => {
+    const changeover = failedResponse(
+      new HttpError({
+        status: 503,
+        type: "claims-version",
+        message: "The seal's version isn't 2; retry shortly",
+        retryAfter: 5,
+      }),
+    );
+    expect(changeover.status).toBe(503);
+    expect(changeover.headers.get("retry-after")).toBe("5");
+    expect(await changeover.text()).toContain("retry shortly");
+    const unnamed = failedResponse(
+      new HttpError({ status: 503, message: "busy" }),
+    );
+    expect(unnamed.headers.get("retry-after")).toBe("5");
+    for (const e of [
+      new Error("boom"),
+      new HttpError({ status: 500, message: "x" }),
+    ]) {
+      const res = failedResponse(e);
+      expect(res.status).toBe(500);
+      expect(res.headers.get("retry-after")).toBeNull();
+    }
   });
 });

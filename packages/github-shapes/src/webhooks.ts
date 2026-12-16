@@ -183,46 +183,6 @@ export function deliveryShape(s: Shaping, d: DeliveryFacts, full: boolean) {
     : summary;
 }
 
-/** A GitHub webhook event and its action (null for events without one, as `push`). */
-export interface WebhookEvent {
-  readonly event: string;
-  readonly action: string | null;
-}
-
-type Mapping = (
-  action: string,
-  payload: EventFacts["payload"],
-) => WebhookEvent[];
-
-/**
- * `event` for each of Repo's actions in `actions`, under GitHub's name for it (its own when it's
- * listed alone). Any other action has no GitHub event, so no delivery: a name GitHub doesn't have
- * would break a receiver that switches on it.
- */
-const named = (
-  event: string,
-  same: readonly string[],
-  renamed: Readonly<Record<string, string>> = {},
-): Mapping => {
-  const actions = new Map([
-    ...same.map((a) => [a, a] as const),
-    ...Object.entries(renamed),
-  ]);
-  return (action) => {
-    const to = actions.get(action);
-    return to === undefined ? [] : [{ event, action: to }];
-  };
-};
-
-/** Repo's comment and review actions carry their noun (`comment_created`); GitHub's don't (`created`). */
-const stripped =
-  (prefix: string, to: Mapping): Mapping =>
-  (action, payload) =>
-    to(
-      action.startsWith(prefix) ? action.slice(prefix.length) : action,
-      payload,
-    );
-
 /** What an issue and a pull request share. A title's change is in `edited`, so `renamed` sends nothing. */
 const CONVERSATION = [
   "opened",
@@ -239,8 +199,103 @@ const CONVERSATION = [
   "unlocked",
 ] as const;
 
-const PULL = named(
-  "pull_request",
+const COMMENT_ACTIONS = ["created", "edited", "deleted"] as const;
+
+/**
+ * Every event githost tells of, under GitHub's name for it, with its actions (none for one GitHub
+ * gives no action). The mapping below can send nothing else, so this is all a webhook can be sent;
+ * and a register.ts hears by the same names (apps/hooks), so an event added here reaches both.
+ */
+export const WEBHOOK_EVENTS = {
+  push: [],
+  create: [],
+  delete: [],
+  fork: [],
+  status: [],
+  issues: [...CONVERSATION, "deleted"],
+  issue_comment: COMMENT_ACTIONS,
+  pull_request: [
+    ...CONVERSATION,
+    "ready_for_review",
+    "converted_to_draft",
+    "review_requested",
+    "review_request_removed",
+    "auto_merge_enabled",
+    "auto_merge_disabled",
+    "synchronize",
+    "enqueued",
+    "dequeued",
+  ],
+  pull_request_review: ["submitted", "edited", "dismissed"],
+  pull_request_review_comment: COMMENT_ACTIONS,
+  pull_request_review_thread: ["resolved", "unresolved"],
+  release: ["created", "published", "edited", "deleted"],
+  repository: [
+    "created",
+    "deleted",
+    "transferred",
+    "edited",
+    "renamed",
+    "publicized",
+    "privatized",
+  ],
+  workflow_run: ["requested", "in_progress", "completed"],
+  workflow_job: ["queued", "waiting", "in_progress", "completed"],
+  check_suite: ["requested", "completed"],
+  check_run: ["created", "completed", "rerequested"],
+} as const;
+
+export type WebhookEventName = keyof typeof WEBHOOK_EVENTS;
+type ActionOf<E extends WebhookEventName> = (typeof WEBHOOK_EVENTS)[E][number];
+
+/** An event and one of its actions, as a name: `issues.labeled`. */
+export type WebhookActionName = {
+  [E in WebhookEventName]: `${E}.${ActionOf<E>}`;
+}[WebhookEventName];
+
+/** A GitHub webhook event and its action (null for events without one, as `push`). */
+export interface WebhookEvent {
+  readonly event: string;
+  readonly action: string | null;
+}
+
+/** One of WEBHOOK_EVENTS, with an action it has. */
+type Listed = {
+  [E in WebhookEventName]: {
+    readonly event: E;
+    readonly action: [ActionOf<E>] extends [never] ? null : ActionOf<E>;
+  };
+}[WebhookEventName];
+
+type Mapping = (action: string, payload: EventFacts["payload"]) => Listed[];
+
+/**
+ * `event` for each of Repo's actions in `actions`, under GitHub's name for it (its own when it's
+ * listed alone). Any other action has no GitHub event, so no delivery: a name GitHub doesn't have
+ * would break a receiver that switches on it.
+ */
+const named =
+  <E extends WebhookEventName>(
+    to: (action: ActionOf<E>) => Listed,
+    same: readonly ActionOf<E>[],
+    renamed: Readonly<Record<string, ActionOf<E>>> = {},
+  ): Mapping =>
+  (action) => {
+    const is = same.find((a) => a === action) ?? renamed[action];
+    return is === undefined ? [] : [to(is)];
+  };
+
+/** Repo's comment and review actions carry their noun (`comment_created`); GitHub's don't (`created`). */
+const stripped =
+  (prefix: string, to: Mapping): Mapping =>
+  (action, payload) =>
+    to(
+      action.startsWith(prefix) ? action.slice(prefix.length) : action,
+      payload,
+    );
+
+const PULL = named<"pull_request">(
+  (action) => ({ event: "pull_request", action }),
   [
     ...CONVERSATION,
     "ready_for_review",
@@ -259,17 +314,14 @@ const PULL = named(
   },
 );
 
-const REVIEW = named("pull_request_review", [
-  "submitted",
-  "edited",
-  "dismissed",
-]);
-
-const COMMENT_ACTIONS = ["created", "edited", "deleted"] as const;
+const REVIEW = named<"pull_request_review">(
+  (action) => ({ event: "pull_request_review", action }),
+  WEBHOOK_EVENTS.pull_request_review,
+);
 
 /** A rename, a change of who can see it, or both; any other change of its settings is `edited`. */
-function repositoryEdited(p: EventFacts["payload"]): WebhookEvent[] {
-  const to: WebhookEvent[] = [];
+function repositoryEdited(p: EventFacts["payload"]): Listed[] {
+  const to: Listed[] = [];
   if (typeof p["renamedFrom"] === "string")
     to.push({ event: "repository", action: "renamed" });
   if (typeof p["visibilityFrom"] === "string") {
@@ -284,7 +336,10 @@ function repositoryEdited(p: EventFacts["payload"]): WebhookEvent[] {
   return to.length > 0 ? to : [{ event: "repository", action: "edited" }];
 }
 
-const REPOSITORY = named("repository", ["created", "deleted", "transferred"]);
+const REPOSITORY = named<"repository">(
+  (action) => ({ event: "repository", action }),
+  ["created", "deleted", "transferred"],
+);
 
 /** One mapping per subject kind: GitHub's events for Repo's, by the type's action. */
 const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
@@ -299,21 +354,23 @@ const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
   // deleted a branch or tag (GitHub sends both).
   ref: (action, p) => {
     if (action !== "pushed") return [];
-    const both = isBranchOrTag(p["ref"]);
-    return [
-      { event: "push", action: null },
-      ...(both && isZeroOid(p["old"])
-        ? [{ event: "create", action: null }]
-        : []),
-      ...(both && isZeroOid(p["new"])
-        ? [{ event: "delete", action: null }]
-        : []),
-    ];
+    const to: Listed[] = [{ event: "push", action: null }];
+    if (isBranchOrTag(p["ref"])) {
+      if (isZeroOid(p["old"])) to.push({ event: "create", action: null });
+      if (isZeroOid(p["new"])) to.push({ event: "delete", action: null });
+    }
+    return to;
   },
-  issue: named("issues", CONVERSATION),
+  issue: named<"issues">(
+    (action) => ({ event: "issues", action }),
+    WEBHOOK_EVENTS.issues,
+  ),
   "issue-comment": stripped(
     "comment_",
-    named("issue_comment", COMMENT_ACTIONS),
+    named<"issue_comment">(
+      (action) => ({ event: "issue_comment", action }),
+      WEBHOOK_EVENTS.issue_comment,
+    ),
   ),
   // A merge closes its pull, and that pulls.closed is GitHub's `closed` with `merged` true: the
   // pulls.merged beside it sends nothing. A dismissal is recorded on the pull, and is the review's.
@@ -325,18 +382,36 @@ const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
       ? [
           {
             event: "pull_request_review_thread",
-            action: action.slice("thread_".length),
+            action: action === "thread_resolved" ? "resolved" : "unresolved",
           },
         ]
       : stripped(
           "review_comment_",
-          named("pull_request_review_comment", COMMENT_ACTIONS),
+          named<"pull_request_review_comment">(
+            (action) => ({ event: "pull_request_review_comment", action }),
+            WEBHOOK_EVENTS.pull_request_review_comment,
+          ),
         )(action, p),
-  release: named("release", ["created", "published", "edited", "deleted"]),
-  run: named("workflow_run", ["requested", "in_progress", "completed"]),
-  job: named("workflow_job", ["queued", "waiting", "in_progress", "completed"]),
-  suite: named("check_suite", ["requested", "completed"]),
-  check: named("check_run", ["created", "completed", "rerequested"]),
+  release: named<"release">(
+    (action) => ({ event: "release", action }),
+    WEBHOOK_EVENTS.release,
+  ),
+  run: named<"workflow_run">(
+    (action) => ({ event: "workflow_run", action }),
+    WEBHOOK_EVENTS.workflow_run,
+  ),
+  job: named<"workflow_job">(
+    (action) => ({ event: "workflow_job", action }),
+    WEBHOOK_EVENTS.workflow_job,
+  ),
+  suite: named<"check_suite">(
+    (action) => ({ event: "check_suite", action }),
+    WEBHOOK_EVENTS.check_suite,
+  ),
+  check: named<"check_run">(
+    (action) => ({ event: "check_run", action }),
+    WEBHOOK_EVENTS.check_run,
+  ),
   status: () => [{ event: "status", action: null }],
   // A hook's own changes are no delivery.
   webhook: () => [],
@@ -524,7 +599,7 @@ const hex = (b: Uint8Array): string =>
  * HMAC of the body as sent, keyed with the hook's secret.
  */
 export async function hubSignature(
-  body: Uint8Array | string,
+  body: Uint8Array<ArrayBuffer> | string,
   secret: string,
   alg: "SHA-256" | "SHA-1" = "SHA-256",
 ): Promise<string> {

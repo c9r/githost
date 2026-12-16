@@ -393,6 +393,19 @@ function selectFilePath(sql: SqlStorage, number: number): string | undefined {
   );
 }
 
+/** The issue files holding any of `numbers`, on whichever branch each is. One read. */
+function selectFilePaths(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): { readonly number: number; readonly path: string }[] {
+  return sql
+    .exec<{ number: number; path: string }>(
+      "SELECT number, path FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      JSON.stringify(numbers),
+    )
+    .toArray();
+}
+
 /** Which of `numbers` an issue file holds (issue_numbers' kind 'file' with a path). One read. */
 function selectFileNumbers(
   sql: SqlStorage,
@@ -566,6 +579,28 @@ function selectHeadlines(
   );
 }
 
+/** Each of `numbers`' title and whether it's open, in one read. An issue file's number has no row here. */
+function selectTitles(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly title: string;
+  readonly open: boolean;
+}[] {
+  return sql
+    .exec<{ number: number; title: string; state: string }>(
+      "SELECT number, title, state FROM issues WHERE number IN (SELECT value FROM json_each(?))",
+      JSON.stringify(numbers),
+    )
+    .toArray()
+    .map((r) => ({
+      number: r.number,
+      title: r.title,
+      open: r.state === "open",
+    }));
+}
+
 /** The whole issue: its row, labels, assignees, milestone and reactions. */
 function selectIssue(
   sql: SqlStorage,
@@ -628,17 +663,17 @@ function decodeCursor(cursor: string): ListCursor | undefined {
   return { key: Number(m[1]), number: Number(m[2]) };
 }
 
-/**
- * One page of issues matching `query`, at most `limit`. Keyset paging on (sort key, number), so a
- * page costs the same whatever page it is. A malformed cursor reads as the first page: the route
- * validates cursors before calling.
- */
-function selectIssues(
-  sql: SqlStorage,
-  repoId: number,
-  query: Issues.Query,
-  limit: number,
-): Issues.List<Issues.Val> {
+/** What a list query matches, in its order: the same rows whether they're read whole or by key. */
+interface IssueMatch {
+  /** The column (or count) it's ordered by, `sortKey` in what's selected. */
+  readonly key: string;
+  /** From `FROM` on, ending in `LIMIT ? OFFSET ?`. */
+  readonly rest: string;
+  readonly values: readonly (string | number)[];
+  readonly counts: Issues.Counts;
+}
+
+function matchIssues(sql: SqlStorage, query: Issues.Query): IssueMatch {
   const where: string[] = [];
   const values: (string | number)[] = [];
   if (query.pulls !== true) where.push("i.is_pull = 0");
@@ -719,21 +754,61 @@ function selectIssues(
     values.push(cursor.key, cursor.key, cursor.number);
   }
   const order = desc ? " DESC" : " ASC";
+  return {
+    key,
+    rest:
+      " FROM issues i" +
+      (where.length > 0 ? " WHERE " + where.join(" AND ") : "") +
+      " ORDER BY sortKey" +
+      order +
+      ", i.number" +
+      order +
+      " LIMIT ? OFFSET ?",
+    values,
+    counts,
+  };
+}
+
+/** The first `limit` places in the list `query` asks: what a merge with another list counts by. */
+function selectIssuePlaces(
+  sql: SqlStorage,
+  query: Issues.Query,
+  limit: number,
+): ListCursor[] {
+  const { key, rest, values } = matchIssues(sql, query);
+  return sql
+    .exec<{ readonly key: number; readonly number: number }>(
+      "SELECT s.sortKey AS key, s.number AS number FROM (SELECT i.number, " +
+        key +
+        " AS sortKey" +
+        rest +
+        ") s",
+      ...values,
+      limit,
+      0,
+    )
+    .toArray();
+}
+
+/**
+ * One page of issues matching `query`, at most `limit`. Keyset paging on (sort key, number), so a
+ * page costs the same whatever page it is. A malformed cursor reads as the first page: the route
+ * validates cursors before calling.
+ */
+function selectIssues(
+  sql: SqlStorage,
+  repoId: number,
+  query: Issues.Query,
+  limit: number,
+  skip = 0,
+): Issues.List<Issues.Val> {
+  const { key, rest, values, counts } = matchIssues(sql, query);
   const rows = sql
     .exec<IssueRow & { readonly sortKey: number }>(
-      "SELECT " +
-        ISSUE_COLUMNS +
-        ", " +
-        key +
-        " AS sortKey FROM issues i" +
-        (where.length > 0 ? " WHERE " + where.join(" AND ") : "") +
-        " ORDER BY sortKey" +
-        order +
-        ", i.number" +
-        order +
-        " LIMIT ?",
+      "SELECT " + ISSUE_COLUMNS + ", " + key + " AS sortKey" + rest,
       ...values,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -840,14 +915,16 @@ function selectLabels(
   repoId: number,
   after: string | undefined,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.LabelVal> {
   const rows = sql
     .exec<LabelRow>(
       "SELECT " +
         LABEL_COLUMNS +
-        " FROM labels l WHERE l.deleted_at IS NULL AND l.name > ? ORDER BY l.name LIMIT ?",
+        " FROM labels l WHERE l.deleted_at IS NULL AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
       after ?? "",
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1073,17 +1150,19 @@ function selectMilestones(
   state: Issues.State | "all",
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.MilestoneVal> {
   const rows = sql
     .exec<MilestoneRow>(
       "SELECT " +
         MILESTONE_COLUMNS +
         " FROM milestones m WHERE m.deleted_at IS NULL AND (? = 'all' OR m.state = ?) AND m.number > ? " +
-        "ORDER BY m.number LIMIT ?",
+        "ORDER BY m.number LIMIT ? OFFSET ?",
       state,
       state,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1345,16 +1424,18 @@ function selectComments(
   number: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.CommentVal> {
   const rows = sql
     .exec<CommentRow>(
       "SELECT " +
         COMMENT_COLUMNS +
         " FROM issue_comments WHERE number = ? AND deleted_at IS NULL AND comment_id > ? " +
-        "ORDER BY comment_id LIMIT ?",
+        "ORDER BY comment_id LIMIT ? OFFSET ?",
       number,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1382,15 +1463,17 @@ function selectRepoComments(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.CommentVal> {
   const rows = sql
     .exec<CommentRow>(
       "SELECT " +
         COMMENT_COLUMNS +
         " FROM issue_comments WHERE deleted_at IS NULL AND comment_id > ? " +
-        "ORDER BY comment_id LIMIT ?",
+        "ORDER BY comment_id LIMIT ? OFFSET ?",
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1601,18 +1684,25 @@ function selectReactions(
   subjectId: number,
   limit: number,
   after?: Issues.ReactionCursor,
+  q: {
+    readonly skip?: number | undefined;
+    readonly content?: Issues.Reaction | undefined;
+  } = {},
 ): ReactionPage {
   const a = after ?? { at: -1, account: -1, content: "" };
   const rows = sql
     .exec<{ account: number; content: string; at: number }>(
-      "SELECT account_id AS account, content, at FROM reactions WHERE subject_kind = ? AND subject_id = ? " +
-        "AND (at, account_id, content) > (?, ?, ?) ORDER BY at, account_id, content LIMIT ?",
+      "SELECT account_id AS account, content, at FROM reactions WHERE subject_kind = ?1 AND subject_id = ?2 " +
+        "AND (at, account_id, content) > (?3, ?4, ?5) AND (?6 IS NULL OR content = ?6) " +
+        "ORDER BY at, account_id, content LIMIT ?7 OFFSET ?8",
       subject,
       subjectId,
       a.at,
       a.account,
       a.content,
+      q.content ?? null,
       limit + 1,
+      q.skip ?? 0,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1743,15 +1833,17 @@ function selectEvents(
   number: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.EventVal> {
   const rows = sql
     .exec<EventRow>(
       "SELECT " +
         EVENT_COLUMNS +
-        " FROM issue_events WHERE number = ? AND event_id > ? ORDER BY event_id LIMIT ?",
+        " FROM issue_events WHERE number = ? AND event_id > ? ORDER BY event_id LIMIT ? OFFSET ?",
       number,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -2311,8 +2403,10 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 }
 
 export {
+  selectFilePaths,
   selectRepoComments,
   selectHeadlines,
+  selectTitles,
   putClosing,
   selectClosing,
   startClosing,
@@ -2341,6 +2435,7 @@ export {
   selectIssueRow as selectRow,
   selectIssue as select,
   selectIssues as list,
+  selectIssuePlaces as listPlaces,
   selectLabelByName,
   selectLabelRow,
   selectLabels,

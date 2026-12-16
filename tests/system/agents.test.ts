@@ -200,6 +200,20 @@ void describe("an agent makes, runs and retires another", () => {
     return left;
   }
 
+  /**
+   * The agents `token` sees, once the first is running, or as they stand after 20 s: auth hears that a
+   * session started from the runner's queue, so the list can be read before it does.
+   */
+  async function running(token: string): Promise<readonly unknown[]> {
+    const until = Date.now() + 20_000;
+    for (;;) {
+      const now = list(await tool(token, "agents", {}), "agents");
+      if (field(now[0], "state") === "running" || Date.now() > until)
+        return now;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
   /** A report once its session has ended, or as it stands after 20 s: the runner's answer reaches it. */
   async function ended(token: string, agent: string): Promise<unknown> {
     const deadline = Date.now() + 20_000;
@@ -348,7 +362,7 @@ void describe("an agent makes, runs and retires another", () => {
     strictEqual(workerSession, field(started, "session"));
     worker = await sessionToken(workerSession);
 
-    const mine = list(await tool(lead, "agents", {}), "agents");
+    const mine = await running(lead);
     strictEqual(mine.length, 1);
     strictEqual(field(mine[0], "login"), WORKER);
     strictEqual(field(mine[0], "creator"), LEAD);
@@ -388,6 +402,24 @@ void describe("an agent makes, runs and retires another", () => {
       path: "README.md",
     });
     match(JSON.stringify(read), /# Shop/);
+    // Each sees what the other said it's on, but not where it speaks of a repository it can't see.
+    await tool(worker, "status", {
+      text: "Counting the shelves",
+      issue: SHOP + "#1",
+      assuming: ["All of them are empty."],
+    });
+    const above = async (): Promise<unknown> =>
+      field(await tool(worker, "whoami", {}), "answers_to");
+    await tool(lead, "status", { text: "Ordering stock", issue: SHOP + "#1" });
+    strictEqual(field(await above(), "text"), "Ordering stock");
+    await tool(lead, "status", { text: "Closing early", issue: NOTES + "#1" });
+    const hidden = await above();
+    strictEqual(field(hidden, "login"), LEAD);
+    strictEqual(field(hidden, "text"), null);
+    ok(field(hidden, "hidden") !== undefined, JSON.stringify(hidden));
+    const below = list(await tool(lead, "whoami", {}), "made", "agents")[0];
+    strictEqual(field(below, "login"), WORKER);
+    strictEqual(field(below, "text"), "Counting the shelves");
     // Its contents are only to read.
     const tip = list(await tool(worker, "log", { repo: SHOP }), "commits")[0];
     const commit = await refused(worker, "commit_files", {
@@ -572,10 +604,51 @@ void describe("an agent makes, runs and retires another", () => {
     await tool(orgLead, "fund", { agent: "worker", amount_usd: 1 });
     await tool(orgLead, "stop_agent", { agent: "worker" });
     await runs("stop", ORG + "/worker");
+    // Said to it while it's stopped, so it's never heard there: whoever made it hears it instead.
+    await tool(person, "send", {
+      to: ORG + "/worker",
+      text: "Move the launch to May.",
+    });
     await tool(orgLead, "retire_agent", { agent: "worker" });
     const left = await settled(orgLead, ORG + "/lead");
     strictEqual(field(left, "allotted_usd"), 0, JSON.stringify(left));
     strictEqual(field(left, "headroom_usd"), 5);
+    // What's sent to it now reaches whoever made it, and the sender hears who.
+    const until = Date.now() + 20_000;
+    let sent: unknown;
+    do {
+      await new Promise((r) => setTimeout(r, 250));
+      const answer = await tool(person, "send", {
+        to: ORG + "/worker",
+        text: "Is the launch planned?",
+      });
+      sent = list(answer, "sent")[0];
+    } while (field(sent, "retired") === undefined && Date.now() < until);
+    strictEqual(field(sent, "retired"), ORG + "/worker", JSON.stringify(sent));
+    strictEqual(field(sent, "to"), ORG + "/lead");
+    const heard: unknown[] = [];
+    const says = (text: string): boolean =>
+      JSON.stringify(heard).includes(text);
+    do {
+      await new Promise((r) => setTimeout(r, 250));
+      const took = await tool(orgLead, "take_delivery", {});
+      const id = field(took, "delivery", "id");
+      if (id === undefined) continue;
+      heard.push(...list(field(took, "delivery"), "lines"));
+      await tool(orgLead, "ack_delivery", { id });
+    } while (
+      !(says("Is the launch planned?") && says("Move the launch to May.")) &&
+      Date.now() < until
+    );
+    ok(says("Move the launch to May."), JSON.stringify(heard));
+    const line = heard.find((l) =>
+      JSON.stringify(l).includes("Is the launch planned?"),
+    );
+    strictEqual(
+      field(line, "retired_mention", "login"),
+      ORG + "/worker",
+      JSON.stringify(heard),
+    );
   });
 
   void it("left no error in the serve's log, and kept every subrequest bound", async (t) => {

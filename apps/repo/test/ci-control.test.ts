@@ -12,6 +12,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -57,10 +58,11 @@ const ownerAnswer: CanAnswer = {
   pushes: true,
   withheld: [],
   bypass: null,
+  skipped: [],
   act: actOf(OWNER, null, { role: "admin" }),
   on: () => null,
   refs: [],
-  paths: pathGate([], "admin", () => false, false),
+  paths: pathGate([]),
 };
 
 /** The status an op's HttpError carries, or "ok". */
@@ -84,10 +86,15 @@ const jobsOf = async (w: World) =>
   );
 
 /** Ask for a re-run of run `runId`: what it answers, or its error's status. */
-const rerun = (w: World, runId: number, ask: CiControlOps.RerunAsk) =>
+const rerun = (
+  w: World,
+  runId: number,
+  ask: CiControlOps.RerunAsk,
+  now = Date.now(),
+) =>
   withAccess(w, (a) => {
     try {
-      return CiControlOps.rerun(a, ownerAnswer, runId, ask, Date.now());
+      return CiControlOps.rerun(a, ownerAnswer, runId, ask, now);
     } catch (e) {
       if (e instanceof HttpError) return e.status;
       throw e;
@@ -252,6 +259,72 @@ describe("run control", () => {
     });
   });
 
+  it("re-runs nothing 30 days after the run was made, or while its workflow is off, as GitHub", async () => {
+    const w = await world();
+    w.files = [THREE];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    for (const key of ["build", "lint", "test"]) {
+      await ends(w, (await jobsNow(w))[key]?.id ?? 0);
+      await drive(w);
+    }
+    const jobs = await jobsNow(w);
+    const later = Date.now() + 31 * 24 * 60 * 60 * 1000;
+    expect(await rerun(w, runId, { kind: "all" }, later)).toBe(403);
+    const turn = (state: string) =>
+      withAccess(w, (a) =>
+        a.context.sql.exec(
+          "UPDATE ci_workflows SET state = ? WHERE workflow_id = (SELECT workflow_id FROM ci_runs WHERE run_id = ?)",
+          state,
+          runId,
+        ),
+      );
+    await turn("disabled_manually");
+    expect(
+      await rerun(w, runId, { kind: "job", jobId: jobs["test"]?.id ?? 0 }),
+    ).toBe(422);
+    await turn("active");
+    expect(await rerun(w, runId, { kind: "all" })).toMatchObject({
+      attempt: 2,
+    });
+  });
+
+  it("re-runs one named job with every job that needs it, transitively, and carries the rest over", async () => {
+    const w = await world();
+    w.files = [
+      workflow({
+        jobs: {
+          build: {},
+          test: { needs: ["build"] },
+          deploy: { needs: ["test"] },
+          lint: {},
+        },
+      }),
+    ];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    for (const key of ["build", "lint", "test", "deploy"]) {
+      await ends(w, (await jobsNow(w))[key]?.id ?? 0);
+      await drive(w);
+    }
+    const jobs = await jobsNow(w);
+    const started = w.started.length;
+    expect(
+      await rerun(w, runId, { kind: "job", jobId: jobs["build"]?.id ?? 0 }),
+    ).toMatchObject({ attempt: 2 });
+    await drive(w);
+    // build runs first; test and deploy, which need it, wait for it; lint keeps its result.
+    expect(await jobsOf(w)).toEqual({
+      build: ["queued", null],
+      test: ["queued", null],
+      deploy: ["queued", null],
+      lint: ["completed", "success"],
+    });
+    expect(w.started.slice(started).map((j) => j.key)).toEqual(["build"]);
+  });
+
   it("re-runs one job and what needs it, and drops a re-run cancelled before it started", async () => {
     const w = await world();
     w.files = [THREE];
@@ -336,6 +409,8 @@ describe("runs of code that isn't the repository's own", () => {
         const context = instance.context;
         if (context === undefined) throw new Error("not constructed");
         const sql = state.storage.sql;
+        // A fork's head is in this repository's network, whose packs its pull's run reads.
+        ForksSql.setNetwork(sql, w.repoId);
         state.storage.transactionSync(() => {
           const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
           IssuesSql.insert(sql, {

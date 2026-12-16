@@ -34,7 +34,7 @@ An export is one moment in the repository's history, even though it's read out o
 1. **The moment.** The first request fixes the moment in one SQLite transaction inside the repository's Durable Object, without copying anything. It records each table's highest row id, installs triggers on the exported tables, and lists the git packs. From then on, the first time a row that existed at the moment is changed or deleted, its old version is saved into a shadow table first. That includes a row an `INSERT OR REPLACE` removes, a case where SQLite's delete triggers don't fire. Writers' code doesn't change: the triggers do the work, and only while an export is open.
 2. **Paging out.** The client reads each table a page at a time (at most 4 MiB a page). A page holds the live rows up to the moment's highest row id, with a row's saved version in place of the live one if it has changed since. Rows written after the moment have higher ids and are left out. So every page belongs to the moment, and the extra storage is only the rows changed while the export is open. It isn't a second copy of the repository, which would halve the largest repository that could be exported under a Durable Object's 10 GB. If githost is upgraded while an export is open, the export stops with "start it again", because a migration may have changed the tables under the triggers.
 3. **The bytes.** Packs are immutable, so the packs the snapshot lists hold exactly the objects its refs had. The snapshot pins them: a repack after it can retire them, but they aren't deleted until the export finishes or its day is up. An export that has started can therefore finish however slow the link is. The client still downloads packs first, so the pins are short-lived. Release assets and CI logs are listed when the client reaches them. An asset added after the snapshot may come along with no row pointing at it, which is harmless. An object deleted after it was listed, such as a CI log past its window ([Data retention](retention.md)) or an asset someone removed, is recorded in `contents.json` under `gone`, and the export carries on. A restore's first retention pass removes what is past its window anyway.
-   **Measured** (locally, `GITHOST_SCALE=10000 npx vitest run test/export-scale.test.ts` in apps/gateway): fixing the moment on a repository with 10,000 issues and 100,000 comments (110,007 rows, a 53 MiB database) took 29 ms and added 0.4 MiB. The work is a count and a highest row id per table, plus the triggers. It grows with the number of tables, not their size, so it stays far inside a request's CPU limit for any repository. Paging out costs one bounded page per request.
+   **Measured** on githost before it was split into new Workers (locally, `GITHOST_SCALE=10000 npx vitest run test/export-scale.test.ts` in apps/gateway), and not yet on the new system: fixing the moment on a repository with 10,000 issues and 100,000 comments (110,007 rows, a 53 MiB database) took 29 ms and added 0.4 MiB. The work is a count and a highest row id per table, plus the triggers. It grows with the number of tables, not their size, so it stays far inside a request's CPU limit for any repository. Paging out costs one bounded page per request.
 4. **Clean-up.** The triggers, shadow tables and pins are dropped when the export finishes, or after a day if the client never comes back. A repository holds one export snapshot at a time, and a new export replaces an older one that is still being read, so run one backup at a time.
 
 `pnpm backup verify ./acme-web` checks every file against the checksums the export recorded.
@@ -51,18 +51,20 @@ acme-web/
   objects/ci/…         CI logs (still inside their window), summaries, artifacts, and archived check output and steps
 ```
 
-Every table of the repository is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, events, webhooks and their deliveries, and decisions. The exceptions are listed in the manifest's `not_exported`, each with its reason:
+Every table of the repository is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, events, and decisions. The exceptions are listed in the manifest's `not_exported`, each with its reason:
 
 - rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
 - a fork network's ledger, because a restore is a repository of its own;
 - **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore.
+- **Webhooks and their deliveries.** A hook sends events to outside URLs, so a restore mustn't start one on its own, and each hook's secret is encrypted to the instance and the repository. Add them again after a restore.
+- **The merge queue.** Its entries are work in flight: their groups were built on the source.
 - **Search indexes**, which are derived: the issue and comment indexes are rebuilt from the restored rows during the restore's commit, and the commit and code indexes (code-search segments in R2 included) are rebuilt from git by the search queue the first time the repository is searched.
 
 An export carries everything githost keeps forever (PRODUCT.md, "How long githost keeps things"): the ref log with provenance, issues, pull requests, comments, reviews, releases, run records and check runs. A test fails if a Repo table is neither exported nor listed in `not_exported` with a reason, so a new table can't silently drop out. **When archiving lands**, older history moves to R2 archive segments. The export must carry those segments too, and whoever builds archiving adds them here.
 
 CI logs and artifacts keep their original age through a restore. Their retention windows count from times in the exported rows, such as an artifact's `expires_at`, never from when R2 received the object. A restore re-uploads every object, so an age based on upload time would start the window again.
 
-Webhook secrets are removed from the export. A blob value in a row is written as `{"$base64": "…"}`.
+A blob value in a row is written as `{"$base64": "…"}`.
 
 Treat an export like the repository itself. It holds private code, issues and logs.
 
@@ -78,11 +80,17 @@ The restored repository has everything the export had, with these differences:
 
 - **Who may use it is the target's.** It belongs to the account it's made under. An administrator may restore into any user's or organization's name, and gets no role on it; anyone else restores under their own login, or in an organization they own. The repository's log says who restored it. A single restore doesn't carry the export's collaborators and team grants over, because on another instance they could name other accounts. `restore-all` grants them again by login, once the accounts are back. Visibility and protected branches do come from the export.
 - **Authorship is kept as text.** Every issue, comment, review, ref update and event keeps the login that wrote it, as it was recorded. On the same instance those logins are still the same accounts. On another instance they are attributions only: the restore makes no live link to an account there. A login that exists there (because its accounts were restored first, or happen to share the name) shows as that account; one that doesn't shows as a name without an account. Numeric account ids in the restored rows are the old instance's and aren't used to look anyone up.
-- **Webhooks are switched off**, so a trial restore never calls production endpoints. Switch them on in the repository's settings.
+- **An answered assumption keeps the number its [status](../api/statuses.md) had.** Changing it would make every answer look new, and tell everyone again. On another instance, an agent of the same name can later reach that number with a different assumption, whose link then opens the old answer.
+- **Webhooks don't come back**, so a trial restore never calls production endpoints. Add them again in the repository's settings, with their secrets.
 - **CI secrets** must be entered again.
+- **What agents said they were on comes back renumbered.** An answer that names a status by its old number, such as `acme/scout#41.1`, stays readable in its file but no longer shows beside it.
+- **A status can't be removed through the API when its agent's login doesn't exist on the new instance,** because the agent is found by name.
+- **Only statuses that named one of the repository's issues are in its export.** The originals, and statuses that named no issue, are kept with the agent's owner, and no backup file holds them yet.
 - **Fork links aren't kept.** A restored fork is a repository of its own, with all its git data.
-- **CI runs that were in flight end cancelled.** A restore never starts a CI run: a run can deploy or publish, and a backup restored days later, or beside the original, mustn't do that on its own. So any run or job that was queued or in progress at the export comes back completed, with conclusion `cancelled` and a note saying a restore cancelled it, and any concurrency group it held is free again. Re-run it to run it again. A required check it was running shows as cancelled until then.
-- **Merge queues are kept, and their groups are rebuilt.** The queue's entries and order come with the export. A restore runs none of the queue's in-flight steps, though, so every group (its `gh-readonly-queue/…` ref) is destroyed (`invalidated`) and built again on the restored branch, and CI runs its checks again.
+- **CI runs that were in flight end cancelled.** A restore never starts a CI run: a run can deploy or publish, and a backup restored days later, or beside the original, mustn't do that on its own. So any run or job that was queued or in progress at the export comes back completed, with conclusion `cancelled`, and any concurrency group it held is free again. Re-run it to run it again. A required check it was running shows as cancelled until then.
+- **Merge queues don't come back.** Their pull requests stay open and are out of the queue: add them again.
+- **Automatic merges don't come back.** A pull request that was set to merge when ready waits for someone to ask again.
+- **Release assets that were still uploading** at the export don't come back. Upload them again.
 - Search and the cross-repository lists catch up on their own, from the restored repository's state: issue and comment text is searchable at once, code and commits once the search queue has walked the restored git data.
 
 ## Back up every repository
@@ -103,7 +111,9 @@ GITHOST_URL=https://new.example.com GITHOST_TOKEN=<admin token> pnpm backup rest
 
 This puts a whole backup onto an instance, usually a new one. First the accounts: users, then organizations, then agents (whose owners must exist by then), then members, teams, sign-in identities and revocations, then the sign-in settings and invites. Restoring sets the target's instance name and join policy to the backup's. They're made through the same calls an administrator would use, so events, the cross-repository lists and owners' agent lists all follow. Then each repository, under its own name. Then, for each repository, the agents that were shut out of it, and its collaborators and team grants again, by login and slug. An account whose login is already taken on the target is left as it is, and so is any repository that isn't empty.
 
-Nobody has a working credential after a restore:
+Nobody has a working credential after a restore, and some of what agents need isn't backed up yet. **Agents' budgets and spending, their sessions, goals and transcripts, runners, and inboxes don't come back.** So after a restore no agent runs until its owner gives it a new token. Give it a budget again too: an agent without one has no limit on what it spends.
+
+Account by account:
 
 - **Users sign in again** through their provider. Their linked identities came back, so the same Google or GitHub account lands on the same login.
 - **Plans come back as they were set**, with their source and time. A plan restored onto an instance that doesn't configure it fails that step and is listed, and the account stays on the default. Billing (Stripe) isn't restored: the account's Stripe customer and subscriptions are tied to its old id, so a paying account's billing has to be connected again on the new instance. Until then, its plan stays as restored, and Stripe's later changes (a cancellation, a failed payment) don't reach it, so an administrator reconciles those accounts' plans against Stripe's dashboard.

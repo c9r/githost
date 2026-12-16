@@ -15,7 +15,6 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
@@ -27,7 +26,6 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isEnded, isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
-import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as PushHooks from "../pushhooks/pushhooks.ts";
@@ -35,6 +33,7 @@ import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import { summary as protectionSummary } from "../protection/protection.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
+import * as AuditBypass from "../audit/audit-bypass.ts";
 
 const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
@@ -140,6 +139,24 @@ function applyRefs(
     ),
   );
   if (first) chooseDefault(access, results, write, now);
+  // An update let past its branch's rule is in the audit log with it.
+  AuditBypass.recordSkips(
+    access,
+    commands.flatMap((c, i) =>
+      results[i]?.ok === true && c.skipped !== undefined && c.skipped.length > 0
+        ? [
+            {
+              ref: c.name,
+              old: c.old,
+              new: c.new,
+              skipped: c.skipped,
+              pull: null,
+            },
+          ]
+        : [],
+    ),
+    now,
+  );
   // The repository's row at the payer's Tenant follows every write that moved a ref: pushed_at
   // first (a push's, which GitHub's `pushed` order reads), then its facts.
   if (results.some((r) => r.ok)) {
@@ -179,12 +196,13 @@ function applyRefs(
       WatchesOps.refMoved(access, write, c, now);
       // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
       OverlapOps.refMoved(access, write, c, now);
-      // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
     }
     // The default branch moved (not created or deleted): what it gained may close issues. An issue or
-    // a comment githost wrote closes nothing by its words: its writer may have no right to.
+    // a comment githost wrote closes nothing by its words: its writer may have no right to. Nor does
+    // a hook's commit, whose message quotes a title anyone may have written.
     if (
       r.ok &&
+      write.act.hook === null &&
       write.as !== "issue" &&
       c !== undefined &&
       r.name === defaultRef &&
@@ -224,6 +242,8 @@ function applyRefs(
             after: c.new,
             // Unknown counts as a rewrite (protect.rs's check): the outdate then reads both sides.
             forced: c.forced !== false,
+            act: write.act,
+            quiet: write.standsFor !== undefined,
           },
           now,
         );
@@ -301,9 +321,12 @@ function actorOf(answer: CanAnswer): Repo.Actor | null {
 }
 
 /**
+ * commits are served by SHA until reclaim has rewritten the packs holding them, and after that
+ * only if something else reaches them. Who removed it is recorded. `name` guards against another
+ * tip's seq.
  * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
- * reclaim is due now. Its commits are served by SHA until reclaim has rewritten the packs holding
- * them, and after that only if something else reaches them. Who removed it is recorded. `name` guards against another tip's seq.
+ * reclaim is asked for, which drops what only it reached. No pack listed since the last scan vouches
+ * for a read by id any more (ReclaimOps.noteExpired), but what that scan found reachable through the tip may still be read by its SHA until the next scan, and
  */
 async function removeKept(
   access: Repo.ContextAccess,
@@ -329,16 +352,18 @@ async function removeKept(
   });
 }
 
-/** Remove every tip kept so far, as removeKept, a page at a time from the queue. → how many. */
+/** Remove every tip kept so far, as removeKept. → how many. */
 async function removeAllKept(
   access: Repo.ContextAccess,
   now: number,
 ): Promise<number> {
   const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
-  return storage.transactionSync(() =>
-    RefsSql.askExpireKept(sql, now, by, now),
-  );
+  return storage.transactionSync(() => {
+    const tips = RefsSql.askExpireKept(sql, now, by, now);
+    if (tips > 0) ReclaimOps.noteExpired(sql, now);
+    return tips;
+  });
 }
 
 /**
@@ -404,8 +429,6 @@ async function restoreKept(
     old: current?.oid ?? ZERO_OID,
     new: kept.oid,
     admin: answer.role === "admin",
-    hooksGranted: answer.paths.hooksGranted,
-    adminOnly: "putting back a tip whose .githost/ differs is an admin's",
   });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
@@ -435,11 +458,6 @@ async function restoreKept(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
       session,
-      chain: subject.chain,
-      countsAs: answer.countsAs,
-      refs: answer.refs,
-      login: subject.login,
-      accepted: true,
     };
     const [result] = applyRefs(
       access,
@@ -450,6 +468,7 @@ async function restoreKept(
           new: kept.oid,
           peeled: kept.peeled,
           forced: true,
+          skipped: answer.skipped,
         },
       ],
       write,
@@ -491,6 +510,7 @@ async function restoreKept(
         },
       },
       now,
+      { act: ActsSql.put(context.sql, answer.act) },
     );
     return { ref: target, oid: kept.oid };
   });
@@ -515,7 +535,7 @@ function recordPushed(
     access.context,
     {
       type: "refs.pushed",
-      actor: write.by,
+      actor: Acts.actorOf(write.act),
       subject: { kind: "ref", id: moved.ref },
       payload: {
         ...moved,
@@ -525,6 +545,7 @@ function recordPushed(
       },
     },
     now,
+    { act: ActsSql.put(access.context.sql, write.act) },
   );
 }
 
@@ -603,15 +624,12 @@ async function deleteRef(
     );
   }
   const answer = await deletionAllowed(access, ref);
-  // Judged by the push hooks as git's deletion is. It changes no paths, so the hooks' admin rule
-  // never applies here (main's deleteRef).
+  // Judged by the push hooks as git's deletion is. It changes no paths.
   const hooks = await judged(access, {
     ref,
     old: current.oid,
     new: ZERO_OID,
     admin: answer.role === "admin",
-    hooksGranted: answer.paths.hooksGranted,
-    adminOnly: null,
     paths: [],
   });
   const claims = decidingClaims(access.claims);
@@ -641,10 +659,6 @@ async function deleteRef(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
       session,
-      chain: subject.chain,
-      countsAs: answer.countsAs,
-      refs: answer.refs,
-      login: subject.login,
     };
     const [result] = applyRefs(
       access,
@@ -687,6 +701,7 @@ async function deleteRef(
         },
       },
       now,
+      { act: ActsSql.put(context.sql, answer.act) },
     );
     return { ref, oid: current.oid, kept: RefsSql.lastLogSeq(context.sql) };
   });

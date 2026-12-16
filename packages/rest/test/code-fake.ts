@@ -79,11 +79,18 @@ export const SEARCHED: Readonly<
     incomplete_results: false,
     items: [
       hit("mona/kiosk", "src/wrap.ts", 9),
-      hit("mona/kiosk", "src/header.ts", 5),
-      hit("mona/kiosk", "docs/wrap.md", 1),
+      // Four lines match; the answer lists one.
+      { ...hit("mona/kiosk", "src/header.ts", 5), match_lines: 4 },
+      // Too large to index: found by its path.
+      {
+        ...hit("mona/kiosk", "docs/wrap.md", 1),
+        matches: [],
+        content_indexed: false,
+      },
     ],
     indexed: HEAD,
     behind: false,
+    path_only: 2,
   },
   "mona/notes": {
     total_count: 2,
@@ -312,6 +319,17 @@ export function codeHandler(
       : undefined;
   if (action === "search") return searchAnswer(body, params);
   if (action === "searchCommits") return commitsAnswer(body);
+  if (
+    action === "markdown" &&
+    typeof params === "object" &&
+    params !== null &&
+    "docs" in params &&
+    Array.isArray(params.docs)
+  )
+    return {
+      ok: true,
+      value: { html: params.docs.map((d) => `<p>${String(d)}</p>`) },
+    };
   const named: Readonly<Record<string, unknown>> =
     typeof params === "object" && params !== null ? { ...params } : {};
   if (action === "gitTree" || (action === "blob" && "oid" in named))
@@ -322,7 +340,9 @@ export function codeHandler(
         ? params.oid
         : "ref" in params
           ? params.ref
-          : undefined
+          : "head" in params && typeof params.head === "string"
+            ? params.head
+            : undefined
       : undefined;
   // No ref is the default branch, main, as the Repo object reads it.
   if (
@@ -331,6 +351,26 @@ export function codeHandler(
   )
     return { ok: false, status: 404, value: { error: "unknown ref" } };
   if (action === "commit") return { ok: true, value: COMMIT };
+  if (action === "diff") {
+    // The whole change, a page at a time (none with perPage 0), and its sums.
+    const per = Number(named["perPage"] ?? 100);
+    const from = (Number(named["page"] ?? 1) - 1) * per;
+    const all = Array.from({ length: 302 }, (_, i) => ({
+      ...COMMIT.files[1],
+      path: "src/f" + String(i).padStart(3, "0") + ".ts",
+    }));
+    return {
+      ok: true,
+      value: {
+        mergeBase: null,
+        files: all.slice(from, from + per),
+        totalFiles: all.length,
+        additions: 302,
+        deletions: 1,
+        truncated: false,
+      },
+    };
+  }
   const {
     stats: _s,
     files: _f,

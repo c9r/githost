@@ -153,6 +153,18 @@ describe("/repos/:owner/:repo/decisions", () => {
       body: { action: "delegate", to: "asker" },
     });
     expect(repoCalls(w.sent).at(-1)?.body).toMatchObject({ to: "asker" });
+    // Feedback's note is the review's body: it carries whom it names.
+    const note = "@mona and @acceptance/core, see the header";
+    await call(w, "POST", PIN + "/7", {
+      auth,
+      body: { action: "feedback", note },
+    });
+    expect(repoCalls(w.sent).at(-1)?.body).toEqual({
+      action: "feedback",
+      note,
+      mentions: [MONA],
+      mentionedTeams: ["core"],
+    });
     const one = await call(w, "GET", PIN + "/7", { auth });
     expect(one.status).toBe(200);
     expect(one.body).toMatchObject({ id: 7 });

@@ -23,6 +23,10 @@ pub struct Config {
     pub plugin_dir: Option<PathBuf>,
     /// `--permission-mode` for sessions, if any.
     pub permission_mode: Option<String>,
+    /// The model a session starts on and how hard it thinks, in the harness's own words. Unset, the
+    /// harness's default, which for Claude Code depends on how it's signed in.
+    pub model: Option<String>,
+    pub effort: Option<String>,
     /// Repeat the launch flags on `claude --resume <id> --bg`. Claude Code's docs (2026-12) say
     /// a resume by full ID after a stop carries them and not to repeat them; the first real run
     /// checks it (the wake check reports when they didn't come back).
@@ -56,6 +60,24 @@ pub struct Config {
     /// this long, is stopped and becomes asleep (its conversation kept; a wake resumes it). 0
     /// leaves it to the harness, which ends a finished background session after an hour.
     pub idle_sleep_secs: u64,
+    /// Running in a container githost started for one agent (`githostd container`). The container
+    /// is the boundary, so sessions have no sandbox of their own and aren't asked for permissions;
+    /// the agent's memory is saved outside; and githostd exits when there's nothing to do.
+    pub container: Option<Container>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Container {
+    /// Where everything goes that needs something the container mustn't hold: the runner protocol
+    /// (`/api/runner`), Claude's API (`/claude`) and the saved memory (`/disk`). githost answers it
+    /// outside the container and adds the credential each needs.
+    pub gateway: String,
+    /// Seconds between saves of the memory while the agent works.
+    pub save_secs: u64,
+    /// What Claude Code is told it runs on, so it sends what goes with it: an API key, or a Claude
+    /// sign-in token. It gets a stand-in for either, and the gateway adds the real one.
+    #[serde(default)]
+    pub claude_token: bool,
 }
 
 impl Default for Config {
@@ -68,6 +90,8 @@ impl Default for Config {
             claude: "claude".into(),
             plugin_dir: None,
             permission_mode: None,
+            model: None,
+            effort: None,
             resume_repeats_flags: false,
             setting_sources: Some("project,local".into()),
             strict_mcp: true,
@@ -80,6 +104,7 @@ impl Default for Config {
             report_secs: 300,
             wake_check_secs: 60,
             idle_sleep_secs: 300,
+            container: None,
         }
     }
 }
@@ -107,6 +132,67 @@ impl Config {
             .unwrap_or_else(|| home.join("githostd.sock").display().to_string())
     }
 
+    /// In a container, from the environment githost starts it with: `GITHOST_URL` (its public
+    /// address) and `GITHOST_GATEWAY`.
+    pub fn in_container(env: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
+        let need = |k: &str| {
+            env(k).filter(|v| !v.is_empty()).ok_or_else(|| {
+                format!("{k} isn't set: githost sets it when it starts the container")
+            })
+        };
+        let secs = |k: &str, d: u64| match env(k).filter(|v| !v.is_empty()) {
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("{k} takes a number of seconds")),
+            None => Ok(d),
+        };
+        Ok(Config {
+            host: need("GITHOST_URL")?,
+            capacity: 1,
+            plugin_dir: Some(need("GITHOSTD_PLUGIN_DIR")?.into()),
+            // Nobody is there to ask. What the agent may use is listed in its settings (runner.rs
+            // `files`); anything else is refused, not asked for.
+            permission_mode: Some("dontAsk".into()),
+            // Named, so that what pays for Claude never decides what runs: Claude Code 2.1.348 starts
+            // on Opus with a key and on Sonnet with a sign-in token.
+            model: Some("claude-opus-5-5".into()),
+            effort: Some("medium".into()),
+            // Every container is a new githostd, which takes the session it wakes back from githost
+            // and can't know what it was launched with. It launches each one with the plugin, so
+            // it gives the flags again: otherwise an agent with a budget could never be woken.
+            resume_repeats_flags: true,
+            // The disk is the container's own, small, and gone when it sleeps.
+            min_free_bytes: 256 << 20,
+            tick_secs: secs("GITHOSTD_TICK_SECS", 5)?,
+            // A waiting container is paid for, and a wake takes seconds.
+            idle_sleep_secs: secs("GITHOSTD_IDLE_SECS", 120)?,
+            // What's wrong (unsaved work, Claude not answering) is said in a report.
+            report_secs: secs("GITHOSTD_REPORT_SECS", 60)?,
+            container: Some(Container {
+                gateway: need("GITHOST_GATEWAY")?.trim_end_matches('/').into(),
+                save_secs: secs("GITHOSTD_SAVE_SECS", 60)?,
+                claude_token: match env("GITHOST_CLAUDE").as_deref() {
+                    None | Some("" | "key") => false,
+                    Some("token") => true,
+                    Some(_) => return Err("GITHOST_CLAUDE is `key` or `token`".into()),
+                },
+            }),
+            // The stand-ins for the agent's saved keys, and what makes programs trust githost's key
+            // door: set by the engine only when the agent has a key (apps/engine/src/agent-keys.ts).
+            pass_env: env("GITHOST_PASS_ENV")
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(String::from)
+                .collect(),
+            ..Config::default()
+        })
+    }
+
+    /// Where the runner protocol is spoken.
+    pub fn runner_host(&self) -> &str {
+        self.container.as_ref().map_or(self.host(), |c| &c.gateway)
+    }
+
     pub fn host(&self) -> &str {
         self.host.trim_end_matches('/')
     }
@@ -132,4 +218,40 @@ pub fn runner_token(home: &Path) -> Result<String, String> {
     let t = std::fs::read_to_string(&p)
         .map_err(|e| format!("{}: {e} (run `githostd register` first)", p.display()))?;
     Ok(t.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn container(extra: &[(&str, &str)]) -> Config {
+        let mut vars = vec![
+            ("GITHOST_URL", "https://githost.example"),
+            ("GITHOSTD_PLUGIN_DIR", "/opt/githost/plugin"),
+            ("GITHOST_GATEWAY", "http://gateway.internal"),
+        ];
+        vars.extend_from_slice(extra);
+        Config::in_container(|k| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_container_wakes_its_sessions_with_the_plugin_given_again() {
+        let c = container(&[]);
+        assert!(c.resume_repeats_flags);
+        assert_eq!(c.plugin_dir, Some(PathBuf::from("/opt/githost/plugin")));
+    }
+
+    #[test]
+    fn a_container_passes_on_what_the_engine_names_and_nothing_without_it() {
+        assert!(container(&[]).pass_env.is_empty());
+        assert_eq!(
+            container(&[("GITHOST_PASS_ENV", " NPM_TOKEN  NODE_EXTRA_CA_CERTS ")]).pass_env,
+            vec!["NPM_TOKEN".to_string(), "NODE_EXTRA_CA_CERTS".to_string()]
+        );
+    }
 }

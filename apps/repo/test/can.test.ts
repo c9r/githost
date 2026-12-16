@@ -23,7 +23,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import { roleOnce } from "../src/git/git-receive.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
 import { type Action, ACTIONS } from "../src/repo/actions.ts";
@@ -71,6 +71,10 @@ interface Case {
   readonly seed?: (sql: SqlStorage) => Claims;
   /** Told can()'s whole answer, for what an outcome leaves out. */
   readonly tell?: (answer: Answer) => void;
+  /** Told the code of a refusal, and what it says the action would have taken. */
+  readonly refusedAs?:
+    | ((code: string | undefined, accepted: string | undefined) => void)
+    | undefined;
 }
 
 const person = (id: number, token: ClaimsToken | null = null): Claims => ({
@@ -178,7 +182,6 @@ async function decideCounted(
         epoch: 1,
         refs: [],
         paths: [],
-        hooks: false,
         countsAs: null,
         grantVersion: null,
         teams: [],
@@ -194,7 +197,7 @@ async function decideCounted(
         webhooks: NO_WEBHOOKS,
         forks: unusedForks,
         jobs: NO_JOBS,
-      planner: NO_PLANNER,
+        planner: NO_PLANNER,
         tenant: {
           role: async () => {
             calls.role++;
@@ -239,11 +242,15 @@ async function decideCounted(
               warnings: [],
             }),
           teamIds: async () => [],
-          expandTeams: async () => [],
+          expandTeams: async () => ({ members: [], next: null }),
+          owns: async () => false,
           deliver: async (_t, b) => ({
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
           }),
+          removeStatus: () => Promise.resolve(),
+          markAnswered: () => Promise.resolve(),
+          audit: () => Promise.resolve(),
           unlist: async () => {},
         },
         engine: noEngine,
@@ -261,19 +268,14 @@ async function decideCounted(
           logins: async () => new Map(),
           move: async () => "moved" as const,
           ended: async () => new Set<number>(),
+          siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
           takenNames: async () => new Set<string>(),
           ids: async () => new Map<string, number>(),
           rename: () => Promise.resolve("renamed" as const),
         },
       };
       (c.patterns ?? []).forEach((pattern, i) => {
-        ProtectionSql.put(
-          state.storage.sql,
-          pattern,
-          c.rules?.[i] ?? null,
-          OWNER,
-          1,
-        );
+        Rules.put(state.storage.sql, pattern, c.rules?.[i] ?? null, OWNER, 1);
       });
       const claims =
         c.seed === undefined ? c.claims : c.seed(state.storage.sql);
@@ -315,6 +317,7 @@ async function decideCounted(
           return { ok: true, role: a.role, bypass: a.bypass };
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
+          c.refusedAs?.(error.code, error.accepted);
           return { ok: false, status: error.status, type: error.type ?? "" };
         }
       };
@@ -342,6 +345,112 @@ const refused = (status: number, type: string): Outcome => ({
   ok: false,
   status,
   type,
+});
+
+describe("can: which refusal it is", () => {
+  it("names what's in the way: the role, the token, the grant, the branches given, protection, or a reserved ref", async () => {
+    const codeOf = async (c: Parameters<typeof decide>[0]) => {
+      let code: string | undefined;
+      const { ok } = await decide({
+        ...c,
+        refusedAs: (told) => {
+          code = told;
+        },
+      });
+      return ok ? "allowed" : code;
+    };
+    const narrow: ClaimsToken = {
+      id: "t",
+      expiresAt: null,
+      repos: "all",
+      scopes: { contents: "read" },
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+    };
+    const write = { action: "contents:write" as const, reach: writer };
+    const anyone = person(PERSON);
+    expect([
+      await codeOf({
+        ...write,
+        claims: anyone,
+        reach: { role: "read" },
+        params: push("topic"),
+      }),
+      await codeOf({
+        ...write,
+        claims: person(PERSON, narrow),
+        params: push("topic"),
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        reach: {
+          role: "write",
+          refs: [
+            { accountId: PERSON, login: "u22", patterns: ["refs/heads/a/*"] },
+          ],
+        },
+        params: push("refs/heads/b"),
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        params: push("main"),
+        patterns: ["main"],
+      }),
+      await codeOf({
+        ...write,
+        claims: anyone,
+        params: push("refs/archive/x"),
+      }),
+    ]).toEqual([
+      "role_required",
+      "token_limit",
+      "ref_limit",
+      "branch_protected",
+      "ref_reserved",
+    ]);
+  });
+
+  it("names what the action takes, in GitHub's X-Accepted-GitHub-Permissions, when a token lacks it, and only then", async () => {
+    const acceptedOf = async (c: Parameters<typeof decide>[0]) => {
+      let told: [string | undefined, string | undefined] | undefined;
+      await decide({
+        ...c,
+        refusedAs: (code, accepted) => {
+          told = [code, accepted];
+        },
+      });
+      return told;
+    };
+    const reader: ClaimsToken = {
+      id: "t",
+      expiresAt: null,
+      repos: "all",
+      scopes: { contents: "read", issues: "write" },
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+    };
+    expect([
+      await acceptedOf({
+        action: "contents:write",
+        reach: writer,
+        claims: person(PERSON, reader),
+        params: push("topic"),
+      }),
+      await acceptedOf({
+        action: "contents:write",
+        reach: { role: "read" },
+        claims: person(PERSON),
+        params: push("topic"),
+      }),
+    ]).toEqual([
+      ["token_limit", "contents=write"],
+      ["role_required", undefined],
+    ]);
+  });
 });
 
 describe("can: ref scopes", () => {
@@ -545,6 +654,8 @@ describe("can: a job an agent's run started", () => {
               triggeringActor: by,
               status: "in_progress",
               pulls: [],
+              act: Acts.NOBODY,
+              noSecrets: null,
             },
             STARTED,
           );
@@ -683,7 +794,11 @@ describe("can: branch protection", () => {
     ).toMatchObject({ ok: true, bypass: null });
   });
 
-  it("lets an admin through when admins aren't enforced, and a named account, reporting the bypass", async () => {
+  it("lets an admin through when admins aren't enforced, and a named account, reporting the bypass and what it skips", async () => {
+    const skipped: (readonly string[])[] = [];
+    const tell = (a: Answer) => {
+      skipped.push(a.skipped);
+    };
     const loose: Protection.Rule = { ...MIGRATED, enforceAdmins: false };
     expect(
       await decide({
@@ -693,6 +808,7 @@ describe("can: branch protection", () => {
         reach: admin,
         patterns: ["main"],
         rules: [loose],
+        tell,
       }),
     ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
     const named: Protection.Rule = { ...MIGRATED, bypass: [PERSON] };
@@ -704,6 +820,7 @@ describe("can: branch protection", () => {
         reach: writer,
         patterns: ["main"],
         rules: [named],
+        tell,
       }),
     ).toEqual({ ok: true, role: "write", bypass: "refs/heads/main" });
     // A force push past the rule is the admin's alone, as on GitHub: the named bypass covers pull
@@ -727,8 +844,29 @@ describe("can: branch protection", () => {
         reach: admin,
         patterns: ["main"],
         rules: [loose],
+        tell,
       }),
     ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
+    // A rule without a pull request requirement: an admin's force push past it is named too
+    // (rev-authority).
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: force,
+        reach: admin,
+        patterns: ["main"],
+        rules: [{ ...loose, reviews: null }],
+        tell,
+      }),
+    ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
+    // Written to the audit log with the move (audit-bypass.ts).
+    expect(skipped).toEqual([
+      ["pull_request"],
+      ["pull_request"],
+      ["pull_request", "non_fast_forward"],
+      ["non_fast_forward"],
+    ]);
   });
 
   it("lets a member of an allowed team through, and no other team", async () => {
@@ -984,7 +1122,7 @@ describe("can: who may act at all", () => {
 });
 
 describe("can: path grants", () => {
-  it("answers a gate that holds a path-limited writer to its folders, and the hooks to admins", async () => {
+  it("answers a gate that holds a path-limited writer to its folders, the hooks among them", async () => {
     const name = "can-paths";
     const stub = env.RepoDomain.getByName(
       name,
@@ -1017,7 +1155,6 @@ describe("can: path grants", () => {
           epoch: 1,
           refs: [],
           paths,
-          hooks: false,
           countsAs: null,
           grantVersion: null,
           grant: null,
@@ -1029,7 +1166,7 @@ describe("can: path grants", () => {
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
           jobs: NO_JOBS,
-      planner: NO_PLANNER,
+          planner: NO_PLANNER,
           tenant: {
             role: async () => answer,
             roles: () => Promise.reject(new Error("no roles batch here")),
@@ -1053,11 +1190,15 @@ describe("can: path grants", () => {
                 warnings: [],
               }),
             teamIds: async () => [],
-            expandTeams: async () => [],
+            expandTeams: async () => ({ members: [], next: null }),
+            owns: async () => false,
             deliver: async (_t, b) => ({
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],
             }),
+            removeStatus: () => Promise.resolve(),
+            markAnswered: () => Promise.resolve(),
+            audit: () => Promise.resolve(),
             unlist: async () => {},
           },
           engine: noEngine,
@@ -1075,6 +1216,7 @@ describe("can: path grants", () => {
             logins: async () => new Map(),
             move: async () => "moved" as const,
             ended: async () => new Set<number>(),
+            siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
             takenNames: async () => new Set<string>(),
             ids: async () => new Map<string, number>(),
             rename: () => Promise.resolve("renamed" as const),
@@ -1103,13 +1245,11 @@ describe("can: path grants", () => {
           { ref: "topic" },
         );
         return {
-          inside: limited.paths.check("topic", ["docs/a.md"], true).ok,
-          outside: limited.paths.check("topic", ["src/a.ts"], true),
-          capped: limited.paths.check("topic", ["docs/a.md"], false).ok,
-          hooksNeeded: plain.paths.needed("main"),
-          hooks: plain.paths.check("main", [".githost/register.ts"], true).ok,
-          elsewhere: plain.paths.check("topic", [".githost/register.ts"], true)
-            .ok,
+          inside: limited.paths.check(["docs/a.md"], true).ok,
+          outside: limited.paths.check(["src/a.ts"], true),
+          capped: limited.paths.check(["docs/a.md"], false).ok,
+          plain: plain.paths.limited,
+          hooks: plain.paths.check([".githost/register.ts"], true).ok,
         };
       },
     );
@@ -1120,9 +1260,9 @@ describe("can: path grants", () => {
       source: "u22's grant",
     });
     expect(verdicts.capped).toBe(false);
-    expect(verdicts.hooksNeeded).toBe(true);
-    expect(verdicts.hooks).toBe(false);
-    expect(verdicts.elsewhere).toBe(true);
+    // A mod is code in the repository: any writer's, as every other file is.
+    expect(verdicts.plain).toBe(false);
+    expect(verdicts.hooks).toBe(true);
   });
 });
 

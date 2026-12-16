@@ -52,7 +52,7 @@ Each of these is a kind of Durable Object, with one object per thing it owns and
 The rest lives in shared storage:
 
 - **R2** holds what's large: packs and their indexes, search indexes, CI logs, artifacts, release files and agents' transcripts.
-- **D1** holds two indexes across all owners. `directory` turns names into ids, and `facts` is what search reads. A third, `signin`, is auth's own.
+- **D1** holds two indexes across all owners. `directory` turns names into ids, and `facts` is what search reads. Making or renaming an account or a repository claims its name in `directory`, whose unique index gives it to one of those asking at once, so no object stands in the way of every create. A third, `signin`, is auth's own.
 - **KV** holds copies that can always be made again, such as rendered Markdown, file views and avatars.
 
 Inside an object, each area of the product is a folder that owns its own tables: `apps/repo/src/issues`, `apps/repo/src/packs`, and so on. A change that touches several areas is one transaction. Work that must happen later goes on the object's own queue in that same transaction, so it can't be lost. The object's alarm then runs the queue, one message at a time.
@@ -139,6 +139,18 @@ Cloudflare limits how many calls (subrequests) one request may make. Production 
 - **Lists come in pages of fixed size,** and a job that covers everything does one page at a time and remembers its place.
 
 To count the calls for real, run the system with `GITHOST_COUNT_SUBREQUESTS=1`. `tests/system/subrequests.ts` then compares every request with what its route declares.
+
+## Old and new code side by side
+
+A deploy doesn't replace everything at once, and nothing in githost may assume it does. Measured on Cloudflare (the runner project's `notebooks/reliability.md`):
+
+- **A call from outside reaches the new Worker code at once,** and so does a running container's call out.
+- **A Durable Object keeps its old code until it next goes idle,** 4 to 6 minutes for one woken by an alarm each minute. The deployments list says 100% throughout. Until then it calls, answers and queues as the old version.
+- **An object on the old code starts the old container image,** and **a running container keeps its image for its whole life.** An agent's container lives up to `AGENT_MAX_MINUTES`, a day by default. The git engine's lives until it has been idle two minutes.
+
+So **everything that crosses between our parts is read by the old version and the new one together:** seals, routes between Workers and Durable Objects, queued messages, saved state, and what a container sends githost and keeps in R2. A Worker's or object's format overlaps for at least the few minutes objects take to move. A container's protocol overlaps for a container's longest life. A format that's saved, such as an agent's memory, overlaps for as long as anything saved in it is kept.
+
+The way to change one is to change the readers first, so they take both the old shape and the new. The writers change in a later release, once nothing old can still be running. Each such format has a test that a message in its old shape is still read (`crates/githostd/tests/memory-v1/` is the agents' memory's).
 
 ## Running it, and finding your way
 

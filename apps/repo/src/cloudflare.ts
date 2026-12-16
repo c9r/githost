@@ -24,6 +24,7 @@ interface RepoEnv {
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
   readonly JobDomain: DurableObjectNamespace;
+  readonly ContainerDomain: DurableObjectNamespace;
   /** The engine's and the hooks leaf's services (config/workers.ts: repo → {engine, hooks}). */
   readonly EngineService: Fetcher;
   readonly HooksService: Fetcher;
@@ -45,6 +46,8 @@ interface RepoEnv {
   readonly SessionMovedQueue: Queue;
   /** The Inbox's wakes and "took"s, consumed in auth (design/inbox.md). */
   readonly WakeQueue: Queue;
+  /** A hook's `$.start`, consumed in auth, which checks it at the agent and answers here. */
+  readonly ModStartQueue: Queue;
   readonly MemberLeftQueue: Queue;
   /** A payer's plan limits crossed (80%, 100%), consumed in auth, which tells its people. */
   readonly UsageNoticeQueue: Queue;

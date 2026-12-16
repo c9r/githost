@@ -2,13 +2,18 @@
 // each one DO subrequest. The caller mints the seal for the route's purpose (tenant-routes.ts names
 // it) and passes it as `access.token`; a principal's route takes the principal's seal.
 
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   fetchDomain,
   formatAuthorization,
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import type * as Audit from "@githost/lib/audit";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
@@ -16,6 +21,7 @@ import type * as Reach from "./reach/reach.ts";
 import * as DirectoryNarrow from "./directory/directory-narrow.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import type * as Reviews from "./reviews/reviews.ts";
+import type * as Status from "./status/status.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
 import type * as Places from "./places/places.ts";
@@ -112,6 +118,7 @@ async function listTenantRepos(
           ownerId: q.ownerId,
           cursor: q.cursor,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -157,8 +164,20 @@ async function unlistTenantRepo(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
+  cause: Audit.Cause | null,
 ): Promise<void> {
-  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId));
+  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId), {
+    cause,
+  });
+}
+
+/** `POST /audit/copies` (repo `audit`): 204, the copies already here included. */
+async function keepTenantAudit(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Audit.CopiesBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/audit/copies", body);
 }
 
 /** `POST /directory/accounts/which` (repo `accounts` only: it answers who's held here). */
@@ -191,7 +210,6 @@ async function tenantRole(
           accountId: q.accountId,
           chain: q.chain.join(","),
           homeId: q.homeId,
-          writes: q.writes ? 1 : null,
         }),
     )
   ).json<Reach.RoleAnswer>();
@@ -199,22 +217,15 @@ async function tenantRole(
 
 /**
  * `GET /reach/grants/:accountId` (repo `authorize`): an agent's grant and its version at its home.
- * 404 when the home holds none: refuse the agent (fail closed). `writes`: the repository it's asked
- * for a write in, which the home notes, or null.
+ * 404 when the home holds none: refuse the agent (fail closed).
  */
 async function tenantGrant(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   accountId: number,
-  writes: number | null,
 ): Promise<Reach.GrantAnswer> {
   return (
-    await callTenant(
-      access,
-      ref,
-      "GET",
-      "/reach/grants/" + seg(accountId) + query({ writes }),
-    )
+    await callTenant(access, ref, "GET", "/reach/grants/" + seg(accountId))
   ).json<Reach.GrantAnswer>();
 }
 
@@ -241,6 +252,46 @@ async function tenantKeyGrant(
   return (
     await callTenant(access, ref, "GET", "/reach/key-grant" + keyQuery(q))
   ).json<Reach.KeyGrant>();
+}
+
+/** `PUT /reach/agent-keys/:accountId` (repo `authorize`), at the agent's home. */
+async function tenantNoteAgentKeys(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  repoId: number,
+): Promise<void> {
+  await callTenant(access, ref, "PUT", "/reach/agent-keys/" + seg(accountId), {
+    repoId,
+  });
+}
+
+/** `GET /reach/agent-keys/:accountId` (a front's or auth's `reach`), at the agent's home. */
+async function tenantAgentKeys(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Reach.AgentKeys> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/agent-keys/" + seg(accountId))
+  ).json<Reach.AgentKeys>();
+}
+
+/** `GET /reach/agent-keys/:accountId/uses` (a principal who may read the agent's pages), at its home. */
+async function tenantAgentKeyUses(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  after: number | null = null,
+): Promise<Reach.AgentKeyUses> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/agent-keys/" + seg(accountId) + "/uses" + query({ after }),
+    )
+  ).json<Reach.AgentKeyUses>();
 }
 
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
@@ -275,6 +326,17 @@ async function tenantRoles(
   ).json<Reach.RolesAnswer>();
 }
 
+/** `POST /reach/together` (repo `authorize`). */
+async function tenantTogether(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.TogetherBody,
+): Promise<Reach.TogetherAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/together", body)
+  ).json<Reach.TogetherAnswer>();
+}
+
 /** `POST /reach/teams/which` (repo `teams`): slugs to the org's team ids. 422 `too-many-slugs`. */
 async function tenantTeamsWhich(
   access: Tenant.DomainAccess,
@@ -287,8 +349,8 @@ async function tenantTeamsWhich(
 }
 
 /**
- * `POST /reach/teams/expand` (repo `teams`): each named team's members now, ≤50 a team with
- * `truncated` past it, for ≤10 slugs in one call, when the writer is the org's member. 422 `too-many-slugs`.
+ * `POST /reach/teams/expand` (repo `teams`): whom ≤10 named teams hold between them now, a
+ * page of ≤100 after `after`, when the writer is the org's member. 422 `too-many-slugs`.
  */
 async function expandTenantTeams(
   access: Tenant.DomainAccess,
@@ -316,6 +378,10 @@ async function tenantAssignable(
   ).json<Reach.AssignableAnswer>();
 }
 
+/** A page by id: where it resumes, its size, and what a numbered page passes over. */
+const pageOf = (q: Reach.PageQuery): string =>
+  query({ after: q.after, limit: q.limit, skip: skipOf(q) });
+
 /** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
@@ -331,6 +397,7 @@ async function listTenantMembers(
         query({
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
           role: q.role,
           sort: q.sort === "login" ? q.sort : null,
           cursor: q.cursor ?? null,
@@ -403,12 +470,7 @@ async function listTenantTeams(
   q: Reach.PageQuery,
 ): Promise<Reach.TeamsAnswer> {
   return (
-    await callTenant(
-      access,
-      ref,
-      "GET",
-      "/reach/teams" + query({ after: q.after, limit: q.limit }),
-    )
+    await callTenant(access, ref, "GET", "/reach/teams" + pageOf(q))
   ).json<Reach.TeamsAnswer>();
 }
 
@@ -578,6 +640,7 @@ async function tenantPeople(
           affiliation: q.affiliation,
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Reach.PeopleAnswer>();
@@ -628,8 +691,9 @@ async function tenantAgentRepos(
 }
 
 /**
- * `GET /stops/:accountId`, at the home (the agent, its chain, the Tenant's owners): what stopping an
- * agent put down, and the CI runs it had started. 404 when it isn't stopped, revoked or retired.
+ * `GET /stops/:accountId`, at the home (the agent, its chain, the Tenant's owners): what an agent
+ * has going, in the repositories it last worked in (a call each, ≤ 20). 404 when it isn't stopped,
+ * revoked or retired.
  */
 async function tenantStopLeft(
   access: Tenant.DomainAccess,
@@ -664,6 +728,143 @@ async function tenantAgentActivity(
         }),
     )
   ).json<Views.ActivityAnswer>();
+}
+
+/** `POST /statuses` (the agent acting), at its home: what it's on. */
+async function sayTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Status.Def,
+): Promise<Status.Val> {
+  return (
+    await callTenant(access, ref, "POST", "/statuses", body)
+  ).json<Status.Val>();
+}
+
+/** `GET /statuses/:id` (as `GET /statuses`): one, by its id at this Tenant. */
+async function getTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  id: number,
+): Promise<Status.Val> {
+  return (
+    await callTenant(access, ref, "GET", "/statuses/" + seg(id))
+  ).json<Status.Val>();
+}
+
+/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and where it named. */
+async function removeTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  id: number,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/statuses/" + seg(id));
+}
+
+/** The same from the repository it named (repo `status`), which has judged it: only at the home. */
+async function removeTenantStatusFrom(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  id: number,
+  from: Status.RemovedFrom,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "DELETE",
+    "/statuses/" +
+      seg(id) +
+      query({ repoId: from.repoId, by: from.by, at: from.at }),
+  );
+}
+
+/** `PUT /statuses/:id/answered` (S(repo, status)): the answer a repository holds to one of its guesses. */
+async function markTenantStatusAnswered(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  id: number,
+  from: Status.AnsweredFrom,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "PUT",
+    "/statuses/" + seg(id) + "/answered",
+    from,
+  );
+}
+
+/** `GET /statuses` (who answers for the agents asked about), at their home: newest first. */
+async function listTenantStatuses(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Status.ListQuery,
+): Promise<Status.List> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses" +
+        query({
+          accountId: q.of.kind === "agent" ? q.of.accountId : null,
+          creatorId: q.of.kind === "creator" ? q.of.accountId : null,
+          before: q.before,
+          limit: q.limit,
+        }),
+    )
+  ).json<Status.List>();
+}
+
+/**
+ * `GET /statuses/around` (mcp, for the agent acting), at its home: what it and those around it last
+ * said. The caller leaves out statuses about repositories the agent can't read.
+ */
+async function statusesAroundAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Status.Around> {
+  return (
+    await callTenant(access, ref, "GET", "/statuses/around")
+  ).json<Status.Around>();
+}
+
+/** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
+async function statusesBesideAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: { readonly before: number | null; readonly limit: number },
+): Promise<Status.Beside> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses/beside" + query({ before: q.before, limit: q.limit }),
+    )
+  ).json<Status.Beside>();
+}
+
+/** `GET /statuses/latest` (as `GET /statuses`): each agent with the newest thing it said, or null. */
+async function latestTenantStatuses(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Status.LatestQuery,
+): Promise<Status.LatestPage> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses/latest" +
+        query({
+          creatorId: q.creatorId,
+          repoId: q.repoId,
+          after: q.after,
+          limit: q.limit,
+        }),
+    )
+  ).json<Status.LatestPage>();
 }
 
 /** `GET /reach/invitations` (a principal). */
@@ -1010,10 +1211,7 @@ async function listTenantTeamMembers(
       access,
       ref,
       "GET",
-      "/reach/teams/" +
-        seg(teamId) +
-        "/members" +
-        query({ after: q.after, limit: q.limit }),
+      "/reach/teams/" + seg(teamId) + "/members" + pageOf(q),
     )
   ).json<Reach.TeamMembersAnswer>();
 }
@@ -1086,10 +1284,7 @@ async function listTenantTeamRepos(
       access,
       ref,
       "GET",
-      "/reach/team-slugs/" +
-        seg(slug) +
-        "/repos" +
-        query({ after: q.after, limit: q.limit }),
+      "/reach/team-slugs/" + seg(slug) + "/repos" + pageOf(q),
     )
   ).json<Reach.TeamReposAnswer>();
 }
@@ -1109,7 +1304,7 @@ async function listTenantRepoTeams(
       "/reach/repos/" +
         seg(repoId) +
         "/teams" +
-        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+        (q === undefined ? "" : pageOf(q)),
     )
   ).json<Reach.RepoTeamsAnswer>();
 }
@@ -1209,7 +1404,10 @@ export {
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,
+  tenantAgentKeyUses as agentKeyUses,
+  tenantAgentKeys as agentKeys,
   tenantKeyGrant as keyGrant,
+  tenantNoteAgentKeys as noteAgentKeys,
   tenantKeyStanding as keyStanding,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
@@ -1220,12 +1418,23 @@ export {
   tenantAgentRepos as agentRepos,
   tenantStopLeft as stopLeft,
   tenantAgentActivity as agentActivity,
+  sayTenantStatus as sayStatus,
+  getTenantStatus as status,
+  listTenantStatuses as statuses,
+  removeTenantStatus as removeStatus,
+  removeTenantStatusFrom as removeStatusFrom,
+  markTenantStatusAnswered as markStatusAnswered,
+  latestTenantStatuses as latestStatuses,
+  statusesAroundAgent as statusesAround,
+  statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,
+  tenantTogether as together,
   bulkTenantAccess as bulkAccess,
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
+  keepTenantAudit as audit,
 };

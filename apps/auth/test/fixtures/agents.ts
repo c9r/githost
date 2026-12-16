@@ -47,6 +47,8 @@ const create = {
         lastUsedAt: null,
         revokedAt: null,
         createdAt: 0,
+        madeBy: ACCOUNTS.person,
+        madeWith: "signed-in",
       },
     },
   },

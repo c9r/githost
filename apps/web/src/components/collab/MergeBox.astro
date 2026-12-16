@@ -13,12 +13,15 @@ import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
 import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
-import { commitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
+import { commitPath, pullCommitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
+import type { Assumed } from "../../lib/standing/assumed";
+import type { Under } from "../../lib/standing/telling";
+import AssumedBlock from "../standing/Assumed.astro";
 interface Props {
   repo: string;
   pull: Pull;
@@ -40,8 +43,16 @@ interface Props {
   required?: RequiredCheck[];
   /** The viewer may change it (its author, or triage): a draft offers "Ready for review". */
   canDraft?: boolean;
+  /** What its author was assuming (lib/standing/assumed.ts), said right above the merge, in full. */
+  assumed?: readonly Assumed[];
+  /** What's under each of them: what someone said to it, or the way to say it. */
+  under?: ((a: Assumed) => Under) | undefined;
+  /** Where the viewer can tell the author otherwise: the page's comment box. */
+  correctAt?: string | undefined;
+  /** The commit approvals are of, where only issues and comments came after it, and how many (the gate's). */
+  code?: { readonly oid: string; readonly since: number } | null;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, assumed = [], under = () => ({ answer: null, sent: false, telling: null }), correctAt, code = null } = Astro.props;
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -158,6 +169,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
   <section class="merge-box merged" aria-labelledby="merge-h">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
     <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
+    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} under={under} merged />}
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h">
@@ -190,7 +202,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
         </li>
         </>
       )}
-      {entry && <li class="mb-subh"><span class="mb-subh-t">This pull request</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
+      {entry && <li class="mb-subh"><span class="mb-subh-t">This pull request</span><span class="ink-links"><Oid oid={pull.head.sha} href={pullCommitPath(repo, pull, pull.head.sha)} /></span></li>}
       {/* A draft first: what the headline says, and the act that ends it, under it. */}
       {pull.draft && (
         <li class:list={["wait", { "has-act": canDraft }]}>
@@ -211,7 +223,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
               it is): the row names who asked, and the rule's need is a sentence of its own. */}
           <span class="mb-row-t">{changes.length ? <>{changes.length === 1 ? "Review from" : "Reviews from"} {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}</> : approved.length > 0 && reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
           <span class="mb-row-d">
-            {approved.length > 0 && <span class="mb-line">{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</span>}
+            {approved.length > 0 && <span class="mb-line">{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} {code ? <>at <Oid oid={code.oid} href={commitPath(repo, code.oid)} />. Only {code.since === 1 ? "one issue update" : `${String(code.since)} issue updates`} since, no code.</> : "at the current head."}</span>}
             {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{reviewBlock.length ? <>; <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> needs one</> : ""}.</>}
             {needMore && <span class="mb-line">{needMore.hint}.</span>}
           </span>
@@ -266,6 +278,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       )}
       {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
+    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} under={under} correctAt={correctAt} />}
     {qa ? (
       entry || waiting ? (
         <div class="mb-form mb-queue ink-links">

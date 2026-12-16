@@ -343,7 +343,7 @@ describe("pulls: reviews", () => {
     ]);
   });
 
-  it("takes a verdict on the maker's pull request only from an agent given a role of its own, and keeps whom each counts as", async () => {
+  it("takes a verdict on the maker's pull request from its agents, each as theirs, keeping whom each counts as, and refuses only the maker's own", async () => {
     const LEAD = 2 ** 40 + 1;
     const lead = { accountId: LEAD, login: "ines/lead" };
     const worker = (id: number, roleFrom: typeof lead | null): Issues.Acting =>
@@ -368,21 +368,28 @@ describe("pulls: reviews", () => {
         PullsOps.readPullPage(access, by, n, {}).viewer.pull.approve.allowed;
       const unassigned = worker(LEAD + 1, lead);
       const reviewer = worker(LEAD + 2, null);
+      const maker = acting(LEAD, "write", OWNER);
       return {
-        allowed: [allowed(unassigned), allowed(reviewer)],
-        refused: thrown(() => approve(unassigned)),
-        state: approve(reviewer).state,
+        allowed: [allowed(unassigned), allowed(reviewer), allowed(maker)],
+        refused: thrown(() => approve(maker)),
+        states: [approve(unassigned).state, approve(reviewer).state],
         kept: PullsSql.selectVerdicts(access.context.sql, n).map((v) => [
           v.authorId,
           v.countsAs,
         ]),
       };
     });
-    expect(out.allowed).toEqual([false, true]);
+    expect(out.allowed).toEqual([true, true, false]);
     expect(out.refused.status).toBe(422);
-    expect(out.refused.message).toContain("your review counts as ines/lead's");
-    expect(out.state).toBe("APPROVED");
-    expect(out.kept).toEqual([[LEAD + 2, null]]);
+    expect(out.refused.message).toBe(
+      "you can't approve or request changes on your own pull request",
+    );
+    expect(out.states).toEqual(["APPROVED", "APPROVED"]);
+    // The merge gate decides what counts: the unassigned one's approval counts as ines/lead's.
+    expect(out.kept).toEqual([
+      [LEAD + 1, lead],
+      [LEAD + 2, null],
+    ]);
   });
 
   it("decides on approval, waits on a merger, and dismisses the approval when the head moves", async () => {
@@ -1005,6 +1012,27 @@ describe("pulls: threads and merging", () => {
     });
     expect(out.locked).toBe(403);
     expect(out.resolved).toBe(T0 + 5);
+  });
+
+  it("takes no line comment on a locked pull from someone who can't write here", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      IssuesOps.lockIssue(
+        access,
+        owner,
+        n,
+        { locked: true, reason: "too heated" },
+        T0 + 1,
+      );
+      const line = { path: "a.ts", line: 1, body: "And another thing" };
+      return {
+        reader: thrown(() =>
+          PullsOps.commentOnLine(access, reader, n, line, T0 + 2),
+        ).status,
+        writer: PullsOps.commentOnLine(access, agent, n, line, T0 + 3).body,
+      };
+    });
+    expect(out).toEqual({ reader: 403, writer: "And another thing" });
   });
 
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
@@ -1664,6 +1692,112 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
     });
   });
 
+  it("takes a new base only where the pull could have been opened, and the one it has as no change", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const pull = open(access);
+      const n = pull.number;
+      for (const [name, oid] of [
+        ["main", A],
+        ["dev", C],
+        [pull.head.ref, pull.head.oid],
+        ["same", pull.head.oid],
+      ] as const)
+        sql.exec(
+          "INSERT OR REPLACE INTO refs (name, oid) VALUES (?, ?)",
+          "refs/heads/" + name,
+          oid,
+        );
+      const rebase = (number: number, ref: string, title?: string) =>
+        PullsOps.editPull(
+          access,
+          owner,
+          {
+            number,
+            patch: { title, base: { ref, repoId: 1001 } },
+            mentions: [],
+          },
+          T0 + 1,
+        );
+      const refused = (number: number, ref: string) => {
+        const e = thrown(() => rebase(number, ref, "Not kept"));
+        return [e.status, e.message];
+      };
+      const own = refused(n, pull.head.ref);
+      const none = refused(n, "same");
+      const onDev = rebase(n, "dev").base;
+      // A second pull from the same head, into main, can't move onto the first's base.
+      const second = open(access).number;
+      const taken = refused(second, "dev");
+      PullsOps.editPull(
+        access,
+        owner,
+        { number: n, patch: { state: "closed" }, mentions: [] },
+        T0 + 2,
+      );
+      const closed = rebase(n, "dev", "Renamed");
+      return {
+        own,
+        none,
+        onDev,
+        taken,
+        closed: [closed.issue.title, closed.issue.state, closed.base.ref],
+        kept: IssuesSql.selectRow(sql, second)?.title !== "Not kept",
+      };
+    });
+    expect(out).toEqual({
+      own: [422, "head and base are the same branch"],
+      none: [422, "no commits between same and the pull request's head"],
+      onDev: { ref: "dev", oid: C, repoId: 1001 },
+      taken: [422, expect.stringContaining("a pull request already exists")],
+      closed: ["Renamed", "closed", "dev"],
+      kept: true,
+    });
+  });
+
+  it("keeps an author's open proposals into one base apart by topic, and leaves a pull no edit changed untouched", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", A);
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/dev', ?)", C);
+      const propose = (base: string, topic: string) =>
+        PullsOps.openProposal(
+          access,
+          agent,
+          { base, topic, head: B, title: "Proposed", body: "" },
+          T0,
+        );
+      const rebase = (number: number, ref: string, at: number) =>
+        PullsOps.editPull(
+          access,
+          owner,
+          { number, patch: { base: { ref, repoId: 1001 } }, mentions: [] },
+          at,
+        );
+      const first = propose("main", "");
+      const second = propose("dev", "");
+      const other = propose("dev", "other");
+      const refused = thrown(() => rebase(second, "main", T0 + 1));
+      const same = rebase(second, "dev", T0 + 2);
+      const moved = rebase(other, "main", T0 + 3);
+      return {
+        refused: [refused.status, refused.message],
+        first,
+        same: [same.base.ref, same.issue.updatedAt],
+        moved: [moved.base.ref, moved.issue.updatedAt],
+      };
+    });
+    expect(out).toEqual({
+      refused: [
+        422,
+        `#${String(out.first)} is already its author's open proposal into main`,
+      ],
+      first: out.first,
+      same: ["dev", T0],
+      moved: ["main", T0 + 3],
+    });
+  });
+
   it("reopens through the issue route only under MAX_TRACKING open pulls on its head branch", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
@@ -1709,22 +1843,11 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
     };
     const acts = await withCollab((access) => {
       const byAgent = PullsOps.openPull(
-        {
-          ...access,
-          iss: "auth",
-          claims: {
-            kind: "agent",
-            id: AGENT,
-            login: "octo/helper",
-            owner: OWNER,
-            chain: [OWNER],
-            token: null,
-            credential: { kind: "token", id: "t-agent", expiresAt: null },
-            grantVersion: 7,
-            session: null,
-          },
-        },
-        acting(AGENT, "write", OWNER),
+        access,
+        withAct(acting(AGENT, "write", OWNER), {
+          login: "octo/helper",
+          credential,
+        }),
         {
           create: {
             title: "Wrap the header",
@@ -1781,7 +1904,7 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
 });
 
 describe("pulls: verdicts from the author's side", () => {
-  it("refuses an approval or a change request from an agent the author owns or whose chain holds the author, submitted or pending", async () => {
+  it("records an approval or a change request from an agent acting for the author as theirs, submitted or pending, and refuses only the author's own", async () => {
     const out = await withCollab((access) => {
       const n = PullsOps.openPull(
         access,
@@ -1800,21 +1923,20 @@ describe("pulls: verdicts from the author's side", () => {
       const delegated = withAct(acting(OTHER, "write", PERSON), {
         chain: [OWNER],
       });
-      const approve = (who: Issues.Acting) =>
-        thrown(() =>
-          PullsOps.submitReview(access, who, n, { event: "APPROVE" }, T0 + 1),
-        ).status;
-      const owned = approve(agent);
-      const chained = approve(delegated);
-      const changes = thrown(() =>
-        PullsOps.submitReview(
-          access,
-          agent,
-          n,
-          { event: "REQUEST_CHANGES", body: "No." },
-          T0 + 2,
-        ),
-      ).status;
+      const owned = PullsOps.submitReview(
+        access,
+        agent,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      ).state;
+      const chained = PullsOps.submitReview(
+        access,
+        delegated,
+        n,
+        { event: "REQUEST_CHANGES", body: "Not yet." },
+        T0 + 2,
+      ).state;
       // A pending review, then its submission as a verdict.
       PullsOps.submitReview(
         access,
@@ -1823,34 +1945,39 @@ describe("pulls: verdicts from the author's side", () => {
         { comments: [{ path: "b.ts", line: 2, body: "Note." }] },
         T0 + 3,
       );
-      const pending = thrown(() =>
-        PullsOps.submitPending(access, agent, n, "APPROVE", undefined, T0 + 4),
-      ).status;
-      // Commenting is still theirs, and anyone else's verdict stands.
-      const commented = PullsOps.submitReview(
+      const pending = PullsOps.submitPending(
         access,
-        delegated,
+        agent,
         n,
-        { event: "COMMENT", body: "Looks right." },
-        T0 + 5,
+        "APPROVE",
+        undefined,
+        T0 + 4,
       ).state;
+      const own = thrown(() =>
+        PullsOps.submitReview(access, owner, n, { event: "APPROVE" }, T0 + 5),
+      );
       return {
         owned,
         chained,
-        changes,
         pending,
-        commented,
-        page: PullsOps.readPullPage(access, agent, n, {}).viewer.pull.approve
-          .allowed,
+        own: own.status,
+        reviewers: PullsSql.selectVerdicts(access.context.sql, n)
+          .map((v) => v.authorId)
+          .sort((a, b) => a - b),
+        page: [agent, owner].map(
+          (who) =>
+            PullsOps.readPullPage(access, who, n, {}).viewer.pull.approve
+              .allowed,
+        ),
       };
     });
     expect(out).toEqual({
-      owned: 422,
-      chained: 422,
-      changes: 422,
-      pending: 422,
-      commented: "COMMENTED",
-      page: false,
+      owned: "APPROVED",
+      chained: "CHANGES_REQUESTED",
+      pending: "APPROVED",
+      own: 422,
+      reviewers: [OTHER, agent.actor.accountId].sort((a, b) => a - b),
+      page: [true, false],
     });
   });
 });
@@ -2223,6 +2350,78 @@ describe("pulls: reach on reviews and line comments", () => {
     expect(out.firstReach).toEqual({ "21": "now" });
     expect(out.summary).toBe(422);
     expect(out.added).toBe(422);
+  });
+});
+
+describe("pulls: a pending review's comments added together", () => {
+  it("adds them all in one write, or none when one is refused or they'd pass the review's limit", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const count = (): number =>
+        PullsOps.pendingReview(access, owner, n)?.comments.length ?? -1;
+      PullsOps.submitReview(access, owner, n, { body: "draft" }, T0);
+      PullsOps.addPendingComments(
+        access,
+        owner,
+        n,
+        [
+          { path: "a.ts", body: "one", line: 1 },
+          { path: "a.ts", body: "two", line: 2 },
+        ],
+        undefined,
+        T0 + 1,
+      );
+      const two = count();
+      // The second carries a mention, which waits for the submission: neither is added.
+      const mixed = thrown(() =>
+        PullsOps.addPendingComments(
+          access,
+          owner,
+          n,
+          [
+            { path: "a.ts", body: "three", line: 3 },
+            { path: "a.ts", body: "@a", line: 4, mentions: [21] },
+          ],
+          undefined,
+          T0 + 2,
+        ),
+      ).status;
+      const afterMixed = count();
+      const many = thrown(() =>
+        PullsOps.addPendingComments(
+          access,
+          owner,
+          n,
+          Array.from({ length: 99 }, (_, i) => ({
+            path: "a.ts",
+            body: "n" + String(i),
+            line: 1,
+          })),
+          undefined,
+          T0 + 3,
+        ),
+      ).status;
+      // Another review's id: refused, nothing added.
+      const other = thrown(() =>
+        PullsOps.addPendingComments(
+          access,
+          owner,
+          n,
+          [{ path: "a.ts", body: "four", line: 1 }],
+          987_654,
+          T0 + 4,
+        ),
+      ).status;
+      return { two, mixed, afterMixed, many, other, after: count() };
+    });
+    expect(out).toEqual({
+      two: 2,
+      mixed: 422,
+      afterMixed: 2,
+      many: 422,
+      other: 404,
+      after: 2,
+    });
   });
 });
 

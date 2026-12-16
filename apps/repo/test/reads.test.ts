@@ -262,6 +262,15 @@ describe("the merged reads", () => {
       if (cursor === null) break;
     }
     expect(seen).toEqual(["abacus", "ledger", "notes", "zeta"]);
+    // The same pages by their numbers, and a cursor after one that goes on from it.
+    const second = await readRepos("member", "?limit=2&skip=1");
+    expect(second.names).toEqual(["ledger", "notes"]);
+    const after = "?limit=2&cursor=" + String(second.cursor);
+    expect((await readRepos("member", after)).names).toEqual(["zeta"]);
+    expect(await readRepos("member", "?limit=2&skip=4")).toMatchObject({
+      names: [],
+      cursor: null,
+    });
   });
 
   it("carries a source's sealed cursor past rows the reader can't see, and never their names", async () => {
@@ -294,6 +303,13 @@ describe("the merged reads", () => {
     const next = await readRepos("member", "?limit=30&cursor=" + cursor);
     expect(next.names).toEqual(["zz-open"]);
     expect(next.cursor).toBeNull();
+    // Counting stops where the scan does, so a numbered page is refused rather than empty.
+    const counted = await service(
+      "GET",
+      "/reads/repos?limit=30&skip=30",
+      await readsClaim("member"),
+    );
+    expect(counted.status).toBe(422);
     // Another reader can't resume from member's cursor: the org refuses it, and the merge reads
     // on without that source, as it would one that failed.
     const theirs = await readRepos("person", "?limit=30&cursor=" + cursor);
@@ -1099,6 +1115,7 @@ describe("the merged reads", () => {
       ["runs.completed", {}],
       ["statuses.created", {}],
       ["decisions.decided", {}],
+      ["answers.told", { path: "decisions/ship.md" }],
     ] as const;
     await deliver(
       A.org,
@@ -1141,6 +1158,9 @@ describe("the merged reads", () => {
     ]);
     expect(issues.events.some((e) => e.payload["isPull"] === true)).toBe(false);
     expect(issues.withheld).not.toContain("issues");
+    // An answer names a decision file, so it asks for what the file does, as the push does.
+    const files = await eventsOf(await claimOf({ contents: "read" }), inRepo);
+    expect(inOrg(files).toSorted()).toEqual(["answers.told", "refs.pushed"]);
     const pulls = await eventsOf(
       await claimOf({ pull_requests: "write" }),
       inRepo,

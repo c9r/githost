@@ -83,9 +83,11 @@ already has as many identities as allowed.
 `{"role": "member"|"owner"}` → `{"login", "role", "restore": true}`. Restores an organization's
 member as a backup recorded them: added at once, where the owners' `PUT /api/v3/orgs/:org/memberships/:username`
 invites anyone who isn't the org's or the inviter's own agent (organization invitations, below).
-The `member_added` event carries `"restore": true`. `404` for an unknown org or account.
+The `member_added` event carries `"restore": true`. An agent is restored
+as `member` only, and a person's agent after its person (422). `404` for an unknown org or account.
 
 ### `POST /api/admin/repos` (admin)
+
 `{"owner", "name"}` → `201 {"name", "full_name", "id"}`. Makes an empty private repository under any
 user or organization, for a backup to be restored into. Its owner owns it as if they had made it, and the
 administrator gets no role on it. The repository's log names the administrator, with `"restore": true`.
@@ -231,6 +233,36 @@ CI job's token. The caller's own lists (`/user/repos`, its feed) still hold only
 it's granted; a page a visitor can open (an owner's repositories) shows it what the visitor sees,
 and what it's granted.
 
+### What a token may do
+
+Every `/api/v3` answer to an account's credential says what that credential may do, on success and
+refusal alike, so a program finds out from any call rather than by being refused:
+
+- **`X-OAuth-Scopes`**, GitHub's header for a classic token: a person's session or full-access token
+  reaches what the person does, so it names every classic scope githost has an equivalent of:
+  `admin:org, admin:repo_hook, delete_repo, notifications, repo, user, workflow`. `gh auth status`
+  reads it. Beside it comes `X-Accepted-OAuth-Scopes`, always empty, as GitHub sends it on `/user`:
+  no route asks a full credential for a scope. A fine-grained token gets neither, as on GitHub, and
+  neither does an agent's own token, which its grant bounds instead ([Accounts](accounts.md)).
+- **`X-Githost-Token-Permissions`**, ours: a fine-grained token's permissions, written as GitHub
+  writes `X-Accepted-GitHub-Permissions`: `contents=write,issues=read,metadata=read`. `metadata=read`
+  is always there (any token sees a repository it reaches), and `agents=write` when the token
+  manages an organization's agents. GitHub tells a fine-grained token nothing about itself.
+- **`GitHub-Authentication-Token-Expiration`**, GitHub's: when the token ends, as
+  `2026-12-31 23:59:59 UTC`. It's left out for a credential that never ends. The format is assumed
+  from memory of GitHub's wire, not yet checked against a GitHub token that expires.
+- **`X-Accepted-GitHub-Permissions`**, GitHub's, on a `403` refused by a token's, a CI job's or an
+  agent's grant's permissions (`code` `token_limit` or `agent_grant`): what the request would have
+  taken, such as `contents=write`. Alternatives are separated by `; `, as on GitHub. Compare it with
+  `X-Githost-Token-Permissions` to see what's missing, and make a token that has it.
+
+MCP's `whoami` says the same in its `credential`: `{"kind": "full"}`, or for a fine-grained token
+its `permissions`, `repositories` (`"all"`, or the names of those that still exist), `refs`, `paths`
+and `expires_at`.
+
+Not there yet: an agent's grant isn't in these headers or in `whoami`;
+`GET /api/v3/agents/:owner/:name/grant` reads it.
+
 ### Managing an organization's agents
 
 A person's fine-grained token with `organization` (**Agents: write**) may call these for that
@@ -254,8 +286,13 @@ organization, and nothing else that manages an account:
 **When the token ends,** it makes and manages nothing more, and the agents stay: their names, roles,
 work and place in the organization. A token it gave an agent ends when it does, and so does every
 token that agent makes or gives with it, its own agents' included. The answer says when, in
-`token_expires_at` (`null`: never). An agent without another token stops there, until its owner, signed
-in, replaces its token. An agent githost runs needs no token of its own, so it carries on, and
+`token_expires_at` (`null`: never). An agent without another token pauses there, until its owner, signed
+in, keeps it going or replaces its token. The person it answers to hears in their notifications a week
+before and again the day before, once for all the agents whose tokens end together. The notice opens
+**Agents whose tokens end**, where one press keeps the ones they tick going for 90 days more, with the
+tokens they have. Agents that were never used, or were made with a token since replaced or revoked,
+start unticked. That can't show an agent given a token with a co-owner's token that leaked: each owner's
+page knows only their own tokens. An agent githost runs needs no token of its own, so it carries on, and
 an agent it makes can hold a token that doesn't end. If a token leaks, look through the agents it made
 ([If a token leaks](../using/access.md#if-a-token-leaks)): its end doesn't stop them all. The same
 holds for an agent made, restored or given a token with a full-access token.
@@ -332,10 +369,9 @@ head, both sides of a rename. Merging (REST, GraphQL, the web, and auto-merge, a
 it on) and entering the queue refuse with the same 403; an entry is judged again when it lands,
 on its enqueuer's grants then, and leaves the queue with the reason. Auto-merge refused this way
 turns itself off and says why. Past 10,000 changed paths, a path-limited merger is refused and
-asked for a smaller pull request. Only path-limited callers, and non-admins merging into the
-default branch (for the hooks rule below), pay for the check: one engine call, folded into the
-merge's dry run when it makes one.
+asked for a smaller pull request. Only path-limited callers pay for the check: one engine call,
+folded into the merge's dry run when it makes one.
 
-**The hooks.** On the default branch, `.githost/register.ts` (the hooks that judge pushes) is a
-repository admin's to change, as before, or a path-limited writer's whose every grant names it
-(`.githost/` or the file itself).
+**The hooks.** `.githost/register.ts` is a file like any other: a path-limited writer changes it only
+when every grant takes in `.githost/` or names the file, and anyone else who may push to the branch
+may change it ([Hooks](../using/hooks.md#who-may-change-hooks)).

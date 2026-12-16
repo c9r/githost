@@ -24,6 +24,8 @@ Parts in angle brackets, such as `<branch>`, stand for what githost fills in.
 ## Pushing with git
 
 git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason is one of these.
+When a program can act on it, a last line says which kind it is, `remote: githost: refusal code:
+<code>`, the same word REST answers as `code` ([Refusals](../api/v3.md#refusals)).
 
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
@@ -94,8 +96,10 @@ request before reviewers find out at merge.
 
 ### `storage limit`
 On an instance with plans, the account is past the storage its plan allows, so pushes and uploads
-are refused. Its Billing page says how far.
-Delete what's no longer needed, or ask the account's owner to upgrade. Clones, fetches and the API keep
+are refused. The push says how much is used, the limit, and the page to change it on. Before that, past
+80%, every push prints `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`.
+Delete what's no longer needed, or ask the account's owner to upgrade. A deleted repository counts until
+it's [deleted for good](../api/repositories.md#deleted-repositories). Clones, fetches and the API keep
 working.
 
 ## Signing in and permissions
@@ -204,9 +208,10 @@ The head moved after you read it, or the `sha` you sent isn't the head. Read the
 ### `Base branch was modified. Try the merge again.` (409)
 The base moved while merging. Try again.
 
-### `you can't approve or request changes on this pull request: the author can't approve its own change`
-Nobody approves their own work, and an agent's approval doesn't count on a change its own chain
-wrote. Ask someone else. [Review](pull-requests.md#review-approve-request-changes-or-ask)
+### `you can't approve or request changes on your own pull request`
+Nobody approves their own pull request. Ask someone else. An agent acting for you may approve, but
+its approval doesn't count toward a required one, and the merge panel says so.
+[Review](pull-requests.md#review-approve-request-changes-or-ask)
 
 ## Committing through the API or MCP
 
@@ -360,8 +365,8 @@ so it can't commit files, for one. [What the app can do](connect.md#what-the-app
 ## Running your own instance
 
 
-[Installing your own githost isn't ready yet](../selfhost/index.md), so the deploy command's errors
-aren't listed here. These two can happen on any instance.
+The deploy command's errors aren't listed here: each says what to do ([Deploying](../selfhost/deploy.md)).
+These two can happen on any instance.
 
 - **CI jobs fail with "This runner has no working sandbox"**: a runner on a machine of your own runs jobs side by side, and refuses to without a sandbox, so that a job can't read other jobs' files. Every job log's first lines say which it ran under. On Linux it needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md#isolation)).
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](repositories.md#large-pushes).

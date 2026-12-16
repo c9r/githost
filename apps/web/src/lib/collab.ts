@@ -200,7 +200,7 @@ export interface Issue {
   comments: number;
   pull_request?: { merged_at: string | null };
   closed_at: string | null;
-  created_at: string;
+  created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   updated_at: string;
   closed_by: User | null;
   reactions: Reactions;
@@ -212,8 +212,8 @@ export interface IssueComment {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
-  created_at: string;
-  updated_at: string;
+  created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
+  updated_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   reactions: Reactions;
   /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
   reach?: ReachMark[] | undefined;
@@ -294,7 +294,8 @@ export interface Pull {
   milestone: Milestone | null;
   assignees: User[];
   requested_reviewers: User[];
-  head: { ref: string; sha: string };
+  /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
+  head: { ref: string; sha: string; fork?: boolean | undefined };
   base: { ref: string; sha: string | null };
   draft: boolean;
   merged: boolean;
@@ -1090,14 +1091,13 @@ function roleRules(
     );
   let merge: Can = yes;
   if (pull !== null) {
-    const head = pull.head.sha;
     const iApproved =
       me !== null &&
       reviews.some(
         (r) =>
           r.user.login === me.name &&
           r.state === "APPROVED" &&
-          r.commit_id === head,
+          r.revision === pull.revision,
       );
     const isProtected = repo.protected.some(
       (p) =>

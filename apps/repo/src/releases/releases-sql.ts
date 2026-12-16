@@ -4,6 +4,7 @@
 // bumps the release's version.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/releases/0001-releases.sql";
+import migration0002 from "../../migrations/releases/0002-latest.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Repo from "../repo/repo.ts";
 import type * as Releases from "./releases.ts";
@@ -11,6 +12,7 @@ import { LISTED_ASSETS } from "./releases.ts";
 
 const releasesMigrations: readonly Migration[] = [
   { aspect: "releases", version: 1, name: "releases", sql: migration0001 },
+  { aspect: "releases", version: 2, name: "latest", sql: migration0002 },
 ];
 
 type ReleaseRow = {
@@ -184,14 +186,17 @@ function selectOfTags(
     .map((r) => ({ ...r, prerelease: r.prerelease !== 0 }));
 }
 
-/** The newest published release that isn't a draft or a prerelease. */
+/**
+ * The latest release: of those published that aren't a draft, a prerelease or kept from it, the one
+ * most recently published or made the latest.
+ */
 function selectLatestRow(sql: SqlStorage): ReleaseRow | undefined {
   return sql
     .exec<ReleaseRow>(
       "SELECT " +
         RELEASE_COLUMNS +
-        " FROM releases WHERE draft = 0 AND prerelease = 0 AND published_at IS NOT NULL " +
-        "ORDER BY published_at DESC, release_id DESC LIMIT 1",
+        " FROM releases WHERE draft = 0 AND prerelease = 0 AND latest_at IS NOT -1 " +
+        "ORDER BY MAX(published_at, COALESCE(latest_at, 0)) DESC, release_id DESC LIMIT 1",
     )
     .toArray()[0];
 }
@@ -217,6 +222,7 @@ function selectRelease(
 interface ReleasePageQuery {
   readonly before: number | undefined;
   readonly limit: number;
+  readonly skip: number;
   /** Whether drafts and uploading assets are listed (the caller may write). */
   readonly drafts: boolean;
 }
@@ -228,10 +234,11 @@ function listReleases(sql: SqlStorage, q: ReleasePageQuery): Releases.Val[] {
       "SELECT " +
         RELEASE_COLUMNS +
         " FROM releases WHERE release_id < ? AND (? = 1 OR draft = 0) " +
-        "ORDER BY release_id DESC LIMIT ?",
+        "ORDER BY release_id DESC LIMIT ? OFFSET ?",
       q.before ?? Number.MAX_SAFE_INTEGER,
       q.drafts ? 1 : 0,
       q.limit,
+      q.skip,
     )
     .toArray();
   return withAssets(sql, rows, q.drafts);
@@ -248,13 +255,16 @@ interface ReleaseInsert {
   readonly author: Repo.Actor;
   readonly createdAt: number;
   readonly publishedAt: number | null;
+  /** latest_at (0002-latest.sql). */
+  readonly latestAt: number | null;
 }
 
 function insertRelease(sql: SqlStorage, r: ReleaseInsert): Releases.Val {
   const row = sql
     .exec<ReleaseRow>(
       "INSERT INTO releases (repo_id, tag, target, name, body, draft, prerelease, author_id, " +
-        "author_owner_id, created_at, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "author_owner_id, created_at, published_at, latest_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "RETURNING " +
         RELEASE_COLUMNS,
       r.repoId,
@@ -268,6 +278,7 @@ function insertRelease(sql: SqlStorage, r: ReleaseInsert): Releases.Val {
       r.author.ownerId,
       r.createdAt,
       r.publishedAt,
+      r.latestAt,
     )
     .one();
   return fromReleaseRow(row, []);
@@ -282,6 +293,8 @@ interface ReleaseUpdate {
   readonly draft?: boolean | undefined;
   readonly prerelease?: boolean | undefined;
   readonly publishedAt?: number | null | undefined;
+  /** latest_at (0002-latest.sql). */
+  readonly latestAt?: number | null | undefined;
 }
 
 /** Update a release (bumping its version, even with nothing else); undefined when it's gone. */
@@ -319,6 +332,10 @@ function updateRelease(
   if (u.publishedAt !== undefined) {
     columns.push("published_at = ?");
     values.push(u.publishedAt);
+  }
+  if (u.latestAt !== undefined) {
+    columns.push("latest_at = ?");
+    values.push(u.latestAt);
   }
   const row = sql
     .exec<ReleaseRow>(
@@ -550,6 +567,7 @@ export {
   selectReleaseRowByTag as selectRowByTag,
   selectOfTags as ofTags,
   listReleases as list,
+  selectLatestRow,
   insertRelease as insert,
   updateRelease as update,
   deleteRelease as remove,

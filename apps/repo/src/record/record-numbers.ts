@@ -97,6 +97,16 @@ function projectOf(sql: SqlStorage, path: string): string {
   );
 }
 
+/** Issue file `path` as a numbered row; undefined when it isn't one (any more). */
+function numberedRow(
+  sql: SqlStorage,
+  path: string,
+): RecordSql.NumberedRow | undefined {
+  const project = RecordSql.selectFileRow(sql, "record_files", path)?.project;
+  const [by] = project === undefined ? [] : closedBy(sql, [project]);
+  return by === undefined ? undefined : RecordSql.selectNumbered(sql, by, path);
+}
+
 function rowAt(sql: SqlStorage, path: string): RecordSql.NumberedRow {
   const [by] = closedBy(sql, [projectOf(sql, path)]);
   return (
@@ -187,6 +197,18 @@ async function issueAt(
 ): Promise<Issues.Val> {
   const [issue] = await issuesOf(context, [rowAt(context.sql, path)]);
   return issue ?? gone("issue");
+}
+
+/** Issue file `number` (≤ 2); undefined when no file holds it, or its file is gone. */
+async function issueNumbered(
+  context: Repo.Context,
+  number: number,
+): Promise<Issues.Val | undefined> {
+  const f = fileAt(context.sql, number);
+  return f === undefined ||
+    RecordSql.selectFileRow(context.sql, "record_files", f.path) === undefined
+    ? undefined
+    : issueAt(context, f.path);
 }
 
 /** A comment file as a comment on issue `number`. */
@@ -380,10 +402,7 @@ async function pusherOf(
   const direct = await ifAllowed(
     writer(access).then((a) => RecordWrites.writerOf(access.context, a, to)),
   );
-  return direct?.paths.check("refs/heads/" + direct.branch, [path], true).ok ===
-    true
-    ? direct
-    : null;
+  return direct?.paths.check([path], true).ok === true ? direct : null;
 }
 
 /**
@@ -452,10 +471,8 @@ async function askerOf(
 /** The one path githost may write for someone who can't push. */
 const onlyPath = (path: string): CanAnswer["paths"] => ({
   limited: false,
-  hooksGranted: false,
   scopes: [],
-  needed: () => false,
-  check: (_ref, changed) =>
+  check: (changed) =>
     changed.every((p) => p === path)
       ? { ok: true }
       : {
@@ -740,6 +757,17 @@ function commentAt(context: Repo.Context, path: string): Issues.CommentVal {
     : commentOf(context.entity.repoId, number, row);
 }
 
+/** The comment file of id `id`; undefined when none has it, or it's gone. */
+function commentNumbered(
+  context: Repo.Context,
+  id: number,
+): Issues.CommentVal | undefined {
+  const row = RecordSql.selectCommentById(context.sql, id);
+  return row === undefined || row.issue === null
+    ? undefined
+    : commentAt(context, row.path);
+}
+
 /** What an edit by number may set: a list of names given whole, or added to or taken from. */
 interface Change {
   readonly state?: Issues.State | undefined;
@@ -1008,29 +1036,55 @@ async function filterOf(
 }
 
 /**
+ * The place of the last of the `skip` items a numbered page passes over in the merged list, or the
+ * list's last when it's shorter; null when it's empty. Two reads of at most `skip` places each.
+ */
+function placeAfter(
+  sql: SqlStorage,
+  by: readonly RecordSql.ClosedBy[],
+  q: Issues.Query,
+  filter: RecordSql.NumberedFilter,
+  skip: number,
+): { readonly key: number; readonly number: number } | null {
+  const sign = filter.descending ? -1 : 1;
+  const places = [
+    ...IssuesSql.listPlaces(sql, q, skip),
+    ...RecordSql.selectNumberedPlaces(sql, by, { ...filter, limit: skip }),
+  ].sort(
+    (a, b) => sign * (a.key === b.key ? a.number - b.number : a.key - b.key),
+  );
+  return places[Math.min(skip, places.length) - 1] ?? null;
+}
+
+/**
  * `GET /issues?files=true`: the issues and the numbered issue files as one list, one order and one
  * cursor (both number from one sequence). Only for a caller who may read the repository's contents;
  * another's list is the issues alone. ≤ 4 subrequests past the list's own can().
  */
 async function list(
   access: Repo.ContextAccess,
-  q: Issues.Query,
+  asked: Issues.Query,
   limit: number,
+  skip = 0,
 ): Promise<Issues.List<Issues.Val>> {
   const { context } = access;
   const { sql, entity } = context;
   const reads =
     (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
     true;
-  const filter = reads ? await filterOf(context, q, limit + 1) : null;
+  const first = reads ? await filterOf(context, asked, limit + 1) : null;
   // Read together, with no await between, so one page is one moment of both.
+  if (first === null)
+    return IssuesSql.list(sql, entity.repoId, asked, limit, skip);
+  const by = closedBy(sql, RecordSql.selectIssueProjects(sql));
+  const after = skip === 0 ? null : placeAfter(sql, by, asked, first, skip);
+  const q =
+    after === null
+      ? asked
+      : { ...asked, cursor: IssuesSql.encodeCursor(after) };
+  const filter = after === null ? first : { ...first, after };
   const issues = IssuesSql.list(sql, entity.repoId, q, limit);
-  if (filter === null) return issues;
-  const files = RecordSql.selectNumberedPage(
-    sql,
-    closedBy(sql, RecordSql.selectIssueProjects(sql)),
-    filter,
-  );
+  const files = RecordSql.selectNumberedPage(sql, by, filter);
   const keyOf = (i: Issues.Val): number =>
     filter.sort === "created"
       ? i.number
@@ -1060,11 +1114,15 @@ async function list(
 }
 
 export {
+  numberedRow,
+  issuesOf,
   askerOf,
   writerOf,
   editorOf,
   speakerOf,
   open,
+  issueNumbered,
+  commentNumbered,
   fileAt,
   notOfAFile,
   isFileComment,

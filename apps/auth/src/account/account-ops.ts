@@ -155,6 +155,32 @@ async function orgStandingOf(
   };
 }
 
+/** Which of `ids` own organization `orgId`, and which are its members, in one call to its Tenant. */
+async function orgStandingsOf(
+  access: Account.ContextAccess,
+  orgId: number,
+  ids: readonly number[],
+): Promise<{
+  readonly owners: ReadonlySet<number>;
+  readonly members: ReadonlySet<number>;
+}> {
+  if (ids.length === 0) return { owners: new Set(), members: new Set() };
+  const { context } = access;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: context.entity.accountId },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: orgId },
+    { ids: [...ids] },
+  );
+  return { owners: new Set(which.owners), members: new Set(which.members) };
+}
+
 /**
  * Is the caller in this agent's chain (its creator, or one above), and still entitled to it? A
  * person in an organization's agent's chain counts only while they're a member of the
@@ -681,7 +707,9 @@ export {
   endAccountIn,
   isOrgOwner,
   orgStandingOf,
+  orgStandingsOf,
   isPersonOwner,
+  isId,
   isRecord,
   isSelf,
   isSiteAdmin,

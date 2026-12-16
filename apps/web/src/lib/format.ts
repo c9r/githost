@@ -273,6 +273,9 @@ export const reposPath = () => "/repos";
 /** Pull requests across the repositories you can read. */
 export const pullsPath = (state?: string) =>
   `/pulls${state !== undefined && state !== "" ? `?state=${seg(state)}` : ""}`;
+/** A decision's option as its file names it ("2-km"), as a sentence says it: "2 km". Words are left alone. */
+export const optionShown = (o: string): string =>
+  /\s/.test(o) ? o : o.replace(/-/g, " ");
 /** Agents and people who share a repository with you. */
 export const agentsPath = () => "/agents";
 /** The live activity feed. */
@@ -281,6 +284,17 @@ export const activityPath = () => "/activity";
 /** Target: `/<owner>/<repo>/commit/<sha>`. */
 export const commitPath = (repo: string, oid: string) =>
   `${repoPath(repo)}/commit/${oid}`;
+/**
+ * A commit of pull request `pull`: commitPath's page, and for one from a fork the pull's number too,
+ * since until it's merged the commit is only in the fork.
+ */
+export const pullCommitPath = (
+  repo: string,
+  pull: { number: number; head: { fork?: boolean | undefined } },
+  oid: string,
+) =>
+  commitPath(repo, oid) +
+  (pull.head.fork === true ? `?pull=${pull.number}` : "");
 /** Target: `/<owner>/<repo>/commits/<ref>`. */
 export function commitsPath(
   repo: string,
@@ -516,10 +530,10 @@ export const DIDNT_START = "didn't start";
 /** ISO string → milliseconds (for Time). */
 export const ms = (at: string | null | undefined): number | null =>
   at !== null && at !== undefined && at !== "" ? Date.parse(at) : null;
-/** Target: `/<owner>/<repo>/settings[/access|branches]`. */
+/** Target: `/<owner>/<repo>/settings[/access|branches|actions|keys]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches" | "actions",
+  section?: "access" | "branches" | "actions" | "keys",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */

@@ -104,7 +104,11 @@ function world(base: Repo.ContextAccess): World {
       const value: CodeActions["make"]["answer"] = {
         ...made[kind],
         kind,
-        pack: { key: String(params["key"]), objects: 1, bytes: 100 },
+        pack: {
+          key: String(params["key"]),
+          objects: 1,
+          bytes: 100,
+        },
         value: null,
       };
       return { ok: true, value };
@@ -432,6 +436,55 @@ describe("POST /objects/ref", () => {
     });
   });
 
+  it("refuses past the payer's storage as 403, with the plan's numbers, to make an object or write a ref", async () => {
+    await withCollab(async (base) => {
+      const w = world(base);
+      const limit = {
+        code: "storage_limit" as const,
+        account: "octo",
+        plan: "Free",
+        page: "https://x/billing",
+        used: 1_200,
+        included: 1_000,
+        refusedAt: 1_100,
+      };
+      const { context } = w.access;
+      const full: World = {
+        ...w,
+        access: {
+          ...w.access,
+          context: {
+            ...context,
+            ports: {
+              ...context.ports,
+              tenant: {
+                ...context.ports.tenant,
+                reserve: async () => ({
+                  ok: false as const,
+                  reason: "over-limit" as const,
+                  message: "octo's storage is full",
+                  limit,
+                }),
+              },
+            },
+          },
+        },
+      };
+      const refusal = {
+        status: 403,
+        type: "over-limit",
+        message: "octo's storage is full",
+        planLimit: limit,
+      };
+      await expect(
+        make(full, { kind: "blob", content: "hi", encoding: "utf-8" }),
+      ).rejects.toMatchObject(refusal);
+      await expect(point(full, "refs/heads/new", MAIN)).rejects.toMatchObject(
+        refusal,
+      );
+    });
+  });
+
   it("gives a push's own refusal", async () => {
     const said = await withCollab(async (base) => {
       const w = world(base);
@@ -442,5 +495,15 @@ describe("POST /objects/ref", () => {
       ];
     });
     expect(said).toEqual(["422 branch must point to a commit", "blob"]);
+  });
+
+  it("says which refusal it is, as git is told", async () => {
+    await withCollab(async (base) => {
+      const w = world(base);
+      await expect(point(w, "refs/archive/x", MAIN)).rejects.toMatchObject({
+        status: 403,
+        code: "ref_reserved",
+      });
+    });
   });
 });

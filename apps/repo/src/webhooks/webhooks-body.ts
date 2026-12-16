@@ -3,8 +3,9 @@
 // is read in a fixed number of calls, the same however large the event's subject is:
 // - everyone and every fork the body names, in one directory batch. The body is shaped twice: first
 //   with a lookup that records each id asked for, then with their names, so no id is ever missed.
+// - an issue file's people, whose names are in its front matter: 2 at most.
 // - the commits, for the events whose payload carries them, from the engine: at most PUSH_READS for
-//   a push, one for a run, a suite or a status.
+//   a push, one for a run, a suite or a status (and a fork head's loan of its packs before it).
 //
 // The rows are read when the delivery is prepared, usually within a second of the event and up to
 // hours after it for a retry. What the event itself decides is the event's (asOf): an `opened`
@@ -54,6 +55,7 @@ import {
   type EventFacts,
   type WebhookEvent,
 } from "@githost/github-shapes/webhooks";
+import { HttpError } from "@githost/lib/http-error";
 import { CONCLUSIONS } from "../ci/ci-jobs-ops.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import * as CiSql from "../ci/ci-sql.ts";
@@ -67,6 +69,8 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
+import * as RecordNumbers from "../record/record-numbers.ts";
+import type * as RecordSql from "../record/record-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import type * as Releases from "../releases/releases.ts";
@@ -179,9 +183,10 @@ async function read<T>(
   context: Repo.Context,
   action: "commits" | "commit" | "compare" | "log",
   params: Readonly<Record<string, unknown>>,
+  pull: number | null = null,
 ): Promise<T | null> {
   const answer = await context.ports.engine.code<T>(
-    await codeGrant(context, null),
+    await codeGrant(context, null, "code", pull),
     action,
     params,
   );
@@ -190,16 +195,33 @@ async function read<T>(
 
 type WithFiles = CommitFacts & { readonly files: readonly ChangeFacts[] };
 
-/** A commit, or null when the engine doesn't have it. 1 subrequest. */
+/**
+ * A commit, or null when the engine doesn't have it. 1 subrequest, and 1 more when an open pull from
+ * a fork is at it: the loan of the fork's packs, where alone it may be. A fork that lends nothing
+ * now (its author can't read it any longer) leaves what this repository holds itself.
+ */
 async function commitOf(
   context: Repo.Context,
   oid: Repo.Oid,
 ): Promise<CommitFacts | null> {
-  const found = await read<readonly (CommitFacts | null)[]>(
-    context,
-    "commits",
-    { oids: [oid] },
+  const { sql, entity } = context;
+  const fork = PullsSql.selectOpenAtHead(sql, oid, AT_COMMIT).find(
+    (n) => PullsSql.selectRow(sql, n)?.headRepoId !== entity.repoId,
   );
+  const ask = (pull: number | null) =>
+    read<readonly (CommitFacts | null)[]>(
+      context,
+      "commits",
+      { oids: [oid] },
+      pull,
+    );
+  let found: readonly (CommitFacts | null)[] | null;
+  try {
+    found = await ask(fork ?? null);
+  } catch (error) {
+    if (!(error instanceof HttpError && error.status === 422)) throw error;
+    found = await ask(null);
+  }
   return found?.[0] ?? null;
 }
 
@@ -398,17 +420,30 @@ function editIn(sql: SqlStorage, ev: Events.Val): unknown {
   return from === undefined ? rest : { ...rest, body: { from } };
 }
 
-function issues(
+/** Issue `number`, in the database or a file (≤ 2, the file's people); undefined once it's gone. */
+async function issueNumbered(
+  context: Repo.Context,
+  number: number,
+): Promise<Issues.Val | undefined> {
+  return (
+    IssuesSql.select(context.sql, context.entity.repoId, number) ??
+    (await RecordNumbers.issueNumbered(context, number))
+  );
+}
+
+async function issues(
   access: Repo.ContextAccess,
   ev: Events.Val,
   action: string,
-): Shaped {
+): Promise<Shaped> {
   const { context } = access;
-  const row = IssuesSql.select(
-    context.sql,
-    context.entity.repoId,
-    Number(ev.subject.id),
-  );
+  const was = ev.payload["was"];
+  const row =
+    action === "deleted" && typeof was === "object" && was !== null
+      ? (
+          await RecordNumbers.issuesOf(context, [was as RecordSql.NumberedRow])
+        )[0]
+      : await issueNumbered(context, Number(ev.subject.id));
   if (row === undefined) return () => null;
   const issue = issueAsOf(row, action, ev.at);
   const more = detail(context, action, ev.payload);
@@ -418,21 +453,21 @@ function issues(
   });
 }
 
-function issueComment(
+async function issueComment(
   access: Repo.ContextAccess,
   ev: Events.Val,
   action: string | null,
-): Shaped {
-  const { sql, entity } = access.context;
-  const comment = IssuesSql.selectKeptComment(
-    sql,
-    entity.repoId,
-    Number(ev.subject.id),
-  );
+): Promise<Shaped> {
+  const { context } = access;
+  const { sql, entity } = context;
+  const id = Number(ev.subject.id);
+  const comment =
+    IssuesSql.selectKeptComment(sql, entity.repoId, id) ??
+    RecordNumbers.commentNumbered(context, id);
   const issue =
     comment === undefined
       ? undefined
-      : IssuesSql.select(sql, entity.repoId, comment.issue);
+      : await issueNumbered(context, comment.issue);
   if (comment === undefined || issue === undefined) return () => null;
   const mergedAt = issue.isPull
     ? (PullsSql.selectRow(sql, issue.number)?.mergedAt ?? null)
@@ -888,7 +923,8 @@ async function withNames<T>(
 }
 
 /**
- * The body of `w` for `ev` (`facts`: the event as github-shapes reads it). 1 subrequest, the names;
+ * The body of `w` for `ev` (`facts`: the event as github-shapes reads it). 1 subrequest, the names,
+ * and at most 2 more for an issue file's people;
  * and for an event whose payload carries commits, the engine's: a push at most PUSH_READS, a run, a
  * suite or a status 1.
  */

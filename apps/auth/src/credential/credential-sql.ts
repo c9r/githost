@@ -8,7 +8,10 @@ import migration0002 from "../../migrations/credential/0002-session-tokens.sql";
 import migration0003 from "../../migrations/credential/0003-made-by.sql";
 import migration0004 from "../../migrations/credential/0004-agents-org.sql";
 import migration0005 from "../../migrations/credential/0005-token-runner.sql";
+import migration0006 from "../../migrations/credential/0006-ending.sql";
+import migration0007 from "../../migrations/credential/0007-made-with.sql";
 import type { Migration } from "@githost/lib/migrate";
+import * as Caps from "../caps/caps.ts";
 import * as Credential from "./credential.ts";
 
 /** The credential aspect's migrations, spread into the Domain's list. Append only. */
@@ -28,18 +31,28 @@ const credentialMigrations: readonly Migration[] = [
     name: "token-runner",
     sql: migration0005,
   },
+  { aspect: "credential", version: 6, name: "ending", sql: migration0006 },
+  {
+    aspect: "credential",
+    version: 7,
+    name: "made-with",
+    sql: migration0007,
+  },
 ];
 
 const TOKEN_COLUMNS =
   "accountId, tokenId, kind, name, hash, full, permissions, repositories, refs, paths, " +
-  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg";
+  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg, madeBy, madeWith";
 
 /** When a token ended: the earlier of its revocation and its expiry (TokenEnded's expression). */
 const ENDED =
   "min(coalesce(revokedAt, expiresAt), coalesce(expiresAt, revokedAt))";
 
-/** Most personal access tokens an account holds live; the list shows this many and says if ended ones were cut. */
-const MAX_LIVE_TOKENS = 500;
+/**
+ * Most personal access tokens any account can hold live, at the highest an administrator raises its
+ * cap to (its own is CapsOps.capOf "tokens"); the list shows this many and says if ended ones were cut.
+ */
+const MAX_LIVE_TOKENS = Caps.CEILINGS.tokens;
 /** Ended personal tokens are kept this long (docs/RETENTION.md). */
 const ENDED_TOKEN_KEEP_MS = 90 * 86_400_000;
 /** Most ended tokens one retention page deletes. */
@@ -75,17 +88,16 @@ function selectToken(
   return row === undefined ? undefined : Credential.fromRow(row);
 }
 
-/** A new token; `madeBy`: who minted it (null: a session, or no principal). */
+/** A new token. */
 function insertToken(
   sql: SqlStorage,
   params: Credential.Def & Partial<Credential.Val>,
-  madeBy: number | null = null,
 ): Credential.Val {
   const row = sql
     .exec<Credential.Row>(
       "INSERT INTO Token (" +
         TOKEN_COLUMNS +
-        ", madeBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         TOKEN_COLUMNS,
       params.accountId,
       params.tokenId,
@@ -103,7 +115,8 @@ function insertToken(
       params.createdAt ?? Date.now(),
       params.openedBy,
       params.agentsOrg,
-      madeBy,
+      params.madeBy,
+      params.madeWith,
     )
     .one();
   return Credential.fromRow(row);

@@ -7,7 +7,10 @@
 // - await can() (view, edit, remove, transfer): one Tenant call; requests and the alarm may run
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
+import * as AuditActor from "../audit/audit-actor.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import type * as Forks from "../forks/forks.ts";
+import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
@@ -20,6 +23,8 @@ import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
+import type * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -28,6 +33,7 @@ import * as Can from "./can.ts";
 import { can } from "./can.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
+import { overLimit } from "./over-limit.ts";
 
 /** A repository's name: no leading dot (so not `.` or `..`) and no `.git` suffix, which git URLs strip. */
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
@@ -72,7 +78,8 @@ const validName = (name: string): boolean =>
  * POST /: construct. The caller (RepoService's create) has reserved the slot and claimed the name;
  * the slot's settle (`reservationId`) is queued in the same transaction, so it's counted once the
  * repository exists, however late the Tenant answers. `restorer`, a site administrator making it for a backup
- * under someone else's name, is recorded, so its owner can see who did.
+ * under someone else's name, is recorded, so its owner can see who did. `cause` is who made it, and how,
+ * for the audit log, which begins with whose it was and who could see it.
  */
 function constructRepo(
   context: ConstructContext,
@@ -81,10 +88,22 @@ function constructRepo(
   now: number,
   fork: ForkPart | null = null,
   makers: readonly number[] = [],
+  cause: Audit.Cause | null = null,
   restorer: number | null = null,
 ): Repo.Val {
   if (!validName(def.name)) return invalid("name", "Invalid repository name");
-  return context.storage.transactionSync(() => {
+  const act: AuditSql.ActParams = {
+    actor: {
+      by: cause?.by ?? null,
+      through: cause?.through ?? null,
+      login: null,
+    },
+    admin: cause?.admin,
+    act: cause?.act,
+    now,
+    homes: [def.tenantId],
+  };
+  return AuditSql.act(context.storage, act, () => {
     if (RepoSql.select(context.sql) !== undefined)
       throw new HttpError({
         status: 409,
@@ -92,6 +111,18 @@ function constructRepo(
         message: "Already constructed",
       });
     const made = RepoSql.insert(context.sql, def, now);
+    AuditSql.entry(context.sql, {
+      what: "repository",
+      who: null,
+      on: { kind: "repository", id: made.repoId },
+      before: null,
+      after: {
+        state: made.state,
+        visibility: made.visibility,
+        ownerId: made.ownerId,
+      },
+    });
+    AuditActor.queue(context.sql, now);
     RecordEvent.event(
       context,
       {
@@ -112,7 +143,10 @@ function constructRepo(
     // Its makers' role, in the same batch as its listing: no moment when it's there and they aren't.
     ReplicationOps.recordMakers(context, made, makers, now);
     // A fork's network, borrowed packs and first refs, in the same transaction (forks-ops.ts).
-    if (fork !== null) ForksOps.initFork(context.sql, fork.init, fork.by, now);
+    if (fork !== null) {
+      ForksOps.initFork(context.sql, fork.init, fork.act, now);
+      CiDefaultOps.forked(context.sql, now);
+    }
     if (reservationId !== null)
       PacksActor.enqueueSettleOf(
         context.sql,
@@ -230,9 +264,9 @@ async function editRepo(
         "the owner already has a repository named " + edit.name,
       );
   }
-  return context.storage.transactionSync(() => {
+  return AuditActs.byCaller(access, { now }, () => {
     const current = liveRow(context);
-    if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, now);
+    if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, act, now);
     const after = RepoSql.update(context.sql, current, edit, now);
     RecordEvent.event(
       context,
@@ -247,12 +281,17 @@ async function editRepo(
           name: after.name,
           visibility: after.visibility,
           defaultBranch: after.defaultBranch,
+          defaultBranchFrom:
+            current.defaultBranch !== after.defaultBranch
+              ? current.defaultBranch
+              : null,
           renamedFrom: current.name !== after.name ? current.name : null,
           visibilityFrom:
             current.visibility !== after.visibility ? current.visibility : null,
         },
       },
       now,
+      { act: ActsSql.put(context.sql, act) },
     );
     // Public no longer: the beacon's kept "public" purged once this commits (repo-actor.ts).
     if (current.visibility === "public" && after.visibility !== "public")
@@ -278,7 +317,7 @@ async function removeRepo(
   // The acceptance battery's repositories stay, as on main: the battery writes there.
   if (context.entity.ownerId === ACCEPTANCE_ORG_ID)
     return invalid("repository", "acceptance repositories can't be deleted");
-  context.storage.transactionSync(() => {
+  AuditActs.byCaller(access, { now }, () => {
     const current = liveRow(context);
     const lastSeq = RecordEvent.event(
       context,
@@ -289,6 +328,7 @@ async function removeRepo(
         payload: { name: current.name },
       },
       now,
+      { act: ActsSql.put(context.sql, act) },
     );
     if (current.visibility === "public") enqueueBeaconPurge(context, now);
     const restorableUntil = now + RESTORE_WINDOW_MS;
@@ -352,7 +392,8 @@ function restorable(context: Repo.Context): RepoSql.Deletion {
 }
 
 /**
- * POST /restore: a deleted repository back, within its window, by its owner or an admin. The payer
+ * POST /restore: a deleted repository back, within its window, by its owner or an owner of its
+ * organization (for an agent's repository, the agent's owner: can.ts factsOf). The payer
  * reserves its slot first (a refusal is 403 over-limit, and nothing changes); then one transaction
  * makes it live with a `restored` event (the Tenant lists it again as itself), ends the deletion, and
  * queues `repo/restore`: the directory row back to ready, and the reservation settled.
@@ -373,13 +414,8 @@ async function restoreRepo(
     use: "push",
     repo: true,
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
-  return context.storage.transactionSync(() => {
+  if (!held.ok) throw overLimit(held);
+  return AuditActs.byCaller(access, { now }, () => {
     // Re-read after the await: a purge or another restore may have run. An unused reservation
     // lapses at the Tenant.
     const current = RepoSql.select(context.sql);
@@ -416,7 +452,7 @@ const notFoundRow = (): never => {
 };
 
 /**
- * Begin the purge, in the caller's transaction: the deletion's job row marked, `deleting`, the
+ * Begin the purge, in the caller's act (audit/audit-acts.ts): the deletion's job row marked, `deleting`, the
  * `purged` event (the last the stream sends), and `repo/delete` for the purge's parts. Whether it
  * began (false: already purging, or nothing deleted).
  */
@@ -455,31 +491,58 @@ function beginPurge(
 }
 
 /**
- * POST /purge: a deleted repository gone before its window ends, by its admin or a site admin (api's
- * `purge` seal; api decides who). Recorded as `repo.purged`, who and when on the job row. 202: the
- * purge's parts drain from the queue. A repeat while purging is 202 too.
+ * Who may delete for good: the repository's owner or an owner of its organization, signed in. It
+ * can't be undone, so it isn't every admin's, as deleting and restoring are, and never an agent's, a
+ * token's or a connected app's, however wide. 403 otherwise.
+ */
+async function requireSignedInOwner(access: Repo.ContextAccess): Promise<void> {
+  const c = Can.decidingClaims(access.claims);
+  if (c?.kind !== "user" || c.credential.kind !== "signed-in")
+    throw new HttpError({
+      status: 403,
+      type: "sign-in-required",
+      message:
+        "Deleting a repository for good can't be undone, so a person does it, signed in: never an agent or a token",
+    });
+  const { entity, ports } = access.context;
+  if (c.id === entity.ownerId || c.id === entity.tenantId) return;
+  if (!(await ports.tenant.owns(entity.tenantId, c.id)))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "Only the repository's owner, or an owner of its organization, may delete it for good",
+    });
+}
+
+/**
+ * POST /purge: a deleted repository gone before its window ends, by its owner signed in
+ * (requireSignedInOwner). Recorded as `repo.purged`, who and when on the job row. 202: the purge's
+ * parts drain from the queue. A repeat while purging is 202 too. 404 for someone with no reach here,
+ * before anything else is said; 409 for one that's live, a restore meanwhile included.
  */
 async function purgeRepo(
   access: Repo.ContextAccess,
-  siteAdmin: boolean,
   now: number,
+  /** The name its caller confirmed, if any: 409 when this repository has another. */
+  named?: string,
 ): Promise<void> {
   const { context } = access;
-  let by: Repo.Actor | null = null;
-  if (!siteAdmin) {
-    const { subject } = await can(access, "members:admin", { deleted: true });
-    by = actorOf(subject);
-  } else {
-    const c = Can.decidingClaims(access.claims);
-    by =
-      c?.kind === "service" && c.acting.kind === "for"
-        ? { accountId: c.acting.id, ownerId: null }
-        : null;
-  }
-  if (context.entity.state === "live")
-    conflict("the repository isn't deleted: delete it first");
-  context.storage.transactionSync(() => {
-    beginPurge(context, by, now);
+  const { subject } = await can(access, "members:admin", { deleted: true });
+  await requireSignedInOwner(access);
+  AuditActs.byCaller(access, { now }, () => {
+    const name = RepoSql.select(context.sql)?.name;
+    if (
+      named !== undefined &&
+      name !== undefined &&
+      name.toLowerCase() !== named.toLowerCase()
+    )
+      conflict(`this repository is named ${name}, not ${named}`);
+    if (
+      !beginPurge(context, actorOf(subject), now) &&
+      RepoSql.select(context.sql)?.state === "live"
+    )
+      conflict("the repository isn't deleted: delete it first");
   });
 }
 
@@ -510,12 +573,7 @@ async function transferRepo(
       use: "push",
       repo: true,
     });
-    if (!held.ok)
-      throw new HttpError({
-        status: 403,
-        type: "over-limit",
-        message: held.message,
-      });
+    if (!held.ok) throw overLimit(held);
     reservationId = held.reservationId;
   }
   let moved = await context.ports.directory.move(
@@ -555,7 +613,7 @@ async function transferRepo(
           ? "the new owner already has a repository named " + before.name
           : "the new owner isn't a live account",
     });
-  return context.storage.transactionSync(() => {
+  return AuditActs.byCaller(access, { now, toTenant: t.toTenant }, () => {
     const current = liveRow(context);
     if (current.ownerId !== t.from || t.generation <= current.generation) {
       // Another transfer won while the directory moved: list the row at the owner that holds.
@@ -669,7 +727,7 @@ function enqueueTransfer(context: Repo.Context, j: TransferJob): void {
   const settles = j.reservationId === null ? 1 : 0;
   context.sql.exec(
     "INSERT INTO repo_transfer (generation, from_id, from_tenant, to_id, to_tenant, reservation_id, bytes, " +
-      "uncounted, settled, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (generation) DO NOTHING",
+      "uncounted, settled, started_at, cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (generation) DO NOTHING",
     j.generation,
     j.fromId,
     j.fromTenant,
@@ -680,6 +738,7 @@ function enqueueTransfer(context: Repo.Context, j: TransferJob): void {
     settles,
     settles,
     j.now,
+    RepoSql.causeNow(context.sql),
   );
   QueueSql.enqueue(
     context.sql,

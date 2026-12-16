@@ -29,6 +29,7 @@ const PRODUCED: readonly QueueProducer[] = [
   { binding: "SessionMovedQueue", queue: "githost-session-moved" },
   { binding: "MemberLeftQueue", queue: "githost-member-left" },
   { binding: "UsageNoticeQueue", queue: "githost-usage-notice" },
+  { binding: "ModStartQueue", queue: "githost-mod-start" },
 ];
 
 export const resources: ResourcesOf = (mode) => {
@@ -96,6 +97,9 @@ export const resources: ResourcesOf = (mode) => {
       ...VERIFY_VARS,
       PUBLIC_ORIGIN: LOCAL_ORIGIN,
       VAPID_SUBJECT: "",
+      // A stand-in push service's origin, for tests (src/inbox/push/push-service.ts): "" is the browser
+      // vendors' alone, as every deploy has it.
+      PUSH_ORIGINS: "",
       // What a saved key is sealed to, the engine's public half (config/keys.ts). "": none is kept.
       KEYS_PUBLIC_KEYS: "",
       // Imports' direct parts (src/imports): "" is unset, and parts come through RepoService.

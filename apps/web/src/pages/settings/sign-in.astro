@@ -12,6 +12,7 @@ import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
+import Label from "../../components/Label.astro";
 import ProviderMark from "../../components/ProviderMark.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
@@ -93,11 +94,12 @@ const describe = (i: Linked) => i.email ?? `${i.providerName} account ${i.subjec
                   <div class="set-who">
                     <span class="set-icon"><ProviderMark id={i.provider} size={16} /></span>
                     <div class="set-row-main">
-                      <p class="set-row-h"><span class="set-name">{i.providerName}</span> <span class="set-kind">{describe(i)}</span></p>
-                      <p class="set-row-d">
-                        Linked <Time at={i.createdAt} format="long" />{" · "}{i.lastUsedAt ? <>last used <Time at={i.lastUsedAt} /></> : "never used"}
-                        {!i.enabled && " · this provider is no longer enabled here"}
-                      </p>
+                      <p class="set-row-h"><span class="set-name">{i.providerName}</span>{!i.enabled && <> <Label size="sm" variant="attention">No longer enabled here</Label></>}</p>
+                      <dl class="set-facts">
+                        <div><dt>Account</dt><dd>{describe(i)}</dd></div>
+                        <div><dt>Linked</dt><dd><Time at={i.createdAt} format="long" /></dd></div>
+                        <div><dt>Last used</dt><dd>{i.lastUsedAt ? <Time at={i.lastUsedAt} /> : "Never"}</dd></div>
+                      </dl>
                     </div>
                   </div>
                   {confirm !== i && (
@@ -149,9 +151,9 @@ const describe = (i: Linked) => i.email ?? `${i.providerName} account ${i.subjec
   </div>
 </SettingsLayout>
 <style>
+  /* Why there's no Unlink: a fact about this one, in ink. */
   .si-only {
-    font-size: var(--text-meta);
-    color: var(--fg-subtle);
+    font-size: var(--text-sm);
   }
   .si-link {
     flex-direction: column;

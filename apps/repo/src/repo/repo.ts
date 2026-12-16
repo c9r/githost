@@ -9,6 +9,7 @@
 // @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
 
 import type { HooksService } from "@githost/hooks/client";
+import type * as Inbound from "@githost/lib/inbound";
 import type * as ForksPort from "../forks/forks-port.ts";
 import type * as BeaconPort from "./beacon-port.ts";
 import type * as CrossRefsPort from "./cross-refs-port.ts";
@@ -63,6 +64,8 @@ interface RepoPage<T> {
 interface RepoPageParams {
   readonly cursor?: string | undefined;
   readonly limit?: number | undefined;
+  /** Items to pass over first, at most MAX_SKIP (a page asked by its number); 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 const MAX_PAGE = 100;
@@ -285,6 +288,13 @@ interface RepoPorts {
   readonly webhooks: WebhooksPort.Port;
   /** The hooks leaf (pushhooks-write.ts); absent: env's HooksService binding. */
   readonly hooks?: HooksService;
+  /** Where a hook's `$.start` goes (pushhooks-start.ts); absent: env's ModStartQueue, which auth consumes. */
+  readonly starts?: RepoStartsPort;
+}
+
+/** A hook's start, for auth to check at the agent (githost-mod-start). */
+interface RepoStartsPort {
+  send(message: Inbound.ModStartMessage): Promise<void>;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */
@@ -303,6 +313,9 @@ interface RepoCreateBody {
   readonly name: string;
   readonly visibility?: RepoVisibility | undefined;
   readonly description?: string | null | undefined;
+  readonly homepage?: string | null | undefined;
+  /** Settings that differ from the defaults. */
+  readonly settings?: Partial<RepoSettings> | undefined;
 }
 
 /** What RepoService's create answers: 201. */
@@ -321,6 +334,7 @@ interface RepoDomainAccess {
 export type {
   RepoContext as Context,
   RepoPorts as Ports,
+  RepoStartsPort as StartsPort,
   RepoContextAccess as ContextAccess,
   RepoDomainAccess as DomainAccess,
   AccountId,

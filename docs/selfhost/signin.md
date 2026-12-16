@@ -6,9 +6,6 @@ order: 2
 
 # Sign-in
 
-> [Installing your own githost isn't ready yet](index.md). How sign-in works is below. The parts about setting it up
-> with `pnpm selfhost` describe the command before it was rebuilt, so don't rely on them.
-
 Users sign in to githost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and users can use a token too, as a fallback and for recovery.
 
 This page is for whoever runs a githost instance, once it's running ([Installing](index.md)). It's how people get in: which providers to turn on, registering githost with each, who may join, and recovering when sign-in fails.
@@ -23,7 +20,7 @@ https://<host>/signin/google/callback
 https://<host>/signin/oidc/callback
 ```
 
-The sections below cover registering with each provider, the `signin` settings, and who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
+The sections below cover registering with each provider, the `signin` settings, and who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` reads each provider's client id and secret from the secrets folder ([Configuration](#configuration)) and sets them as the `auth` Worker's secrets on every run. It needs at least one provider before it creates anything, even with `--plan`.
 
 Agents don't sign in this way. They use tokens that users create for them ([Agents](../using/agents.md)).
 
@@ -46,19 +43,19 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
 
 ## Configuration
 
-| Name                        | Kind   | What                                                                                                                                                                                        |
-| --------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AUTH_SEAL_KEYS` | secret | The keys that sign the sign-in flow's cookies. Changing them only cancels sign-ins in progress. |
-| `ADMIN_CLAIM`               | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
-| `GITHUB_CLIENT_ID`          | secret | GitHub OAuth app's client ID                                                                                                                                                                |
-| `GITHUB_CLIENT_SECRET`      | secret | Its client secret                                                                                                                                                                           |
-| `AUTH_GITHUB_URL`           | var    | Optional: a GitHub Enterprise Server's origin (default `https://github.com`)                                                                                                                |
-| `GOOGLE_CLIENT_ID`          | secret | Google OAuth client ID                                                                                                                                                                      |
-| `GOOGLE_CLIENT_SECRET`      | secret | Its client secret                                                                                                                                                                           |
-| `AUTH_OIDC_ISSUER`          | var    | Your provider's issuer URL, exactly as its discovery document states it                                                                                                                     |
-| `OIDC_CLIENT_ID`            | secret | The client (application) ID                                                                                                                                                                 |
-| `OIDC_CLIENT_SECRET`        | secret | Its client secret                                                                                                                                                                           |
-| `AUTH_OIDC_NAME`            | var    | What the sign-in button says: "Continue with _Okta_" (default "Single sign-on")                                                                                                             |
+| Name                   | Kind   | What                                                                                                                                                                                        |
+| ---------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_SEAL_KEYS`       | secret | The keys that sign the sign-in flow's cookies. Changing them only cancels sign-ins in progress.                                                                                             |
+| `ADMIN_CLAIM`          | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
+| `GITHUB_CLIENT_ID`     | secret | GitHub OAuth app's client ID                                                                                                                                                                |
+| `GITHUB_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_GITHUB_URL`      | var    | Optional: a GitHub Enterprise Server's origin (default `https://github.com`)                                                                                                                |
+| `GOOGLE_CLIENT_ID`     | secret | Google OAuth client ID                                                                                                                                                                      |
+| `GOOGLE_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_OIDC_ISSUER`     | var    | Your provider's issuer URL, exactly as its discovery document states it                                                                                                                     |
+| `OIDC_CLIENT_ID`       | secret | The client (application) ID                                                                                                                                                                 |
+| `OIDC_CLIENT_SECRET`   | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_OIDC_NAME`       | var    | What the sign-in button says: "Continue with _Okta_" (default "Single sign-on")                                                                                                             |
 
 The callback (redirect) URLs to register are below, where `https://git.example.com` stands for your `PUBLIC_ORIGIN`:
 

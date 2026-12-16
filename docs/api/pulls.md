@@ -90,8 +90,10 @@ doesn't take or a merge that can't happen, `409` for a stale `sha` on merge, and
 invalid input. Readers may open issues and comment, as on GitHub; triage (labels, assignees,
 milestones, others' issues) needs the triage role or above.
 
-**Paging:** `?per_page=` (30, at most 100), and follow `Link: rel="next"`, which carries a cursor. There's
-no `last`, `first` or `prev`, and a `page` other than 1 is `422`.
+**Paging:** `?page=1&per_page=30` (`per_page` at most 100), with GitHub's `Link` header while
+there's more (`rel="next"`). Follow it, or count pages to at most 10,000 items in
+([lists](v3.md)); a number past that, or on a list without numbers (an issue's timeline, review
+threads), is a 422.
 
 **Who may do what** (today's grants; becomes `can()` actions): readers read, open issues and
 pull requests, comment, react, and edit or close their own; writers also triage (labels,
@@ -108,12 +110,22 @@ review_requested, review_request_removed, and the issue actions), `issue_comment
 edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `title`, `pull`,
 action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
 "title"}, "participants": [{"login", "reason", "reach"?}]}` (reason: `author`, `assign`, `mention` for
-`@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
-the notify consumer expands it to every member who reads the repository), `comment`,
-`review_requested`, `state_change`; the actor is left out). Every participant and every member of
-a mentioned team is notified, however many: the consumer delivers them in pages of 50 recipients and
-50 of each team's members, in login order, each page a moment after the last. One text mentions at
-most 10 teams.
+`@login` in a body, `team_mention` for `@org/team`, `comment`, `review_requested`, `state_change`;
+the actor is left out).
+
+**Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
+the repository is the organization's and the writer is its member (so a CI job's own token tells
+none). Where the owner has an agent of that name, `@owner/name` is the agent, as its link shows. It
+counts in an issue's or a pull request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
+submitted. An edited body tells only the teams it adds, and an edited comment tells no one. Everyone
+on a team is told: the first 100 people with the write, the rest within moments.
+
+**How many one text tells.** The first 20 people it names, and the first 10 agents and teams written
+as `@owner/name`. A review and its line comments share one limit of 10 teams. A text naming more is
+still posted, and the answer says who wasn't told: REST in `x-githost-not-told` (the first 50 of
+their logins, comma-separated), MCP and the web in words. GraphQL doesn't say. A review also tells at
+most 50 people by name in all, and no answer says who was past that yet. Submitting a pending review
+reports the names in its summary and its line comments together.
 
 ### Issues
 
@@ -350,11 +362,13 @@ newest commits, `unstable` when a check that isn't required fails, else `clean`.
 
 #### `PATCH /api/v3/repos/:owner/:repo/pulls/:number`
 
-`{"title"?, "body"?, "state"?: "open"|"closed"}` (the author, or triage).
+`{"title"?, "body"?, "state"?: "open"|"closed", "base"?}`: the author or triage; for a new `base`,
+the author or someone with write access. `base` is a branch of this repository, and the pull request has to be open. `422` for
+a branch that doesn't exist, the head's own branch, one already at the head's commit, or one the head has
+another open pull request into.
 
-**Not in this route yet:** a new `base` is `422`, and `draft` is ignored. Change either with MCP's
-`update_pull_request` or on the pull request's page, and the draft state with GraphQL too, as on GitHub
-(`gh pr ready`). Marking one ready lets an auto-merge it was waiting for go ahead. Converting it to a
+**`draft` is ignored here,** as on GitHub: change it with GraphQL (`gh pr ready`), MCP's
+`update_pull_request`, or on the pull request's page. Marking one ready lets an auto-merge it was waiting for go ahead. Converting it to a
 draft turns auto-merge off and takes it out of the merge queue.
 
 **A new base** dismisses every approval: each was given to what the pull request changed on the old one,
@@ -364,6 +378,7 @@ and auto-merge turns off unless whoever changed the base is its enabler. The bas
 changes nothing.
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`, `GET …/files`
+
 Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
 `{"filename", "status", "additions", "deletions", "changes", "patch"?, "previous_filename"?,
 "blob_url", "raw_url", "contents_url"}`. Paged (`per_page` ≤ 100): the engine builds only the
@@ -397,7 +412,7 @@ GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); h
 PUT `{"merge_method"?: "merge"|"squash"|"rebase", "commit_title"?, "commit_message"?}` (whoever
 may merge into the base) → `200 pull`, whose `auto_merge` is GitHub's `{"enabled_by": user,
 "merge_method", "commit_title", "commit_message"}` (`null` when off). 422 if the pull request is
-merged, closed or a draft, or the repository doesn't allow it (`allow_auto_merge`, off until set). The repository then merges it **as the enabler**, with the enabler's
+merged, closed or a draft, or the repository doesn't allow it (`allow_auto_merge`, off until one of its admins sets it with `PATCH /api/v3/repos/{owner}/{repo}`; the refusal says so). The repository then merges it **as the enabler**, with the enabler's
 merge blockers, as soon as it has none: re-checked when a review is submitted or dismissed, a
 check on the head changes, a thread is resolved, the head or base moves, or the protection rule
 changes. A change that touches many pull requests re-checks them all, 20 at a time, each page a
@@ -442,8 +457,9 @@ A pull request enters the queue in one of two ways:
 Either way, the pull request must satisfy the rest of the rule first, including the required
 checks at its head.
 
-**Leaving.** GraphQL's `dequeuePullRequest` takes it out, as does the pull request's page; the enqueuer,
-the author, or anyone who may merge can do this. REST has no route for it yet.
+**Leaving.** `DELETE /pulls/:number/queue` takes it out and answers 204, whether or not it was in the
+queue, as do GraphQL's `dequeuePullRequest` and the pull request's page. The enqueuer, the author, or
+anyone who may merge can do this.
 
 **Reading the queue.**
 
@@ -492,8 +508,9 @@ the author, or anyone who may merge can do this. REST has no route for it yet.
   - **The branch moving outside the queue** (a bypass push) rebuilds every group.
 - **Events.** Each entry and removal is a `pull_request` event (`enqueued`, and `dequeued` with
   GitHub's `reason`). The timeline gets `added_to_merge_queue` and
-  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`). A pull request an agent entered leaves when
-  the agent is stopped, as `MANUAL` with no actor.
+  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`). A pull request an agent entered leaves
+  once the agent is stopped, as `MANUAL` with no actor: when its group is next built or lands, or when the
+  pull request or the queue is next read.
 
 **Who owns the temporary refs.** They are the queue's alone: pushes to them are refused
 wherever the branch has a queue. Elsewhere such a name is an ordinary branch. Their creation,

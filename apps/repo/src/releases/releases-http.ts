@@ -4,12 +4,14 @@
 // caller's seal for the reserve and the download, so can() decides as for the caller; for the
 // uploader's id for the complete, which comes after the upload, when that seal may have expired.
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
+import { MAKE_LATEST } from "./releases.ts";
 import type * as Releases from "./releases.ts";
 import * as ReleasesOps from "./releases-ops.ts";
 import { RELEASES_ROUTES } from "./releases-routes.ts";
@@ -26,6 +28,7 @@ function parseCreate(body: unknown): Releases.Create {
     body: Parse.nullableStr(b["body"], "body"),
     draft: Parse.optBool(b["draft"], "draft"),
     prerelease: Parse.optBool(b["prerelease"], "prerelease"),
+    makeLatest: Parse.optOneOf(MAKE_LATEST, b["makeLatest"], "makeLatest"),
   };
 }
 
@@ -38,6 +41,7 @@ function parsePatch(body: unknown): Releases.Patch {
     body: Parse.nullableStr(b["body"], "body"),
     draft: Parse.optBool(b["draft"], "draft"),
     prerelease: Parse.optBool(b["prerelease"], "prerelease"),
+    makeLatest: Parse.optOneOf(MAKE_LATEST, b["makeLatest"], "makeLatest"),
   };
 }
 
@@ -97,6 +101,7 @@ async function routeReleases(
         await ReleasesOps.listReleases(access, {
           before: Parse.queryInt(url, "before"),
           limit: Parse.queryLimit(url, DEFAULT_LIMIT),
+          skip: skipParam(url),
         }),
       );
     case "POST /releases":
