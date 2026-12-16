@@ -25,7 +25,7 @@ import Layout from "../../../../layouts/Layout.astro";
 import IssueFile from "../../../../components/record/IssueFile.astro";
 import { ApiError } from "../../../../lib/api";
 import { after, failure } from "../../../../lib/collab-forms";
-import { repoParam } from "../../../../lib/format";
+import { issuePath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { reachChoices } from "../../../../lib/reach";
 import { issueFilePath } from "../../../../lib/record";
@@ -45,7 +45,10 @@ if (found instanceof Response) return found;
 const repo = found.detail;
 const s = Astro.locals.services;
 const code = await s.code();
-const here = issueFilePath(name, path);
+// Where the page is: its number, as a numbered issue's (/issues/12, which [n].astro answers by
+// drawing this page), once the index has given it one; else its path. A form posts to the path.
+let here = issueFilePath(name, path);
+const byNumber = Astro.locals.issueByNumber === true;
 const place = { repoId: found.repoId, full: name };
 // Record writes commit on the default branch.
 const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
@@ -73,13 +76,15 @@ const isConflict = (e: unknown): boolean => (e instanceof HttpError || e instanc
 
 if (Astro.request.method === "POST") {
   // A write names the file, so find it first; one that can't be found is refused by the write.
-  await first.catch(() => undefined);
+  const numbered = (await first.catch(() => null))?.file.number ?? null;
+  if (numbered !== null) here = issuePath(name, numbered);
   const form = await Astro.request.formData().catch(() => null);
   const field = (key: string): string => {
     const v = form?.get(key);
     return typeof v === "string" ? v : "";
   };
-  const text = field("markdown").trim();
+  // The page's composer is the numbered issue's (Composer.astro): its comment is `body`; an edit's is `markdown`.
+  const text = (field("markdown") || field("body")).trim();
   const act = field("action");
   const shown = field("base");
   // The blob a write is based on: the one the page showed.
@@ -182,7 +187,10 @@ const data = await load(Astro, async () => {
 if (data instanceof Response) return data;
 // A file that isn't an issue file has no issue page.
 if (data.conv === null) return Astro.rewrite("/404");
+// An issue's address is its number, whichever kind it is: its path, linked or typed, comes here.
+const numbered = data.conv.subject.number;
+if (numbered !== null && Astro.request.method !== "POST" && !byNumber) return Astro.redirect(issuePath(name, numbered) + Astro.url.search, 301);
 ---
 <Layout title={`${data.conv.subject.title} · ${repo.name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
-  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text} />
+  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} postTo={issueFilePath(name, path)} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text} />
 </Layout>
