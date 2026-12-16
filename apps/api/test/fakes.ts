@@ -2235,9 +2235,7 @@ async function fakeTenant(
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       assuming: ["One server runs it; I haven't checked."],
-      answered: [
-        { n: 1, at: Date.UTC(2026, 11, 3), path: "decisions/one-server.md" },
-      ],
+      answered: [{ n: 1, at: Date.UTC(2026, 11, 3) }],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -2655,7 +2653,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
   branchesTotal: 2,
   branchesTruncated: true,
   activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "" }],
-  forYou: [],
   project: null,
   projects: [],
   projectsTotal: 0,
@@ -3718,6 +3715,7 @@ function fakePulls(s: Sent): Answer | undefined {
         oid: "f".repeat(40),
         method: "squash",
         merged: true,
+        bypass: null,
       } satisfies Merge.Done,
     };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))

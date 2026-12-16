@@ -836,7 +836,6 @@ const RECORD: Record_.Summary = {
   branchesTotal: 3,
   branchesTruncated: true,
   activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "web" }],
-  forYou: [],
   project: null,
   projects: [RECORD_PROJECT],
   projectsTotal: 1,
@@ -865,7 +864,7 @@ const RECORD: Record_.Summary = {
     decided: [],
     decidedMore: false,
   },
-  issues: { forYou: [], forYouMore: false },
+  issues: { assigned: [], assignedMore: false },
 };
 
 /** A board's card, as the Repo answers it: an open issue file at the root, with what `c` says. */
@@ -3066,12 +3065,11 @@ describe("the issue tools", () => {
     );
   });
 
-  it("comment and review_pull_request send whom the text mentions and how they hear it", async () => {
+  it("comment and review_pull_request send whom the text mentions, and leave how they hear it to the Repo", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     // `@owner/name` is the owner's agent where it has one (scout), else a team, which the Repo looks for (core).
     const said = {
       markdown: "@mona/scout and @mona/core, look",
-      reach: { "mona/scout": "now" },
     };
     const teams = { mentionedTeams: ["core"] };
     await callTool(w, w.accounts.person.token, "comment", {
@@ -3084,24 +3082,17 @@ describe("the issue tools", () => {
       number: 8,
       event: "COMMENT",
       body: said.markdown,
-      reach: said.reach,
     });
-    expect(
-      w
-        .repoCalls()
-        .filter((s) => s.to === "repo")
-        .map((s) => s.body),
-    ).toMatchObject([
-      { mentions: [SCOUT], ...teams, reach: { [String(SCOUT)]: "now" } },
-      { mentions: [SCOUT], ...teams, reach: { [String(SCOUT)]: "now" } },
+    const sent = w
+      .repoCalls()
+      .filter((s) => s.to === "repo")
+      .map((s) => s.body);
+    expect(sent).toMatchObject([
+      { mentions: [SCOUT], ...teams },
+      { mentions: [SCOUT], ...teams },
     ]);
-    const bad = await callTool(w, w.accounts.person.token, "comment", {
-      repo: "mona/kiosk",
-      number: 7,
-      markdown: said.markdown,
-      reach: { "mona/scout": "soon" },
-    });
-    expect(at(bad.body, "result", "isError")).toBe(true);
+    // Who wrote it decides how each hears it: the Repo judges that, not the caller.
+    expect(JSON.stringify(sent)).not.toContain("reach");
   });
 
   it("takes a text as markdown or body, whichever the tool names it, and refuses two different ones", async () => {
@@ -3508,7 +3499,6 @@ describe("comments on a pull request's lines", () => {
             markdown: "@mona/scout, why did this go?",
           },
         ],
-        reach: { "mona/scout": "now" },
       },
     );
     expect(at(r.body, "result", "isError")).toBeUndefined();
@@ -3526,7 +3516,6 @@ describe("comments on a pull request's lines", () => {
           side: "LEFT",
           body: "@mona/scout, why did this go?",
           mentions: [SCOUT],
-          reach: { [String(SCOUT)]: "now" },
         },
       ],
     });
@@ -3978,7 +3967,7 @@ describe("the merge tools", () => {
         open_total: 1,
         decided_more: false,
       },
-      issues: { for_you: [], for_you_more: false },
+      issues: { assigned: [], assigned_more: false },
     });
     expect(
       w
@@ -4914,6 +4903,30 @@ describe("whoami", () => {
     );
     // The Tenant didn't answer: who it is and what it's for doesn't wait on that.
     expect(at(out, "around_error")).toMatch(/couldn't be read/);
+  });
+
+  it("says which commit githost runs and since when, or null where no deploy tagged it", async () => {
+    const deployed = fakeWorld({
+      account: accountAnswer,
+      repo: repoAnswer,
+      version: { tag: "997da5bd4", timestamp: "2026-12-16T09:40:00.123456Z" },
+    });
+    const r = await callTool(
+      deployed,
+      deployed.accounts.agent.token,
+      "whoami",
+      {},
+    );
+    expect(at(r.body, "result", "structuredContent", "githost")).toEqual({
+      commit: "997da5bd4",
+      deployed_at: "2026-12-16T09:40:00.123Z",
+    });
+    const local = fakeWorld({ account: accountAnswer, repo: repoAnswer });
+    const l = await callTool(local, local.accounts.agent.token, "whoami", {});
+    expect(at(l.body, "result", "structuredContent", "githost")).toEqual({
+      commit: null,
+      deployed_at: null,
+    });
   });
 
   it("says what the agent is on and those around it, without what it can't read or when that was said", async () => {

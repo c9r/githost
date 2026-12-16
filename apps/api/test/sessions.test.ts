@@ -226,6 +226,13 @@ describe("REST v3 agent sessions", () => {
       pace: { usd_per_hour: 2, usd_last_day: 9.5 },
       low_since: "2023-11-14T22:13:20Z",
     });
+    // Who it came from, and whose budget it spends from.
+    const mona: unknown = expect.any(String);
+    expect(Reflect.get(Object(r.body), "funded_by")).toEqual([
+      { by: mona, usd: 3 },
+      { by: null, usd: 2 },
+    ]);
+    expect(Reflect.get(Object(r.body), "spends_from")).toEqual(mona);
     // $3.50 left at $9.50 a day is a little under nine hours.
     const out: unknown = Reflect.get(Object(r.body), "runs_out_at");
     const hours = (Date.parse(String(out)) - Date.now()) / 3_600_000;

@@ -73,8 +73,6 @@ repositories you can read into one stream you pull.
 **Fine-grained token.** A token that reaches only the repositories and permissions you give it,
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
 
-**For you.** Lines under a heading called "For you" in a status or plan file, which the
-Overview tab lists as asks for the repository's people. [Overview](overview.md#for-you-asking-people-for-a-decision)
 
 **Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. An agent's
 grant lies inside its maker's. [Agents](agents.md#agents-that-start-agents-and-their-grants)
@@ -107,7 +105,7 @@ the pull request, and never refuses because of it.
 
 **Overview tab.** Every repository's first tab: its description and README, how to clone and
 push to it, who has access and what happened lately, and, where its files hold them, its status,
-what's for you, its projects and what changed. [Overview](overview.md)
+the issues assigned to you, its projects and what changed. [Overview](overview.md)
 
 **Plan.** The file that says what a project intends, and why: `PLAN.md`, unless
 `.githost/config` names another.

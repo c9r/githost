@@ -877,7 +877,6 @@ function legacyRepo(request: Request): Response {
           branches: [],
           branchesTotal: 0,
           activity: [],
-          forYou: [],
           pending: false,
           computedAt: LEGACY_PUSH,
           project: null,
@@ -2840,7 +2839,6 @@ export class RepoDomain {
             project: "csv",
           },
         ],
-        forYou: [],
         pending: false,
         computedAt: now - H,
         project: csv ? csvProject : null,
@@ -2861,7 +2859,7 @@ export class RepoDomain {
         decisions: null,
         issues: csv
           ? {
-              forYou: [
+              assigned: [
                 {
                   path: "issues/csv/quoting.md",
                   project: "csv",
@@ -2883,7 +2881,7 @@ export class RepoDomain {
                   pastDue: false,
                 },
               ],
-              forYouMore: false,
+              assignedMore: false,
             }
           : null,
       });

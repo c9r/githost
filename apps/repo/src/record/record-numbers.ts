@@ -802,7 +802,6 @@ async function comment(
   post: {
     readonly body: string;
     readonly mentions: readonly Repo.AccountId[];
-    readonly reach: Issues.ReachChoices;
   },
   now: number,
 ): Promise<Issues.CommentVal> {
