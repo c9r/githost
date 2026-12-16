@@ -916,9 +916,12 @@ function repoAnswer(s: Sent): Answer {
               rank: null,
               assignees: [],
               labels: [],
-              due: null,
+              due: i === 1 ? "2026-01-01" : null,
+              pastDue: i === 1,
               parent: null,
-              branch: null,
+              children: i === 1 ? { total: 2, closed: 0, late: 1 } : null,
+              branch: i === 1 ? "plan" : null,
+              diverged: i === 1,
               comments: 0,
             })),
           },
@@ -4941,6 +4944,21 @@ describe("board, schema, promote, overlaps, session", () => {
       assignees: [],
       labels: [],
       due: null,
+    });
+    // What a card says beside its title: past due, its children with how many are late, and a
+    // version read from a branch that both sides changed.
+    expect(at(board, "columns", 0, "top", 1)).toEqual({
+      path: "issues/a1.md",
+      number: 2,
+      title: "Card 1",
+      rank: null,
+      assignees: [],
+      labels: [],
+      due: "2026-01-01",
+      past_due: true,
+      children: { total: 2, closed: 0, late: 1 },
+      branch: "plan",
+      diverged: true,
     });
     expect(at(board, "columns", 0, "more")).toBe(4);
     expect(at(board, "columns", 0, "rest")).toMatch(
