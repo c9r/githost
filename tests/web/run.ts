@@ -494,7 +494,7 @@ async function until<T>(
     }
     if (Date.now() - t > 15_000)
       throw new Error(
-        `${what}: not caught up after 15 s; last saw ${(JSON.stringify(last) ?? "nothing").slice(0, 600)}`,
+        `${what}: not caught up after 15 s; last saw ${String(JSON.stringify(last)).slice(0, 600)}`,
       );
     await new Promise((r) => setTimeout(r, 250));
   }
