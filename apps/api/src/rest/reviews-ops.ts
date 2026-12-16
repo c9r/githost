@@ -30,7 +30,7 @@ async function postEvent(
 ): Promise<Response> {
   const [n, reviewId] = [numberOf(number), numberOf(id)];
   const { deps, body } = await writing(call);
-  const review = await Reviews.submitReview(
+  const { review, said } = await Reviews.submitReview(
     deps,
     owner,
     name,
@@ -38,8 +38,8 @@ async function postEvent(
     reviewId,
     body,
   );
-  // Its summary's names, given now or kept from the draft; not its line comments'.
-  return tellingLeftOut(json(review), owner + "/" + name, [review.body]);
+  // Whom its summary and its drafts name, told together now.
+  return tellingLeftOut(json(review), owner + "/" + name, said);
 }
 
 /**

@@ -465,10 +465,10 @@ or narrow its grant.
   `GET /api/v3/users/<agent>/budget` shows `pace` (`usd_per_hour` while it works, `usd_last_day`),
   `runs_out_at` (when what it has left is gone at the last day's pace; null when that's over a year off,
   or it spent nothing) and `low_since`.
-- **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain
-  or a site administrator; an agent funds the agents it made, out of its headroom. One that had spent
-  its budget is told
-  (reason `budget`) and goes on in the same session, with its memory: `resumed: true`.
+- **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain,
+  an owner of its organization or a site administrator; an agent funds the agents it made, out of its
+  headroom. One that had spent its budget is told (reason `budget`) and goes on in the same session,
+  with its memory: `resumed: true`.
 - **Returned on retire.** Only retiring hands budget back: what the agent left unspent returns to
   its creator, its spend stays spent, and the agents it made move up holding their budgets. Stopping
   is a pause: a stopped agent keeps its budget.
