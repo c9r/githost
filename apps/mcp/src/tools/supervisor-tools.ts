@@ -383,8 +383,10 @@ const agents: Tool = {
   ),
   annotations: { title: "Your reports", ...READ },
   purpose: "agents",
-  // The directory read for `under`, the tree, its creators' names.
-  bound: 3,
+  otherPurposes: ["reads"],
+  // The directory read for `under`, the tree, its creators' names, which goals' repositories the
+  // caller reads.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const after = str(a, "after") ?? null;
@@ -410,6 +412,7 @@ const agents: Tool = {
       ctx.directory,
       page.agents.flatMap((g) => (g.creatorId === null ? [] : [g.creatorId])),
     );
+    const reads = await goalsRead(ctx, page.agents);
     return toolResult(false, {
       agents: page.agents.map((g) => ({
         login: g.key.login,
@@ -419,7 +422,8 @@ const agents: Tool = {
         children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
-        on: g.goal,
+        // A goal on a repository the caller can't read says nothing of it.
+        on: g.goal !== null && reads.has(goalRepo(g.goal)) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
@@ -427,6 +431,39 @@ const agents: Tool = {
     });
   },
 };
+
+/** A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`. */
+function goalRepo(goal: string): string {
+  return (/^[^#:]+/.exec(goal)?.[0] ?? "").toLowerCase();
+}
+
+/** Which of the page's goals' repositories the caller reads, lower-cased: one read, or none. */
+async function goalsRead(
+  ctx: ToolContext,
+  agents: readonly { readonly goal: string | null }[],
+): Promise<ReadonlySet<string>> {
+  const repos = [
+    ...new Set(
+      agents.flatMap((g) => (g.goal === null ? [] : [goalRepo(g.goal)])),
+    ),
+  ].filter((r) => /^[^/]+\/[^/]+$/.test(r));
+  if (repos.length === 0) return new Set();
+  const answer = await ctx.call(
+    "repo",
+    (token) =>
+      ReadsClient.readable(
+        { RepoService: ctx.bindings.RepoService, token },
+        {
+          names: repos.map((r) => ({
+            owner: r.slice(0, r.indexOf("/")),
+            name: r.slice(r.indexOf("/") + 1),
+          })),
+        },
+      ),
+    "reads",
+  );
+  return new Set(answer.found.map((f) => f.asked.toLowerCase()));
+}
 
 const agent: Tool = {
   name: "agent",

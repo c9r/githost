@@ -3211,7 +3211,7 @@ describe("the merge tools", () => {
 
 describe("the supervisor tools", () => {
   it("agents reads the tree below the caller: a person's from the top, an agent's below it, or below `under`", async () => {
-    const w = fakeWorld({ account: accountAnswer });
+    const w = fakeWorld({ account: accountAnswer, reads: answerFor });
     const r = await callTool(w, w.accounts.person.token, "agents", {});
     expect(at(r.body, "result", "structuredContent")).toMatchObject({
       agents: [
@@ -3248,6 +3248,34 @@ describe("the supervisor tools", () => {
         "isError",
       ),
     ).toBe(true);
+  });
+
+  it("agents shows what an agent is on only where the caller reads its repository", async () => {
+    const w = fakeWorld({
+      // The goal is on mona/secret, which the caller doesn't read (answerFor finds mona/kiosk only).
+      account: (s) => {
+        const answer = accountAnswer(s);
+        if (!s.path.startsWith("/agents?")) return answer;
+        const [agent] = [at(answer.body, "agents")].flat();
+        return {
+          ...answer,
+          body: {
+            agents: [{ ...Object(agent), goal: "mona/secret#4" }],
+            next: null,
+          },
+        };
+      },
+      reads: answerFor,
+    });
+    const r = await callTool(w, w.accounts.person.token, "agents", {});
+    expect(
+      at(r.body, "result", "structuredContent", "agents", 0, "on"),
+    ).toBeNull();
+    expect(JSON.stringify(r.body)).not.toContain("secret");
+    const asked = w.repoCalls().find((c) => c.path === "/reads/readable");
+    expect(at(asked?.body, "names")).toEqual([
+      { owner: "mona", name: "secret" },
+    ]);
   });
 
   it("agent finds the report by name, reads its newest sessions and names who started them", async () => {

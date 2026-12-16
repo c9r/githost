@@ -1673,7 +1673,6 @@ async function listedOf(
       session: listed?.session ?? Session.NO_SESSION,
       usage: listed?.usage ?? null,
       budget: listed?.budget ?? null,
-      goal: listed?.goal ?? null,
     };
   });
 }
@@ -1723,9 +1722,16 @@ async function listTree(
   return {
     agents: page.flatMap((r, i) => {
       const one = listed[i];
+      // What it's on: the viewer may not read its repository (AgentsInTree).
+      const goal =
+        SessionSql.selectListed(
+          context.sql,
+          context.entity.accountId,
+          r.accountId,
+        )?.goal ?? null;
       return one === undefined
         ? []
-        : [{ ...one, depth: r.depth, children: r.children }];
+        : [{ ...one, depth: r.depth, children: r.children, goal }];
     }),
     next: rows.length > limit ? (page.at(-1)?.path ?? null) : null,
   };

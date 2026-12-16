@@ -101,7 +101,6 @@ const list = {
         session: { state: "none", since: null, session: null },
         usage: null,
         budget: null,
-        goal: null,
       },
     ],
     next: null,

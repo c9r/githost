@@ -187,7 +187,8 @@ interface InTree extends Owned {
 /**
  * The made, live agents below `under` (made by it, by those, and so on), at most `depth` levels
  * down, depth first by name, after the cursor `after` (a page's last path), at most `limit` + 1.
- * `under` null: from the top, the agents no agent here made. Names are joined with U+0001 in a
+ * `under` null: from the top, the agents no live agent here made (one whose maker retired is a root
+ * until it moves up, so it's never in neither place). Names are joined with U+0001 in a
  * path, below any character a name holds, so a subtree sorts together.
  */
 function pageTree(
@@ -201,7 +202,8 @@ function pageTree(
     .exec<OwnedRow & { depth: number; path: string; children: number }>(
       "WITH RECURSIVE T (id, depth, path) AS (" +
         "SELECT accountId, 1, nameLc FROM OwnedAgent WHERE retiredAt IS NULL AND made = 1 AND " +
-        "(CASE WHEN ? IS NULL THEN creatorId NOT IN (SELECT accountId FROM OwnedAgent) " +
+        "(CASE WHEN ? IS NULL THEN creatorId NOT IN (SELECT accountId FROM OwnedAgent " +
+        "WHERE retiredAt IS NULL AND made = 1) " +
         "ELSE creatorId = ? END) " +
         "UNION ALL SELECT o.accountId, T.depth + 1, T.path || char(1) || o.nameLc " +
         "FROM T JOIN OwnedAgent o ON o.creatorId = T.id " +

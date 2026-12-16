@@ -449,6 +449,27 @@ describe("the tree below an agent", () => {
       ["worker", 2, 1],
       ["helper", 3, 0],
     ]);
+    // Its maker retired and the worker not yet moved up: the worker is a root, never in neither place.
+    await within(ACCOUNTS.person, (context) =>
+      context.sql.exec(
+        "UPDATE OwnedAgent SET retiredAt = 1 WHERE accountId = ?",
+        maker.id,
+      ),
+    );
+    const after = await send(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "GET",
+      "/agents?tree=1",
+    );
+    expect(
+      shape(after).agents.filter(([n]) =>
+        ["lead", "worker", "helper"].includes(String(n)),
+      ),
+    ).toEqual([
+      ["worker", 1, 1],
+      ["helper", 2, 0],
+    ]);
   });
 });
 
