@@ -69,6 +69,7 @@ import {
   h1Rule,
   rowRule,
   widthRule,
+  tagHidden,
 } from "./rule.ts";
 import type { Overflow } from "./rule.ts";
 import {
@@ -597,6 +598,7 @@ try {
                     if (o !== null) overflows.push(overflowed(p, view, o));
                   }
                   await openDetails(page);
+                  await page.evaluate(tagHidden);
                   if (RULE !== "overflow")
                     for (const v of await page.evaluate(baselineRule, {
                       debug: flag("--debug"),
@@ -722,6 +724,7 @@ try {
                 const o = await page.evaluate(overflowRule);
                 if (o !== null) overflows.push(overflowed(p, view, o));
                 await openDetails(page);
+                await page.evaluate(tagHidden);
                 for (const v of await page.evaluate(baselineRule, {}))
                   baselines.push(
                     `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
