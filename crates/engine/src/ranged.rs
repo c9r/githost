@@ -880,6 +880,48 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// A pack already in R2 (push-via-r2.md): read from there, only its index written, nothing
+    /// deleted, and asked again (a retry after a cut) the same answer, with one index.
+    #[test]
+    fn a_stored_pack_is_received_from_r2_and_answers_the_same_when_asked_again() {
+        let root = scratch("stored");
+        let (src, pack, tip) = repository(&root, 3, &[]);
+        let tree = line(&src, &["rev-parse", &format!("{tip}^{{tree}}")], b"");
+        let new = line(&src, &["commit-tree", &tree, "-p", &tip, "-m", "stored"], b"");
+        let pushed = git(&src, &["pack-objects", "--revs", "-q", "--stdout"], format!("{new}\n^{tip}\n").as_bytes());
+        let stored = HashMap::from([
+            ("r/old.pack".to_owned(), std::fs::read(&pack).unwrap()),
+            ("r/old.idx".to_owned(), std::fs::read(pack.with_extension("idx")).unwrap()),
+            ("r/new.pack".to_owned(), pushed.clone()),
+        ]);
+        let (url, log, stored) = gateway(stored);
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let receive = || {
+            let r = crate::ReceiveReq {
+                // The body holds only what precedes the pack: here, nothing.
+                body_len: Some(0),
+                key: "r/new.pack".to_owned(),
+                packs: vec!["r/old.pack".to_owned()],
+                tips: vec![new.clone()],
+                protect: vec![("refs/heads/main".to_owned(), tip.clone(), new.clone())],
+                stored: true,
+                ..Default::default()
+            };
+            crate::receive(&cfg, "r", r, &mut &b""[..]).unwrap()
+        };
+        let first = receive();
+        assert!(first.stored && first.objects > 0);
+        let idx = lock(&stored).get("r/new.idx").cloned().expect("its index, beside it");
+        // The answer was lost (a cut): asked again, the same answer, and the same index.
+        let again = receive();
+        assert_eq!(serde_json::to_value(&again).unwrap(), serde_json::to_value(&first).unwrap());
+        assert_eq!(lock(&stored).get("r/new.idx"), Some(&idx));
+        assert_eq!(lock(&stored).get("r/new.pack"), Some(&pushed), "the pack as git sent it");
+        let log = lock(&log).clone();
+        assert!(!log.iter().any(|l| l.starts_with("PUT r/new.pack") || l.starts_with("DELETE") || l.contains("uploads")), "{log:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// A repack drops the packs it merged from the cache while requests that still list them fetch
     /// them again, under the same file names: none may be left a marker whose files went.
     #[test]

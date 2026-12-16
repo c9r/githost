@@ -56,6 +56,7 @@ import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as Commits from "./commits.ts";
 import { overLimit } from "../repo/over-limit.ts";
 
@@ -92,6 +93,7 @@ type TryEnd =
 /** The entries, summed over every directory a commit rewrites, that one commit here may hold. */
 const MAX_DIR_ROWS = 20_000;
 
+  context: Repo.Context,
 function fail(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
 }
