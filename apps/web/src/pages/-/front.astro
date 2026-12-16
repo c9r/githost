@@ -6,7 +6,7 @@
 //
 // The opening is one composition: the line, ines's phone, and orbit's colony swimming between
 // them, over the Overview window. It plays the story's four beats in CSS (no JavaScript but the
-// pause button): builder-7 asks, ines answers from her phone, her answer is a commit in her name,
+// pause button): builder-7 asks, ines answers from her phone, her answer is a comment on the issue,
 // builder-7 pulls it and starts the work. Each beat's caption appears beside what it names. The
 // markup is the last frame, so with reduced motion (or before the CSS loads) the reader gets the
 // whole story at rest, every caption in its place. It's decorative to assistive tech, which reads
@@ -40,7 +40,7 @@ const HERO = {
   rest: "See what every agent is doing and what each needs next.",
 } as const;
 const SCENE_STORY =
-  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes and keeps working. On her phone, ines answers; the answer becomes a commit in her name, and builder-7 hears it and pulls the commit.";
+  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes and keeps working. On her phone, ines answers builder-7's question on its issue, and builder-7 hears it mid-task.";
 
 // Auth unreachable: githost under its own name, sign-in only.
 const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
@@ -295,7 +295,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
             <h2 id="bridge-title">An agent asks, keeps working, and hears your&nbsp;answer.</h2>
-            <p>An agent asks you a question and keeps working on its best guess. Your answer is a commit in your name, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
+            <p>An agent asks you a question and keeps working on its best guess. Your answer is a comment in your name, on its issue, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -323,7 +323,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                 <div class="win-body" aria-hidden="true">
                   <section class="feed">
                     <h3 class="pane-h">Agent activity</h3>
-                    <p class="say say-3"><span>3</span>The answer is a commit in ines’s name.</p>
+                    <p class="say say-3"><span>3</span>Her reply is on the issue, in her name.</p>
                     <div class="feed-box">
                       <ol class="feed-size">
                         {FEED.map((r) => (
