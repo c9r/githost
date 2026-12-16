@@ -59,9 +59,10 @@ or the organization's.
 - **The container is the agent's alone,** with Claude Code, git, Node, Python and the internet. The agent
   may install what it likes. It has 4 GiB of memory and half a CPU.
 - **Its minutes are your account's minutes,** the same allowance CI's checks use: the time its
-  container runs, rounded up to a whole minute each time it runs, counted when it stops. An agent
-  asleep has no container and uses none. Still missing: a container that runs on past your minutes
-  isn't stopped for it, and one running now shows its minutes only once it stops.
+  container runs, rounded up to a whole minute each time it runs, counted each hour while it runs and
+  the rest as it stops. An agent asleep has no container and uses none. Once they're used up, as for
+  CI, no container starts or wakes for the month, and the session says why. One already running
+  finishes its turn, and stopping or retiring an agent always works.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
