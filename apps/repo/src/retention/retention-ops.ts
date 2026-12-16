@@ -42,14 +42,14 @@ function arm(context: Arming, at: number): void {
  */
 function written(context: Arming, now: number): void {
   const due = RetentionSql.selectDue(context.sql);
-  if (due === null || due < now - DAY_MS) arm(context, now + DAY_MS);
+  if (due === undefined || due < now - DAY_MS) arm(context, now + DAY_MS);
 }
 
 /** `retention/step`: clear the mark, delete a page of each table, and queue the next. Then the warning. */
 async function step(context: Repo.Context, now: number): Promise<void> {
   const { sql } = context;
   context.storage.transactionSync(() => {
-    RetentionSql.setDue(sql, null);
+    RetentionSql.setDue(sql, undefined);
     const annotations = CiSql.pruneAnnotations(sql, now, PRUNE_PAGE);
     if (annotations > 0) arm(context, now);
     else if (CiSql.anyAnnotations(sql)) arm(context, now + DAY_MS);
