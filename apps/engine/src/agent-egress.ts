@@ -288,10 +288,11 @@ async function disk(
       }
       let put: R2Object | null;
       try {
-        put = await egress.folders.put(key, request.body, {
+        // With onlyIf, R2 answers null when the condition fails; the overload's type leaves that out.
+        put = (await egress.folders.put(key, request.body, {
           ...(sha256 === null ? {} : { sha256 }),
           ...([...onlyIf.keys()].length === 0 ? {} : { onlyIf }),
-        });
+        })) as R2Object | null;
       } catch (e) {
         if (sha256 === null) throw e;
         throw new HttpError({

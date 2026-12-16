@@ -310,24 +310,23 @@ const projects = systemProjects({
   keys,
   vars,
   from: prebuilt,
-}).map(
-  (p) =>
-    p.dir.endsWith("/apps/engine")
-      ? {
-          ...p,
-          dev: {
-            unsafeDirectSockets: [
-              {
-                host: "127.0.0.1",
-                port: egressPort,
-                entrypoint: "EngineEgress",
-              },
-            ],
-          },
-        }
-      : p.dir.endsWith("/apps/auth")
-        ? { ...p, outbound: testReceivers() }
-        : p,
+}).map((p) =>
+  p.dir.endsWith("/apps/engine")
+    ? {
+        ...p,
+        dev: {
+          unsafeDirectSockets: [
+            {
+              host: "127.0.0.1",
+              port: egressPort,
+              entrypoint: "EngineEgress",
+            },
+          ],
+        },
+      }
+    : p.dir.endsWith("/apps/auth")
+      ? { ...p, outbound: testReceivers() }
+      : p,
 );
 try {
   miniflare = await startWorkers({
