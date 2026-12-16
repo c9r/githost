@@ -60,7 +60,7 @@ export const CEILINGS: Record<string, number> = {
   // card's blob read and the commit, and redirects before the README; Start a project adds POST
   // /projects. Filters, swimlanes and the list are drawn from the same board read.
   "[owner]/[repo]/projects/index.astro": 9,
-  "[owner]/[repo]/standing.astro": 14, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), what someone said to a guess (only when someone has), plus the shell's fixed calls
+  "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), what someone said to a guess (only when someone has) and the one just sent, plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   "[owner]/[repo]/issues/[...path].astro": 7, // an issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare assignee is), the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
@@ -74,7 +74,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/log.astro": 7, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
   "[owner]/[repo]/pull/[n]/commits.astro": 7, // 5, +1 the last page (the newest), +1 the slice Load more opened
   "[owner]/[repo]/pull/[n]/files.astro": 8, // +1 a later page of line comments (comments_page, only then); +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
-  "[owner]/[repo]/pull/[n]/index.astro": 17, // measured 16 on the demo's pull request with an agent's assumptions, and +1 what someone said to those; +1 what its author is assuming (its statuses); +1 the head's check roll-up when it has more than 100 check runs; repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)
+  "[owner]/[repo]/pull/[n]/index.astro": 18, // +1 the sentence the viewer just sent about one of its author's guesses; measured 16 on the demo's pull request with an agent's assumptions, and +1 what someone said to those; +1 what its author is assuming (its statuses); +1 the head's check roll-up when it has more than 100 check runs; repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)
   "[owner]/[repo]/pulls/index.astro": 9, // repo, the page, open and closed counts, and for "Compare & pull request" refs, the ref log (30) and the open pulls (100), plus the shell's fixed calls
   "[owner]/[repo]/reviews/[id].astro": 2,
   "[owner]/[repo]/reviews/index.astro": 2,
@@ -92,7 +92,7 @@ export const CEILINGS: Record<string, number> = {
   "agents/[...name].astro": 8, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
   "agents/[...name]/sessions/[id].astro": 7,
-  "agents/index.astro": 18, // your organizations (2), the owner's agents, the people, what those agents reach and the directory (4), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), who and which repositories they name (2), the words of the newest answers (3, only when there are any), what agents past the first page reach (1), plus the shell's fixed calls (lib/account/at-work.ts)
+  "agents/index.astro": 21, // at most, whatever the number of agents: your organizations (2), the owner's agents, who else is in their repositories and the names of other owners' agents there (3), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), who and which repositories they name (2), the words of the newest answers and the titles of the issues named (3 each, one for each of three repositories), a sentence just sent (1), plus the shell's fixed calls (lib/account/at-work.ts)
   "orgs/[org]/settings/runners/index.astro": 5, // the org, its runners, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 4, // the org, the runner, plus the shell's
   "settings/runners/index.astro": 4, // the runners, plus the shell's (registering adds one write)

@@ -5,7 +5,7 @@
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
 // summary, the open pull requests and the agents' statuses together (5, or 6 when the repository isn't the viewer's own); the first card's
 // history (1), for who put it first; which other repositories a status names the viewer may read
-// (1, only when one does); and everyone named (1). And what someone said to them here (1, only when someone has). At most 10, whatever the repository holds.
+// (1, only when one does); and everyone named (1). And what someone said to them here (1, only when someone has), or the sentence the viewer just sent (1). At most 11, whatever the repository holds.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -29,8 +29,11 @@ import {
   countWords,
   putFirst,
   standingOf,
+  type Assumption,
   type Standing,
 } from "./standing";
+import type { BeliefRef } from "../repo/assumption";
+import { sameGuess, underGuesses, type Guess, type Under } from "./telling";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
@@ -60,6 +63,8 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly assumingYours: boolean;
   /** What someone said to one of an agent's guesses. */
   readonly answerTo: (agentId: number, mark: Answered) => Answer;
+  /** What's under one of the listed guesses: what someone said to it, or the way to say it. */
+  readonly under: (a: Assumption<Record_.Card>) => Under;
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly decisions: readonly Decision[];
@@ -109,6 +114,7 @@ export async function readStanding(
   s: Services,
   found: FoundRepo,
   owner: string,
+  told: BeliefRef | null,
 ): Promise<StandingPage> {
   const { repoId } = found;
   const full = found.detail.full_name ?? `${owner}/${found.detail.name}`;
@@ -189,6 +195,9 @@ export async function readStanding(
       named(name)?.login.toLowerCase() === who(id).login.toLowerCase(),
     isRevoked: revoked,
     now: Date.now(),
+    told: (agentId, status, index) =>
+      told !== null &&
+      sameGuess(told, { agent: who(agentId).login, status, n: index + 1 }),
   });
   const reads = new Map(
     (readable?.found ?? []).map((f) => [
@@ -213,8 +222,28 @@ export async function readStanding(
     },
     1,
   );
+  const guessOf = (a: Assumption<Record_.Card>): Guess => ({
+    ref: { agent: who(a.agentId).login, status: a.said.id, n: a.index + 1 },
+    text: a.text,
+    issue: a.said.issue,
+    answered: a.answered,
+  });
+  const under = await underGuesses(
+    s,
+    told,
+    standing.assuming.map(guessOf),
+    // Kept in the issue's own repository; here, only where the viewer writes.
+    ({ repoId: at }) =>
+      at !== repoId
+        ? reads.get(at)
+        : found.detail.permissions?.push === true
+          ? full
+          : undefined,
+    answerBy,
+  );
   return {
     ...standing,
+    under: (a) => under(guessOf(a)),
     putBy:
       put === null
         ? null

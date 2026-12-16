@@ -180,12 +180,14 @@ export interface StandingInput<C extends BoardCard> {
   /** Whether an agent's credentials are revoked: it can't be working, whatever it last said. */
   readonly isRevoked: (agentId: number) => boolean;
   readonly now: number;
+  /** The guess the viewer just answered: it keeps the place it had, so their words are where they wrote them. */
+  readonly told?: (agentId: number, status: number, index: number) => boolean;
 }
 
 export function standingOf<C extends BoardCard>(
   input: StandingInput<C>,
 ): Standing<C> {
-  const { repoId, open, firstAt, isAgent, isRevoked, now } = input;
+  const { repoId, open, firstAt, isAgent, isRevoked, now, told } = input;
   const order = inRankOrder(open);
   const place = new Map(order.map((c, i) => [c.path, i]));
   const byPath = new Map(open.map((c) => [c.path, c]));
@@ -256,6 +258,10 @@ export function standingOf<C extends BoardCard>(
       ? order.length
       : (place.get(ranked.path) ?? order.length);
   };
+  const settled = (a: Assumption<C>): number =>
+    Number(
+      a.answered !== null && told?.(a.agentId, a.said.id, a.index) !== true,
+    );
   const assuming = here
     .flatMap((a) => {
       const from = assumedIn(a);
@@ -273,7 +279,7 @@ export function standingOf<C extends BoardCard>(
     .sort((a, b) =>
       firstDifference(
         // What the viewer's words can still change comes first.
-        Number(a.answered !== null) - Number(b.answered !== null),
+        settled(a) - settled(b),
         places(a.card) - places(b.card),
         b.said.at - a.said.at,
         a.index - b.index,

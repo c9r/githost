@@ -2024,6 +2024,7 @@ await says(
   `${geo}/issues/warm-tiles.md`,
   [
     "December's busiest tiles are the same as November's. I only had November's logs to look at.",
+    "07:00 is before the morning rush everywhere we serve. I took that from the London logs alone.",
   ],
 );
 // Its next status leaves the guess out, as agents often do when a piece is done. Nobody checked it.

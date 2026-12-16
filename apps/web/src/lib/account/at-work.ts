@@ -1,12 +1,12 @@
 // What each agent is doing, and what it has open for the viewer, for /agents: every agent's newest
-// words beside what it may touch (./people-index.ts). Whoever has something open for the viewer is in
+// words, and the names ./people-index.ts lists. Whoever has something open for the viewer is in
 // a group of its own, read from the questions asked and the pull requests waiting, so it holds
 // however many agents there are; the rest are in the order they last spoke.
 //
 // Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
-// pull requests open (3), the people and the repositories those and the latest events name (2), what
-// the agents past the index's first page may touch (1, only when there are any), and the words of the
-// newest answers (3, only when there are any). At most 9. The caller reads the events (1).
+// pull requests open (3), the people and the repositories those and the latest events name (2), and the
+// words of the newest answers (3, only when there are any), the titles of the issues named newest (3)
+// and the sentence just sent (1). At most 12, however many agents. The caller reads the events (1).
 import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
 import { eventIds, eventRows, type MergedEvent } from "../events/read";
@@ -19,36 +19,58 @@ import { readReviews, reviewIds } from "../reviews/read";
 import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
 import { answerTo, type Answered } from "../standing/answered";
-import { readAnswers, type Answer, type Marked } from "../standing/answers";
+import { readAnswers, type Marked } from "../standing/answers";
 import { isReady } from "../standing/read";
+import type { BeliefRef } from "../repo/assumption";
+import { readTitles } from "../standing/issue-titles";
+import {
+  shownFirst,
+  underGuesses,
+  type Guess,
+  type Under,
+} from "../standing/telling";
 import { assumedIn } from "../standing/standing";
 import type { AgentsOwner } from "./agents";
 import { openByAgent, type OpenItem } from "./open-items";
-import { agentStats, INDEX_PAGE, type PeopleIndex } from "./people-index";
+import { INDEX_PAGE, type PeopleIndex } from "./people-index";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
 /** The repositories asked for an answer's words: those with the newest. Past them a row says who answered. */
 const ANSWERED_IN = 3;
+/** The repositories asked for issues' titles: those named newest. Past them a row has a number or a file's name. */
+const TITLED_IN = 3;
 
 /** The newest thing an agent said, and the issue it named where the viewer may read it. */
 export interface Words {
   readonly text: string;
   readonly at: number;
-  readonly issue: { readonly href: string; readonly text: string } | null;
-  /** What it's assuming: what nobody has answered first, each in the order it said. */
-  readonly assuming: readonly string[];
-  /** What someone said to the one the row shows; null while nobody has. */
-  readonly answer: Answer | null;
+  readonly issue: {
+    readonly href: string;
+    readonly text: string;
+    /** The repository it's in: its name alone where it's the page's owner's. */
+    readonly where: string;
+  } | null;
+  /** The guess the row shows, what nobody has answered first; just after someone answers one, that and the next. */
+  readonly guesses: readonly ShownGuess[];
+  /** How many more it's assuming. */
+  readonly moreGuesses: number;
   /** When it said so, where that was before its newest words, which leave it out; else null. */
   readonly assumedAt: number | null;
   /** Where the work it's on stands, which shows every assumption; null where the issue isn't linked. */
   readonly standing: string | null;
 }
 
+/** A guess on a row, and what's under it. */
+export interface ShownGuess extends Under {
+  readonly text: string;
+}
+
 export interface WorkRow {
   readonly agent: Principal;
   readonly said: Words | null;
+  /** It has never said what it's on, as far as the viewer may know: its words are theirs to read. */
+  readonly silent: boolean;
   /** What it has open for the viewer, oldest first. */
   readonly open: readonly OpenItem[];
 }
@@ -94,7 +116,11 @@ export async function agentsAtWork(
   after: string | null,
   index: Promise<PeopleIndex>,
   recent: Promise<readonly MergedEvent[]>,
-  opts: { readonly ofOwnerOnly: boolean },
+  opts: {
+    readonly ofOwnerOnly: boolean;
+    /** The guess the viewer just answered from here. */
+    readonly told: BeliefRef | null;
+  },
 ): Promise<AtWork> {
   const [people, words, asked, reviews, acts] = await Promise.all([
     index,
@@ -120,9 +146,8 @@ export async function agentsAtWork(
   const listed = new Map(
     [...(people.agents?.rows ?? []), ...people.others].map((p) => [p.name, p]),
   );
-  const held = new Set([...listed.values()].flatMap((p) => p.accountId ?? []));
   const spoken = words?.agents ?? [];
-  const [{ who, revoked }, repos, stats] = await Promise.all([
+  const [{ who, revoked }, repos] = await Promise.all([
     peopleAndNames(
       s,
       [
@@ -149,12 +174,6 @@ export async function agentsAtWork(
         ...acts.map((e) => e.repoId),
       ]),
     ]),
-    // Past the index's page by name: what those may touch. None for an owner of one page or less.
-    agentStats(
-      s,
-      owner,
-      spoken.map((a) => a.agentId).filter((id) => !held.has(id)),
-    ),
   ]);
 
   const mine = (login: string): boolean =>
@@ -197,50 +216,79 @@ export async function agentsAtWork(
   ]);
 
   const shown = new Map(
-    spoken.map((a) => [a.agentId, guessesOf(assumedIn(a))] as const),
+    spoken.map(
+      (a) =>
+        [
+          a.agentId,
+          guessesOf(who(a.agentId).login, assumedIn(a), opts.told),
+        ] as const,
+    ),
   );
   // Only the guess each row shows, and the words of the few answered last.
   const marked = (agentId: number, mark: Answered): Marked => ({
     agent: who(agentId).login,
     mark,
   });
-  const answerBy = await readAnswers(
-    s,
-    [...shown].flatMap(([id, [top]]) =>
-      top?.answered == null ? [] : [marked(id, top.answered)],
+  const named = spoken
+    .toSorted((a, b) => (b.status?.at ?? 0) - (a.status?.at ?? 0))
+    .flatMap((a) =>
+      a.status === null || a.status.removed !== null
+        ? []
+        : (a.status.issue ?? []),
+    );
+  const [answerBy, titleOf] = await Promise.all([
+    readAnswers(
+      s,
+      [...shown].flatMap(([id, { top }]) =>
+        top.flatMap((g) =>
+          g.answered === null ? [] : [marked(id, g.answered)],
+        ),
+      ),
+      { repo: (id) => repos.get(id), who, viewerId: s.viewerId },
+      ANSWERED_IN,
     ),
-    { repo: (id) => repos.get(id), who, viewerId: s.viewerId },
-    ANSWERED_IN,
+    readTitles(s, named, (id) => repos.has(id), TITLED_IN),
+  ]);
+
+  const under = await underGuesses(
+    s,
+    opts.told,
+    [...shown.values()].flatMap((g) => g.top),
+    (issue) => repos.get(issue.repoId),
+    answerBy,
   );
 
   const saidBy = new Map<string, Words>();
   for (const a of spoken) {
     const { agentId, status } = a;
     const from = assumedIn(a);
-    const guesses = shown.get(agentId) ?? [];
+    const guesses = shown.get(agentId);
     if (status !== null && status.removed === null)
       saidBy.set(who(agentId).login, {
         text: status.text,
         at: status.at,
-        issue: issueLink(status.issue, repos),
-        assuming: guesses.map((g) => g.text),
-        answer:
-          guesses[0]?.answered == null
-            ? null
-            : answerBy(marked(agentId, guesses[0].answered)),
+        issue: issueLink(status.issue, repos, owner.login, titleOf),
+        guesses: (guesses?.top ?? []).map((g) => ({
+          text: g.text,
+          ...under(g),
+        })),
+        moreGuesses: guesses?.more ?? 0,
         assumedAt: from === null || from === status ? null : from.at,
         standing: standingOf(status.issue, repos),
       });
   }
+  const silent = new Set(
+    spoken.flatMap((a) => (a.status === null ? [who(a.agentId).login] : [])),
+  );
   const rowOf = (agent: Principal): WorkRow => ({
     agent,
+    silent: silent.has(agent.name),
     said: saidBy.get(agent.name) ?? null,
     open: open.get(agent.name) ?? [],
   });
   /** An agent the index's page doesn't hold: what's known of it by its id. */
   const found = (id: number): Principal => {
     const { login } = who(id);
-    const reach = stats.get(id);
     return (
       listed.get(login) ?? {
         accountId: id,
@@ -248,13 +296,6 @@ export async function agentsAtWork(
         kind: "agent",
         createdAt: null,
         revoked: revoked(id),
-        ...(reach === undefined
-          ? {}
-          : {
-              repos: reach.shared.map((r) => ({ name: r.name, role: r.role })),
-              reposMore: reach.sharedMore,
-              reposCount: reach.repos,
-            }),
       }
     );
   };
@@ -287,21 +328,24 @@ export async function agentsAtWork(
   };
 }
 
-interface Guess {
-  readonly text: string;
-  readonly answered: Answered | null;
-}
-
-/** A status's guesses, those nobody has answered first: the row shows one, and leads to the rest. */
+/**
+ * The guesses a row shows of a status, and how many it leaves to the page that shows all: the first
+ * nobody has answered, else the first. Just after someone answers one, that one stays where they
+ * wrote it and the next open one follows, so their words don't seem to vanish.
+ */
 function guessesOf(
-  from: Pick<Tenant.Status.Val, "assuming" | "answered"> | null,
-): readonly Guess[] {
-  return (from?.assuming ?? [])
-    .map((text, i) => ({
-      text,
-      answered: answerTo(from?.answered ?? [], i) ?? null,
-    }))
-    .sort((a, b) => Number(a.answered !== null) - Number(b.answered !== null));
+  agent: string,
+  from: Tenant.Status.Val | null,
+  told: BeliefRef | null,
+): { readonly top: readonly Guess[]; readonly more: number } {
+  const all = (from?.assuming ?? []).map((text, i): Guess => ({
+    ref: { agent, status: from?.id ?? 0, n: i + 1 },
+    text,
+    issue: from?.issue ?? null,
+    answered: answerTo(from?.answered ?? [], i) ?? null,
+  }));
+  const top = shownFirst(all, told);
+  return { top, more: all.length - top.length };
 }
 
 function standingOf(
@@ -312,17 +356,28 @@ function standingOf(
   return repo === undefined ? null : `${repoPath(repo)}/standing`;
 }
 
-/** The issue a status names, by its number or its file's name; null where the viewer can't read it. */
+/** The issue a status names, by its title, else its number or its file's name; null where the viewer can't read it. */
 function issueLink(
   issue: Tenant.Status.Issue | null,
   repos: ReadonlyMap<number, string>,
+  owner: string,
+  titleOf: (issue: Tenant.Status.Issue) => string | undefined,
 ): Words["issue"] {
   const repo = issue === null ? undefined : repos.get(issue.repoId);
   if (issue === null || repo === undefined) return null;
+  const where = repo.toLowerCase().startsWith(`${owner.toLowerCase()}/`)
+    ? repo.slice(owner.length + 1)
+    : repo;
   return "number" in issue
-    ? { href: issuePath(repo, issue.number), text: `#${issue.number}` }
+    ? {
+        href: issuePath(repo, issue.number),
+        text: titleOf(issue) ?? `#${issue.number}`,
+        where,
+      }
     : {
         href: issueFilePath(repo, issue.path),
-        text: issue.path.slice(issue.path.lastIndexOf("/") + 1),
+        text:
+          titleOf(issue) ?? issue.path.slice(issue.path.lastIndexOf("/") + 1),
+        where,
       };
 }

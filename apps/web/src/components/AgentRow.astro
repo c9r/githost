@@ -1,8 +1,8 @@
 ---
 /**
  * An agent on /agents: its newest words and when it said them, what it has open for you, then one
- * quiet line of what it's on and what it did since, with what it may touch beside it. Only what
- * githost knows: an agent that has said nothing shows what it did last, and nothing says "idle".
+ * quiet line of what it's on and what it did since. Another owner's agent has what it may touch
+ * beside it. Only what githost knows: nothing here says "idle".
  *
  * @example <AgentRow row={row} owner="ines" act={{ text: "pushed to main", repo: "geo/orbit", at }} />
  */
@@ -16,6 +16,7 @@ import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
 import AnswerLine from "./standing/Answer.astro";
 import Belief from "./standing/Belief.astro";
+import Tell from "./standing/Tell.astro";
 interface Props {
   row: WorkRow;
   /** Whose agents the page lists: an agent of theirs goes by its own name alone. */
@@ -28,29 +29,32 @@ interface Props {
 const { row, owner, act, session } = Astro.props;
 const { agent, said, open } = row;
 const [first, ...others] = open;
-// One, so the row stays the agent's sentence; the rest are where the work stands.
-const [belief, ...more] = said?.assuming ?? [];
 const since = act !== undefined && (said === null || act.at > said.at) ? act : undefined;
 const whose = agent.name.slice(0, agent.name.indexOf("/"));
 const own = whose.toLowerCase() === owner.toLowerCase();
 const reach = reachWords(agent);
+const called = agentShown(agent.name, whose);
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 ---
 <li class:list={["agent", { revoked: agent.revoked }]}>
   <IdentityMark name={agent.name} kind="agent" size={32} />
   <div class="agent-main">
     <p class="agent-who">
-      <a class="agent-name" href={accountPath(agent.name, "agent")} title={agent.name}>{agentShown(agent.name, whose)}</a><span class="sr-only"> (agent)</span>
+      <a class="agent-name" href={accountPath(agent.name, "agent")} title={agent.name}>{called}</a><span class="sr-only"> (agent)</span>
       {!own && <span>for <a href={profilePath(whose)}>{whose}</a></span>}
-      {agent.revoked && <Label size="sm" variant="danger">Revoked</Label>}
+      {agent.revoked && <Label size="sm">Revoked</Label>}
       {session !== undefined && session.state !== "none" && <a class="agent-state" href={session.session ? sessionPath(agent.name, session.session) : sessionsPath(agent.name)}><StateLabel kind="session" state={session.state} size="sm" /></a>}
       {said !== null && <Time at={said.at} />}
     </p>
     {said !== null && <p class="agent-words">{said.text}</p>}
-    {said !== null && belief !== undefined && (
-      <p class="agent-belief">Assuming{said.assumedAt !== null && <>, <Time at={said.assumedAt} /></>}: <Belief text={belief} />{more.length > 0 && <> <span>{said.standing === null ? `and ${more.length} more` : <a href={said.standing}>and {more.length} more</a>}</span></>}</p>
-    )}
-    {said !== null && said.answer !== null && <AnswerLine answer={said.answer} />}
+    {said === null && row.silent && <p class="agent-none">Hasn't said anything yet.</p>}
+    {said !== null && said.guesses.map((g, i) => (
+      <>
+        <p class="agent-belief">Assuming{said.assumedAt !== null && <>, <Time at={said.assumedAt} /></>}: <Belief text={g.text} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.standing === null ? `and ${said.moreGuesses} more` : <a href={said.standing}>and {said.moreGuesses} more</a>}</span></>}</p>
+        {g.answer !== null && <AnswerLine answer={g.answer} sentTo={g.sent ? called : undefined} />}
+        {g.telling !== null && agent.revoked !== true && <Tell telling={g.telling} />}
+      </>
+    ))}
     {first !== undefined && (
       <div class="agent-open">
         <span>{OPEN_WORDS[first.kind]}</span>
@@ -65,7 +69,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
     )}
     {((said !== null && said.issue !== null) || since !== undefined) && (
       <p class="agent-meta">
-        {said !== null && said.issue !== null && <>On <a href={said.issue.href}>{said.issue.text}</a></>}
+        {said !== null && said.issue !== null && <>On <a href={said.issue.href}>{said.issue.text}</a> in {said.issue.where}</>}
         {said !== null && said.issue !== null && since !== undefined && " · "}
         {since !== undefined && <>{said === null || said.issue === null ? capital(since.text) : since.text} in <a href={repoPath(since.repo)}>{since.repo}</a> <Time at={since.at} /></>}
       </p>
@@ -85,6 +89,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   .agent-who span a, .agent-meta a { color: inherit; }
   .agent-state { text-decoration: none; }
   .agent-words { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .agent-none { font-size: var(--text-sm); color: var(--fg-muted); }
   .agent-belief { font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
   .agent-belief > span:last-child:not(.belief), .agent-belief a { color: var(--fg-muted); }
   .agent-open { display: flex; flex-direction: column; margin-block: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; }

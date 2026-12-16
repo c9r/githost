@@ -21,7 +21,7 @@ import Layout from "../layouts/Layout.astro";
 import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
 import { HOME_PULLS, firstRunOf, readHome } from "../lib/home/read";
 import type { HomeRow } from "../lib/home/row";
-import { accountPath, agentShown, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
+import { accountPath, agentShown, commitPath, optionShown, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { flash } from "../lib/page";
 import { leftOut } from "../lib/reviews/read";
@@ -297,7 +297,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                 <a class="item-title" href={d.page}>{d.title}</a>
                 <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
                 <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a>{d.project !== "" && <> · <span class="mono">{d.project}</span></>}</p>
-                {d.options.length > 0 && <p class="ov-why">{d.options.join(" or ")}{d.recommend !== null && <span class="muted"> · recommends {d.recommend}</span>}</p>}
+                {d.options.length > 0 && <p class="ov-why">{d.options.map(optionShown).join(" or ")}{d.recommend !== null && <span class="muted"> · recommends {optionShown(d.recommend)}</span>}</p>}
                 <a class="btn btn-sm ov-card-act" href={d.page}>Decide<span class="sr-only"> {d.title}</span></a>
               </li>
             ))}

@@ -6,7 +6,7 @@
  *
  * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
  *
- * Subrequests, at most 12: the repository (2), then lib/standing/read.ts (10).
+ * Subrequests, at most 13: the repository (2), then lib/standing/read.ts (11).
  */
 import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
@@ -14,21 +14,23 @@ import Who from "../../../components/Who.astro";
 import Answer from "../../../components/standing/Answer.astro";
 import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
+import Tell from "../../../components/standing/Tell.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { titleOf } from "../../../lib/board-order";
-import { agentShown, issuePath, plural, pullPath, relativeWords, repoParam } from "../../../lib/format";
+import { agentShown, issuePath, optionShown, plural, pullPath, relativeWords, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { boardPath, decisionPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import { readStanding } from "../../../lib/standing/read";
 import type { NamedIssue } from "../../../lib/standing/standing";
+import { toldIn } from "../../../lib/standing/told";
 
 const name = repoParam(Astro.params);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
-const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? ""));
+const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? "", toldIn(Astro.url)));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead, answerTo } = data;
+const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead, answerTo, under } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -40,6 +42,10 @@ const ALSO = 4;
 const OPEN = 4;
 /** Who's in a fold, by name, so nobody is only a number. */
 const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u = who(id); return u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login) : u.login; }))].join(", ");
+
+/** The guesses listed, each with what's under it and what its agent is called here. */
+const guesses = assuming.map((a) => { const u = who(a.agentId); return { ...a, ...under(a), called: agentShown(u.login, u.agent_owner?.login) }; });
+const folded = guesses.slice(OPEN);
 
 const by = putBy === null || putBy.who === null ? null : putByViewer ? "You" : putBy.who.login;
 const ready = decisions.length + pulls.length;
@@ -106,21 +112,22 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
       <section class="st-sec" aria-labelledby="assuming-h">
         <h2 id="assuming-h">{assumingYours ? "What your agents are assuming" : "What the agents are assuming"}</h2>
         <ul class="sheet">
-          {assuming.slice(0, OPEN).map((a) => (
+          {guesses.slice(0, OPEN).map((a) => (
             <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}>
               <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>
-                {a.answered !== null && <Answer answer={answerTo(a.agentId, a.answered)} />}
+                {a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? a.called : undefined} />}
+                {a.telling !== null && <Tell telling={a.telling} />}
                 {a.card !== null && <p class="meta-line ink-links">For <a href={issueFilePath(name, a.card.path)}>{a.card.title}</a></p>}
               </Said>
             </li>
           ))}
         </ul>
         {assuming.length > OPEN && (
-          <details class="st-rest">
-            <summary>{assuming.length - OPEN} more, from {names(assuming.slice(OPEN).map((a) => a.agentId))}</summary>
+          <details class="st-rest" open={folded.some((a) => a.sent)}>
+            <summary>{folded.length} more, from {names(folded.map((a) => a.agentId))}</summary>
             <ul class="sheet">
-              {assuming.slice(OPEN).map((a) => (
-                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>{a.answered !== null && <Answer answer={answerTo(a.agentId, a.answered)} />}</Said></li>
+              {folded.map((a) => (
+                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? a.called : undefined} />}{a.telling !== null && <Tell telling={a.telling} />}</Said></li>
               ))}
             </ul>
           </details>
@@ -135,7 +142,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           {decisions.map((d) => (
             <li class="st-card">
               <a class="item-title" href={decisionPath(name, d.path)}>{d.title}</a>
-              <p class="meta-line">{d.asked_by !== null && <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.login === null ? "unknown" : d.asked_by.login.includes("/") ? "agent" : "user"} link={d.asked_by.login !== null} saidFor={d.asked_by.login?.split("/")[0]} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></>}{d.recommend !== null && <> · recommends {d.recommend}</>}</p>
+              <p class="meta-line">{d.asked_by !== null && <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.login === null ? "unknown" : d.asked_by.login.includes("/") ? "agent" : "user"} link={d.asked_by.login !== null} saidFor={d.asked_by.login?.split("/")[0]} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></>}{d.recommend !== null && <> · recommends {optionShown(d.recommend)}</>}</p>
             </li>
           ))}
           {pulls.map((p) => (

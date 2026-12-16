@@ -9,6 +9,9 @@ import {
   type Marked,
 } from "../src/lib/standing/answers.ts";
 
+import { titlesToAsk } from "../src/lib/standing/titles-ask.ts";
+import { backTo, shownFirst, toldIn } from "../src/lib/standing/told.ts";
+
 const names = new Map([
   [1, "ada/maps"],
   [2, "ada/site"],
@@ -89,4 +92,66 @@ void test("where the viewer can't read the answer, only that there is one", () =
       href: null,
       words: null,
     });
+});
+
+const ref = (n: number, status = 7) => ({ agent: "ada/wren", status, n });
+
+void test("the address says which guess was just answered, and nothing else is taken for one", () => {
+  const page = new URL("https://githost.test/agents?org=acme&told=old/one:1.1");
+  const back = backTo(page, ref(2));
+  assert.equal(back, "/agents?org=acme&told=ada%2Fwren%3A7.2#told");
+  assert.deepEqual(toldIn(new URL(back, page)), ref(2));
+  for (const told of ["", "wren:7.2", "ada/wren:7", "ada/wren:0.1", "//x:7.1"])
+    assert.equal(
+      toldIn(new URL(`/agents?told=${encodeURIComponent(told)}`, page)),
+      null,
+      told,
+    );
+});
+
+void test("a row shows the first open guess; just after one is answered, that one and the next", () => {
+  const guess = (n: number, answered: boolean) => ({
+    ref: ref(n),
+    answered: answered ? {} : null,
+  });
+  const shown = (done: number[], told: number | null) =>
+    shownFirst(
+      [1, 2, 3].map((n) => guess(n, done.includes(n))),
+      told === null ? null : ref(told),
+    ).map((g) => g.ref.n);
+  assert.deepEqual(shown([], null), [1]);
+  assert.deepEqual(shown([1], null), [2]);
+  assert.deepEqual(shown([1, 2, 3], null), [1]);
+  assert.deepEqual(shown([], 1), [1, 2], "before its mark arrives");
+  assert.deepEqual(shown([1], 1), [1, 2]);
+  assert.deepEqual(shown([1, 2, 3], 3), [3]);
+  assert.deepEqual(shownFirst([], ref(1)), []);
+});
+
+void test("titles are asked of the repositories named newest, of those the viewer reads, each issue once", () => {
+  const asks = titlesToAsk(
+    [
+      { repoId: 8, number: 1 },
+      { repoId: 2, number: 12 },
+      { repoId: 1, path: "issues/a.md" },
+      { repoId: 2, number: 12 },
+      { repoId: 3, number: 4 },
+      { repoId: 2, path: "issues/b.md" },
+    ],
+    (id) => names.has(id),
+    2,
+  );
+  assert.deepEqual(
+    [...asks],
+    [
+      [
+        2,
+        [
+          { repoId: 2, number: 12 },
+          { repoId: 2, path: "issues/b.md" },
+        ],
+      ],
+      [1, [{ repoId: 1, path: "issues/a.md" }]],
+    ],
+  );
 });

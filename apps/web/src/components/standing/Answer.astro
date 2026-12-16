@@ -10,12 +10,17 @@ import Time from "../Time.astro";
 import type { Answer } from "../../lib/standing/answers";
 interface Props {
   answer: Answer;
+  /** Just sent from this page, to this agent (its name as shown): said once, and where the page comes back to. */
+  sentTo?: string | undefined;
 }
-const { at, by, byViewer, href, words } = Astro.props.answer;
+const { answer: { at, by, byViewer, href, words }, sentTo } = Astro.props;
 const name = byViewer ? "You" : by?.login;
 ---
-<p class="answer">{href === null ? <span>{name === undefined ? "Answered" : `${name} answered`} <Time at={at} /></span> : <a href={href}>{name === undefined ? "Answered" : `${name} answered`} <Time at={at} /></a>}{words !== null && <>: <q>{words}</q></>}</p>
+<p class="answer" id={sentTo === undefined ? undefined : "told"}>{href === null ? <span>{name === undefined ? "Answered" : `${name} answered`} <Time at={at} /></span> : <a href={href}>{name === undefined ? "Answered" : `${name} answered`} <Time at={at} /></a>}{words !== null && <>: <q>{words}</q></>}</p>
+{sentTo !== undefined && <p class="sent" role="status">Sent to {sentTo}.</p>}
 <style>
   .answer { margin: 0; padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--border-default); font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .answer[id] { scroll-margin-block-start: var(--space-8); }
+  .sent { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .answer a, .answer span { color: var(--fg-muted); }
 </style>

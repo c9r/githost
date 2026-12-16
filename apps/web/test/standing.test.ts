@@ -69,8 +69,10 @@ const stand = (
   agents: AgentNow[],
   firstAt: number | null = null,
   revoked: readonly number[] = [],
+  told?: Parameters<typeof standingOf>[0]["told"],
 ) =>
   standingOf({
+    ...(told === undefined ? {} : { told }),
     repoId: HERE,
     open,
     agents,
@@ -279,17 +281,15 @@ void test("a guess someone answered comes after the open ones, with the newest a
     path: `decisions/${when}.md`,
     byId: 9,
   });
-  const s = stand(
-    [move, docs],
-    [
-      agent(1, {
-        issue: at("move"),
-        assuming: ["settled", "open"],
-        answered: [mark(1, 10), mark(1, 20)],
-      }),
-      agent(2, { issue: at("docs"), assuming: ["d"] }),
-    ],
-  );
+  const agents = [
+    agent(1, {
+      issue: at("move"),
+      assuming: ["settled", "open"],
+      answered: [mark(1, 10), mark(1, 20)],
+    }),
+    agent(2, { issue: at("docs"), assuming: ["d"] }),
+  ];
+  const s = stand([move, docs], agents);
   assert.deepEqual(
     s.assuming.map((a) => [a.text, a.answered?.at ?? null]),
     [
@@ -297,6 +297,18 @@ void test("a guess someone answered comes after the open ones, with the newest a
       ["d", null],
       ["settled", 20],
     ],
+  );
+  // Just after the viewer answers it, it keeps the place it had.
+  const back = stand(
+    [move, docs],
+    agents,
+    null,
+    [],
+    (agentId, status, index) => agentId === 1 && status === 1 && index === 0,
+  );
+  assert.deepEqual(
+    back.assuming.map((a) => a.text),
+    ["settled", "open", "d"],
   );
 });
 
@@ -406,11 +418,14 @@ void test("a pull request shows what its author assumed opening it, and said abo
     said(80, job, "first thought"),
     said(70, at("before"), "the last piece of work"),
   ];
-  assert.deepEqual(assumedFor(statuses, pull), [
-    { text: "about the pull", at: 130, answered: null },
-    { text: "found since", at: 110, answered: null },
-    { text: "nobody outside calls it", at: 110, answered: null },
-    { text: "first thought", at: 80, answered: null },
+  const brief = (a: ReturnType<typeof assumedFor>) =>
+    a.map((x) => [x.text, x.at, x.status, x.n, x.answered]);
+  // Each with the status it's in and its place there, which is what answering it names.
+  assert.deepEqual(brief(assumedFor(statuses, pull)), [
+    ["about the pull", 130, 2, 1, null],
+    ["found since", 110, 4, 1, null],
+    ["nobody outside calls it", 110, 4, 2, null],
+    ["first thought", 80, 6, 1, null],
   ]);
   // Merged since: only what it was merged on.
   assert.deepEqual(
@@ -419,8 +434,8 @@ void test("a pull request shows what its author assumed opening it, and said abo
   );
   // Named no issue as it opened: only that one status, whatever came before.
   assert.deepEqual(
-    assumedFor([said(90, null, "a"), said(80, job, "b")], pull),
-    [{ text: "a", at: 90, answered: null }],
+    brief(assumedFor([said(90, null, "a"), said(80, job, "b")], pull)),
+    [["a", 90, 8, 1, null]],
   );
   // Everything it said came later, about nothing tied to this: nothing is claimed.
   assert.deepEqual(assumedFor([said(120, null, "late")], pull), []);

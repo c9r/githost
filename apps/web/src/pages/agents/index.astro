@@ -1,7 +1,7 @@
 ---
-// Your agents (or, with ?org=, an organization's you belong to): what each one last said, what it has
-// open for you, and what it may touch. Whoever has something open for you comes first, then whoever
-// spoke last (lib/account/at-work.ts). Then the people who work in the same repositories.
+// Your agents (or, with ?org=, an organization's you belong to): what each one last said and what it
+// has open for you. Whoever has something open for you comes first, then whoever spoke last
+// (lib/account/at-work.ts), then other people's agents in the same repositories.
 // A site administrator's own page is this too; ?all=1 lists everyone on the instance, by name.
 import Blankslate from "../../components/Blankslate.astro";
 import AgentRow from "../../components/AgentRow.astro";
@@ -23,7 +23,8 @@ import { agentKey, userKey } from "../../lib/account/people-index";
 import { agentsAtWork, wordKey, type AtWork, type WorkRow } from "../../lib/account/at-work";
 import { refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
-import { accountPath, describeUpdate, repoPath } from "../../lib/format";
+import { accountPath, describeUpdate, orgPeoplePath, repoPath } from "../../lib/format";
+import { toldIn } from "../../lib/standing/told";
 
 const { services } = Astro.locals;
 // The switcher: "Yours", then one item per org the viewer belongs to (none: no switcher).
@@ -43,12 +44,12 @@ const usersAt = keyAt(Astro.url, userKey, "u");
 // The latest events say what each one did last, for whoever acted lately (an older row has none).
 const ACTS = { cursor: null, after: null, wait: 0, limit: 100 } as const;
 const reading = peopleIndex(services, owner, everyone ? agentsAt.after : byName, usersAt.after, { everyone });
-const plain = (agent: Principal): WorkRow => ({ agent, said: null, open: [] });
+const plain = (agent: Principal): WorkRow => ({ agent, said: null, silent: false, open: [] });
 const [index, work] = await Promise.all([
   reading,
   everyone
     ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, () => [])]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false }))
-    : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null }),
+    : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null, told: toldIn(Astro.url) }),
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, work.next, "a");
 const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");
@@ -81,11 +82,8 @@ const actOf = (name: string) => { const e = lastBy.get(name); return e === undef
 const usersOne = usersAt.after === null && (index.users?.next ?? null) === null;
 const countOf = (n: number, exact: boolean): string => (exact ? String(n) : `${n}+`);
 const noAgents = work.ready.length === 0 && work.rest.length === 0;
-/** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
-const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
-const access = (p: Principal) => VERB.map(([role, verb]) => ({ role, verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
-/** What a role on every repository reads as ("Writes every repository in acme"; design-head). */
-const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role === p.every)?.[1] ?? null;
+// Everyone there is has something open for the viewer: nothing follows them.
+const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next === null && agentsAt.after === null;
 ---
 <Layout title="Agents" section="agents">
   <PageHeader title="Agents" />
@@ -104,7 +102,7 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
         {work.moreReady && <p class="ag-note ink-links">More is waiting for you than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
       </section>
     )}
-    <section aria-labelledby="agents-h" class="ag-sec">
+    {!onlyReady && <section aria-labelledby="agents-h" class="ag-sec">
       <h2 id="agents-h" class:list={["ag-h", { "sr-only": work.ready.length === 0 }]}>{work.ready.length > 0 ? "Everyone else" : "Everyone"}</h2>
       {work.rest.length > 0 ? (
         <ul class="ag-sheet">{work.rest.map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOfAgent.get(r.agent.name)} />)}</ul>
@@ -113,13 +111,15 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
       ) : noAgents && work.next === null && agentsAt.after === null ? (
         <Blankslate icon="cpu" title="No agents yet" level={3}>An agent works in your repositories with its own name and token. Make one in <a href="/settings/agents">Settings › Agents</a>, then give it access to a repository.</Blankslate>
       ) : (
-        <p class="ag-note">{work.next !== null ? <>None on this page. <a href={agentLinks.next}>Next</a> has more.</> : "Nobody else."}</p>
+        <p class="ag-note">{work.next !== null ? <>None on this page. <a href={agentLinks.next}>Next</a> has more.</> : "Nobody on this page."}</p>
       )}
       <Pagination label="Agents pages" previous={agentLinks.previous} following={agentLinks.next} />
-    </section>
-    <section aria-labelledby="people-h" class="ag-sec">
-      <h2 id="people-h" class="ag-h">Users{index.users !== null && <> <span class="ag-n">{countOf(humans.length, usersOne)}</span></>}</h2>
-      {index.users === null ? <p class="ag-note">Only those in {owner.login} see who works in its repositories.</p> : humans.length === 0 && usersLinks.next !== undefined ? <p class="ag-note">None on this page. <a href={usersLinks.next}>Next</a> has more.</p> : humans.length === 0 ? <Blankslate icon="people" title="No one else yet" level={3}>Users you give access to a repository show here, with what they can do in it.</Blankslate> : (
+    </section>}
+    {index.moreOthers && <p class="ag-foot">Other people's agents may work in {org === null ? "your" : `${owner.login}'s`} repositories too. This page reads only some of them.</p>}
+    {org !== null && <p class="ag-foot ink-links"><a href={orgPeoplePath(org.org)}>People in {org.org}</a></p>}
+    {index.users !== null && <section aria-labelledby="people-h" class="ag-sec">
+      <h2 id="people-h" class="ag-h">Users <span class="ag-n">{countOf(humans.length, usersOne)}</span></h2>
+      {humans.length === 0 && usersLinks.next !== undefined ? <p class="ag-note">None on this page. <a href={usersLinks.next}>Next</a> has more.</p> : (
         <ul class="ag-sheet">
           {humans.map((p) => (
             <li class="ag-row">
@@ -129,13 +129,7 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
                   <a class="ag-name" href={accountPath(p.name, p.kind)}>{p.name}</a>
                   {p.admin && <Label size="sm">administrator</Label>}
                 </p>
-                {(p.repos !== undefined || p.reposCount !== undefined) && <p class="ag-access">
-                  {p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
-                    : access(p).length === 0 && everyVerb(p) === null ? <span>No repository you can see</span>
-                    : everyVerb(p) !== null ? <span>{everyVerb(p)} every repository in {owner.login}{access(p).map((a) => <> · {a.verb.toLowerCase()} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</>)}</span>
-                    : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
-                  {p.repos !== undefined && p.reposMore === true && <span class="ag-dot"><a href={`${accountPath(p.name, p.kind)}?tab=repositories`}>and more</a></span>}
-                </p>}
+                {p.reposCount !== undefined && <p class="ag-access">{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</p>}
               </div>
               <span class="ag-side">
                 {lastBy.get(p.name) && <span class="ag-last">{lastAct(lastBy.get(p.name)!)} in <a href={repoPath(lastBy.get(p.name)!.repo)}>{lastBy.get(p.name)!.repo}</a> <Time at={lastBy.get(p.name)!.at} format="words" /></span>}
@@ -146,7 +140,7 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
         </ul>
       )}
       <Pagination label="Users pages" previous={usersLinks.previous} following={usersLinks.next} />
-    </section>
+    </section>}
   </div>
 </Layout>
 <style>
@@ -178,6 +172,7 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
     font-size: var(--text-sm);
     color: var(--fg-muted);
   }
+  .ag-foot { margin: 0; padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-muted); }
   .ag-sheet {
     list-style: none;
     margin: 0;
@@ -225,44 +220,7 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
     color: var(--fg-accent);
     text-decoration: underline;
   }
-  /* Each "·" belongs to the item after it and sits in the gap before it (CommitWho's way): an
-     item that starts a line has its dot left of the line's box, where clip-path clips it, so no
-     line starts or ends with a separator. */
-  .ag-access {
-    --dot-gap: calc(var(--space-2) * 2 + 0.35em);
-    display: flex;
-    flex-wrap: wrap;
-    /* Spans with links (inline-block, a taller line) and without sit on one baseline. */
-    align-items: baseline;
-    gap: 0 var(--dot-gap);
-    clip-path: inset(-3px);
-    font-size: var(--text-sm);
-    color: var(--fg-muted);
-  }
-  .ag-access a {
-    display: inline-block;
-    line-height: 24px;
-    color: var(--fg-default);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-decoration-color: var(--border-default);
-    text-underline-offset: 0.15em;
-  }
-  .ag-access a:is(:hover, :focus-visible) {
-    color: var(--fg-accent);
-    text-decoration-color: currentColor;
-  }
-  .ag-dot {
-    position: relative;
-  }
-  .ag-dot::before {
-    content: "·";
-    position: absolute;
-    right: 100%;
-    width: var(--dot-gap);
-    text-align: center;
-    color: var(--fg-subtle);
-  }
+  .ag-access { font-size: var(--text-sm); color: var(--fg-muted); }
   /* What it did last, and when it joined: right-aligned, last activity first. */
   .ag-side {
     display: flex;

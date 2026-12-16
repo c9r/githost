@@ -1,21 +1,17 @@
-// /agents, "Users and agents": who works in the viewer's repositories, or an org's. The agents
-// are the owner's own (auth's listAgents, with each one's session and budget), then the agents of
-// other owners granted its repositories; the users are everyone the owner's Tenant holds (its
-// Users list: an org's members, the person and its agents, everyone with a grant), each with the
-// role it has on every repository and the repositories a grant gives more on, and the site
-// administrators among them. The owner's agents page by name; the Users list, by login.
+// /agents: the agents in the viewer's repositories, or an org's. The owner's own (auth's listAgents,
+// with each one's session and budget), by name; then the agents of other owners granted its
+// repositories, each with the role it has, from the first page of everyone the owner's Tenant holds.
+// People aren't listed: an organization's people page has them.
 //
-// A site administrator's own /agents lists every agent and every person in the directory instead,
-// as main did: agents by owner/name, people by login with how many repositories each owns.
+// A site administrator's "Everyone here" lists every agent and every person in the directory instead:
+// agents by owner/name, people by login with how many repositories each owns.
 //
-// Bounds, in subrequests: auth agents 1, the Tenant's Users 1, then its agents' repositories 1 (the
-// Tenant's /feed/agents: those the viewer sees, named, at most 10 each) and the directory 1 (names, the site administrators in the page's logins,
-// and the repositories, in one batch); a site administrator's: the directory 1 and auth agents 1
-// (their own agents' sessions).
+// Bounds, in subrequests: auth agents 1, the Tenant's Users 1, and the directory 1 for other owners'
+// agents, when there are any (their names and their repositories', in one batch); a site
+// administrator's: the directory 1 and auth agents 1 (their own agents' sessions).
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import {
-  accountsByIdsQuery,
   accountsPageQuery,
   agentsByIdsQuery,
   agentsPageQuery,
@@ -56,14 +52,14 @@ export interface IndexList {
 export interface PeopleIndex {
   /** The owner's own agents; null when the viewer may not list them. */
   readonly agents: IndexList | null;
-  /** Other owners' agents granted the owner's repositories, from this page of the Users list. */
+  /** Other owners' agents granted the owner's repositories, from the first page of who's there. */
   readonly others: readonly Principal[];
-  /** Null: the viewer may not list them (they aren't inside the owner's Tenant). */
+  /** Whether more people and agents have access than that page held, so `others` may miss some. */
+  readonly moreOthers: boolean;
+  /** Everyone on the instance, for its administrator; null elsewhere. */
   readonly users: IndexList | null;
   /** Each agent's session, as its row shows it: out of budget while it has one live reads so. */
   readonly sessions: ReadonlyMap<string, ShownCompact>;
-  /** Each other owner's agent's owner, by its login ("builder-7 for rhea"). */
-  readonly ownerOf: ReadonlyMap<string, string>;
 }
 
 const accountAccess = async (s: Services, on: string | null) => ({
@@ -119,34 +115,6 @@ function compactOf(a: Agents.Listed): ShownCompact {
   };
 }
 
-/**
- * The Users list after `after`, and the cursor it was read from: a cursor the Tenant refuses (400)
- * reads from the start, a second call, counted.
- */
-async function usersFrom(
-  s: Services,
-  t: Tenant.DomainAccess,
-  owner: AgentsOwner,
-  after: string | null,
-): Promise<{ answer: Tenant.Reach.UsersAnswer | null; after: string | null }> {
-  const read = (from: string | null) =>
-    unlessRefused(
-      Tenant.users(
-        t,
-        { tenantId: owner.id },
-        { after: from, limit: INDEX_PAGE },
-      ),
-    );
-  try {
-    return { answer: await read(after), after };
-  } catch (e) {
-    if (after === null || !(e instanceof HttpError) || e.status !== 400)
-      throw e;
-    s.budget.spend("tenant users, from the start");
-    return { answer: await read(null), after: null };
-  }
-}
-
 /** A Users cursor's login, lowered: where its page starts or ends. */
 const loginOfKey = (k: string): string => k.slice(k.indexOf(".") + 1);
 
@@ -166,19 +134,18 @@ const verbOf = (r: Tenant.Reach.Role): NonNullable<Principal["every"]> =>
 const REPOS_NAMED = MAX_LOOKUP;
 
 /**
- * The owner's agents after `agentsAfter` and the Users list after `usersAfter`, each a page of
- * INDEX_PAGE. The Users page is the Tenant's rows and the site administrators in the same range
- * of logins, merged by login and cut at INDEX_PAGE, the next page after the last row shown.
+ * The owner's agents after `agentsAfter`, a page of INDEX_PAGE by name, and other owners' agents in
+ * its repositories. `usersAfter` pages an administrator's list of people, where `everyone`.
  */
 export async function peopleIndex(
   s: Services,
   owner: AgentsOwner,
   agentsAfter: string | null,
   usersAfter: string | null,
-  opts: { readonly everyone: boolean } = { everyone: false },
+  opts: { readonly everyone: boolean },
 ): Promise<PeopleIndex> {
   if (opts.everyone) return everyoneIndex(s, owner, usersAfter, agentsAfter);
-  const [agents, read] = await s.withSeal(async (on) => {
+  const [agents, users] = await s.withSeal(async (on) => {
     s.budget.spend("auth agents");
     s.budget.spend("tenant users");
     const t = await tenantAccess(s, on);
@@ -190,190 +157,91 @@ export async function peopleIndex(
           { after: agentsAfter, limit: INDEX_PAGE, creator: null },
         ),
       ),
-      usersFrom(s, t, owner, usersAfter),
+      unlessRefused(
+        Tenant.users(
+          t,
+          { tenantId: owner.id },
+          { after: null, limit: INDEX_PAGE },
+        ),
+      ),
     ]);
   });
-  const users = read.answer;
-  // Its own agents, where auth lists them, are its Agents rows already.
-  const rows = (users?.users ?? []).filter(
-    (u) => !(u.standing === "agent" && agents !== null),
-  );
-  const ids = rows.map((u) => u.accountId);
-  // The repositories one batch names: the first REPOS_NAMED in row order; a row with one past
-  // them says "and more".
-  const named = new Set<number>();
-  for (const u of rows)
-    for (const r of u.repos)
-      if (named.size < REPOS_NAMED || named.has(r.repoId)) named.add(r.repoId);
-  // The site administrators whose logins fall in this page's range, beside its rows: from where
-  // the Tenant read, through its next page's start.
-  const from = read.after === null ? "" : loginOfKey(read.after);
-  const through =
-    users === null || users.next === null ? null : loginOfKey(users.next);
-  s.budget.spend("directory names, administrators and repositories");
-  const [accountRows, agentRows, adminRows, repoRows] = await batch(
-    await s.directory(),
-    [
-      accountsByIdsQuery(ids.filter((id) => !isAgentId(id))),
-      agentsByIdsQuery(ids.filter(isAgentId)),
-      siteAdminsBetweenQuery(from, through, INDEX_PAGE),
-      reposByIdsQuery([...named]),
-    ] as const,
-  );
-  const people = new Map(accountRows.map((a) => [a.id, a]));
-  const others = new Map(agentRows.map((a) => [a.id, a]));
-  const repoName = new Map(repoRows.map((r) => [r.id, `${r.owner}/${r.name}`]));
-  const admins = new Set(adminRows.map((a) => a.id));
   const sessions = new Map<string, ShownCompact>();
-  const ownerOf = new Map<string, string>();
-  const own = ownAgentRows(
-    agents,
-    owner,
-    sessions,
-    ownerOf,
-    await agentStats(
-      s,
-      owner,
-      (agents?.agents ?? []).map((a) => a.key.accountId),
-    ),
+  const own = ownAgentRows(agents, sessions);
+  // Its own agents, where auth lists them, are its rows already.
+  const others = (users?.users ?? []).filter(
+    (u) =>
+      isAgentId(u.accountId) && !(u.standing === "agent" && agents !== null),
   );
-  const otherRows: Principal[] = [];
-  /** Users rows by login, lowered, with the key the Tenant pages by. */
-  const userRows: { key: string; row: Principal }[] = [];
-  for (const u of rows) {
-    const every = u.all === null ? undefined : verbOf(u.all);
-    const repos = u.repos.flatMap((r) => {
-      const name = repoName.get(r.repoId);
-      const role = verbOf(r.role);
-      return name === undefined || role === every ? [] : [{ name, role }];
-    });
-    const shared = {
-      repos,
-      // One the page didn't name (past the batch's, or no longer ready) is more to see.
-      reposMore: u.more || u.repos.some((r) => !repoName.has(r.repoId)),
-      ...(every === undefined ? {} : { every }),
-    };
-    if (isAgentId(u.accountId)) {
-      const a = others.get(u.accountId);
-      if (a === undefined) continue;
-      const login = `${a.owner}/${a.name}`;
-      ownerOf.set(login, a.owner);
-      otherRows.push({
-        name: login,
-        kind: "agent",
-        createdAt: null,
-        ...shared,
-      });
-      continue;
-    }
-    const a = people.get(u.accountId);
-    if (a !== undefined)
-      userRows.push({
-        key: `${String(a.id)}.${a.login.toLowerCase()}`,
-        row: {
-          name: a.login,
-          kind: "user",
-          createdAt: a.created_at,
-          ...shared,
-          ...(admins.has(a.id) ? { admin: true } : {}),
-        },
-      });
-  }
-  // A site administrator the list doesn't hold still reads and changes every repository here.
-  const held = new Set((users?.users ?? []).map((u) => u.accountId));
-  for (const a of adminRows)
-    if (!held.has(a.id))
-      userRows.push({
-        key: `${String(a.id)}.${a.login.toLowerCase()}`,
-        row: {
-          name: a.login,
-          kind: "user",
-          createdAt: a.created_at,
-          admin: true,
-        },
-      });
-  const byLogin = (x: { key: string; row: Principal }) =>
-    x.row.name.toLowerCase();
-  userRows.sort((x, y) =>
-    byLogin(x) < byLogin(y) ? -1 : byLogin(x) > byLogin(y) ? 1 : 0,
-  );
-  // Past a page, as main's: cut at INDEX_PAGE, the next page after the last row shown.
-  const shown = userRows.slice(0, INDEX_PAGE);
-  const last = shown.at(-1);
-  const next =
-    userRows.length > INDEX_PAGE && last !== undefined
-      ? last.key
-      : (users?.next ?? null);
   return {
     agents: own,
-    others: otherRows,
-    users:
-      users === null
-        ? null
-        : {
-            rows: shown.map((x) => x.row),
-            next,
-            total: null,
-          },
+    others: others.length === 0 ? [] : await otherRows(s, others),
+    moreOthers: (users?.next ?? null) !== null,
+    users: null,
     sessions,
-    ownerOf,
   };
 }
 
-/**
- * The repositories each of the owner's agents on the page holds a grant on that the viewer sees,
- * named, from the owner's Tenant (GET /feed/agents: its owners and members); empty where it refuses
- * the viewer. One call.
- */
-export async function agentStats(
+/** Other owners' agents, each with the role it has on every repository and where a grant gives more. One call. */
+async function otherRows(
   s: Services,
-  owner: AgentsOwner,
-  ids: readonly number[],
-): Promise<ReadonlyMap<number, Tenant.Feed.AgentStats>> {
-  if (ids.length === 0) return new Map();
-  const stats = await s.withSeal(async (on) => {
-    s.budget.spend("tenant feed agents");
-    return unlessRefused(
-      Tenant.feedAgents(await tenantAccess(s, on), { tenantId: owner.id }, ids),
-    );
+  rows: readonly Tenant.Reach.User[],
+): Promise<Principal[]> {
+  // The first REPOS_NAMED in row order; a row with one past them says "and more".
+  const named = new Set(
+    rows
+      .flatMap((u) => u.repos.map((r) => r.repoId))
+      .filter((id, i, all) => all.indexOf(id) === i)
+      .slice(0, REPOS_NAMED),
+  );
+  s.budget.spend("directory names and repositories");
+  const [agentRows, repoRows] = await batch(await s.directory(), [
+    agentsByIdsQuery(rows.map((u) => u.accountId)),
+    reposByIdsQuery([...named]),
+  ] as const);
+  const agents = new Map(agentRows.map((a) => [a.id, a]));
+  const repoName = new Map(repoRows.map((r) => [r.id, `${r.owner}/${r.name}`]));
+  return rows.flatMap((u): Principal[] => {
+    const a = agents.get(u.accountId);
+    if (a === undefined) return [];
+    const every = u.all === null ? undefined : verbOf(u.all);
+    return [
+      {
+        accountId: u.accountId,
+        name: `${a.owner}/${a.name}`,
+        kind: "agent",
+        createdAt: null,
+        repos: u.repos.flatMap((r) => {
+          const name = repoName.get(r.repoId);
+          const role = verbOf(r.role);
+          return name === undefined || role === every ? [] : [{ name, role }];
+        }),
+        // One the page didn't name (past the batch's, or no longer ready) is more to see.
+        reposMore: u.more || u.repos.some((r) => !repoName.has(r.repoId)),
+        ...(every === undefined ? {} : { every }),
+      },
+    ];
   });
-  return new Map((stats?.agents ?? []).map((x) => [x.agentId, x]));
 }
 
-/** The owner's own agents, as their rows show them: revoked last, each "for <owner>". */
+/** The owner's own agents, as their rows show them: revoked last, within the page, since auth pages by name. */
 function ownAgentRows(
   agents: Agents.Page | null,
-  owner: AgentsOwner,
   sessions: Map<string, ShownCompact>,
-  ownerOf: Map<string, string>,
-  stats: ReadonlyMap<number, Tenant.Feed.AgentStats>,
 ): IndexList | null {
   if (agents === null) return null;
-  // Revoked last, as main sorted them: within the page, since auth pages by name.
-  const listed = [...agents.agents].sort(
-    (a, b) => Number(a.key.revoked) - Number(b.key.revoked),
-  );
-  const rows = listed.map((a): Principal => {
-    sessions.set(a.key.login, compactOf(a));
-    ownerOf.set(a.key.login, owner.login);
-    const shared = stats.get(a.key.accountId);
-    return {
-      accountId: a.key.accountId,
-      name: a.key.login,
-      kind: "agent",
-      createdAt: a.createdAt,
-      revoked: a.key.revoked,
-      // The repositories it works in that the viewer sees, by its role, as main named them.
-      ...(shared === undefined
-        ? {}
-        : {
-            repos: shared.shared.map((r) => ({ name: r.name, role: r.role })),
-            reposMore: shared.sharedMore,
-            // Everywhere, other owners' repositories too, which this Tenant can't name.
-            reposCount: shared.repos,
-          }),
-    };
-  });
+  const rows = [...agents.agents]
+    .sort((a, b) => Number(a.key.revoked) - Number(b.key.revoked))
+    .map((a): Principal => {
+      sessions.set(a.key.login, compactOf(a));
+      return {
+        accountId: a.key.accountId,
+        name: a.key.login,
+        kind: "agent",
+        createdAt: a.createdAt,
+        revoked: a.key.revoked,
+      };
+    });
   return { rows, next: agents.next, total: agents.total };
 }
 
@@ -444,7 +312,6 @@ async function everyoneIndex(
   ]);
   const sessions = new Map<string, ShownCompact>();
   for (const a of own?.agents ?? []) sessions.set(a.key.login, compactOf(a));
-  const ownerOf = new Map<string, string>();
   const agentsShown = agentRows.slice(0, INDEX_PAGE);
   const lastAgent = agentsShown.at(-1);
   const admins = new Set(adminRows.map((a) => a.id));
@@ -454,7 +321,6 @@ async function everyoneIndex(
     agents: {
       rows: agentsShown.map((a): Principal => {
         const login = `${a.owner}/${a.name}`;
-        ownerOf.set(login, a.owner);
         return {
           name: login,
           kind: "agent",
@@ -471,6 +337,7 @@ async function everyoneIndex(
       total: null,
     },
     others: [],
+    moreOthers: false,
     users: {
       rows: shown.map((a): Principal => ({
         name: a.login,
@@ -486,6 +353,5 @@ async function everyoneIndex(
       total: null,
     },
     sessions,
-    ownerOf,
   };
 }

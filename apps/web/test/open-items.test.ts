@@ -45,7 +45,7 @@ void test("reach is counted by what it allows, strongest first, and says when th
     );
   const cases: [Partial<Principal>, string | null][] = [
     [{}, null],
-    [{ repos: [] }, "No repository you can see"],
+    [{ repos: [] }, null],
     [{ repos: repos(0, 1, 0) }, "Writes to 1 repository"],
     [
       { repos: repos(3, 12, 1) },
@@ -61,14 +61,6 @@ void test("reach is counted by what it allows, strongest first, and says when th
     ],
     [{ reposCount: 0 }, "In no repositories"],
     [{ reposCount: 1 }, "In 1 repository"],
-    // In another owner's repositories, which the list can't name: counted, never called none.
-    [{ repos: [], reposCount: 3 }, "In 3 repositories"],
-    [{ repos: [], reposCount: 0 }, "In no repositories"],
-    [
-      { repos: repos(0, 2, 0), reposCount: 5 },
-      "Writes to 2 repositories, and is in 3 more",
-    ],
-    [{ repos: repos(0, 2, 0), reposCount: 2 }, "Writes to 2 repositories"],
   ];
   for (const [p, words] of cases) assert.equal(reachWords(agent(p)), words);
 });

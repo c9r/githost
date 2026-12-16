@@ -12,6 +12,10 @@ import type { NamedIssue, Status } from "./standing.ts";
 export interface Assumed {
   readonly text: string;
   readonly at: number;
+  /** The status it's in, its place there (from 1), and the issue that status names. */
+  readonly status: number;
+  readonly n: number;
+  readonly issue: NamedIssue | null;
   /** What someone said to it; null while nobody has. */
   readonly answered: Answered | null;
 }
@@ -122,6 +126,9 @@ export function assumedFor(
       s.assuming.map((text, i) => ({
         text,
         at: s.at,
+        status: s.id,
+        n: i + 1,
+        issue: s.issue,
         answered: answerTo(s.answered, i) ?? null,
       })),
     )

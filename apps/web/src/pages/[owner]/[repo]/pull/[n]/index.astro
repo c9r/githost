@@ -42,7 +42,8 @@ import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
 import type { Answered } from "../../../../../lib/standing/answered";
 import { readAnswers } from "../../../../../lib/standing/answers";
-import { elsewhereNamed } from "../../../../../lib/standing/assumed";
+import { elsewhereNamed, type Assumed } from "../../../../../lib/standing/assumed";
+import { toldIn, underGuesses } from "../../../../../lib/standing/telling";
 import { assumedBy } from "../../../../../lib/standing/agents";
 import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
@@ -219,12 +220,17 @@ const assumed =
 // What someone said to those (1, only when someone has), where the answers are kept: here, or where the
 // issue it names is.
 const marked = (mark: Answered) => ({ agent: pull.user.login, mark });
+const at = (id: number) => (id === found.repoId ? (repo.full_name ?? name) : id === data.elsewhere?.[0] ? data.elsewhere[1] : undefined);
 const answerBy = await readAnswers(
   s,
   assumed.flatMap((a) => (a.answered === null ? [] : [marked(a.answered)])),
-  { repo: (id) => (id === found.repoId ? (repo.full_name ?? name) : id === data.elsewhere?.[0] ? data.elsewhere[1] : undefined), who, viewerId: s.viewerId },
+  { repo: at, who, viewerId: s.viewerId },
   1,
 );
+// Under each, that answer or the way to send one (1, only just after the viewer did), kept beside the
+// issue: in this repository only where they write.
+const guessOf = (a: Assumed) => ({ ref: { agent: pull.user.login, status: a.status, n: a.n }, text: a.text, issue: a.issue, answered: a.answered });
+const under = await underGuesses(s, toldIn(Astro.url), assumed.map(guessOf), ({ repoId }) => (repoId === found.repoId && repo.permissions?.push !== true ? undefined : at(repoId)), answerBy);
 const people = menuList<User>(assignees.items, assignees.items.length + (assignees.more ? 1 : 0));
 // A comment's ⋯ menu (Edit, Delete): its author's, or anyone's who may triage, as on the issue page.
 const mayChange = (login: string) => me !== null && (me.name === login || can.can_label.ok);
@@ -365,7 +371,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} assumed={assumed} answerTo={(m: Answered) => answerBy(marked(m))} correctAt={me && composes && can.can_comment.ok ? "#comment-body" : undefined}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} assumed={assumed} under={(a) => under(guessOf(a))} correctAt={me && composes && can.can_comment.ok ? "#comment-body" : undefined}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${commitPath(name, head)}#checks` }} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${commitPath(name, head)}#checks` }} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
