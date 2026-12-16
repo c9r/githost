@@ -561,6 +561,27 @@ describe("the outbox", () => {
   });
 });
 
+describe("a wake the runner refused", () => {
+  it("leaves its session asleep and says why, so it isn't taken for one that just went to sleep", async () => {
+    const f = await buildWorld();
+    await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+      state: "asleep",
+    });
+    const wake = await take();
+    expect(wake?.kind).toBe("wake");
+    await ok(RN1, "POST", "/jobs/" + (wake?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "the disk is nearly full",
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "s-1",
+      state: "asleep",
+      why: "failed: the disk is nearly full",
+    });
+  });
+});
+
 describe("sessions", () => {
   it("reconciles: unknown reported back, ended told to stop, a running one left out is asleep", async () => {
     const f = await buildWorld();

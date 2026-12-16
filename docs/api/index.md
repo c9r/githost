@@ -102,19 +102,6 @@ belongs to the acceptance org's repositories (git, or the UI's pages). One shado
 that: for an acceptance repository named `repos`, the UI path `/acceptance/repos/<x>/log` is the
 log endpoint, not a page.
 
-## Development only: the demo seed's clock
-
-### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
-
-Exists only when the host is served with `GITHOST_DEV_CLOCK=1`, as the demo seed and the UI
-screenshots are; `acceptance:serve` and production leave it off, and then it is a 404.
-Administrator token. From then on the host's clock reads
-`at`, advancing in real time; `null` restores the real clock. The demo seed uses it so
-seeded events, ref updates, reviews and comments carry times spread over the past week in story
-order instead of all reading "just now". Process-wide and meant for a serial seed, never for
-concurrent use. Under the same switch, `GET /api/dev/r2?prefix=`
-lists up to 100 R2 keys under a prefix, with their `sizes`.
-
 ## The API, page by page
 
 How it works as a whole:
