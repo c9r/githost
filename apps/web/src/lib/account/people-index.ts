@@ -100,7 +100,7 @@ const unlessRefused = <T>(p: Promise<T>): Promise<T | null> =>
   });
 
 /** An agent's compact session as the row shows it. */
-function compactOf(a: Agents.Listed): ShownCompact {
+export function compactOf(a: Agents.Listed): ShownCompact {
   const c = a.session;
   const out =
     a.budget !== null &&

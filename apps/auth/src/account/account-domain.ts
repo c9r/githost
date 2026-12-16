@@ -22,6 +22,7 @@ import { errorResponse } from "../error-response.ts";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Env } from "../cloudflare.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
@@ -34,6 +35,7 @@ import * as ClaudeDomain from "../claude/claude-domain.ts";
 import * as ClaudeSql from "../claude/claude-sql.ts";
 import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
+import * as DeviceDomain from "../device/device-domain.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import * as NoticeOps from "../notice/notice-ops.ts";
@@ -69,6 +71,8 @@ import * as AccountSql from "./account-sql.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  // Before any aspect whose triggers write to it.
+  ...AuditSql.migrations,
   ...AccountSql.migrations,
   ...CredentialSql.migrations,
   ...RateLimitSql.migrations,
@@ -223,6 +227,12 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postTokens(access, request);
       case "POST /tokens/full":
         return await CredentialDomain.postTokensFull(access, request);
+      case "POST /device/look":
+        return await DeviceDomain.postLook(access, request);
+      case "POST /device/approve":
+        return await DeviceDomain.postApprove(access, request);
+      case "POST /device/deny":
+        return await DeviceDomain.postDeny(access, request);
       case "DELETE /tokens/:tokenId":
         return await CredentialDomain.deleteToken(
           access,
@@ -651,6 +661,11 @@ class AccountDomain extends DurableObject<Env> {
       budget:
         context.entity.type === "Bot"
           ? await BudgetOps.askShownState(context, access.rid)
+          : null,
+      grant:
+        context.entity.type === "Bot"
+          ? (AgentsSql.selectGrant(context.sql, context.entity.accountId) ??
+            null)
           : null,
     };
     return AccountOps.json(answer);

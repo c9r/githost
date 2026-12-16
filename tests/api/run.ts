@@ -3044,6 +3044,7 @@ async function main() {
       ],
       [
         "org-restore.ts",
+        "org-edit.ts",
         "a deleted repository restored and purged by its organization's owners",
       ],
     ] as const)
