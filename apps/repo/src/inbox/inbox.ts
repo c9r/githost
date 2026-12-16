@@ -283,6 +283,8 @@ interface ThreadsQuery {
    * (account notices and messages: GET /api/v3/user/notices); both when not given.
    */
   readonly place?: ThreadPlace | undefined;
+  /** Only threads there for this reason. */
+  readonly reason?: Reason | undefined;
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;

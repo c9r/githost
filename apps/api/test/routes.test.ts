@@ -35,6 +35,7 @@ import * as Push from "@githost/rest/push";
 import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as AgentsRest from "@githost/rest/agents";
+import * as DeletedRest from "@githost/rest/deleted";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as GitObjects from "@githost/rest/git-objects";
@@ -339,6 +340,31 @@ const USER_AGENTS_CALLS: readonly (readonly [
     undefined,
   ],
 ];
+
+/** Deleted repositories (deleted-repos-ops.ts). */
+const DELETED_CALLS: typeof USER_AGENTS_CALLS = [
+  [
+    "GET",
+    "/api/v3/user/deleted-repos",
+    "/api/v3/user/deleted-repos",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/orgs/:org/deleted-repos",
+    "/api/v3/orgs/acceptance/deleted-repos",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/deleted-repos/:id/restore",
+    "/api/v3/deleted-repos/7/restore",
+    undefined,
+  ],
+  ["DELETE", "/api/v3/deleted-repos/:id", "/api/v3/deleted-repos/7", undefined],
+];
+
+const deletedRoute = (path: string): boolean => path.includes("deleted-repos");
 
 /** A route of the caller's own agents, but creating one (principals-ops.ts). */
 const userAgentsRoute = (key: string): boolean =>
@@ -894,6 +920,18 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { ref: "main" },
   ],
   [
+    "PUT",
+    R_ + "/actions/workflows/:workflow_id/enable",
+    PIN_ + "/actions/workflows/ci.yml/enable",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/actions/workflows/:workflow_id/disable",
+    PIN_ + "/actions/workflows/ci.yml/disable",
+    undefined,
+  ],
+  [
     "GET",
     R_ + "/commits/:ref/check-runs",
     PIN_ + "/commits/" + SHA_ + "/check-runs",
@@ -1000,6 +1038,7 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { body: "b" },
   ],
   ["PUT", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", {}],
+  ["DELETE", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", undefined],
   ["GET", R_ + "/pulls/comments", PIN_ + "/pulls/comments", undefined],
   [
     "GET",
@@ -2690,17 +2729,36 @@ const CASES: readonly Case[] = [
     },
   })),
   {
+    method: "GET",
+    route: "/api/runner/keys",
+    name: "the keys an agent may use, for its container",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        keys: () => ({ status: 200, body: { keys: [], more: false } }),
+      });
+      const r = await call(w, "GET", "/api/runner/keys?repo=501", {
+        auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/runner/keys/use",
     name: "the engine's question about a saved key",
     exact: true,
     async run() {
       const w = fakeWorld({
-        keys: () => ({ status: 200, body: { may: false, message: "no" } }),
+        keys: () => ({
+          status: 200,
+          body: { answers: [{ may: false, message: "no" }] },
+        }),
       });
       const r = await call(w, "POST", "/api/runner/keys/use", {
         auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
-        body: { key: "r501.1" },
+        body: { uses: [{ key: "r501.1" }] },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       return w;
@@ -2954,6 +3012,7 @@ const CASES: readonly Case[] = [
     ...ACCOUNT_CALLS,
     ...USER_INBOX_CALLS,
     ...USER_AGENTS_CALLS,
+    ...DELETED_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -3274,6 +3333,23 @@ describe("each route's subrequest bound", () => {
     });
   });
 
+  it("deleted repositories: the caller's 3 and rest's deleted BOUNDS", () => {
+    const B = DeletedRest.BOUNDS;
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => deletedRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/deleted-repos": 3 + B.viewerDeletedRepos,
+      "GET /api/v3/orgs/:org/deleted-repos": 3 + B.deletedRepos,
+      "POST /api/v3/deleted-repos/:id/restore": 3 + B.restoreDeletedRepo,
+      "DELETE /api/v3/deleted-repos/:id": 3 + B.purgeDeletedRepo,
+    });
+  });
+
   it("the caller's own agents: the caller's 3 and rest's agents BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -3334,6 +3410,7 @@ describe("each route's subrequest bound", () => {
             r.path !== "/api/repos/:repo/teams/:slug" &&
             !userInboxRoute(r.path) &&
             !userAgentsRoute(r.method + " " + r.path) &&
+            !deletedRoute(r.path) &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),
@@ -3410,6 +3487,7 @@ describe("each route's subrequest bound", () => {
       "POST /pulls/:number/comments/:comment_id/replies":
         3 + Pulls.BOUNDS.createReply,
       "PUT /pulls/:number/queue": 3 + Pulls.BOUNDS.enqueuePull,
+      "DELETE /pulls/:number/queue": 3 + Pulls.BOUNDS.dequeuePull,
       "GET /pulls/comments": 3 + Pulls.BOUNDS.listRepoReviewComments,
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
@@ -3515,6 +3593,8 @@ describe("each route's subrequest bound", () => {
       "GET /actions/artifacts/:artifact_id/:archive_format": 3 + 2,
       "PUT /actions/permissions/artifact-and-log-retention": 3 + 2,
       "POST /actions/workflows/:workflow_id/dispatches": 3 + 2,
+      "PUT /actions/workflows/:workflow_id/enable": 3 + 2,
+      "PUT /actions/workflows/:workflow_id/disable": 3 + 2,
       "GET /commits/:ref/check-runs": 3 + Ci.BOUNDS.listCheckRuns,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
       "GET /check-runs/:check_run_id/annotations":
@@ -3842,6 +3922,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
+      "GET /api/runner/keys": 1,
       "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,
       "PUT /api/runner/sessions/:id/transcript": 3,

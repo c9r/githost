@@ -44,6 +44,10 @@ const viewOf = (row: Claude.KeyRow): Claude.KeyView => ({
   addedAt: row.addedAt,
 });
 
+/** Whether a key given here would run agents: containers on, and a key to seal to. */
+const keepsKeys = (env: Account.Context["env"]): boolean =>
+  Claude.containersOn(env.AGENT_CONTAINERS) && canSeal(env.CLAUDE_PUBLIC_KEYS);
+
 /** PUT /claude-key: keep a key, in place of the one before it. The next call to Claude uses it. */
 async function putKey(
   access: Account.ContextAccess,
@@ -53,17 +57,18 @@ async function putKey(
   const { context } = access;
   const by = await RunnerOps.requireRole(access, "owner");
   const publicKeys = context.env.CLAUDE_PUBLIC_KEYS;
-  if (!canSeal(publicKeys))
+  if (!keepsKeys(context.env))
     throw new HttpError({
       status: 501,
       type: "no-containers",
       message:
-        "This githost has no key to seal a Claude key with, so it can't keep one",
+        "This githost doesn't run agents in its own containers, so it takes no Claude key",
     });
   const accountId = context.entity.accountId;
   const box = await sealBox(publicKeys, Claude.boxContext(accountId), body.key);
   RunnerOps.requireLiveOwner(context);
   return {
+    containers: true,
     key: viewOf(
       ClaudeSql.upsertKey(context.sql, {
         accountId,
@@ -82,7 +87,10 @@ async function getKey(
   await RunnerOps.requireRole(access, "member");
   const { context } = access;
   const row = ClaudeSql.selectKey(context.sql, context.entity.accountId);
-  return { key: row === undefined ? null : viewOf(row) };
+  return {
+    key: row === undefined ? null : viewOf(row),
+    containers: keepsKeys(context.env),
+  };
 }
 
 /**
@@ -109,6 +117,11 @@ const refused = (why: string, message: string): Claude.Spend => ({
 function spend(access: Account.ContextAccess): Claude.Spend {
   const { context } = access;
   const agentId = RunnerOps.containerAgentOf(access);
+  if (!Claude.containersOn(context.env.AGENT_CONTAINERS))
+    return refused(
+      "off",
+      "This githost doesn't run agents in its own containers",
+    );
   const owner = AccountSql.select(context.sql);
   if (
     owner === undefined ||

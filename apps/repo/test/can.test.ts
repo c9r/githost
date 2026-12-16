@@ -166,7 +166,6 @@ async function decideCounted(
         epoch: 1,
         refs: [],
         paths: [],
-        hooks: false,
         countsAs: null,
         grantVersion: null,
         teams: [],
@@ -221,7 +220,8 @@ async function decideCounted(
               warnings: [],
             }),
           teamIds: async () => [],
-          expandTeams: async () => [],
+          expandTeams: async () => ({ members: [], next: null }),
+          owns: async () => false,
           deliver: async (_t, b) => ({
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
@@ -812,7 +812,7 @@ describe("can: who may act at all", () => {
 });
 
 describe("can: path grants", () => {
-  it("answers a gate that holds a path-limited writer to its folders, and the hooks to admins", async () => {
+  it("answers a gate that holds a path-limited writer to its folders, the hooks among them", async () => {
     const name = "can-paths";
     const stub = env.RepoDomain.getByName(
       name,
@@ -845,7 +845,6 @@ describe("can: path grants", () => {
           epoch: 1,
           refs: [],
           paths,
-          hooks: false,
           countsAs: null,
           grantVersion: null,
           grant: null,
@@ -879,7 +878,8 @@ describe("can: path grants", () => {
                 warnings: [],
               }),
             teamIds: async () => [],
-            expandTeams: async () => [],
+            expandTeams: async () => ({ members: [], next: null }),
+            owns: async () => false,
             deliver: async (_t, b) => ({
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],
@@ -929,13 +929,11 @@ describe("can: path grants", () => {
           { ref: "topic" },
         );
         return {
-          inside: limited.paths.check("topic", ["docs/a.md"], true).ok,
-          outside: limited.paths.check("topic", ["src/a.ts"], true),
-          capped: limited.paths.check("topic", ["docs/a.md"], false).ok,
-          hooksNeeded: plain.paths.needed("main"),
-          hooks: plain.paths.check("main", [".githost/register.ts"], true).ok,
-          elsewhere: plain.paths.check("topic", [".githost/register.ts"], true)
-            .ok,
+          inside: limited.paths.check(["docs/a.md"], true).ok,
+          outside: limited.paths.check(["src/a.ts"], true),
+          capped: limited.paths.check(["docs/a.md"], false).ok,
+          plain: plain.paths.limited,
+          hooks: plain.paths.check([".githost/register.ts"], true).ok,
         };
       },
     );
@@ -946,9 +944,9 @@ describe("can: path grants", () => {
       source: "u22's grant",
     });
     expect(verdicts.capped).toBe(false);
-    expect(verdicts.hooksNeeded).toBe(true);
-    expect(verdicts.hooks).toBe(false);
-    expect(verdicts.elsewhere).toBe(true);
+    // A mod is code in the repository: any writer's, as every other file is.
+    expect(verdicts.plain).toBe(false);
+    expect(verdicts.hooks).toBe(true);
   });
 });
 

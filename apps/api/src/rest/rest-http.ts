@@ -2,7 +2,8 @@
 // api"): a page request read from `?cursor=&per_page=`, a page answered with GitHub's Link header,
 // a repository's ETag and If-None-Match, a renamed repository's 301. @githost/rest answers values
 // and opaque cursors; only this module turns them into URLs and headers.
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, type PlanLimit } from "@githost/lib/http-error";
+import { leftOut } from "@githost/rest/bodies";
 import { MAX_LIMIT, type Page, type PageQuery } from "@githost/rest/page";
 
 /** GitHub's media type, on every answer. */
@@ -150,6 +151,34 @@ function movedResponse(url: string): Response {
 }
 
 /**
+ * What a plan's limit refused (docs/api/billing.md): the sentence, `hint` the page where the plan is
+ * raised, and `plan_limit` the same numbers for a program.
+ */
+function planLimitResponse(
+  error: HttpError,
+  limit: PlanLimit,
+  origin: string,
+): Response {
+  return json(
+    {
+      message: error.message,
+      type: error.type,
+      hint: limit.page,
+      plan_limit: {
+        code: limit.code,
+        account: limit.account,
+        plan: limit.plan,
+        used: limit.used,
+        included: limit.included,
+        refused_at: limit.refusedAt,
+      },
+      documentation_url: origin + "/docs/api/billing",
+    },
+    error.status,
+  );
+}
+
+/**
  * At most this many bytes a REST request body, as main's CI routes (and repo's ci-http.ts) held
  * theirs: GitHub's largest JSON fields (a check run's summary and text, 65535 characters each)
  * fit, and nothing a REST route reads needs more. Asset uploads and job logs stream apart.
@@ -205,7 +234,33 @@ function bodyTooLarge(max: number = MAX_BODY_BYTES): HttpError {
   });
 }
 
+/** The most names x-githost-not-told carries: a header has little room. */
+const MAX_NOT_TOLD = 50;
+
+/**
+ * `res` with who its write's texts name and don't tell (bodies.ts leftOut), as `x-githost-not-told`:
+ * logins, comma-separated. The write went ahead either way. A draft review tells no one yet.
+ */
+function tellingLeftOut(
+  res: Response,
+  full: string,
+  texts: readonly unknown[],
+): Response {
+  const names = leftOut(
+    texts.map((t) => (typeof t === "string" ? t : undefined)),
+    full,
+  );
+  if (names.length > 0)
+    res.headers.set(
+      "x-githost-not-told",
+      names.slice(0, MAX_NOT_TOLD).join(", "),
+    );
+  return res;
+}
+
 export {
+  CACHE_HEADERS,
+  tellingLeftOut,
   MAX_BODY_BYTES,
   bodyTooLarge,
   boundedText,
@@ -217,4 +272,5 @@ export {
   notModifiedResponse,
   pageQueryOf,
   pageResponse,
+  planLimitResponse,
 };

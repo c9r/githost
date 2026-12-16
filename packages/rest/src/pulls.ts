@@ -21,7 +21,7 @@ import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
 import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
-import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
+import { dequeue, enqueue, readQueue } from "@githost/repo/merge-queue-client";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
@@ -55,6 +55,7 @@ import {
   notFound,
   reachAsked,
   repoAndMentions,
+  type MentionsIn,
   type Names,
   type ReachAsked,
 } from "./names.ts";
@@ -82,6 +83,7 @@ export const BOUNDS = {
   getThread: 3,
   isMerged: 2,
   enqueuePull: 3,
+  dequeuePull: 2,
   mergeQueue: 3,
 } as const;
 
@@ -481,8 +483,8 @@ export async function listCommitPulls(
   ref: string,
 ) {
   const d = await repoNamed(deps, owner, name);
-  const oid = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)
-    ? ref
+  const oid = /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(ref)
+    ? ref.toLowerCase()
     : await branchTip(deps.collab, d.id, ref);
   if (oid === undefined) throw invalid("No commit found for SHA: " + ref);
   const { items } = await commitPulls(deps.collab, d.id, oid);
@@ -514,8 +516,8 @@ export async function pullNow(deps: Deps, d: DirectoryRepo, number: number) {
 }
 
 /**
- * `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?, maintainer_can_modify?}`.
- * A new base needs its tip read, which this doesn't do yet: refused, not guessed. 4 calls.
+ * `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?, base?, maintainer_can_modify?}`.
+ * `base` is a branch of this repository; the Repo reads its tip as it writes. 4 calls.
  */
 export async function editPull(
   deps: Deps,
@@ -524,8 +526,7 @@ export async function editPull(
   number: number,
   b: Body,
 ) {
-  if (b["base"] !== undefined)
-    throw invalid("changing a pull request's base isn't supported yet");
+  const base = text(b, "base");
   const patch: Pulls.Patch = {
     title: text(b, "title"),
     body: text(b, "body"),
@@ -537,6 +538,7 @@ export async function editPull(
   ]);
   const p = await editStored(deps.collab, d.id, number, {
     ...patch,
+    ...(base === undefined ? {} : { base: { ref: base, repoId: d.id } }),
     ...mentionsIn(patch.body),
   });
   const seen = await seenOf(deps, d, [p]);
@@ -688,6 +690,9 @@ export function lineCommentOf(c: unknown, field: string): WireLineComment {
     side: oneOf(b, "side", sides),
     startLine: count(b, "start_line"),
     startSide: oneOf(b, "start_side", sides),
+    // The head the commenter read: the Repo refuses the comment once that has moved (409), rather
+    // than put it on a line that may say something else.
+    commitOid: text(b, "commit_id"),
     inReplyTo: count(b, "in_reply_to"),
   };
 }
@@ -727,6 +732,8 @@ export async function createReview(
     body,
     ...comments.map((c) => c.body),
   ]);
+  // A pending one tells nobody until it's submitted: the Repo refuses mentions.
+  const told: MentionsIn = pending ? () => ({}) : mentionsIn;
   // GitHub leaves the event out for a pending review; its name is taken too.
   const review: WireReview = {
     event: pending ? undefined : event,
@@ -735,8 +742,8 @@ export async function createReview(
     comments:
       comments.length === 0
         ? undefined
-        : comments.map((c) => ({ ...c, ...mentionsIn(c.body, reach) })),
-    ...mentionsIn(body, reach),
+        : comments.map((c) => ({ ...c, ...told(c.body, reach) })),
+    ...told(body, reach),
   };
   const v = await submitReview(deps.collab, d.id, number, review);
   const names = await namesOf(deps, [], saidIds(v));
@@ -845,7 +852,7 @@ export async function listReviewComments(
 
 /**
  * `POST /repos/:owner/:repo/pulls/:number/comments {body, path, line, side?, start_line?,
- * start_side?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
+ * start_side?, commit_id?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
  */
 export async function createReviewComment(
   deps: Deps,
@@ -1053,7 +1060,7 @@ export async function isMerged(
 }
 
 /**
- * `PUT /repos/:owner/:repo/pulls/:number/queue {expected_head_oid?, jump?}`: the pull into its
+ * `PUT /repos/:owner/:repo/pulls/:number/queue {expected_head_sha?, jump?}`: the pull into its
  * base's merge queue. Ours: GitHub's merge queue is GraphQL's enqueuePullRequest. 3 calls.
  */
 export async function enqueuePull(
@@ -1064,13 +1071,27 @@ export async function enqueuePull(
   b: Body,
 ) {
   const ask: MergeQueue.Enqueue = {
-    expectedHead: text(b, "expected_head_oid"),
+    expectedHead: text(b, "expected_head_sha"),
     jump: flag(b, "jump"),
   };
   const d = await repoNamed(deps, owner, name);
   const e = await enqueue(deps.collab, d.id, number, ask);
   const names = await namesOf(deps, [], actorIds(e.enqueuer));
   return queueEntryShape(shapingOf(deps, d, names), e);
+}
+
+/**
+ * `DELETE /repos/:owner/:repo/pulls/:number/queue`: out of its base's merge queue, or nothing when
+ * it isn't in one. The Repo lets its enqueuer, its author and whoever could merge it. 2 calls.
+ */
+export async function dequeuePull(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+): Promise<void> {
+  const d = await repoNamed(deps, owner, name);
+  await dequeue(deps.collab, d.id, number);
 }
 
 /** `GET /repos/:owner/:repo/merge-queue?branch=`: a base's queue and its configuration. 3 calls. */

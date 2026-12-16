@@ -58,7 +58,7 @@ import * as HeirOps from "./heir/heir-ops.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { decisionEntryOf, deliveryOf } from "./inbox-json.ts";
+import { decisionEntryOf, deliveryOf, REASONS } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES, STATS_PURPOSE } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
@@ -211,6 +211,16 @@ function placeParam(url: URL): Inbox.ThreadPlace | undefined {
     : contract("place is repository or account");
 }
 
+/** `?reason=`: one of the inbox's, or undefined when absent. */
+function reasonParam(url: URL): Inbox.Reason | undefined {
+  const v = url.searchParams.get("reason");
+  if (v === null || v === "") return undefined;
+  return (
+    REASONS.find((r) => r === v) ??
+    contract("reason is one of " + REASONS.join(", "))
+  );
+}
+
 /** `?name=` as an integer, or null when absent. */
 function optionalInt(url: URL, name: string): number | null {
   const v = url.searchParams.get(name);
@@ -346,10 +356,21 @@ class InboxDomain extends DurableObject<Env> {
     await this.channelClosed(ws);
   }
 
-  /** The last open channel closed: what waits is judged for a wake once the quiet minute passes. */
+  /**
+   * The last open channel closed: what waits is judged for a wake once the quiet minute passes. Not
+   * one closed because its session went asleep: nothing was listening on it until now, and a minute's
+   * wait would hold up whatever comes just after.
+   */
   async channelClosed(ws: WebSocket): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
+    const attached: unknown = ws.deserializeAttachment();
+    if (
+      typeof attached === "object" &&
+      attached !== null &&
+      Reflect.get(attached, "asleep") === true
+    )
+      return;
     const open = this.ctx.getWebSockets().filter((s) => s !== ws).length;
     if (open === 0) {
       const now = context.ports.now();
@@ -522,6 +543,7 @@ class InboxDomain extends DurableObject<Env> {
         // The session's sockets belonged to it: closed, and the plugin reconnects if it lives.
         for (const ws of this.ctx.getWebSockets())
           try {
+            ws.serializeAttachment({ asleep: true });
             ws.close(4000, "asleep");
           } catch {
             // already closing
@@ -685,6 +707,7 @@ class InboxDomain extends DurableObject<Env> {
           before: optionalInt(url, "before"),
           repoId: optionalInt(url, "repoId"),
           place: placeParam(url),
+          reason: reasonParam(url),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
           skip: skipParam(url),

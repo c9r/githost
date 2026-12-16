@@ -907,9 +907,13 @@ function canStill(
       login: act.login,
       // By its id: an owner missing from a row never makes an agent a person.
       kind:
-        isAgentId(actor.accountId) || actor.ownerId !== null ? "agent" : "user",
-      app: null,
-      chain,
+        act.accountId === null
+          ? "anonymous"
+          : isAgentId(act.accountId) || act.ownerId !== null
+            ? "agent"
+            : "user",
+      app: Acts.appOf(act),
+      chain: act.chain,
     },
     action,
     params,
@@ -1085,7 +1089,6 @@ async function canAs(
       ? null
       : checkRef(access, f, role, rule, normalizePattern(ref), how);
   const bypass = params.ref === undefined ? null : on(params.ref, params);
-  const defaultRef = `refs/heads/${repo.defaultBranch}`;
   const push = ACTIONS["contents:write"];
   const holds = (asked: ActionRule): boolean =>
     [
@@ -1111,13 +1114,7 @@ async function canAs(
     act: actOf(access, f, role),
     on: (ref) => on(ref),
     refs: refScopes(f, false),
-    paths: pathGate(
-      pathScopes(f),
-      role,
-      (ref) => normalizePattern(ref) === defaultRef,
-      // The Tenant's answer, when it was asked (the owner, an admin, is answered without it).
-      f.reach?.hooks === true,
-    ),
+    paths: pathGate(pathScopes(f)),
   };
 }
 

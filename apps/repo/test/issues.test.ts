@@ -330,6 +330,42 @@ describe("issues: listing", () => {
 });
 
 describe("issues: the repository's comments", () => {
+  it("lets a comment be edited by its author or triage, and by no other reader", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "A" }, mentions: [] },
+        T0,
+      ).number;
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        person,
+        { number: n, body: "mine", mentions: [] },
+        T0 + 1,
+      );
+      const edit = (who: Issues.Acting, body: string, at: number): string =>
+        IssuesOps.editComment(
+          access,
+          who,
+          { commentId, body, mentions: [] },
+          at,
+        ).body;
+      return {
+        stranger: thrown(() => edit(other, "theirs", T0 + 2)).status,
+        kept: IssuesSql.selectCommentRow(access.context.sql, commentId)?.body,
+        author: edit(person, "still mine", T0 + 3),
+        triage: edit(acting(OTHER, "triage"), "tidied", T0 + 4),
+      };
+    });
+    expect(out).toEqual({
+      stranger: 403,
+      kept: "mine",
+      author: "still mine",
+      triage: "tidied",
+    });
+  });
+
   it("pages every issue's live comments by id, oldest first, and leaves a deleted one out", async () => {
     const out = await withCollab((access) => {
       const open = (title: string, at: number): number =>
@@ -584,7 +620,7 @@ describe("actingOf", () => {
         act: actOf(accountId, null, { role }),
         on: () => null,
         refs: [],
-        paths: pathGate([], role, () => false, false),
+        paths: pathGate([]),
       });
       return [
         actingOf(access, answer(11, "write")).relation,
@@ -615,7 +651,7 @@ describe("actingOf", () => {
           act: Acts.nobody,
           on: () => null,
           refs: [],
-          paths: pathGate([], "write", () => false, false),
+          paths: pathGate([]),
         });
         return "let through";
       } catch (e) {

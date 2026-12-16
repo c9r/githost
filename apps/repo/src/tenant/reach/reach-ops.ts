@@ -18,8 +18,6 @@ import {
   ownersOfAgents,
 } from "@githost/directory/read";
 import { mintRepoSeal } from "../../repo/mint.ts";
-import { HOOKS_PATH } from "../../repo/path-gate.ts";
-import { inside as covers } from "../../repo/paths.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
@@ -40,7 +38,7 @@ import {
   MAX_WHICH,
   MAX_OWNING_ORGS_ASKED,
   MAX_MENTION_TEAMS,
-  MAX_TEAM_MENTION_MEMBERS,
+  MAX_TEAM_MENTION_PAGE,
   ROLES,
   type BulkAccessBody,
   type GrantAnswer,
@@ -120,6 +118,31 @@ function countsAs(
 }
 
 /**
+ * What a direct grant keeps its holder's writes to: nothing (null) where another source gives write,
+ * since grants add.
+ */
+function narrowing(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+  grant: { readonly refs: string | null; readonly paths: string | null },
+): {
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+} {
+  const others = ReachSql.rankOn(sql, repoId, accountId, {
+    public: true,
+    direct: false,
+  });
+  return others >= ReachSql.rankOf("write")
+    ? { refs: null, paths: null }
+    : {
+        refs: ReachSql.patterns(grant.refs),
+        paths: ReachSql.patterns(grant.paths),
+      };
+}
+
+/**
  * `GET /reach/role`: no role where a repository is only public, since its own row says whether it
  * still is (repo/can.ts adds that floor; this Tenant hears of a change later). Else the lowest role
  * over the principal and each link of its chain, each link's direct-grant narrowing where its other
@@ -144,22 +167,10 @@ async function role(
   });
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
-  let hooks = false;
   for (const id of accounts) {
     const grant = ReachSql.selectAccess(sql, q.repoId, id);
     if (grant === undefined) continue;
-    // The principal's own grant naming the hooks gives them, whatever else gives it write.
-    if (id === q.accountId)
-      hooks =
-        ReachSql.patterns(grant.paths)?.some((e) => covers(HOOKS_PATH, e)) ===
-        true;
-    const others = ReachSql.rankOn(sql, q.repoId, id, {
-      public: true,
-      direct: false,
-    });
-    if (others >= 3) continue;
-    const r = ReachSql.patterns(grant.refs);
-    const p = ReachSql.patterns(grant.paths);
+    const { refs: r, paths: p } = narrowing(sql, q.repoId, id, grant);
     if (r !== null)
       refs.push({ accountId: id, login: loginOf(context, id), patterns: r });
     if (p !== null)
@@ -181,7 +192,6 @@ async function role(
     epoch,
     refs,
     paths,
-    hooks,
     countsAs: countsAs(context, q.repoId, accounts),
     grantVersion: home?.version ?? null,
     grant:
@@ -239,6 +249,7 @@ function roles(
     readonly assignable: boolean;
     readonly people: boolean;
     readonly granted?: boolean | undefined;
+    readonly limits?: boolean | undefined;
     readonly chains?: ReadonlyMap<number, readonly number[]> | undefined;
   } = {
     assignable: false,
@@ -256,7 +267,7 @@ function roles(
         String(MAX_ROLES_ACCOUNTS) +
         " accounts",
     );
-  const out: { repoId: number; accountId: number; role: Role }[] = [];
+  const out: RolesAnswer["roles"][number][] = [];
   const write = ReachSql.rankOf("write");
   for (const repoId of new Set(repos))
     for (const accountId of new Set(accounts)) {
@@ -285,7 +296,21 @@ function roles(
       )
         continue;
       const role = ReachSql.roleAt(rank);
-      if (role !== null) out.push({ repoId, accountId, role });
+      if (role === null) continue;
+      const grant =
+        only.limits === true
+          ? ReachSql.selectAccess(context.sql, repoId, accountId)
+          : undefined;
+      out.push({
+        repoId,
+        accountId,
+        role,
+        ...(only.limits !== true
+          ? {}
+          : grant === undefined
+            ? { refs: null, paths: null }
+            : narrowing(context.sql, repoId, accountId, grant)),
+      });
     }
   return { roles: out };
 }
@@ -440,15 +465,16 @@ function teamsWhich(
 }
 
 /**
- * `POST /reach/teams/expand`: ≤ MAX_MENTION_TEAMS slugs to each team's members as they stand now,
+ * `POST /reach/teams/expand`: whom ≤ MAX_MENTION_TEAMS teams hold between them, as they stand now,
  * read live from team_members (never a copy, so a member who just joined is there), for a writer
- * who is the org's member (none for anyone else). An unknown
- * slug is left out; a team past MAX_TEAM_MENTION_MEMBERS answers its first ones, truncated.
+ * who is the org's member (none for anyone else). Ascending from `after`, so each page reads at
+ * most one page of each team, however big they are. An unknown slug is left out.
  */
 function expandTeams(
   context: Tenant.Context,
   slugs: readonly string[],
   actorId: number,
+  after: number,
 ): TeamsExpandAnswer {
   if (slugs.length > MAX_MENTION_TEAMS)
     refuse(
@@ -458,22 +484,22 @@ function expandTeams(
     );
   // Only the org's member reaches its teams by a mention (main's readersOf).
   if (ReachSql.selectMember(context.sql, actorId) === undefined)
-    return { teams: [] };
-  return {
-    teams: ReachSql.teamsBySlugs(context.sql, slugs).map((t) => {
-      const members = ReachSql.listTeamMembers(
+    return { members: [], next: null };
+  const found = new Set(
+    ReachSql.teamsBySlugs(context.sql, slugs).flatMap((t) =>
+      ReachSql.listTeamMembers(
         context.sql,
         t.teamId,
-        0,
-        MAX_TEAM_MENTION_MEMBERS + 1,
-      );
-      return {
-        slug: t.slug,
-        teamId: t.teamId,
-        members: members.slice(0, MAX_TEAM_MENTION_MEMBERS),
-        truncated: members.length > MAX_TEAM_MENTION_MEMBERS,
-      };
-    }),
+        after,
+        MAX_TEAM_MENTION_PAGE + 1,
+      ),
+    ),
+  );
+  const all = [...found].sort((a, b) => a - b);
+  const members = all.slice(0, MAX_TEAM_MENTION_PAGE);
+  return {
+    members,
+    next: all.length > members.length ? (members.at(-1) ?? null) : null,
   };
 }
 

@@ -244,6 +244,8 @@ async function storeToken(
       agentsOrg: null,
       expiresAt: kind === "s" ? now + Credential.SESSION_MS : null,
       openedBy: null,
+      madeBy: null,
+      madeWith: null,
       createdAt: now,
     });
     if (shape.revoked)
