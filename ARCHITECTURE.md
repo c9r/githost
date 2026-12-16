@@ -168,6 +168,4 @@ A Durable Object class leaves in two releases, for the same reason. While a Work
 | `config/` | The Workers, who may call whom, and what each one holds |
 | `tests/system/` | Tests that use the whole system at once |
 
-`apps/gateway` is the single Worker that came before these eight. It's kept for reference while the last of it is replaced, and nothing new belongs there.
-
 To follow one request through the code, start at its Worker's `src/routes.ts`. Most files open with a comment that says what they do and why.
