@@ -451,7 +451,7 @@ const queued = (w: World) =>
  * The repository's queued CI work due by `now`, each claimed and run in turn as the alarm does, until
  * nothing is due: what was dispatched is planned, its runs take their steps, its jobs start and stop.
  */
-const drive = (w: World, now = Date.now()) =>
+const drive = (w: World, from = Date.now()) =>
   runInDurableObject(w.stub, async (instance: RepoDomain) => {
     const context = instance.context;
     if (context === undefined) throw new Error("not constructed");

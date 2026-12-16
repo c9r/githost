@@ -20,6 +20,7 @@ import {
   rows,
   runNow,
   says,
+  step,
   withAccess,
   world,
   type World,
@@ -53,6 +54,12 @@ const conclusions = async (w: World) =>
   Object.fromEntries(
     Object.entries(await jobsNow(w)).map(([k, j]) => [k, j.conclusion]),
   );
+/** The repository keeps these secrets. */
+const keeps = (w: World, secrets: { readonly [name: string]: string }) =>
+  withAccess(w, async ({ context }) => {
+    for (const [name, value] of Object.entries(secrets))
+      await CiSecretsOps.putSecret(context, name, { value }, 1);
+  });
 const startedKeys = (w: World) => w.started.map((j) => j.key);
 
 describe("a run's jobs, one after another", () => {
@@ -189,10 +196,7 @@ describe("a run's jobs, one after another", () => {
 describe("what a job is handed", () => {
   it("has the secrets it names and no others, and a token for itself alone", async () => {
     const w = await world();
-    await withAccess(w, () => undefined);
-    const c = await contextOf(w);
-    await CiSecretsOps.putSecret(c, "ONE", { value: "first" }, 1);
-    await CiSecretsOps.putSecret(c, "TWO", { value: "second" }, 1);
+    await keeps(w, { ONE: "first", TWO: "second" });
     w.files = [
       workflow({
         jobs: {
@@ -254,8 +258,7 @@ describe("what a job is handed", () => {
 
   it("has no secrets, whatever it names, when its pusher couldn't have written its workflow", async () => {
     const w = await world();
-    const c = await contextOf(w);
-    await CiSecretsOps.putSecret(c, "ONE", { value: "first" }, 1);
+    await keeps(w, { ONE: "first" });
     w.files = [
       workflow({
         jobs: {
@@ -470,9 +473,7 @@ describe("the planner", () => {
 
     await pushed(w, "refs/heads/main", A, B);
     w.plannerDown = false;
-    const c = await contextOf(w);
-    const { sendDue } = await import("../src/ci/ci-dispatch-ops.ts");
-    await sendDue(c, Date.now());
+    await step(w);
     w.plannerDown = true;
     for (let t = Date.now(); t < Date.now() + 7 * 3600_000; t += 5 * MINUTE) {
       await drive(w, t);
