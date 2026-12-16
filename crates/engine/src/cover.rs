@@ -70,6 +70,7 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
     }
     let t = std::time::Instant::now();
     let _using = ensure_packs(cfg, repo, &r.packs)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     let up = Upload::new(
         cfg,

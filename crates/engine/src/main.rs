@@ -1053,9 +1053,18 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::bundle
             Err(_) => get()?,
             Ok(r) => r,
         };
+        // `bytes <first>-<last>/<length>`: exactly the range asked for (cut at the pack's end), or its
+        // bytes would land at the wrong offset with every later check still passing.
         let range = resp.headers().get("content-range").and_then(|v| v.to_str().ok()).ok_or("a ranged get without a content-range")?.to_owned();
-        let len: u64 = range.rsplit_once('/').and_then(|(_, l)| l.parse().ok()).ok_or_else(|| format!("content-range {range}"))?;
-        let want = end.min(len).saturating_sub(start);
+        let parsed = range.strip_prefix("bytes ").and_then(|r| r.split_once('/')).and_then(|(r, l)| {
+            let (a, b) = r.split_once('-')?;
+            Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?, l.parse::<u64>().ok()?))
+        });
+        let len = match parsed {
+            Some((a, b, len)) if a == start && end.min(len).checked_sub(1) == Some(b) => len,
+            _ => return Err(format!("{key}: content-range {range}, asked for {start}-{}", end - 1).into()),
+        };
+        let want = end.min(len) - start;
         let (mut reader, mut at, mut buf) = (resp.into_body().into_reader(), start, vec![0u8; 1 << 20]);
         while at < start + want {
             let n = reader.read(&mut buf)?;
@@ -1095,11 +1104,57 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::bundle
         data_path: Some(data_path.clone()),
         keep_path: None,
     };
+    // Its bytes came in ranges and only their ends were checked: marked until a job that writes
+    // from it reads them through (`verify_filled`).
+    std::fs::write(unverified(&pack_dir, &name), b"")?;
     // The data first, as everywhere: no reader sees an index without it.
     let _files = pack_files();
     std::fs::rename(&tmp_pack.0, &data_path)?;
     std::fs::rename(&tmp_idx.0, &index_path)?;
     Ok(Some(o))
+}
+
+/// The mark of a pack `fetch_stored` filled whose bytes no checksum has read through yet.
+fn unverified(pack_dir: &Path, name: &str) -> PathBuf {
+    pack_dir.join(format!("pack-{name}.unverified"))
+}
+
+/// Read the listed packs `fetch_stored` filled through their checksums, those not yet read, before a
+/// job writes from them to R2. A repack, a rewrite and a cover copy stored entries as they are, and a
+/// repack's sources are then collected: a range that came in wrong would be history lost for good.
+/// A clone needs none of this: git's index-pack refuses a bad object, and the clone fails loudly. A
+/// pack that fails is dropped from the cache (its next fill fetches it again), and so is the job.
+pub(crate) fn verify_filled(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
+    let pack_dir = objects_dir(cfg, repo).join("pack");
+    for k in keys {
+        let Ok(name) = std::fs::read_to_string(marker(cfg, repo, k)).map(|n| n.trim().to_owned()) else { continue };
+        let mark = unverified(&pack_dir, &name);
+        if !mark.exists() {
+            continue;
+        }
+        let lock = fill_lock(cfg, repo, &format!("verify/{name}"));
+        let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !mark.exists() {
+            continue;
+        }
+        let t = std::time::Instant::now();
+        let pack = gix_pack::data::File::at(pack_dir.join(format!("pack-{name}.pack")), gix::hash::Kind::Sha1)?;
+        match pack.verify_checksum(&mut gix::progress::Discard, &AtomicBool::new(false)) {
+            Ok(_) => {
+                std::fs::remove_file(&mark)?;
+                timing!("verify {repo}: {k} read through in {:?}", t.elapsed());
+            }
+            Err(e) => {
+                eprintln!("verify {repo}: {k} (pack-{name}) failed its checksum: {e}; dropped from the cache");
+                if unmark(cfg, repo, &marker(cfg, repo, k), &name) {
+                    retire_pack(cfg, repo, &name);
+                }
+                std::fs::remove_file(&mark).ok();
+                return Err(format!("{k}: the cached pack failed its checksum ({e}); fetched again next time").into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Most bytes one request to the gateway carries (a single put, or one multipart part). Must
@@ -1397,7 +1452,7 @@ fn sweep_leftovers(dir: &Path, u: &InUse) -> u64 {
         let Some(rest) = file.strip_prefix("pack-") else { continue };
         let (name, retired) = if let Some(n) = rest.strip_suffix(".idx.retired") {
             (n, true)
-        } else if let Some(n) = rest.strip_suffix(".pack").or_else(|| rest.strip_suffix(".idx")) {
+        } else if let Some(n) = rest.strip_suffix(".pack").or_else(|| rest.strip_suffix(".idx")).or_else(|| rest.strip_suffix(".unverified")) {
             (n, false)
         } else {
             continue;
@@ -3376,6 +3431,7 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     // (every pack is self-contained, so no merged object is read from one). So a small merge on a
     // cold engine doesn't download the repository.
     let _using = ensure_packs_counted(cfg, repo, &r.merge, &mut filled)?;
+    verify_filled(cfg, repo, &r.merge)?;
     let keep: Vec<String> = r.packs.iter().filter(|k| !r.merge.contains(k)).cloned().collect();
     adopt_local(cfg, repo, &keep)?;
     let kept = ranged::open(cfg, repo, &keep)?;
@@ -5060,6 +5116,40 @@ mod fill_tests {
         let e = ensure_packs_counted(&cfg, "r", &["r/p3.pack".to_owned()], &mut Filled::default()).err().unwrap().to_string();
         assert!(e.contains("doesn't match its stored index"), "{e}");
         assert!(!cached(&cfg, "r", "r/p3.pack"));
+        // A job that writes from the packs reads them through first: those filled by ranges are
+        // marked until then, the one indexed here never is.
+        let pack_dir = objects_dir(&cfg, "r").join("pack");
+        let marks = || std::fs::read_dir(&pack_dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "unverified")).count();
+        assert_eq!(marks(), 2);
+        verify_filled(&cfg, "r", &keys).unwrap();
+        assert_eq!(marks(), 0);
+        FILL_PART.store(16 << 20, std::sync::atomic::Ordering::Relaxed);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A pack filled by ranges whose bytes came in wrong in the middle (its ends, count and index
+    /// all as they should be) fails the job that would write from it, and leaves the cache.
+    #[test]
+    fn a_job_drops_a_filled_pack_whose_bytes_fail_their_checksum() {
+        let root = std::env::temp_dir().join(format!("fill-verify-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (remote, src) = (root.join("remote"), root.join("src"));
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        let (pack, _) = packed(&src, 3);
+        let mut bytes = std::fs::read(pack.with_extension("pack")).unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xff;
+        std::fs::write(remote.join("r_p0.pack"), bytes).unwrap();
+        std::fs::copy(pack.with_extension("idx"), remote.join("r_p0.idx")).unwrap();
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys = vec!["r/p0.pack".to_owned()];
+        drop(ensure_packs_counted(&cfg, "r", &keys, &mut Filled::default()).unwrap());
+        assert!(cached(&cfg, "r", &keys[0]), "its ends and count pass");
+        let e = verify_filled(&cfg, "r", &keys).unwrap_err().to_string();
+        assert!(e.contains("failed its checksum"), "{e}");
+        assert!(!cached(&cfg, "r", &keys[0]));
         std::fs::remove_dir_all(&root).ok();
     }
 }
