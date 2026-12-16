@@ -383,7 +383,10 @@ void describe("the claims seal", () => {
 
   void it("opens a stopped agent's for a read, and for what a route lets it do; refuses the rest, bare or on a front's claim", async () => {
     at(T0);
-    const stopped: Principal = { ...agent, stopped: { at: T0 - 1_000 } };
+    const stopped: Principal = {
+      ...agent,
+      stopped: { at: T0 - 1_000, by: "mona" },
+    };
     const seal = await sign(await principalKey(), stopped, { aud: ["repo"] });
     const nested = await sign(
       await serviceKey("api"),
@@ -418,7 +421,7 @@ void describe("the claims seal", () => {
             e instanceof HttpError &&
             e.status === 403 &&
             e.type === "agent-stopped" &&
-            e.message.includes("was stopped at 20"),
+            e.message.startsWith("mona stopped you at 20"),
         );
     }
   });
@@ -426,7 +429,15 @@ void describe("the claims seal", () => {
   void it("refuses a principal whose stop can't be read, rather than reading it as not stopped", async () => {
     at(T0);
     const auth = await principalKey();
-    for (const stopped of [null, true, {}, { at: "now" }, { at: -1 }])
+    for (const stopped of [
+      null,
+      true,
+      {},
+      { at: 1 },
+      { at: 1, by: "" },
+      { at: "now", by: "mona" },
+      { at: -1, by: "mona" },
+    ])
       assert.equal(
         (
           await refusalOf(
@@ -1577,6 +1588,7 @@ void describe("caps", () => {
       credential: { kind: "token", id: wide.repeat(MAX_CLAIMS_NAME) },
       session: wide.repeat(MAX_CLAIMS_NAME),
       grantVersion: Number.MAX_SAFE_INTEGER,
+      stopped: { at: Number.MAX_SAFE_INTEGER, by: wide.repeat(MAX_LOGIN) },
     };
     const seal = await sign(auth, atCaps, {
       aud: ISSUER_NAMES,
