@@ -1199,7 +1199,13 @@ export async function graphqlChecks(t: Helpers) {
         ],
         "REST sees the fork's pull",
       );
-      eq(r.headers.get("x-githost-graphql-plan"), "10", "fork create plans 10");
+      // The fork's plan is the dearer path's, within the bound; its exact count is the planner's
+      // to keep (apps/api/test/graphql.test.ts), not this end-to-end check's.
+      const forkPlan = Number(r.headers.get("x-githost-graphql-plan"));
+      expect(
+        forkPlan > 0 && forkPlan <= PLAN_BOUND,
+        `fork create plans within the bound: ${forkPlan}`,
+      );
       eq(
         (
           await gql(oscar, Q.prCreate, {
