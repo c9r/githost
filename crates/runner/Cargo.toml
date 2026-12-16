@@ -15,7 +15,7 @@ path = "src/main.rs"
 gix = { version = "0.91", default-features = false, features = ["sha1", "max-performance", "index"] }
 gix-pack = { version = "0.78", default-features = false, features = ["streaming-input", "sha1", "pack-cache-lru-dynamic", "object-cache-dynamic"] }
 tiny_http = "0.12"
-ureq = { version = "3", default-features = false, features = ["json"] }
+ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 saphyr = "0.4"
@@ -24,6 +24,7 @@ libc = "0.2"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 crc32fast = "1"
 sha2 = "0.10"
+shlex = "2"
 githost-wire = { path = "../wire" }
 
 [build-dependencies]

@@ -97,6 +97,17 @@ function hasRefs(sql: SqlStorage): boolean {
   return sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length > 0;
 }
 
+/** Whether it has any branch: a repository of tags alone has none. One seek of the primary key. */
+function hasBranches(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM refs WHERE name >= 'refs/heads/' AND name < 'refs/heads0' LIMIT 1",
+      )
+      .toArray().length > 0
+  );
+}
+
 /** The highest code point: `prefix + TOP` bounds every name that starts with `prefix` (BINARY order). */
 const TOP = "\u{10FFFF}";
 
@@ -757,6 +768,7 @@ export {
   selectRef as select,
   selectHead,
   hasRefs,
+  hasBranches,
   selectRefs as selectMany,
   targetsWithPrefix,
   branchesAt,

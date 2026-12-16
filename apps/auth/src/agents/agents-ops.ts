@@ -28,6 +28,7 @@ import {
 import * as BudgetClient from "../budget/budget-client.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
+import * as StopOps from "../stop/stop-ops.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import type * as Credential from "../credential/credential.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
@@ -149,7 +150,13 @@ function constructGrant(
   AgentsSql.upsertGrant(sql, entity.accountId, { version: 0, grant });
   StreamOps.record(
     context,
-    { type: "account/grant", accountId: entity.accountId, version: 0, grant },
+    {
+      type: "account/grant",
+      accountId: entity.accountId,
+      version: 0,
+      grant,
+      stopped: null,
+    },
     now,
   );
 }
@@ -433,6 +440,7 @@ async function writeGrant(
         accountId: entity.accountId,
         version: view.version,
         grant: homeGrant(entity, view.grant),
+        stopped: StopOps.factOf(context),
       },
       now,
     );
@@ -486,8 +494,9 @@ function homeGrant(
 }
 
 /**
- * An agent's token ended (revoked or rotated): the grant is unchanged but its version goes up, so a
- * seal minted from the ended token is refused at repo (grant-stale). Recorded in the caller's
+ * An agent's token ended (revoked or rotated), or it was stopped or started again: the grant is
+ * unchanged but its version goes up, so a seal minted before is refused at repo (grant-stale). Its
+ * home is told its stop with it, for what acts for the agent without a seal. Recorded in the caller's
  * synchronous stretch, with the change it follows; nothing for a person or an organization. True
  * when a version went up, so the route delivers it (deliverGrantChange).
  */
@@ -507,6 +516,7 @@ function bumpGrantVersion(context: Account.Context, now: number): boolean {
       accountId: entity.accountId,
       version: view.version,
       grant: homeGrant(entity, view.grant),
+      stopped: StopOps.factOf(context),
     },
     now,
   );
@@ -587,12 +597,17 @@ async function membersAmong(
   return which.members;
 }
 
-/** Whether an agent of `ownerId` is stopped (Agents.Stopped). 1 for an organization's, 0 for a person's. */
+/**
+ * Whether an agent of `ownerId` is stopped (Agents.Stopped): someone stopped it, or its creator
+ * left. 1 for an organization's that nobody stopped, else 0.
+ */
 async function stoppedOf(
   access: Account.ContextAccess,
   ownerId: number,
   chain: readonly number[],
 ): Promise<Agents.Stopped | null> {
+  const mark = StopOps.factOf(access.context);
+  if (mark !== null) return { reason: "stopped", ...mark };
   const head = chain.at(-1);
   // A person's agent is headed by its owner; an organization's, by the person who made the first.
   if (head === undefined || head === ownerId) return null;
