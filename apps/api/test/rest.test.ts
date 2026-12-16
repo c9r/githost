@@ -7,7 +7,14 @@ import {
   pageResponse,
 } from "../src/rest/rest-http.ts";
 import { forStranger } from "../src/rest/strangers.ts";
-import { REPO_VIEW, SCOUT_ID, fakeWorld, field } from "./fakes.ts";
+import {
+  REPO_VIEW,
+  REVOKED_MESSAGE,
+  REVOKED_TOKEN,
+  SCOUT_ID,
+  fakeWorld,
+  field,
+} from "./fakes.ts";
 import { ORIGIN, call } from "./http.ts";
 
 describe("GET /api/v3/repos/:owner/:repo", () => {
@@ -235,6 +242,14 @@ describe("REST's HTTP", () => {
       next: null,
     });
     expect(last.headers.get("link")).toBeNull();
+    expect(last.headers.get("x-githost-withheld")).toBeNull();
+    // A bare list says in a header what the caller's token or grant kept out of it.
+    const held = pageResponse("https://githost.test", url(""), {
+      items: [],
+      next: null,
+      withheld: ["issues", "account"],
+    });
+    expect(held.headers.get("x-githost-withheld")).toBe("issues, account");
   });
 
   it("matches If-None-Match by any listed tag, weak or strong, or *", () => {
@@ -345,6 +360,14 @@ describe("rate limits", () => {
     expect(
       w.sent.slice(after).some((s) => s.path === "/service/credentials/verify"),
     ).toBe(true);
+  });
+
+  it("tells a revoked agent's token so, as auth does", async () => {
+    const r = await call(fakeWorld(), "GET", PIN, {
+      auth: "Bearer " + REVOKED_TOKEN,
+    });
+    expect(r.status).toBe(401);
+    expect(r.body).toMatchObject({ message: REVOKED_MESSAGE });
   });
 
   it("goes on with a fresh seal when the agent's grant changed since its seal was cached", async () => {
@@ -798,6 +821,29 @@ describe("a repository's events", () => {
     expect(r.headers.get("link")).toBeNull();
     const asked = w.sent.find((s) => s.path.startsWith("/reads/events?"));
     expect(asked?.path).toContain("repoId=501");
+  });
+
+  it("says a private repository's events aren't public", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.method === "GET" && s.path === "/"
+          ? {
+              status: 200,
+              body: {
+                ...REPO_VIEW,
+                repo: { ...REPO_VIEW.repo, visibility: "private" },
+              },
+            }
+          : undefined,
+    });
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/events", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.body).toMatchObject([
+      { type: "PushEvent", public: false },
+      { type: "CreateEvent", public: false },
+      { type: "PullRequestEvent", public: false },
+    ]);
   });
 });
 
