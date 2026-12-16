@@ -4,12 +4,14 @@ import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Keys from "./keys.ts";
 
 /** What a person sends: the same bodies, less whose the repository is, which Repo adds. */
-/** `workflows` may be left out: then it isn't given to workflows. */
-type Save = Omit<Keys.SaveBody, keyof Keys.Write | "workflows"> & {
+/** `workflows` and `sure` may be left out: then it isn't given to workflows, and isn't sure. */
+type Save = Omit<Keys.SaveBody, keyof Keys.Write | "workflows" | "sure"> & {
   readonly workflows?: boolean;
+  readonly sure?: boolean;
 };
+/** `admin` is Repo's to say, never a caller's. */
 type Change = Pick<Keys.ChangeBody, "version"> &
-  Partial<Omit<Keys.ChangeBody, keyof Keys.Owner | "version">>;
+  Partial<Omit<Keys.ChangeBody, keyof Keys.Owner | "version" | "admin">>;
 /** `admin` is Repo's to say, from its can(). */
 type Give = Omit<Keys.GiveBody, keyof Keys.Write | "admin">;
 
@@ -63,6 +65,24 @@ const give = async (
   (
     await callRepo(access, repoId, "PUT", userPath(ref, agentId), body)
   ).json<Keys.View>();
+
+/** Let the repository's mirror push with it. */
+const giveMirror = async (
+  access: CollabAccess,
+  repoId: number,
+  ref: Keys.Ref,
+): Promise<Keys.View> =>
+  (
+    await callRepo(access, repoId, "PUT", keyPath(ref) + "/mirror", {})
+  ).json<Keys.View>();
+
+async function takeMirror(
+  access: CollabAccess,
+  repoId: number,
+  ref: Keys.Ref,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", keyPath(ref) + "/mirror");
+}
 
 async function takeAway(
   access: CollabAccess,
@@ -189,6 +209,24 @@ async function takeWorkflowsNamed(
   await callRepo(access, repoId, "DELETE", namedPath(name) + "/workflows");
 }
 
+/** Let the repository's mirror push with the key `name`. */
+const giveMirrorNamed = async (
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<Keys.View> =>
+  (
+    await callRepo(access, repoId, "PUT", namedPath(name) + "/mirror", {})
+  ).json<Keys.View>();
+
+async function takeMirrorNamed(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", namedPath(name) + "/mirror");
+}
+
 async function takeNamed(
   access: CollabAccess,
   repoId: number,
@@ -206,6 +244,8 @@ export {
   decline,
   change,
   give,
+  giveMirror,
+  giveMirrorNamed,
   giveNamed,
   giveWorkflowsNamed,
   list,
@@ -214,6 +254,8 @@ export {
   removeNamed,
   save,
   takeAway,
+  takeMirror,
+  takeMirrorNamed,
   takeNamed,
   takeWorkflowsNamed,
   used,

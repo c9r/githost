@@ -311,6 +311,8 @@ interface ViewAnswer {
   readonly openJobs: number;
   /** Done jobs at or before this (ms) may be gone. */
   readonly jobsPrunedBefore: number | null;
+  /** When the runner last asked for work (ms), as this object remembers it; absent since it restarted. */
+  readonly askedAt?: number | undefined;
 }
 
 interface CapacityBody {

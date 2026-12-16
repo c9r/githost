@@ -339,15 +339,36 @@ await check(
     }));
     for (const { dockerfile: df } of images) {
       const inputs = dockerfileInputs(df);
-      for (const p of ["Cargo.toml", "Cargo.lock", df])
+      assert(inputs.includes(df), `${df}: not among its own inputs`);
+      assert(/^src-[0-9a-f]{24}$/.test(imageTag(df)), `tag ${imageTag(df)}`);
+      const own = members.find((m) => m.dir === dirOf(join(root, df)));
+      if (own === undefined) {
+        // An image no crate builds (the backup's: Node running scripts as they are). Hashing the
+        // workspace's manifests would move its tag on every Rust change for nothing; what it needs is
+        // that every module a copied script imports is copied, and hashed, too.
+        for (const p of inputs.filter((i) => i.endsWith(".ts")))
+          for (const [, spec = ""] of readFileSync(
+            join(root, p),
+            "utf8",
+          ).matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g)) {
+            const dep = relative(
+              root,
+              resolve(root, dirOf(join(root, p)), spec),
+            );
+            assert(
+              inputs.includes(dep),
+              `${df}: ${p} imports ${dep}, which isn't among its inputs`,
+            );
+          }
+        continue;
+      }
+      for (const p of ["Cargo.toml", "Cargo.lock"])
         assert(
           inputs.includes(p),
           `${df}: ${p} not among inputs [${inputs.join(",")}]`,
         );
       // Its binary's crate and every crate it reaches by path are hashed whole, so a change to any of
       // them moves the tag; every other member at least by its manifest, which the build needs.
-      const own = members.find((m) => m.dir === dirOf(join(root, df)));
-      assert(own !== undefined, `${df}: no workspace member in its directory`);
       const whole = new Set<string>();
       const reach = (dir: string): void => {
         if (whole.has(dir)) return;
@@ -366,7 +387,6 @@ await check(
           inputs.includes(dir) || inputs.includes(`${dir}/Cargo.toml`),
           `${df}: workspace member ${dir} isn't among its inputs`,
         );
-      assert(/^src-[0-9a-f]{24}$/.test(imageTag(df)), `tag ${imageTag(df)}`);
     }
     // A scratch repository: COPY sources are inputs, --from copies aren't, COPY . is refused.
     const g = join(dir, "repo");

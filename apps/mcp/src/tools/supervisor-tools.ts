@@ -19,7 +19,7 @@ import {
   agentImagesSaid,
   isAgentImage,
 } from "@githost/lib/agent-image";
-import type * as Budget from "@githost/auth/budget";
+import * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as Session from "@githost/auth/session";
@@ -232,6 +232,36 @@ async function reportOf(
 }
 
 const isReport = (r: Report | ToolResult): r is Report => "id" in r;
+
+/** `agent` and `to`, found in the directory together (1 read), or the tool error saying why not. */
+async function reportPairOf(
+  ctx: ToolContext,
+  a: ToolArgs,
+): Promise<readonly [Report, Report] | ToolResult> {
+  const given = [str(a, "agent"), str(a, "to")];
+  const logins: string[] = [];
+  for (const [i, g] of given.entries()) {
+    if (g === undefined || !LOGIN.test(g))
+      return badArguments((i === 0 ? "agent" : "to") + " is a login");
+    logins.push(g.includes("/") ? g : ownerLogin(ctx) + "/" + g);
+  }
+  const found = await agentsByLogins(ctx.directory, logins);
+  const reports: Report[] = [];
+  for (const login of logins) {
+    const report = found.get(login.toLowerCase());
+    if (report === undefined)
+      return toolResult(
+        true,
+        { error: "no agent " + login },
+        "no agent " + login + " you can see",
+      );
+    reports.push({ id: report.id, login: report.login, owner: report.ownerId });
+  }
+  const [agent, to] = reports;
+  if (agent === undefined || to === undefined)
+    return badArguments("agent and to are logins");
+  return [agent, to];
+}
 
 /** An organization's agents, asked for by its login. */
 const ORG = {
@@ -892,6 +922,56 @@ const stopAgent: Tool = {
   },
 };
 
+const reassign: Tool = {
+  name: "reassign",
+  title: "Hand a report to another",
+  description:
+    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it (out of yours on to `to`'s, so your headroom stays as it is). Only your own direct reports, both of them; deeper down, hand it on in steps. When you're stopped, your reports pass up to whoever answers for you, and starting you again doesn't bring them back.",
+  inputSchema: object(
+    {
+      agent: {
+        type: "string",
+        description:
+          "The report to hand on: its login (an owned agent's in full, `owner/name`), one you made.",
+      },
+      to: {
+        type: "string",
+        description:
+          "The report it answers to from now on: its login, another you made. When the one you hand on has a budget, this one needs one of its own.",
+      },
+    },
+    ["agent", "to"],
+  ),
+  annotations: { title: "Hand a report to another", ...DESTRUCTIVE },
+  purpose: "agents",
+  // The directory read for both, the caller's own Account's reassign (its move runs in auth's saga).
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const pair = await reportPairOf(ctx, a);
+    if (!("length" in pair)) return pair;
+    const [report, to] = pair;
+    // The caller's own Account decides: both its own agents, `to` live, the budget with somewhere to
+    // go. A repeat while it moves answers the same.
+    await ctx.call("auth", (token) =>
+      AgentsClient.reassignAgent(
+        at(ctx, token),
+        { accountId: ctx.principal.id },
+        report.id,
+        { to: to.id },
+      ),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, to: to.login },
+      report.login +
+        " answers to " +
+        to.login +
+        " now, its budget with it; it moves over in a moment.",
+    );
+  },
+};
+
 const setGrant: Tool = {
   name: "set_grant",
   title: "Set an agent's grant",
@@ -1260,6 +1340,13 @@ const fund: Tool = {
         exclusiveMinimum: 0,
         description: "US dollars to add.",
       },
+      key: {
+        type: "string",
+        minLength: 1,
+        maxLength: 255,
+        description:
+          "Any text naming this funding, so asking again (after a timeout, say) adds it once: the same key and amount for the same agent answers what the first did. Optional.",
+      },
     },
     ["agent", "amount_usd"],
   ),
@@ -1274,6 +1361,12 @@ const fund: Tool = {
       return badArguments("amount_usd is a positive number");
     const amount = micro(usd);
     if (amount < 1) return badArguments("amount_usd is too small to add");
+    const key = a.key;
+    if (
+      key !== undefined &&
+      (typeof key !== "string" || !Budget.IDEMPOTENCY_KEY.test(key))
+    )
+      return badArguments("key is 1 to 255 printable ASCII characters");
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const funded = await ctx.call("auth", (token) =>
@@ -1282,14 +1375,23 @@ const fund: Tool = {
         ctx.principal,
         { accountId: report.id },
         amount,
+        undefined,
+        key,
       ),
     );
     const view = budgetView(funded.state);
     const headroom = view.headroom_usd;
     return toolResult(
       false,
-      { agent: report.login, ...view, resumed: funded.resumed },
-      "Funded " +
+      {
+        agent: report.login,
+        ...view,
+        resumed: funded.resumed,
+        ...(funded.replayed === true ? { already: true } : {}),
+      },
+      (funded.replayed === true
+        ? "Already funded under that key, nothing added: "
+        : "Funded ") +
         report.login +
         (typeof headroom === "number"
           ? ": " + down(headroom) + " to spend"
@@ -1420,6 +1522,7 @@ export {
   fund,
   setBudget,
   renewAgent,
+  reassign,
   retireAgent,
   setGoal,
   setGrant,

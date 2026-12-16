@@ -51,6 +51,8 @@ type AuditWhy =
   | "budget-spent"
   /** An agent's reports passed up to its creator, because it was stopped; `act` is the stop's. */
   | "supervisor-stopped"
+  /** An agent handed by its creator to another of that one's agents; `act` is the reassign's. */
+  | "reassigned"
   /** An agent's start undone (its runner refused it): the stop it lifted stands again. */
   | "start-undone";
 
@@ -174,8 +176,11 @@ type AuditWhat =
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
-  /** `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. */
-  readonly kind: "account" | "team" | "everyone" | "workflows";
+  /**
+   * `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. `mirror`:
+   * its mirror (githost's own push of it to GitHub), by the same scope, given a key.
+   */
+  readonly kind: "account" | "team" | "everyone" | "workflows" | "mirror";
   readonly id: number | string;
 }
 

@@ -13,6 +13,7 @@ import * as DirectoryRead from "@githost/directory/read";
 import { moveRepo, renameRepo } from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type * as Engine from "./engine-port.ts";
+import { within } from "./engine-deadline.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
@@ -502,7 +503,10 @@ function enginePort(env: Env): Engine.Port {
       return engineDomain.adopt({ EngineDomain: env.EngineDomain }, req);
     },
     async searchCode(req) {
-      return engineDomain.searchCode({ EngineDomain: env.EngineDomain }, req);
+      return within(
+        "search",
+        engineDomain.searchCode({ EngineDomain: env.EngineDomain }, req),
+      );
     },
     async logRange(granted, key, from, length) {
       return engineService.logRange(
@@ -529,9 +533,12 @@ function enginePort(env: Env): Engine.Port {
       action: CodeAction,
       params: Engine.Params,
     ): Promise<Engine.Answer<T>> {
-      const res = await engineDomain.code(
-        { EngineDomain: env.EngineDomain },
-        { ...granted, action, params: { ...params } },
+      const res = await within(
+        action,
+        engineDomain.code(
+          { EngineDomain: env.EngineDomain },
+          { ...granted, action, params: { ...params } },
+        ),
       );
       if (res.kind !== "json")
         throw new HttpError({

@@ -327,12 +327,35 @@ function jobOf(raw: unknown, v: Verified): Job {
       const extra = newKey("extra");
       if (extra === key) return bad("A rewrite's extra key isn't its key");
       const s = split();
+      let extraKept: string | undefined;
+      if (get("extraKept") !== undefined) {
+        extraKept = newKey("extraKept");
+        if (
+          extraKept === key ||
+          extraKept === extra ||
+          get("kept") === extraKept ||
+          s.visible === undefined
+        )
+          return bad(
+            "A rewrite's extraKept key is one of its own, with visible roots",
+          );
+      }
+      const more = extraKept === undefined ? {} : { extraKept };
       if (get("kept") === undefined)
-        return { kind, pack, rootsKey: rootsKey(), key, extra, ...s };
+        return { kind, pack, rootsKey: rootsKey(), key, extra, ...more, ...s };
       const kept = newKey("kept");
       if (kept === key || kept === extra || s.visible === undefined)
         return bad("A rewrite's kept key is a third, with visible roots");
-      return { kind, pack, rootsKey: rootsKey(), key, extra, kept, ...s };
+      return {
+        kind,
+        pack,
+        rootsKey: rootsKey(),
+        key,
+        extra,
+        kept,
+        ...more,
+        ...s,
+      };
     }
     case "index": {
       const target = get("target");
@@ -838,7 +861,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * prefix; the engine checks both again (code.rs), from the `write` this passes and no other code
    * call carries.
    */
-  private writing(
+  private async writing(
     v: Verified,
     action: "merge" | "make",
     own: Record<string, unknown>,
@@ -859,7 +882,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           action +
           " writes only on a push grant, under its repository's prefix",
       });
-    return this.codeCall(v, action, own, repo);
+    return this.codeCall(v, action, own, repo, lazy);
   }
 
   /**
@@ -1102,6 +1125,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                         key: job.key,
                         extra: job.extra,
                         ...(job.kept === undefined ? {} : { kept: job.kept }),
+                        ...(job.extraKept === undefined
+                          ? {}
+                          : { extra_kept: job.extraKept }),
                         ...splitBody(job),
                         wait: true,
                       },
@@ -1410,6 +1436,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         "x-githost-paths",
         encodeURIComponent(JSON.stringify(h.pathGrant)),
       );
+    if (Reflect.get(Object(head), "stored") === true)
+      headers.set("x-githost-stored", "1");
     const body = joined(
       [nativeHead(v.scope.keys, egress.grants), commandList(h.commands)],
       rest,

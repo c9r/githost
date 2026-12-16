@@ -99,9 +99,9 @@ const KEYS_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/keys/:number(\\d+)",
     accepts: [MANAGE],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Another value, another place, or what it's for: Keys.ChangeBody. 409 key-changed when it isn't at the version named; 422 key-needed when it would go further without the key.",
+      "Another value, another place, or what it's for: Keys.ChangeBody. 409 key-changed when it isn't at the version named; 422 key-needed when it would go further without the key. An agent's key, changed by other than its saver or a person who administers the repository: its saver's home says whether they're above it (1), 403 not-above; a person's key by an agent, 403 sign-in-needed.",
   },
   {
     aspect: "keys",
@@ -132,11 +132,38 @@ const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Let the repository's mirror push with the key, through the engine's key door: Keys.MirrorBody (the write alone; who gives it is its actor). Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Take it away from the mirror: its next use fails, and no push starts with it. 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/mirror/:name",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "For Repo's mirror: this repository's key :name as a stand-in takes it, and who gave it to the mirror: Keys.MirrorKeyAnswer, both null unless it's given to the mirror now. Never a key.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [MANAGE],
     subrequests: 3,
     summary:
-      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped, agent-ended or agent-no-access when the Tenant (1) says it couldn't. Its home notes the repository first (1).",
+      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped, agent-ended or agent-no-access when the Tenant (1) says it couldn't; for an agent's key, 403 not-saver from any other giver, unless its saver has retired and the giver may change it (the saver's home, 1), and 422 not-below when an agent gives it to one whose chain, by the Tenant, doesn't include the giver. Its home notes the repository first (1).",
   },
   {
     aspect: "keys",
@@ -162,17 +189,21 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "key")],
     subrequests: 1,
     summary:
-      "The keys this agent may use now, for its container's stand-ins: Keys.HeldAnswer. Asks the Tenant (1).",
+      "The keys this agent may use now, for its container's stand-ins: Keys.HeldAnswer. Asks the Tenant (1); a key an agent saved only while this one is below it.",
   },
   {
     aspect: "keys",
     method: "POST",
     path: "/use",
     // The engine names the agent from how it started the container, never from what the container says.
-    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
+    accepts: [
+      service(["engine"], "key"),
+      service(["engine"], "job-key"),
+      service(["engine"], "mirror-key"),
+    ],
     subrequests: 1,
     summary:
-      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1). On the engine's job-key claim, a CI job's: Keys.JobUseBody, judged by the job's row here, with no call.",
+      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1), whose chain for the agent must include the saver of a key an agent saved. On the engine's job-key claim, a CI job's: Keys.JobUseBody, judged by the job's row here, with no call. On its mirror-key claim, the repository's mirror's: Keys.MirrorUseBody, only this repository's keys given to the mirror, with no call.",
   },
   {
     aspect: "keys",
@@ -299,7 +330,7 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Save a key (secrets:write): {name, about?, value, where}. 201 Keys.View; nobody may use it yet.",
+      "Save a key (secrets:write, a person who chose to, or an agent on its own token: keys-http.ts): {name, about?, value, where, sure?}. 201 Keys.View; nobody may use it yet.",
   },
   {
     aspect: "keys",
@@ -316,7 +347,7 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Change a key or where it may go (secrets:write, a person signed in): {version, about?, value?, where?}.",
+      "Change a key or where it may go (secrets:write, a person who chose to; for an agent's key, its saver, those above it, or a person who administers the repository): {version, about?, value?, where?, sure?}.",
   },
   {
     aspect: "keys",
@@ -347,11 +378,29 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Let the repository's mirror push with a key (secrets:write, a person who chose to): {}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Take a key away from the repository's mirror (secrets:write). 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Let an agent use a key (secrets:write, a person signed in): {ownerId, until?}.",
+      "Let an agent use a key (secrets:write, a person who chose to; for an agent's key, the agent that saved it, to an agent below it, or once it has retired whoever may change it): {ownerId, until?}.",
   },
   {
     aspect: "keys",
@@ -394,7 +443,7 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 3,
     summary:
-      "Save a key by its name, or change the one of that name (secrets:write, a person who chose to: keys-http.ts): {value, or encrypted_value and key_id sealed to the repository's public key; where (a new key's place, or another); about?}. 201 Keys.View when new, else 200. A value that doesn't open is 422, and never kept.",
+      "Save a key by its name, or change the one of that name (secrets:write, a person who chose to, or an agent on its own token: keys-http.ts): {value, or encrypted_value and key_id sealed to the repository's public key; where (a new key's place, or another); about?; sure?}. 201 Keys.View when new, else 200. A value that doesn't open is 422, and never kept.",
   },
   {
     aspect: "keys",
@@ -425,11 +474,29 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/named/:name/mirror",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Let the repository's mirror push with a key, by its name (secrets:write, a person who chose to): {}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name/mirror",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Take a key away from the repository's mirror, by its name (secrets:write). 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/named/:name/users/:agentId(\\d+)",
     accepts: [principal],
     subrequests: 3,
     summary:
-      "Let an agent use a key, by its name (secrets:write, a person who chose to): {ownerId, until?}. Keys.View.",
+      "Let an agent use a key, by its name (secrets:write, a person who chose to; for an agent's key, the agent that saved it, to an agent below it, or once it has retired whoever may change it): {ownerId, until?}. Keys.View.",
   },
   {
     aspect: "keys",

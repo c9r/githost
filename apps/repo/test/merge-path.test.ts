@@ -16,6 +16,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { BRANCH_LOCKED } from "../src/repo/can.ts";
+import type * as Inbox from "../src/inbox/inbox.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -123,7 +124,9 @@ function purposeOf(g: Granted): unknown {
  */
 function world(
   base: Repo.ContextAccess,
-  merge: (params: Record<string, unknown>) => Engine.Answer<EngineMerge>,
+  merge: (
+    params: Record<string, unknown>,
+  ) => Engine.Answer<EngineMerge> | Promise<Engine.Answer<EngineMerge>>,
   dry: Mergeability | Engine.Answer<Mergeability> = CLEAN,
   /** What the default branch's `.githost/` would be, as push-hooks answers it. */
   githost?: HookChanges["githost"],
@@ -132,7 +135,7 @@ function world(
   const tenant: string[] = [];
   const engine: Engine.Port = {
     ...noEngine,
-    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+    async code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
       const p = { ...params };
       calls.push({
         action,
@@ -142,7 +145,7 @@ function world(
       });
       const answer =
         action === "merge"
-          ? withHooks(merge(p), p)
+          ? withHooks(await merge(p), p)
           : action === "mergeability"
             ? "ok" in dry
               ? dry
@@ -151,9 +154,9 @@ function world(
               ? { ok: true as const, value: { refs: [], githost } }
               : undefined;
       if (answer === undefined)
-        return Promise.reject(new Error("unexpected engine call: " + action));
+        throw new Error("unexpected engine call: " + action);
       // The fake's answers are the engine's JSON for each action, which the caller types.
-      return Promise.resolve(answer as Engine.Answer<T>);
+      return answer as Engine.Answer<T>;
     },
   };
   const { context } = base;
@@ -263,6 +266,48 @@ const settles = (access: Repo.ContextAccess): unknown[] =>
     .map((m) => m.bytes);
 
 describe("MergePath", () => {
+  it("secret scanning: a githost credential in what the merge made is refused by where it is, never whose, and its holder's Account sent its hash to end it", async () => {
+    const HASH = "6".repeat(64);
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+      });
+    const leaked = await withCollab(async (base) => {
+      const w = world(base, () => ({
+        ok: false,
+        status: 422,
+        message: "this write holds githost credentials (1 found)",
+        detail: {
+          tokens: [{ account: OTHER, hash: HASH, object: C, commit: C }],
+        },
+      }));
+      const n = openPull(w.access);
+      const done = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return { done, tip: tipOf(w.access) };
+    }).finally(() => spy.mockRestore());
+    expect(leaked.done).toMatchObject({
+      ok: false,
+      status: 422,
+      type: "credentials",
+    });
+    expect(leaked.done.ok ? "" : leaked.done.message).toContain(
+      "commit " + C.slice(0, 12) + ": in its message",
+    );
+    expect(leaked.tip).toBe(A);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        kind: "credential-leaked",
+        accountId: OTHER,
+        hashes: [HASH],
+      }),
+    ]);
+  });
+
   it("lands an auto-merge only while the merge decision behind it holds, checked as the base moves (A-492)", async () => {
     const out = await withCollab(async (base) => {
       let n = 0;

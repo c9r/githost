@@ -222,8 +222,43 @@ async function keyStanding(
       }) > 0,
   );
   return everyone
-    ? { may: true, endedAt: held.endedAt }
+    ? { may: true, endedAt: held.endedAt, chain: held.chain }
     : { may: false, why: "repository" };
 }
 
-export { agentKeyUses, agentKeys, keyGrant, keyStanding, noteAgentKeys };
+/**
+ * `GET /reach/key-saver`, at an agent's home: whether `above` is above the agent now, so may change a key it
+ * saved (keys-ops.ts change). In its chain as the home keeps it (account/chain, from auth's tree; never a
+ * caller's word), or a person who owns this home: its person, or an owner of its organization. An agent never
+ * counts as an owner. No for an account that isn't an agent homed here, and for one with no chain kept. And
+ * whether the agent has retired, when those who may change its key give it too (requireGiver). No calls.
+ */
+function keySaver(
+  context: Tenant.Context,
+  q: Reach.KeySaverQuery,
+): Reach.KeySaverAnswer {
+  const { sql, entity } = context;
+  const agent = DirectorySql.selectAccount(sql, q.accountId);
+  if (agent?.kind !== "Bot" || agent.ownerId !== entity.tenantId)
+    return { above: false, retired: false };
+  const retired = DirectorySql.selectRetiredAt(sql, q.accountId) !== null;
+  if ((DirectorySql.selectChain(sql, q.accountId) ?? []).includes(q.above))
+    return { above: true, retired };
+  if (isAgentId(q.above)) return { above: false, retired };
+  return {
+    retired,
+    above:
+      entity.kind === "User"
+        ? q.above === entity.tenantId
+        : ReachSql.selectMember(sql, q.above)?.role === "owner",
+  };
+}
+
+export {
+  agentKeyUses,
+  agentKeys,
+  keyGrant,
+  keySaver,
+  keyStanding,
+  noteAgentKeys,
+};

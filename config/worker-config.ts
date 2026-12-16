@@ -24,6 +24,7 @@ import {
   edgesIn,
   serviceBinding,
   VERSION_BINDING,
+  WORKERS,
   workerSpec,
   type Mode,
   type Role,
@@ -68,6 +69,33 @@ export function mcpOriginOf(
       `${role}: MCP_ORIGIN is the instance's host, and it has none`,
     );
   return `https://${instance.host}`;
+}
+
+/** The var naming every host the instance answers on, comma-separated: keys refuse them (keys-ops requireElsewhere). */
+export const OWN_HOSTS = "OWN_HOSTS";
+
+/**
+ * Every hostname this instance answers on: its own host, each public Worker's host, and `www.` of each one a
+ * Worker holds with `www`. A key saved for any of them would be sent into githost itself, as whoever's key it
+ * is, past what the door records; so a Worker declaring OWN_HOSTS gets the set from here, never from a var, and
+ * config's check holds every public Worker's host to it.
+ */
+export function ownHostsOf(role: Role, instance: Instance | undefined): string {
+  if (instance?.workers?.[role]?.vars?.[OWN_HOSTS] !== undefined)
+    throw new Error(
+      `${role}: OWN_HOSTS comes from the instance's hosts; remove it from ${role}'s vars`,
+    );
+  if (instance === undefined || instance.host === "")
+    throw new Error(
+      `${role}: OWN_HOSTS is the instance's hosts, and it has none`,
+    );
+  const hosts = new Set<string>([instance.host]);
+  for (const w of WORKERS) {
+    const host = instance.workers?.[w.role]?.host;
+    if (host !== undefined && host !== "") hosts.add(host);
+    if (w.www === true) hosts.add("www." + (host ?? instance.host));
+  }
+  return [...hosts].sort().join(",");
 }
 
 /** A Worker's resources in `mode`: the instance's, resolved by selfhost, or its own. */
@@ -158,6 +186,8 @@ export function workerConfig(
       env[k] = bindings.text(v);
     if (MCP_ORIGIN in own.vars)
       env[MCP_ORIGIN] = bindings.text(mcpOriginOf(role, instance));
+    if (OWN_HOSTS in own.vars)
+      env[OWN_HOSTS] = bindings.text(ownHostsOf(role, instance));
     for (const s of own.secrets) env[s] = bindings.secret();
   } else {
     // Locally a secret is a var serve fills in; empty, the code refuses at use.

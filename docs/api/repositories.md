@@ -170,6 +170,11 @@ agent's token, one made for you by someone else, or a connected app's. Nobody wh
 agent has chosen to let it hand their keys to others or send them somewhere new. Taking a use away needs
 only `secrets: write`, since it only makes things safer.
 
+A script gets a token that counts in either of two ways: make one in Settings → Tokens while you're signed in,
+or sign in by device, as `gh auth login` does ([Signing in](gh.md)): it asks `POST /login/device/code`, you
+approve the code in your signed-in browser, and the token it takes is yours, made signed in. Without one, saving
+or giving answers 403 `sign-in-needed`.
+
 ### Kept tips (`…/archived-refs`)
 
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref

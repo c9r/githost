@@ -209,7 +209,10 @@ interface MergeRefused {
     | "over-limit"
     | "unavailable"
     /** The push hooks refused the merged tip (A-473): `message` is their lines. */
-    | "hooks";
+    | "hooks"
+    /**
+     * Accounts to end; `message` says where, never whose (repo/leaked.ts).
+     */
   readonly message: string;
   readonly blockers?: readonly Blocker[] | undefined;
   /** The first conflicting paths, at most MAX_CONFLICT_PATHS. */
