@@ -214,7 +214,9 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 
 When the instance already runs a version, the deploy reads `githost-backups/<host>/index.json` and goes on
 only if it lists a backup taken on that version, verified and with nothing failed. It only reads the
-index, so it never needs what taking a backup needs. An instance answering no version yet skips the check.
+index, so it never needs what taking a backup needs. Only an instance with no Worker live yet skips
+the check: a live one that doesn't answer its version, or has no index (a 404), counts as having no
+backup.
 `--no-backup-check "<reason>"` goes on without one, and says so with the reason; that's for a fix that
 can't wait, with a backup taken right after.
 

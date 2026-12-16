@@ -987,9 +987,12 @@ if (refused.length > 0) {
   );
 step("A backup of what's live");
 // The version the instance runs now must have a verified backup before anything goes over it
-// (scripts/selfhost/backup-check.ts). An instance that answers no version yet has nothing to lose.
+// (scripts/selfhost/backup-check.ts). Only an instance with no Worker live yet has nothing to
+// lose: one that's live but doesn't answer its version, or has no index, counts as unbacked.
 let noBackup: string | undefined;
-{
+if (liveShapes.size === 0)
+  say(`  no Worker of ${host} is live yet: nothing to back up`);
+else {
   const live = await fetch(`https://${host}/api/instance`, {
     headers: { "user-agent": SCRIPTED_AGENT },
     signal: AbortSignal.timeout(20_000),
@@ -998,9 +1001,9 @@ let noBackup: string | undefined;
       r.ok ? ((await r.json()) as { version?: unknown }).version : undefined,
     )
     .catch(() => undefined);
-  const overridden = flags["no-backup-check"];
+  let missing: string | undefined;
   if (typeof live !== "string" || live === "")
-    say(`  ${host} answers no version yet: nothing live to back up`);
+    missing = `${host}/api/instance didn't answer the live version, so no backup can be matched to it`;
   else {
     const r = await run([
       "r2",
@@ -1021,12 +1024,17 @@ let noBackup: string | undefined;
       say(
         `  ${live} has a verified backup: ${BACKUP_BUCKET}/${host}/${backup.dir} (${backup.at}, ${backup.repositories} repositories)`,
       );
-    else if (overridden !== undefined && overridden.trim() !== "") {
+    else
+      missing = `no verified backup of the live version ${live} in ${BACKUP_BUCKET}/${indexKey(host)}${r.code === 0 ? "" : " (the index couldn't be read)"}`;
+  }
+  const overridden = flags["no-backup-check"];
+  if (missing !== undefined) {
+    if (overridden !== undefined && overridden.trim() !== "") {
       backupOverride = overridden.trim();
       say(
       );
     } else {
-      const why = `no verified backup of the live version ${live} in ${BACKUP_BUCKET}/${indexKey(host)}${r.code === 0 ? "" : " (the index couldn't be read)"}. Take one first, or deploy with --no-backup-check "<the reason>" and have one taken straight after.`;
+      const why = `${missing}. Take one first, or deploy with --no-backup-check "<the reason>" and have one taken straight after.`;
       if (plan) planStops.push(why);
       else fail(`nothing was uploaded: ${why}`);
     }
