@@ -27,6 +27,7 @@ import { objectName } from "./tenant.ts";
 import type * as Places from "./places/places.ts";
 import type * as Usage from "./usage/usage.ts";
 import type * as Stops from "./stops/stops.ts";
+import type * as Timeline from "./timeline/timeline.ts";
 import type * as Views from "./views/views.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
@@ -688,6 +689,74 @@ async function tenantAgentRepos(
         }),
     )
   ).json<Views.AgentReposAnswer>();
+}
+
+/** `POST /timeline/messages` (repo `timeline`, the Inbox's outbox), at the agents' home. */
+async function tenantRecordMessages(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Timeline.RecordBody,
+): Promise<Timeline.RecordAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/timeline/messages", body)
+  ).json<Timeline.RecordAnswer>();
+}
+
+/** An agent's timeline read, or one account's agents' together (`creatorId`). */
+type TenantTimelineAsk = Omit<Timeline.Query, "of"> &
+  (
+    | {
+        readonly accountId: number;
+        readonly creatorId?: undefined;
+        readonly all?: undefined;
+      }
+    | {
+        readonly creatorId: number;
+        readonly accountId?: undefined;
+        readonly all?: undefined;
+      }
+    | {
+        readonly all: true;
+        readonly accountId?: undefined;
+        readonly creatorId?: undefined;
+      }
+    | {
+        /** A set of agents homed there (at most Timeline.MAX_AGENTS). */
+        readonly agentIds: readonly number[];
+        readonly accountId?: undefined;
+        readonly creatorId?: undefined;
+        readonly all?: undefined;
+      }
+  );
+
+/**
+ * `GET /timeline`, at the agent's home: what it said (statuses), was told and told others (messages)
+ * and pushed, newest first. Whoever reads its statuses reads all of it; the account named in `with`,
+ * only their conversation.
+ */
+async function tenantAgentTimeline(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: TenantTimelineAsk,
+): Promise<Timeline.Page> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/timeline" +
+        query({
+          accountId: q.accountId ?? null,
+          creatorId: q.creatorId ?? null,
+          all: q.all === true ? 1 : null,
+          agentIds: "agentIds" in q ? q.agentIds.join(",") : null,
+          with: q.with,
+          kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
+          before: q.before,
+          limit: q.limit,
+        }),
+    )
+  ).json<Timeline.Page>();
 }
 
 /**
@@ -1438,6 +1507,8 @@ export {
   tenantUsers as users,
   tenantAgentRepos as agentRepos,
   tenantStopLeft as stopLeft,
+  tenantRecordMessages as recordMessages,
+  tenantAgentTimeline as agentTimeline,
   tenantAgentActivity as agentActivity,
   sayTenantStatus as sayStatus,
   getTenantStatus as status,
@@ -1460,3 +1531,5 @@ export {
   unlistTenantRepo as unlist,
   keepTenantAudit as audit,
 };
+
+export type { TenantTimelineAsk as TimelineAsk };
