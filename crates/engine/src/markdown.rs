@@ -255,14 +255,13 @@ pub fn render_with(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>, 
 fn merge_text<'a>(events: impl Iterator<Item = Event<'a>>) -> Vec<Event<'a>> {
     let mut out: Vec<Event<'a>> = Vec::new();
     for ev in events {
-        if let Event::Text(t) = &ev {
-            if let Some(Event::Text(prev)) = out.last_mut() {
+        if let Event::Text(t) = &ev
+            && let Some(Event::Text(prev)) = out.last_mut() {
                 let mut s = prev.to_string();
                 s.push_str(t);
                 *prev = CowStr::from(s);
                 continue;
             }
-        }
         out.push(ev);
     }
     out
@@ -320,8 +319,7 @@ fn code_block(lang: &str, text: &str, left: &mut usize) -> String {
 fn math(tex: &str, display: bool) -> String {
     static CONVERTER: OnceLock<Option<math_core::LatexToMathML>> = OnceLock::new();
     let conv = CONVERTER.get_or_init(|| {
-        let mut cfg = math_core::MathCoreConfig::default();
-        cfg.annotation = true;
+        let cfg = math_core::MathCoreConfig { annotation: true, ..Default::default() };
         math_core::LatexToMathML::new(cfg, vec![]).ok()
     });
     let mode = if display { math_core::MathDisplay::Block } else { math_core::MathDisplay::Inline };
@@ -546,25 +544,22 @@ pub(crate) fn autolinks(t: &str) -> Vec<(usize, usize, String, bool)> {
             } else {
                 None
             };
-            if let Some(skip) = scheme {
-                if let Some(end) = url_end(rest, skip) {
+            if let Some(skip) = scheme
+                && let Some(end) = url_end(rest, skip) {
                     let shown = &rest[..end];
                     let href = if skip == 0 { format!("http://{shown}") } else { shown.to_owned() };
                     found.push((i, i + end, href, false));
                     i += end;
                     continue;
                 }
-            }
         }
-        if b[i] == b'@' {
-            if let Some((start, end)) = email_at(t, i) {
-                if found.last().is_none_or(|f| f.1 <= start) {
+        if b[i] == b'@'
+            && let Some((start, end)) = email_at(t, i)
+                && found.last().is_none_or(|f| f.1 <= start) {
                     found.push((start, end, t[start..end].to_owned(), true));
                     i = end;
                     continue;
                 }
-            }
-        }
         i += 1;
     }
     found
@@ -596,9 +591,9 @@ fn url_end(s: &str, skip: usize) -> Option<usize> {
     while end > skip {
         let tail = &s[skip..end];
         let last = tail.as_bytes()[tail.len() - 1];
-        if matches!(last, b'?' | b'!' | b'.' | b',' | b':' | b'*' | b'_' | b'~' | b'\'' | b'"') {
-            end -= 1;
-        } else if last == b')' && tail.matches(')').count() > tail.matches('(').count() {
+        if matches!(last, b'?' | b'!' | b'.' | b',' | b':' | b'*' | b'_' | b'~' | b'\'' | b'"')
+            || (last == b')' && tail.matches(')').count() > tail.matches('(').count())
+        {
             end -= 1;
         } else if last == b';' {
             match tail.rfind('&') {
@@ -840,13 +835,12 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+        if b[i] == b'%' && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
                 out.push(v);
                 i += 3;
                 continue;
             }
-        }
         out.push(b[i]);
         i += 1;
     }
