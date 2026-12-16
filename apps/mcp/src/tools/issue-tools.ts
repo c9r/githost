@@ -10,6 +10,7 @@
 //
 // The answers are compact, for a model: logins for ids, ISO times, the page's URL. They become
 // rest's shared shapes when rest's issues area lands (design/mcp.md, "Shared REST composition").
+import { failureOf } from "../failure.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
@@ -277,7 +278,10 @@ async function saidOf(
       }),
     );
   } catch (error) {
-    console.error("issue: what agents said in r" + String(repoId), error);
+    console.error(
+      "issue: what agents said in r" + String(repoId) + ": " + failureOf(error),
+      error,
+    );
     return null;
   }
   const seen = new Set<number>();

@@ -702,17 +702,6 @@ async function tenantRecordMessages(
   ).json<Timeline.RecordAnswer>();
 }
 
-/** `POST /timeline/acts` (auth `timeline`, its outbox), at the agents' home. */
-async function tenantRecordActs(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-  body: Timeline.ActsBody,
-): Promise<Timeline.RecordAnswer> {
-  return (
-    await callTenant(access, ref, "POST", "/timeline/acts", body)
-  ).json<Timeline.RecordAnswer>();
-}
-
 /** An agent's timeline read, or one account's agents' together (`creatorId`). */
 type TenantTimelineAsk = Omit<Timeline.Query, "of"> &
   (
@@ -1519,7 +1508,6 @@ export {
   tenantAgentRepos as agentRepos,
   tenantStopLeft as stopLeft,
   tenantRecordMessages as recordMessages,
-  tenantRecordActs as recordActs,
   tenantAgentTimeline as agentTimeline,
   tenantAgentActivity as agentActivity,
   sayTenantStatus as sayStatus,

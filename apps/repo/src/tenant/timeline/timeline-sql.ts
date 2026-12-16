@@ -3,12 +3,10 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/timeline/0001-messages.sql";
-import migration0002 from "../../../migrations/timeline/0002-acts.sql";
 import type * as Timeline from "./timeline.ts";
 
 const timelineMigrations: readonly Migration[] = [
   { aspect: "timeline", version: 1, name: "messages", sql: migration0001 },
-  { aspect: "timeline", version: 2, name: "acts", sql: migration0002 },
 ];
 
 type MessageRow = {
@@ -91,68 +89,9 @@ function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
   );
 }
 
-type ActRow = {
-  readonly seq: number;
-  readonly actId: string;
-  readonly accountId: number;
-  readonly at: number;
-  readonly what: string;
-  readonly byJson: string | null;
-  readonly session: string | null;
-  readonly words: string | null;
-  readonly amount: number | null;
-  readonly cause: string | null;
-  readonly creatorsJson: string | null;
-};
-
-/** One act, once: true when it was new. */
-function insertAct(sql: SqlStorage, a: Timeline.ActIn): boolean {
-  return (
-    sql
-      .exec(
-        "INSERT INTO timeline_act (act_id, account_id, at, what, by_json, session, words, amount, " +
-          "cause, creators_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (act_id) DO NOTHING " +
-          "RETURNING seq",
-        a.id,
-        a.agentId,
-        a.at,
-        a.what,
-        a.by === null ? null : JSON.stringify(a.by),
-        a.session,
-        a.words,
-        a.amount,
-        a.cause,
-        a.creators === null ? null : JSON.stringify(a.creators),
-      )
-      .toArray().length > 0
-  );
-}
-
-/** The acts on `accountIds` (the caller bounds them) older than `before` by (at, seq), newest first. */
-function selectActs(
-  sql: SqlStorage,
-  accountIds: readonly number[],
-  before: readonly [number, number],
-  limit: number,
-): ActRow[] {
-  return sql
-    .exec<ActRow>(
-      "SELECT seq, act_id AS actId, account_id AS accountId, at, what, by_json AS byJson, session, " +
-        "words, amount, cause, creators_json AS creatorsJson FROM timeline_act " +
-        "WHERE account_id IN (SELECT value FROM json_each(?)) AND (at, seq) < (?, ?) " +
-        "ORDER BY at DESC, seq DESC LIMIT ?",
-      JSON.stringify(accountIds),
-      ...before,
-      limit,
-    )
-    .toArray();
-}
-
-export type { ActRow, MessageRow };
+export type { MessageRow };
 export {
-  insertAct,
   insertMessage,
-  selectActs,
   selectMessages,
   spokeWith,
   timelineMigrations as migrations,

@@ -5467,70 +5467,12 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(made.events.map((e) => e.id)).toEqual(
       all.events.filter((e) => e.kind === "message").map((e) => e.id),
     );
-    // What was done to it, as auth sends it: kept once by its id, read beside the rest.
-    const act = (
-      id: string,
-      minutesAgo: number,
-      what: string,
-      words: string | null,
-    ) => ({
-      id,
-      agentId: A.agent,
-      at: now - minutesAgo * 60_000,
-      what,
-      by: { id: A.person, login: LOGINS.person, rank: "creator" },
-      session: null,
-      words,
-      amount: null,
-      cause: null,
-      creators: null,
-    });
-    expect(
-      await ok(home, "POST", "/timeline/acts", auth("timeline"), {
-        acts: [
-          act("act-1", 40, "made", "Port the carriers."),
-          act("act-2", 15, "goal", "Carriers, then retries."),
-        ],
-      }),
-    ).toEqual({ recorded: 2 });
-    expect(
-      await ok(home, "POST", "/timeline/acts", auth("timeline"), {
-        acts: [act("act-2", 15, "goal", "Carriers, then retries.")],
-      }),
-    ).toEqual({ recorded: 0 });
-    const withActs = (await ok(
+    const whole = (await ok(
       home,
       "GET",
       "/timeline?accountId=" + String(A.agent),
       as("person"),
     )) as Timeline.Page;
-    expect(withActs.events.map((e) => e.kind)).toEqual([
-      "status",
-      "message",
-      "act",
-      "push",
-      "message",
-      "act",
-    ]);
-    expect(withActs.events[2]).toMatchObject({
-      kind: "act",
-      act: {
-        id: "act-2",
-        what: "goal",
-        words: "Carriers, then retries.",
-        by: { login: LOGINS.person },
-      },
-    });
-    // Only auth sends them.
-    const forged = await call(
-      home,
-      "POST",
-      "/timeline/acts",
-      repoSvc("timeline"),
-      { acts: [] },
-    );
-    expect(forged.status).toBeGreaterThanOrEqual(400);
-    await forged.text();
     // A set of agents, each read as one agent's; and every agent here, for the owners.
     for (const q of ["agentIds=" + String(A.agent), "all=1"]) {
       const set = (await ok(
@@ -5540,7 +5482,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         as("person"),
       )) as Timeline.Page;
       expect(set.events.map((e) => e.id)).toEqual(
-        withActs.events.map((e) => e.id),
+        whole.events.map((e) => e.id),
       );
     }
     const notMine = await call(home, "GET", "/timeline?all=1", as("agent"));

@@ -1505,13 +1505,6 @@ class TenantDomain extends DurableObject<Env> {
     url: URL,
     request: Request,
   ): Promise<Response> {
-    if (key === "POST /timeline/acts")
-      return json(
-        TimelineOps.recordActs(
-          access.context,
-          TimelineOps.parseActs(await readObject(request)),
-        ),
-      );
     if (key === "POST /timeline/messages")
       return json(
         TimelineOps.record(

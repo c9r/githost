@@ -1,6 +1,6 @@
 // The timeline aspect's ops: one list of what an agent said (its statuses), was told and told others
-// (messages, whole), pushed, and what was done to it (acts, as auth records them), newest first, at
-// its home. A lead's agents read together are the
+// (messages, whole) and pushed, newest first, at its home. What was done to it (its brief, goals,
+// starts, stops, funds) joins once auth audits those acts and copies them here (plat-retire). A lead's agents read together are the
 // agents it made here (at most MAX_AGENTS), merged into one list.
 //
 // Who reads: whoever reads the agent's statuses (status-ops.ts: itself, its chain, the Tenant's
@@ -10,7 +10,7 @@
 // Pushes are the agent's own acts wherever it acted, as views keeps them (90 days); the front
 // leaves out the repositories its caller doesn't read, as it does for activity.
 //
-// No calls. A page is at most four index reads, one per kind, each of at most `limit + 1` rows,
+// No calls. A page is at most three index reads, one per kind, each of at most `limit + 1` rows,
 // merged by (at, kind, row) so a cursor lands exactly between two events.
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
@@ -101,104 +101,8 @@ function record(
   return { recorded };
 }
 
-const isNumOrNull = (v: unknown): v is number | null =>
-  v === null || (typeof v === "number" && Number.isFinite(v));
-const isStrOrNull = (v: unknown): v is string | null => v === null || isStr(v);
-
-/** Who did an act; undefined when it doesn't fit. */
-function byOf(v: unknown): Timeline.By | null | undefined {
-  if (v === null) return null;
-  if (!isObject(v) || !isInt(v.id) || !isStr(v.login) || !isStr(v.rank))
-    return undefined;
-  return { id: v.id, login: v.login, rank: v.rank };
-}
-
-/** A reassign's old and new creator; undefined when it doesn't fit. */
-function creatorsOf(
-  v: unknown,
-): { readonly from: number; readonly to: number } | null | undefined {
-  if (v === null) return null;
-  if (!isObject(v) || !isInt(v.from) || !isInt(v.to)) return undefined;
-  return { from: v.from, to: v.to };
-}
-
-function actOf(v: unknown): Timeline.ActIn {
-  const bad = (): never =>
-    contract(
-      "each act is {id, agentId, at, what, by, session, words, amount, cause, creators}",
-    );
-  if (
-    !isObject(v) ||
-    !isStr(v.id) ||
-    v.id === "" ||
-    !isInt(v.agentId) ||
-    !isInt(v.at) ||
-    !isStr(v.what) ||
-    v.what === "" ||
-    !isStrOrNull(v.session) ||
-    !isStrOrNull(v.words) ||
-    !isNumOrNull(v.amount) ||
-    !isStrOrNull(v.cause)
-  )
-    return bad();
-  if (
-    v.words !== null &&
-    new TextEncoder().encode(v.words).length > Timeline.MAX_WORDS
-  )
-    return contract(
-      "an act's words are at most " + String(Timeline.MAX_WORDS) + " bytes",
-    );
-  const by = byOf(v.by);
-  const creators = creatorsOf(v.creators);
-  if (by === undefined || creators === undefined) return bad();
-  return {
-    id: v.id,
-    agentId: v.agentId,
-    at: v.at,
-    what: v.what,
-    by,
-    session: v.session,
-    words: v.words,
-    amount: v.amount,
-    cause: v.cause,
-    creators,
-  };
-}
-
-/** `POST /timeline/acts`'s body: at most MAX_ACTS. */
-function parseActs(body: Json): Timeline.ActsBody {
-  if (
-    !isObject(body) ||
-    !Array.isArray(body.acts) ||
-    body.acts.length > Timeline.MAX_ACTS
-  )
-    return contract("acts is a list of at most " + String(Timeline.MAX_ACTS));
-  return { acts: body.acts.map(actOf) };
-}
-
-/**
- * `POST /timeline/acts` (auth's outbox): keep each act on an agent homed here, once by its id. One
- * on an account that isn't an agent homed here is left out.
- */
-function recordActs(
-  context: Tenant.Context,
-  body: Timeline.ActsBody,
-): Timeline.RecordAnswer {
-  const { sql, entity, storage } = context;
-  let recorded = 0;
-  storage.transactionSync(() => {
-    for (const a of body.acts) {
-      const agent = DirectorySql.selectAccount(sql, a.agentId);
-      if (agent?.kind !== "Bot" || agent.ownerId !== entity.tenantId) continue;
-      if (TimelineSql.insertAct(sql, a)) recorded++;
-    }
-  });
-  return { recorded };
-}
-
 /** A kind's place among events at the same millisecond: higher first. */
 const RANK: Readonly<Record<Timeline.Kind, number>> = {
-  act: 4,
   message: 3,
   status: 2,
   push: 1,
@@ -306,38 +210,6 @@ function list(
     (q.kinds.length === 0 || q.kinds.includes(k));
   const take = q.limit + 1;
   const keyed: Keyed[] = [];
-  if (wanted("act")) {
-    const [at, a] = boundFor(place, RANK.act);
-    for (const r of TimelineSql.selectActs(sql, readers.ids, [at, a], take))
-      keyed.push({
-        key: [r.at, RANK.act, r.seq, 0],
-        event: {
-          id: "a" + String(r.seq),
-          at: r.at,
-          agentId: r.accountId,
-          kind: "act",
-          act: {
-            id: r.actId,
-            agentId: r.accountId,
-            at: r.at,
-            what: r.what,
-            by:
-              r.byJson === null ? null : (JSON.parse(r.byJson) as Timeline.By),
-            session: r.session,
-            words: r.words,
-            amount: r.amount,
-            cause: r.cause,
-            creators:
-              r.creatorsJson === null
-                ? null
-                : (JSON.parse(r.creatorsJson) as {
-                    readonly from: number;
-                    readonly to: number;
-                  }),
-          },
-        },
-      });
-  }
   if (wanted("message")) {
     const [at, a] = boundFor(place, RANK.message);
     for (const m of TimelineSql.selectMessages(
@@ -417,4 +289,4 @@ function list(
   };
 }
 
-export { list, parseActs, parseRecord, record, recordActs };
+export { list, parseRecord, record };

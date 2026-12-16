@@ -3249,7 +3249,7 @@ const CASES: readonly Case[] = [
   ).map(([route, path]): Case => ({
     method: "GET",
     route,
-    name: "an agent's timeline: what it was told, did and had done to it",
+    name: "an agent's timeline: what it was told and did",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -3259,19 +3259,6 @@ const CASES: readonly Case[] = [
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toEqual({
         events: [
-          {
-            id: "a2",
-            at: "2026-12-03T00:00:00.003Z",
-            agent: "mona/scout",
-            kind: "act",
-            what: "goal",
-            by: { login: "mona", rank: "creator" },
-            session: null,
-            words: "Carriers, then retries.",
-            amount: null,
-            cause: null,
-            creators: null,
-          },
           {
             id: "m7",
             at: "2026-12-03T00:00:00.002Z",

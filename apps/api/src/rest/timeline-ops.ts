@@ -34,7 +34,7 @@ import {
 } from "./statuses-ops.ts";
 
 const PAGE = 30;
-const KINDS: readonly Timeline.Kind[] = ["message", "status", "push", "act"];
+const KINDS: readonly Timeline.Kind[] = ["message", "status", "push"];
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -111,9 +111,7 @@ async function page(
       ? [e.agentId, e.fromId, e.toId]
       : e.kind === "status" && e.status.removed !== null
         ? [e.agentId, e.status.removed.by]
-        : e.kind === "act" && e.act.creators !== null
-          ? [e.agentId, e.act.creators.from, e.act.creators.to]
-          : [e.agentId],
+        : [e.agentId],
   );
   const login = await loginsOf(call, ids);
   const events = answer.events.flatMap((e): Record<string, unknown>[] => {
@@ -137,29 +135,6 @@ async function page(
             ...base,
             kind: "status",
             status: statusOut(e.status, base.agent, login),
-          },
-        ];
-      case "act":
-        return [
-          {
-            ...base,
-            kind: "act",
-            what: e.act.what,
-            by:
-              e.act.by === null
-                ? null
-                : { login: e.act.by.login, rank: e.act.by.rank },
-            session: e.act.session,
-            words: e.act.words,
-            amount: e.act.amount,
-            cause: e.act.cause,
-            creators:
-              e.act.creators === null
-                ? null
-                : {
-                    from: login(e.act.creators.from),
-                    to: login(e.act.creators.to),
-                  },
           },
         ];
       case "push": {

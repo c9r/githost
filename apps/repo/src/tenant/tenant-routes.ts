@@ -773,15 +773,6 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "timeline",
     method: "POST",
-    path: "/timeline/acts",
-    accepts: [service(["auth"], "timeline")],
-    subrequests: 0,
-    summary:
-      "auth's outbox: what was done to agents homed here (made, goal, started, stopped, funded, retired, renewed, reassigned), at most 20, each kept once by its act id. One on an account that isn't an agent homed here is left out.",
-  },
-  {
-    aspect: "timeline",
-    method: "POST",
     path: "/timeline/messages",
     accepts: [service(["repo"], "timeline")],
     subrequests: 0,

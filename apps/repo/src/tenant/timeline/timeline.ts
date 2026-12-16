@@ -3,9 +3,6 @@
 // kept (status, views' actor_feed), so nothing is stored twice.
 import type * as Status from "../status/status.ts";
 
-/** One acts call's most acts, and an act's words' most bytes (auth's outbox drains in these). */
-const MAX_ACTS = 20;
-const MAX_WORDS = 16 * 1024;
 /** A page's most events. */
 const MAX_PAGE = 100;
 /** The most agents one read of several covers: whoever spoke last first. */
@@ -15,8 +12,8 @@ const MAX_RECORD = 20;
 /** A message's most bytes, as the Inbox takes it (threads-ops.ts MAX_TEXT). */
 const MAX_TEXT = 16 * 1024;
 
-type TimelineKind = "message" | "status" | "push" | "act";
-const KINDS: readonly TimelineKind[] = ["message", "status", "push", "act"];
+type TimelineKind = "message" | "status" | "push";
+const KINDS: readonly TimelineKind[] = ["message", "status", "push"];
 
 type TimelineAccountKind = "user" | "agent";
 
@@ -44,41 +41,6 @@ interface TimelineRecordBody {
 interface TimelineRecordAnswer {
   /** How many were new: recording one again changes nothing. */
   readonly recorded: number;
-}
-
-/** Who did an act, as auth had them. */
-interface TimelineBy {
-  readonly id: number;
-  readonly login: string;
-  /** How they stood to the agent: auth's word (its creator, an owner, a site administrator…). */
-  readonly rank: string;
-}
-
-/**
- * What was done to an agent, as auth records it (its AgentAct) and sends here: made (words: its
- * brief), goal (words: the goal), started, stopped, funded (amount), retired, renewed, reassigned
- * (creators). A `what` githost doesn't know yet is kept and shown as it is.
- */
-interface TimelineActIn {
-  /** auth's id for the act: the same act sent again changes nothing. */
-  readonly id: string;
-  readonly agentId: number;
-  readonly at: number;
-  readonly what: string;
-  /** Null for nobody: a budget spent, a date passed. */
-  readonly by: TimelineBy | null;
-  readonly session: string | null;
-  /** The brief, the goal, or why. */
-  readonly words: string | null;
-  readonly amount: number | null;
-  /** The act it followed from (a revoke higher up), when it did. */
-  readonly cause: string | null;
-  /** A reassign's old and new creator. */
-  readonly creators: { readonly from: number; readonly to: number } | null;
-}
-
-interface TimelineActsBody {
-  readonly acts: readonly TimelineActIn[];
 }
 
 interface TimelineBase {
@@ -116,16 +78,7 @@ interface TimelinePush extends TimelineBase {
   readonly after: string | null;
 }
 
-interface TimelineAct extends TimelineBase {
-  readonly kind: "act";
-  readonly act: TimelineActIn;
-}
-
-type TimelineEvent =
-  | TimelineMessage
-  | TimelineStatus
-  | TimelinePush
-  | TimelineAct;
+type TimelineEvent = TimelineMessage | TimelineStatus | TimelinePush;
 
 /** Whose: one agent's, those of the agents one account made, or every agent's here. */
 type TimelineOf =
@@ -157,10 +110,6 @@ interface TimelinePage {
 }
 
 export type {
-  TimelineAct as Act,
-  TimelineActIn as ActIn,
-  TimelineActsBody as ActsBody,
-  TimelineBy as By,
   TimelineAccountKind as AccountKind,
   TimelineEvent as Event,
   TimelineKind as Kind,
@@ -174,12 +123,4 @@ export type {
   TimelineRecorded as Recorded,
   TimelineStatus as StatusEvent,
 };
-export {
-  KINDS,
-  MAX_ACTS,
-  MAX_AGENTS,
-  MAX_PAGE,
-  MAX_RECORD,
-  MAX_TEXT,
-  MAX_WORDS,
-};
+export { KINDS, MAX_AGENTS, MAX_PAGE, MAX_RECORD, MAX_TEXT };

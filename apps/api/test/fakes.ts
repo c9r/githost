@@ -1863,24 +1863,6 @@ async function fakeTenant(
       body: {
         events: [
           {
-            id: "a2",
-            at: at + 3,
-            agentId,
-            kind: "act",
-            act: {
-              id: "act-2",
-              agentId,
-              at: at + 3,
-              what: "goal",
-              by: { id: 102, login: "mona", rank: "creator" },
-              session: null,
-              words: "Carriers, then retries.",
-              amount: null,
-              cause: null,
-              creators: null,
-            },
-          },
-          {
             id: "m7",
             at: at + 2,
             agentId,
