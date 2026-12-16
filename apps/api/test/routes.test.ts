@@ -3364,6 +3364,12 @@ const CASES: readonly Case[] = [
         "/api/v3/users/mona/messages",
         { text: "hi" },
       ],
+      [
+        "GET",
+        "/api/v3/users/:login/messages/:id",
+        "/api/v3/users/mona/messages/0a1b",
+        undefined,
+      ],
     ] as const
   ).map(([method, route, path, body]): Case => ({
     method,

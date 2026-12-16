@@ -94,10 +94,19 @@ function agentAccount(s: Sent): Answer | undefined {
   return undefined;
 }
 
-/** The Inbox's POST /messages. */
+/** The Inbox's POST /messages, and GET /messages/:id for whether it was read. */
 function messageInbox(s: Sent): Answer | undefined {
   if (s.path === "/messages" && s.method === "POST")
     return { status: 201, body: { messageId: "m-1" } };
+  if (s.path === "/messages/0a1b" && s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        messageId: "0a1b",
+        sentAt: Date.UTC(2026, 11, 16, 6),
+        readAt: null,
+      },
+    };
   return undefined;
 }
 
