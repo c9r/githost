@@ -198,13 +198,14 @@ void test("an agent's browser session (docs/api/runners.md): a page's viewer as 
     },
   });
   // auth passes one only to a page's verify; a download's Authorization never says it's a page.
-  assert.equal((w.verifies[0]?.body as { page?: unknown }).page, true);
+  const pageOf = (v: { body: unknown } | undefined): unknown =>
+    v !== undefined && typeof v.body === "object" && v.body !== null
+      ? Reflect.get(v.body, "page")
+      : "no verify";
+  assert.equal(pageOf(w.verifies[0]), true);
   const download = world(refuse);
   await identify(page(browser, undefined, "GET", true), download.deps);
-  assert.equal(
-    (download.verifies[0]?.body as { page?: unknown }).page,
-    undefined,
-  );
+  assert.equal(pageOf(download.verifies[0]), undefined);
 });
 
 void test("a cookie holding a token that isn't a session is dropped", async () => {

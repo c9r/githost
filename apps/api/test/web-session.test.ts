@@ -23,12 +23,13 @@ describe("POST /api/v3/user/sessions/:session_id/web-session", () => {
       },
     );
     expect(r.status, JSON.stringify(r.body)).toBe(201);
-    expect(r.body).toEqual({
-      url: expect.stringMatching(
-        /\/signin\/session\?code=ghb_c+\.1\.1099511628801$/,
-      ),
-      expires_at: "2026-12-16T22:01:00.000Z",
-    });
+    const url: unknown = Reflect.get(Object(r.body), "url");
+    expect(String(url)).toMatch(
+      /\/signin\/session\?code=ghb_c+\.1\.1099511628801$/,
+    );
+    expect(Reflect.get(Object(r.body), "expires_at")).toBe(
+      "2026-12-16T22:01:00.000Z",
+    );
     expect(w.sent.find((s) => s.path === "/browser/code")?.body).toEqual({
       session: SESSION,
       next: "/mona/kiosk",
