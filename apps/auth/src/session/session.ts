@@ -359,13 +359,16 @@ interface SessionListedBody {
   readonly usage: UsageListed | null;
   /** Its budget, spend and allotments; null until it has a budget or spends. */
   readonly budget: Budget.State | null;
+  /** What its live session is on (goalKey); null with no goal or no live session. */
+  readonly goal: string | null;
 }
 
-/** An agent as its owner's list keeps it (SessionListed): its compact state, usage and budget. */
+/** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
 interface SessionOwnerListed {
   readonly session: SessionCompact;
   readonly usage: UsageListed | null;
   readonly budget: Budget.State | null;
+  readonly goal: string | null;
 }
 
 type UsageActivity = "working" | "idle";
@@ -618,9 +621,10 @@ const isNullableString = (value: unknown): value is string | null =>
 /** One kept repository's work, as lib's Inbound says it. */
 function readKept(value: unknown): Inbound.KeptWork | undefined {
   if (!isRecord(value)) return undefined;
-  const { repo, ref, sha, result, notes } = value;
+  const { repo, repository, ref, sha, result, notes } = value;
   if (
     typeof repo !== "string" ||
+    !(repository === undefined || isNullableString(repository)) ||
     !isNullableString(ref) ||
     !isNullableString(sha) ||
     !(
@@ -634,7 +638,14 @@ function readKept(value: unknown): Inbound.KeptWork | undefined {
     return undefined;
   const lines = notes.filter((n): n is string => typeof n === "string");
   if (lines.length !== notes.length) return undefined;
-  return { repo, ref, sha, result, notes: lines };
+  return {
+    repo,
+    repository: repository ?? null,
+    ref,
+    sha,
+    result,
+    notes: lines,
+  };
 }
 
 function decodeKept(text: string): Inbound.KeptWork[] {

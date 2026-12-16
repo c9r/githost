@@ -44,6 +44,8 @@ export async function session(base: string, token: string) {
           structuredContent: r.structuredContent,
         };
       },
+      // The client above is connected before the plugin starts.
+      connect: async () => ({ isConnected: true }),
     },
     prompt: {
       async submit({ text }) {

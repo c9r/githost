@@ -195,6 +195,35 @@ interface StatusBeside extends StatusList {
   readonly readsIssues: boolean;
 }
 
+/** The most of what an agent did since its last status that `GET /statuses/since` lists. */
+const MAX_SINCE = 20;
+
+/** One thing an agent did, wherever it acted, as its home kept it (views' actor feed). */
+interface StatusSinceEvent {
+  readonly at: number;
+  readonly repoId: number;
+  /** The feed's kind: refs.pushed, issues.opened, pulls.merged, issues.comment_created… */
+  readonly kind: string;
+  /** What it's about: an issue's or a pull request's number, a ref's name; null when unknown. */
+  readonly subject: { readonly kind: string; readonly id: string } | null;
+  /** An issue's or a pull request's title at the time; null for anything else. */
+  readonly title: string | null;
+  /** A push's new tip; null for anything else, and for a deleted ref. */
+  readonly head: string | null;
+}
+
+/**
+ * What the agent acting last said it was on, and what it did since (newest first, at most
+ * MAX_SINCE, `more` past it): for githost's plugin, to ask whether that's still so.
+ */
+interface StatusSince {
+  readonly own: StatusVal | null;
+  readonly acted: readonly StatusSinceEvent[];
+  readonly more: boolean;
+  /** What's kept starts here (ms): with no status, what it did since then. */
+  readonly retainedSince: number;
+}
+
 const ISSUE = /^([^/\s#:]+\/[^/\s#:]+)(?:#([1-9]\d{0,9})|:(\S.{0,499}))$/;
 
 /** How an issue is written: what parseIssue reads, for a refusal to quote. */
@@ -236,6 +265,8 @@ export type {
   StatusGroup as Group,
   StatusAround as Around,
   StatusBeside as Beside,
+  StatusSinceEvent as SinceEvent,
+  StatusSince as Since,
 };
 export {
   ISSUE_FORM,
@@ -244,6 +275,7 @@ export {
   MAX_ASSUMING,
   MAX_BELIEF,
   MAX_PAGE,
+  MAX_SINCE,
   MAX_TEXT,
   formatIssue,
   parseIssue,

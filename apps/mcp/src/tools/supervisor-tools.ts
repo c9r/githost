@@ -27,6 +27,7 @@ import { budgetView } from "./session-tools.ts";
 import {
   READ,
   badArguments,
+  int,
   object,
   str,
   toolResult,
@@ -143,6 +144,8 @@ const SESSION_ID = /^[0-9a-f]{20}$/;
 const MAX_MESSAGE = 10_000;
 /** The agents one page lists. */
 const AGENTS_PAGE = 50;
+/** How deep `agents` looks at most (auth's MAX_TREE_DEPTH). */
+const AGENTS_DEPTH_MAX = 8;
 /** The sessions `agent` shows. */
 const SESSIONS_SHOWN = 5;
 /** The ledger rows one `budget` page shows. */
@@ -362,53 +365,110 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents you made (a person: all of yours), each with its session's state: `starting`, `running`, `asleep`, `unheard` (running, but its deliveries go untaken), `stopping`, or `none`, and since when. A page of 50 by name; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when, and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
+      under: {
+        type: "string",
+        description:
+          "Start below this agent (a login, yours or below you) instead of you.",
+      },
+      depth: {
+        type: "integer",
+        minimum: 1,
+        maximum: AGENTS_DEPTH_MAX,
+        description: "How many levels down. Default 4.",
+      },
       after: {
         type: "string",
-        description: "Continue after this name (a page's `next`).",
+        description: "Continue after this cursor (a page's `next`).",
       },
     },
     [],
   ),
   annotations: { title: "Your reports", ...READ },
   purpose: "agents",
-  // The owner's list, and its creators' names.
-  bound: 2,
+  otherPurposes: ["reads"],
+  // The directory read for `under`, the tree, its creators' names, which goals' repositories the
+  // caller reads.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const after = str(a, "after") ?? null;
+    const depth = int(a, "depth", 1, AGENTS_DEPTH_MAX);
+    if (typeof depth === "string") return badArguments(depth);
     const p = ctx.principal;
-    // A person lists all of theirs; an agent, those it made, at its person owner.
+    // A person sees all of theirs from the top; an agent, what's below it, at its person owner.
     const owner = p.kind === "agent" && p.owner !== null ? p.owner : p.id;
-    const creator = p.kind === "agent" ? p.id : null;
+    let under: number | null = p.kind === "agent" ? p.id : null;
+    if (a.under !== undefined) {
+      const report = await reportOf(ctx, { agent: a.under });
+      if (!isReport(report)) return report;
+      under = report.id;
+    }
     const page = await ctx.call("auth", (token) =>
-      AgentsClient.listAgents(
+      AgentsClient.agentTree(
         at(ctx, token),
         { accountId: owner },
-        { after, limit: AGENTS_PAGE, creator },
+        { under, depth: depth ?? null, after, limit: AGENTS_PAGE },
       ),
     );
     const named = await namedByIds(
       ctx.directory,
       page.agents.flatMap((g) => (g.creatorId === null ? [] : [g.creatorId])),
     );
+    const reads = await goalsRead(ctx, page.agents);
     return toolResult(false, {
       agents: page.agents.map((g) => ({
         login: g.key.login,
         name: g.displayName,
+        depth: g.depth,
         creator: loginOf(named, g.creatorId),
+        children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
+        // A goal on a repository the caller can't read says nothing of it.
+        on: g.goal !== null && reads.has(goalRepo(g.goal)) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
       next: page.next,
-      total: page.total,
     });
   },
 };
+
+/** A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`. */
+function goalRepo(goal: string): string {
+  return (/^[^#:]+/.exec(goal)?.[0] ?? "").toLowerCase();
+}
+
+/** Which of the page's goals' repositories the caller reads, lower-cased: one read, or none. */
+async function goalsRead(
+  ctx: ToolContext,
+  agents: readonly { readonly goal: string | null }[],
+): Promise<ReadonlySet<string>> {
+  const repos = [
+    ...new Set(
+      agents.flatMap((g) => (g.goal === null ? [] : [goalRepo(g.goal)])),
+    ),
+  ].filter((r) => /^[^/]+\/[^/]+$/.test(r));
+  if (repos.length === 0) return new Set();
+  const answer = await ctx.call(
+    "repo",
+    (token) =>
+      ReadsClient.readable(
+        { RepoService: ctx.bindings.RepoService, token },
+        {
+          names: repos.map((r) => ({
+            owner: r.slice(0, r.indexOf("/")),
+            name: r.slice(r.indexOf("/") + 1),
+          })),
+        },
+      ),
+    "reads",
+  );
+  return new Set(answer.found.map((f) => f.asked.toLowerCase()));
+}
 
 const agent: Tool = {
   name: "agent",

@@ -412,10 +412,10 @@ async function moveCards(
   access: CollabAccess,
   repoId: number,
   input: Record_.CardMoves,
-): Promise<Record_.Written> {
+): Promise<Record_.Moved> {
   return (
     await callRepo(access, repoId, "PATCH", "/record/cards", input)
-  ).json<Record_.Written>();
+  ).json<Record_.Moved>();
 }
 
 /** `DELETE /record/file`: a comment file, `base` the blob read. */

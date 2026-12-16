@@ -352,6 +352,22 @@ const refused = (status: number, type: string): Outcome => ({
   type,
 });
 
+describe("can: branch rules are an admin's", () => {
+  it("refuses maintain branch protection and rulesets, as GitHub does, while it keeps the repository's settings", async () => {
+    const at = (role: "maintain" | "admin", action: Action) =>
+      decide({ action, claims: person(PERSON), reach: { role } });
+    expect([
+      await at("maintain", "rules:admin"),
+      await at("maintain", "settings:write"),
+      await at("admin", "rules:admin"),
+    ]).toEqual([
+      { ok: false, status: 403, type: "forbidden" },
+      { ok: true, role: "maintain", bypass: null },
+      { ok: true, role: "admin", bypass: null },
+    ]);
+  });
+});
+
 describe("can: which refusal it is", () => {
   it("names what's in the way: the role, the token, the grant, the branches given, protection, or a reserved ref", async () => {
     const codeOf = async (c: Parameters<typeof decide>[0]) => {
