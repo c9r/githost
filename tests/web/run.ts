@@ -8183,7 +8183,7 @@ try {
         none.html.includes("claude setup-token"),
         "an administrator isn't told a setup-token works",
       );
-      const token = "sk-ant-oat01-" + randomBytes(8).toString("hex");
+      const token = "sk-ant-oat01-stand-in-" + randomBytes(8).toString("hex");
       const sub = await give(token);
       expect(
         !JSON.stringify(sub).includes(token),

@@ -101,7 +101,12 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
           </label>
         ))}
       </fieldset>
-    ) : chosen !== null && <input type="hidden" name="where" value={chosen} />}
+    ) : chosen !== null && (
+      <>
+        <input type="hidden" name="where" value={chosen} />
+        {chosen !== ON_GITHOST && <p class="sf-plain">It runs {choices[0]!.label.replace(/^On /, "on ")}. <span class="sf-detail">{choices[0]!.detail}</span></p>}
+      </>
+    )}
 
     {asksKey && (
       <div class="sf-key stack-sm" data-sf-key>
