@@ -482,7 +482,8 @@ export type RepoSettingsKey =
   | "access"
   | "branches"
   | "actions"
-  | "keys";
+  | "keys"
+  | "mirror";
 /** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
  */
 export function repoSettingsNav(
