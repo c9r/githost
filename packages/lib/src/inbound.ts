@@ -110,6 +110,11 @@ interface InboundModStartPerson {
 }
 
 /**
+ * Changing it: the guard checks only the fields it needs and ignores the rest, so a newer repo may add
+ * fields to this message while an older auth still reads it. Changing or removing one makes that auth
+ * refuse it (logged and acked, so the hook's run never hears): give the changed shape a new `kind`,
+ * which auth learns to read before repo sends it, or a new queue.
+ *
  * A register.ts hook asked to start an agent (`$.start`), and the repository has checked what it can
  * alone: the act was a writer's, and the hook is under its starts an hour. auth checks the rest at the
  * agent and answers on the repository, once per `key`.
