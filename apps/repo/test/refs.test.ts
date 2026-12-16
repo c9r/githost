@@ -29,13 +29,18 @@ type KeptPage = Repo.Page<Refs.KeptVal>;
 
 /** The owner (11) signed in: admin of every repository `fresh` makes, with no Tenant call. */
 async function owner(): Promise<Record<string, string>> {
+  return await signedIn(11);
+}
+
+/** Headers for person `id`, signed in: 11 owns the test repositories, anyone else is a stranger. */
+async function signedIn(id: number): Promise<Record<string, string>> {
   const seal = await testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
     sub: {
       kind: "user",
-      id: 11,
-      login: "u11",
+      id,
+      login: "u" + String(id),
       owner: null,
       chain: [],
       token: null,
@@ -726,6 +731,11 @@ describe("refs", () => {
 
     expect((await remove(named(ofB), {})).status).toBe(401);
     expect((await remove("", {})).status).toBe(401);
+    // Someone without administration here: refused (404 where it can't see the repository, 403
+    // where it can), and nothing removed (the list is checked below).
+    const stranger = await signedIn(12);
+    expect([403, 404]).toContain((await remove(named(ofB), stranger)).status);
+    expect([403, 404]).toContain((await remove("", stranger)).status);
     // Another tip's name on this seq: nothing is removed on a mix-up.
     expect(
       (
