@@ -64,8 +64,8 @@ function canDecide(
         422,
         `delegate: a decision is delegated at most ${String(Decisions.MAX_CHAIN)} times`,
       );
-    // The author's side can never approve, so a hand to the author only strands the decision
-    // (the same refusal requestReviewers makes; an author's agent is refused when it decides).
+    // The author can never approve, so a hand to them only strands the decision (the same refusal
+    // requestReviewers makes; an author's agent may review, and its approval doesn't count).
     if (d.author !== null && to === d.author)
       return refuse(
         422,
@@ -76,6 +76,20 @@ function canDecide(
     return { ok: true, counts: false };
   }
   if (act === "feedback") return { ok: true, counts: false };
+  // A review is refused only to the author, as GitHub refuses it: an agent acting for them reviews
+  // as itself, and the gate never counts its approval (merge-gate's actingFor). A merge or a run's
+  // approval is githost's own, and stays refused to the author's whole side.
+  if (
+    d.kind === "review" &&
+    who.actor.accountId !== d.author &&
+    isAuthorish(who, d.author)
+  )
+    return {
+      ok: true,
+      counts: false,
+      reason:
+        "an agent acting for the author: its approval is kept as its own, and doesn't count toward required reviews",
+    };
   if (isAuthorish(who, d.author))
     return refuse(
       403,
