@@ -25,7 +25,7 @@ import migration0018 from "../../migrations/ci/0018-placeholders.sql";
 import migration0019 from "../../migrations/ci/0019-dispatch-watch.sql";
 import migration0020 from "../../migrations/ci/0020-group-dispatches.sql";
 import migration0021 from "../../migrations/ci/0021-dispatch-commit.sql";
-import migration0023 from "../../migrations/ci/0023-jobs-apart.sql";
+import migration0022 from "../../migrations/ci/0022-jobs-apart.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -57,7 +57,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 19, name: "dispatch-watch", sql: migration0019 },
   { aspect: "ci", version: 20, name: "group-dispatches", sql: migration0020 },
   { aspect: "ci", version: 21, name: "dispatch-commit", sql: migration0021 },
-  { aspect: "ci", version: 23, name: "jobs-apart", sql: migration0023 },
+  { aspect: "ci", version: 22, name: "jobs-apart", sql: migration0022 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
