@@ -134,6 +134,8 @@ export const resources: ResourcesOf = (mode) => ({
     CLAUDE_PUBLIC_KEYS: "",
     // "on" runs agents in githost's containers; off unless the operator turns it on (claude.ts).
     AGENT_CONTAINERS: "",
+    // Where a key is checked as it's given; a test instance's stand-in takes only made-up keys.
+    CLAUDE_API: "https://api.anthropic.com",
     // The operator's own account, when its agents run on the engine's CLAUDE_TOKEN; the engine's too.
     CLAUDE_TOKEN_ACCOUNT: "",
     // mcp's origin: connector tokens are for exactly `<MCP_ORIGIN>/mcp`, the resource mcp serves.
