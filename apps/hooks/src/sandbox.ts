@@ -2,21 +2,20 @@
 // notebooks/design.md, "Middleware"). It is shipped as source: `sandboxRuntime.toString()`, so the
 // function must be self-contained: no imports, nothing from outside its body (types are erased).
 // It never throws across the call: every hook's throw is caught here and returned as a run.
-import type {
-  Effect,
-  EngineChange,
-  HookChange,
-  HookEvent,
-  Outcome,
-  PushedEvent,
-  PushEvent,
-  SandboxInput,
-  SandboxEventInput,
-  SandboxPushedInput,
-  SandboxPushedResult,
-  SandboxRefResult,
-  SandboxRegisterResult,
-  Verdict,
+import {
+  EVENTS,
+  type Effect,
+  type EngineChange,
+  type HookChange,
+  type HookEvent,
+  type Outcome,
+  type PreReceiveEvent,
+  type SandboxEventInput,
+  type SandboxEventResult,
+  type SandboxInput,
+  type SandboxRefResult,
+  type SandboxRegisterResult,
+  type Verdict,
 } from "./types.ts";
 
 /** What register.ts exports, as the runtime reads it. */
@@ -26,33 +25,31 @@ export interface ProgramModule {
 
 export interface Runtime {
   register(mod: ProgramModule): Promise<SandboxRegisterResult>;
-  push(mod: ProgramModule, input: SandboxInput): Promise<SandboxRefResult[]>;
-  pushed(
+  preReceive(
     mod: ProgramModule,
-    input: SandboxPushedInput,
-  ): Promise<SandboxPushedResult>;
+    input: SandboxInput,
+  ): Promise<SandboxRefResult[]>;
   event(
     mod: ProgramModule,
     input: SandboxEventInput,
-  ): Promise<SandboxPushedResult>;
+  ): Promise<SandboxEventResult>;
 }
 
-/** What an `issues` hook sees: GitHub's payload, and which event it is. */
-type IssueEvent = { readonly event: string } & Readonly<
-  Record<string, unknown>
->;
+/** What a hook that reacts sees: the webhook's body, and which event it is. */
+type Happened = { readonly event: string } & Readonly<Record<string, unknown>>;
 
-export function sandboxRuntime(): Runtime {
-  type Next = (e?: PushEvent) => Promise<Verdict>;
+/** The runtime, over the events register.ts may name (types.ts EVENTS, handed in as data). */
+export function sandboxRuntime(events: readonly string[]): Runtime {
+  type Next = (e?: PreReceiveEvent) => Promise<Verdict>;
   type HookFn = (
     $: { log(...parts: unknown[]): void },
-    e: PushEvent,
+    e: PreReceiveEvent,
     next: Next,
   ) => unknown;
   type CatchFn = (
     err: unknown,
     $: { log(...parts: unknown[]): void },
-    e: PushEvent,
+    e: PreReceiveEvent,
     next: Next,
   ) => unknown;
   interface Entry {
@@ -69,8 +66,8 @@ export function sandboxRuntime(): Runtime {
   const LOG_LINES = 20;
   const LOG_CHARS = 200;
   const MESSAGE_CHARS = 2000;
-  // As types.ts PUSHED_CAPS (this function ships as source, so it can't import them); the
-  // gateway holds them again (check.ts).
+  // As types.ts EFFECT_CAPS (this function ships as source, so it can't import them); repo holds
+  // them again (pushhooks-check.ts).
   const CAPS = {
     recipients: 50,
     notices: 5,
@@ -79,26 +76,6 @@ export function sandboxRuntime(): Runtime {
     textChars: 500,
     keyChars: 100,
   };
-  // As types.ts EVENTS.
-  const EVENTS = [
-    "push",
-    "pushed",
-    "issues",
-    ...[
-      "opened",
-      "edited",
-      "closed",
-      "reopened",
-      "labeled",
-      "unlabeled",
-      "assigned",
-      "unassigned",
-      "milestoned",
-      "demilestoned",
-      "locked",
-      "unlocked",
-    ].map((a) => `issues.${a}`),
-  ];
   // Self-contained (see above), so not text-cut.ts: the same "…" at the end of what's cut.
   const cut = (s: string, n: number): string =>
     s.length > n ? `${s.slice(0, n - 1)}…` : s;
@@ -114,6 +91,19 @@ export function sandboxRuntime(): Runtime {
     return out;
   };
 
+  /** Why `event` can't be registered for: naming its actions when it has some, else every event. */
+  const noSuch = (event: unknown): string => {
+    const base = typeof event === "string" ? (event.split(".")[0] ?? "") : "";
+    const actions = events.filter((x) => x.startsWith(`${base}.`));
+    const can = (list: readonly string[]) =>
+      list.map((x) => JSON.stringify(x)).join(", ");
+    return `on(${JSON.stringify(event)}): register.ts can use the events ${
+      actions.length > 0
+        ? can([base, ...actions])
+        : `${can(events.filter((x) => !x.includes(".")))}, and one action of an event, as in "issues.labeled"`
+    }`;
+  };
+
   /** Run register(on), collecting the hooks in order. */
   const collect = async (mod: ProgramModule): Promise<Entry[]> => {
     if (typeof mod.register !== "function")
@@ -121,13 +111,12 @@ export function sandboxRuntime(): Runtime {
     const entries: Entry[] = [];
     const names = new Set<string>();
     const on = (event: unknown, a: unknown, b?: unknown) => {
-      if (typeof event !== "string" || !EVENTS.includes(event))
-        throw new Error(
-          `on(${JSON.stringify(event)}): register.ts can use the events ${EVENTS.map((x) => JSON.stringify(x)).join(", ")}`,
-        );
-      const keys = event.startsWith("issues")
-        ? ["from", "name"]
-        : ["ref", "paths", "content", "partial", "name"];
+      if (typeof event !== "string" || !events.includes(event))
+        throw new Error(noSuch(event));
+      const keys =
+        event === "push" || event === "pre-receive"
+          ? ["ref", "paths", "content", "partial", "name"]
+          : ["from", "name"];
       const fn = b === undefined ? a : b;
       const m = (b === undefined ? {} : (a ?? {})) as Record<string, unknown>;
       if (typeof fn !== "function")
@@ -250,6 +239,14 @@ export function sandboxRuntime(): Runtime {
     return { refuse: cut(r.refuse, MESSAGE_CHARS), by };
   };
 
+  /** A reaction answers nothing: one that refuses was meant to run before the push, so it's told where. */
+  const done = (v: unknown): void => {
+    if (typeof v === "object" && v !== null && "refuse" in v)
+      throw new Error(
+        'too late to refuse: this has already happened. Use on("pre-receive", …) to refuse a push before it lands',
+      );
+  };
+
   /**
    * Run the reactions `hooks` (registered indices), each with what `eventOf` says it sees (null: not
    * its event). Their effects come back as data. `key`: a notice's, when the hook gives none.
@@ -258,15 +255,15 @@ export function sandboxRuntime(): Runtime {
     mod: ProgramModule,
     hooks: readonly number[],
     key: string,
-    eventOf: (i: number, h: Entry) => PushedEvent | IssueEvent | null,
-  ): Promise<SandboxPushedResult> => {
+    eventOf: (i: number, h: Entry) => Happened | null,
+  ): Promise<SandboxEventResult> => {
     const logs: string[] = [];
-    const runs: SandboxPushedResult["runs"] = [];
+    const runs: SandboxEventResult["runs"] = [];
     let entries: Entry[];
     try {
       entries = await collect(mod);
     } catch (e) {
-      // The gateway knows the hooks' names: it fails each with this.
+      // repo knows the hooks' names: it fails each with this.
       return { runs, logs, error: `register.ts threw: ${message(e)}` };
     }
     for (const i of hooks) {
@@ -335,7 +332,7 @@ export function sandboxRuntime(): Runtime {
       const t = Date.now();
       try {
         // A reaction's function is ($, e): called as one.
-        await Reflect.apply(h.fn, undefined, [$, e]);
+        done(await Reflect.apply(h.fn, undefined, [$, e]));
         runs.push({
           hook: h.name,
           outcome: "pass",
@@ -353,7 +350,7 @@ export function sandboxRuntime(): Runtime {
         let said: string | null = `threw: ${message(err)}`;
         if (h.onError !== null)
           try {
-            await Reflect.apply(h.onError, undefined, [err, $, e]);
+            done(await Reflect.apply(h.onError, undefined, [err, $, e]));
             outcome = "pass";
             said = null;
           } catch (err2) {
@@ -393,7 +390,7 @@ export function sandboxRuntime(): Runtime {
       }
     },
 
-    async push(mod, input) {
+    async preReceive(mod, input) {
       let entries: Entry[];
       try {
         entries = await collect(mod);
@@ -418,14 +415,14 @@ export function sandboxRuntime(): Runtime {
         const layers = r.hooks
           .map((i) => ({ i, h: entries[i] }))
           .filter((x): x is { i: number; h: Entry } => x.h !== undefined);
-        const view = (i: number, h: Entry): PushEvent =>
+        const view = (i: number, h: Entry): PreReceiveEvent =>
           freeze({
-            event: "push",
+            event: "pre-receive",
             ref: r.ref,
             old: r.old,
             new: r.new,
             pusher: { ...input.pusher },
-            truncated: false,
+            truncated: r.cut.includes(i),
             changes: changesFor(r.changes, i, h.content),
           });
         // Layer k's `next` runs layer k-1; beneath the first, the built-ins' verdict.
@@ -492,31 +489,22 @@ export function sandboxRuntime(): Runtime {
       return out;
     },
 
-    async pushed(mod, input) {
-      const { hooks, changes } = input;
-      return reactions(mod, hooks, input.ref, (i, h) =>
-        h.event !== "pushed"
-          ? null
-          : {
-              event: "pushed",
-              ref: input.ref,
-              old: input.old,
-              new: input.new,
-              pusher: { ...input.pusher },
-              seq: input.seq,
-              truncated: false,
-              changes: changesFor(changes, i, h.content),
-              pulls: input.pulls.map((p) => ({ ...p })),
-            },
-      );
-    },
-
     async event(mod, input) {
-      return reactions(mod, input.hooks, `#${input.number}`, (_, h) =>
+      const { changes } = input;
+      return reactions(mod, input.hooks, input.key, (i, h) =>
         h.event !== input.event.split(".")[0] && h.event !== input.event
           ? null
-          : // Each hook gets its own copy: freezing one must not reach the next.
-            { ...structuredClone(input.payload), event: input.event },
+          : {
+              // Each hook gets its own copy: freezing one must not reach the next.
+              ...structuredClone(input.payload),
+              ...(changes === undefined
+                ? {}
+                : {
+                    changes: changesFor(changes, i, h.content),
+                    truncated: input.cut?.includes(i) === true,
+                  }),
+              event: input.event,
+            },
       );
     },
   };
@@ -525,8 +513,8 @@ export function sandboxRuntime(): Runtime {
 export const RUNTIME_SOURCE = sandboxRuntime.toString();
 
 /**
- * The Dynamic Worker's main module: the runtime, then a fetch handler over register.ts with four
- * JSON routes, POST /register, /push, /pushed and /event (program design/hooks-runtime.md: JSON,
+ * The Dynamic Worker's main module: the runtime, then a fetch handler over register.ts with three
+ * JSON routes, POST /register, /pre-receive and /event (program design/hooks-runtime.md: JSON,
  * not RPC, between the hooks Worker and what it loads). Each answers the runtime's result as JSON; the
  * runtime never throws across it (a hook's throw is a run), so a non-2xx is the module failing.
  *
@@ -538,7 +526,7 @@ export const RUNTIME_SOURCE = sandboxRuntime.toString();
  * the runtime says it.
  */
 const MAIN_SOURCE = `const __name = (f) => f;
-const runtime = (${RUNTIME_SOURCE})();
+const runtime = (${RUNTIME_SOURCE})(${JSON.stringify(EVENTS)});
 const threw = (e) => ({ register() { throw e; } });
 const load = () => import("./register.js").catch(threw);
 export default {
@@ -547,9 +535,8 @@ export default {
     if (request.method !== "POST") return new Response(null, { status: 405 });
     const mod = await load();
     if (path === "/register") return Response.json(await runtime.register(mod));
-    if (path === "/push") return Response.json(await runtime.push(mod, await request.json()));
+    if (path === "/pre-receive") return Response.json(await runtime.preReceive(mod, await request.json()));
     if (path === "/event") return Response.json(await runtime.event(mod, await request.json()));
-    if (path === "/pushed") return Response.json(await runtime.pushed(mod, await request.json()));
     return new Response(null, { status: 404 });
   },
 };
