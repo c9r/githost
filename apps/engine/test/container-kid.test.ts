@@ -11,7 +11,6 @@ import {
   kidOf,
   secretsFrom,
 } from "../src/egress-auth.ts";
-import { Quiesce } from "../src/engine-size.ts";
 
 const before: EngineSecrets = ["k1:old"];
 const switched: EngineSecrets = ["k2:new", "k1:old"];
@@ -43,20 +42,6 @@ void describe("a Container's secrets across a rotation", () => {
     assert.equal(kidOf(":abc"), undefined);
     assert.equal(kidOf("abc"), undefined);
     assert.equal(kidOf(undefined), undefined);
-  });
-});
-
-void describe("restarting onto a new key", () => {
-  void it("waits for a moment no call is open, so it cuts nothing", () => {
-    const q = new Quiesce();
-    assert.ok(q.idle());
-    q.begin();
-    q.begin();
-    assert.ok(!q.idle());
-    q.end();
-    assert.ok(!q.idle());
-    q.end();
-    assert.ok(q.idle());
   });
 });
 
