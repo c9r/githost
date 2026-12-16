@@ -491,6 +491,7 @@ fn run(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<()> {
     let t = std::time::Instant::now();
     let mut filled = Filled::default();
     let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     let at = std::time::Instant::now();
     let split = r.kept.as_ref().and(r.split.visible);
@@ -568,6 +569,7 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
         // collected pack): an object only such a pack holds is missing here, and the collect fails
         // rather than answer for it. The view lives as long as the walk and the copy.
         let view = crate::View::of(cfg, repo, &r.packs)?;
+        crate::verify_filled(cfg, repo, &r.packs)?;
         let db = view.odb()?;
         // A moved root that isn't stored is skipped, as `beyond` does: a ref at a missing object is
         // a fault the check reports, and one shouldn't stall reclaim. Said here, so it's seen.

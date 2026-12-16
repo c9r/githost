@@ -46,7 +46,14 @@ type FetchPlan =
       /** The concatenated pack's length (12 + Σ(size − 32) + 20), with `concat`. */
       bytes?: number;
     })
-  | { engine: UploadPackHead };
+  | {
+      engine: UploadPackHead;
+      /**
+       * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
+       * one, so a fork and its parent share a reader's cache, else its own storage key.
+       */
+      affinity: string;
+    };
 
 /**
  * A full clone that waits for its cover (packs/cover-ops.ts): only to a caller that takes lines
@@ -149,6 +156,8 @@ type ReceiveOutcome =
       readonly carriedBy: readonly number[] | null;
       /** The pack's distinct Agent-Session trailer URLs, at most 20 (the engine's), for pulls' provenance. */
       readonly sessions: readonly string[];
+      /** The pack had more distinct valid sessions than `sessions` lists. */
+      readonly sessionsTruncated: boolean;
       /** Agent-Session trailers in the pack that aren't valid session URLs, so link nothing. */
       readonly sessionsIgnored: number;
       /** The default branch, when the push changes its `.githost/` (the engine's hooks.githost); else null. */

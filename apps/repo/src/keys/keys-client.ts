@@ -204,6 +204,37 @@ async function takeWorkflows(
   await call(access, home, "DELETE", keyPath(ref) + "/workflows", body);
 }
 
+/** Let the repository's mirror push with it. */
+const giveMirror = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  body: Keys.MirrorBody,
+): Promise<Keys.View> =>
+  (
+    await call(access, home, "PUT", keyPath(ref) + "/mirror", body)
+  ).json<Keys.View>();
+
+/** Take it away from the repository's mirror. */
+async function takeMirror(
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  body: Keys.Write,
+): Promise<void> {
+  await call(access, home, "DELETE", keyPath(ref) + "/mirror", body);
+}
+
+/** For Repo's mirror: the key `name` as a stand-in takes it, and who gave it to the mirror; nulls unless given now. */
+const mirrorKey = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  name: string,
+): Promise<Keys.MirrorKeyAnswer> =>
+  (
+    await call(access, home, "GET", "/mirror/" + encodeURIComponent(name))
+  ).json<Keys.MirrorKeyAnswer>();
+
 async function takeAway(
   access: KeysAccess,
   home: Keys.Home,
@@ -326,15 +357,18 @@ export {
   forget,
   give,
   giveWorkflows,
+  giveMirror,
   givenTo,
   held,
   list,
+  mirrorKey,
   moved,
   remove,
   save,
   startJob,
   takeAway,
   takeWorkflows,
+  takeMirror,
   use,
   used,
   view,
