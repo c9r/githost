@@ -219,21 +219,51 @@ async function isSiteAdmin(access: Account.ContextAccess): Promise<boolean> {
   // An administrator's authority goes only with a full credential: a fine-grained token of theirs
   // is as narrow as it says, never an administrator's (rev-authority A1b).
   if (principal.token !== null) return false;
+  return await isSiteAdminId(access, principal.id);
+}
+
+/** Whether account `id` is a site administrator: this one's row, else one call to theirs. */
+async function isSiteAdminId(
+  access: Account.ContextAccess,
+  id: number,
+): Promise<boolean> {
   const { context } = access;
-  if (principal.id === context.entity.accountId)
-    return context.entity.siteAdmin;
+  if (id === context.entity.accountId) return context.entity.siteAdmin;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "site-admin",
     aud: ["auth"],
-    acting: { for: principal.id },
+    acting: { for: id },
     rid: access.rid,
   });
   const answer = await AccountClient.getSiteAdmin(
     { AccountDomain: context.env.AccountDomain, token },
-    { accountId: principal.id },
+    { accountId: id },
   );
   return answer.siteAdmin;
+}
+
+/**
+ * Is the caller a site administrator, for a read: as isSiteAdmin, or api's S(api, admin) acting
+ * `for` an administrator's id. That claim carries no seal of theirs: api sends it for the instance's
+ * scheduled backup, which holds no credential (api's admin/instance-export.ts), and for its reads
+ * alone. The id is held to the same test as a person's (their Account's row, 1), never taken on
+ * api's word. Only GET /, /rate, /grant and /plan/usage ask this, the reads whose rows take that
+ * claim; a write asks isSiteAdmin, which never counts it.
+ */
+async function isSiteAdminReading(
+  access: Account.ContextAccess,
+): Promise<boolean> {
+  const { caller } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.iss !== "api" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.purpose !== "admin" ||
+    caller.opened.claims.acting.kind !== "for"
+  )
+    return await isSiteAdmin(access);
+  return await isSiteAdminId(access, caller.opened.claims.acting.id);
 }
 
 /** The caller is this account itself: 403 otherwise. */
@@ -749,6 +779,7 @@ export {
   isRecord,
   isSelf,
   isSiteAdmin,
+  isSiteAdminReading,
   json,
   newAccount,
   parseCreateBody,

@@ -226,7 +226,8 @@ async function requireGrantReader(
   const { sql, entity } = access.context;
   const chain = AgentsSql.selectTree(sql, entity.accountId)?.chain ?? [];
   if (await AccountOps.isChainMember(access, chain)) return;
-  if (await AccountOps.isSiteAdmin(access)) return;
+  // A person's credential, or S(api, admin) for one (isSiteAdminReading): GET /grant only reads.
+  if (await AccountOps.isSiteAdminReading(access)) return;
   throw forbidden();
 }
 

@@ -53,10 +53,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "account",
     method: "GET",
     path: "/",
-    accepts: [anonymous, principal, service(FRONTS, "profile")],
+    accepts: [
+      anonymous,
+      principal,
+      service(FRONTS, "profile"),
+      service(["api"], "admin"),
+    ],
     subrequests: 1,
     summary:
-      "The profile: everything to the account itself, its person owner or an administrator (another principal's Account is asked, 1); the public view to anyone else.",
+      "The profile: everything to the account itself, its person owner or an administrator (another principal's Account is asked, 1), or api's S(api, admin) acting for one (the scheduled backup's read: that id's Account is asked, 1); the public view to anyone else.",
   },
   {
     aspect: "account",
@@ -301,10 +306,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "GET",
     path: "/rate",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
     summary:
-      "The caps and buckets: an administrator (the caller's Account says it is one, 1).",
+      "The caps and buckets: an administrator (the caller's Account says it is one, 1), or api's S(api, admin) acting for one (the scheduled backup's read: that id's Account says, 1).",
   },
   {
     aspect: "ratelimit",
@@ -498,10 +503,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "GET",
     path: "/grant",
-    accepts: [principal, service(FRONTS, "agents"), service(["auth"], "grant")],
+    accepts: [
+      principal,
+      service(FRONTS, "agents"),
+      service(["auth"], "grant"),
+      service(["api"], "admin"),
+    ],
     subrequests: 3,
     summary:
-      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a site administrator (their Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
+      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a site administrator (their Account, 1), or api's S(api, admin) acting for one (the scheduled backup's read; that id's Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
   },
   {
     aspect: "agents",
@@ -1016,10 +1026,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "plan",
     method: "GET",
     path: "/plan/usage",
-    accepts: [principal, service(FRONTS, "plan"), service(["auth"], "plan")],
+    accepts: [
+      principal,
+      service(FRONTS, "plan"),
+      service(["auth"], "plan"),
+      service(["api"], "admin"),
+    ],
     subrequests: 3,
     summary:
-      "Usage against the plan, with plans on (404 off): the payer's Tenant's GET /usage (1), after its reader rule: itself, an org's member (whichMembers, 1), one of its agents' Accounts (auth `plan`), or an administrator (1). At an agent: itself, its person owner, an owner of its organization (1) or an administrator (1), then its payer's Account (1).",
+      "Usage against the plan, with plans on (404 off): the payer's Tenant's GET /usage (1), after its reader rule: itself, an org's member (whichMembers, 1), one of its agents' Accounts (auth `plan`), or an administrator (1), on their credential or api's S(api, admin) acting for them (the scheduled backup's read). At an agent: itself, its person owner, an owner of its organization (1) or an administrator (1), then its payer's Account (1).",
   },
   {
     aspect: "plan",

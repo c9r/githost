@@ -75,6 +75,7 @@ import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
+import { exportReader } from "./admin/instance-export.ts";
 import { apiMaxSubrequests } from "./routes.ts";
 import { planLimitResponse } from "./rest/rest-http.ts";
 import { stampCredential } from "./rest/credential-http.ts";
@@ -2394,6 +2395,9 @@ async function answerApiRequest(
   // instead of being made, in every mode (@githost/lib/subrequest-budget; main's enforced budget).
   env = budgeted(env, new Budget(apiMaxSubrequests()));
   try {
+    // The scheduled backup's claim reaches its own reads alone (admin/instance-export.ts): anything
+    // else it asks for is refused here, before any route, so no route needs to know of it.
+    await exportReader({ env, request });
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return settleRate(
       request,
