@@ -12,6 +12,9 @@ import { can } from "../repo/can.ts";
 import { actingOf } from "../repo/acting.ts";
 import { rank } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import * as RecordOps from "../record/record-ops.ts";
+import * as RecordSql from "../record/record-sql.ts";
 import * as Said from "./said.ts";
 import * as SaidSql from "./said-sql.ts";
 
@@ -99,4 +102,31 @@ function answered(
   });
 }
 
-export { answered, get, keep, remove };
+/** `GET /statuses/issues`, once the caller may read them. An issue file may hold a number. */
+function issues(
+  { context: { sql } }: Repo.ContextAccess,
+  numbers: readonly number[],
+  paths: readonly string[],
+): Said.IssueNow[] {
+  const numbered = RecordSql.selectNumberedIssues(sql, numbers);
+  const files = new Map(
+    RecordOps.titles(sql, [...paths, ...numbered.map((f) => f.path)]).map(
+      (f) => [f.path, f],
+    ),
+  );
+  const file = (path: string, issue: Said.Issue): Said.IssueNow[] => {
+    const f = files.get(path);
+    return f === undefined ? [] : [{ issue, title: f.title, open: f.open }];
+  };
+  return [
+    ...IssuesSql.selectTitles(sql, numbers).map(({ number, title, open }) => ({
+      issue: { number },
+      title,
+      open,
+    })),
+    ...numbered.flatMap((f) => file(f.path, { number: f.number })),
+    ...paths.flatMap((path) => file(path, { path })),
+  ];
+}
+
+export { answered, get, issues, keep, remove };

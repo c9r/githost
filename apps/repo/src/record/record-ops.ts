@@ -2367,6 +2367,27 @@ function list(
   return RecordList.readList(sql, project, issuesFolderOf(sql), now, ask);
 }
 
+/** The issue files at `paths`: each one's title, and whether it's open by its project's schema. */
+function titles(
+  sql: SqlStorage,
+  paths: readonly string[],
+): {
+  readonly path: string;
+  readonly title: string;
+  readonly open: boolean;
+}[] {
+  const schemas = schemasOf(sql);
+  return RecordSql.selectIssueTitles(sql, paths).map((f) => {
+    const { key, closed } = schemas(f.project);
+    const state = RecordBoard.strings(RecordBoard.frontJson(f.front)[key])[0];
+    return {
+      path: f.path,
+      title: f.title,
+      open: closed === null || state !== closed,
+    };
+  });
+}
+
 /** GET /record/similar: open issue files with titles like `title` (closed by the root's schema). */
 function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
   const { sql } = access.context;
@@ -2388,6 +2409,7 @@ export {
   schema,
   list,
   similar,
+  titles,
   refsMoved,
   compute,
   summary,
