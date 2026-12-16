@@ -500,6 +500,9 @@ function apply(
     const pull = PullsSql.selectRow(sql, number);
     if (pull === undefined || pull.headOid !== pre.head)
       return end(refused(409, "conflict", HEAD_MOVED), "head moved");
+    // Judged and merged for the base it had: another since is another merge.
+    if (pull.baseRef !== pre.baseRef)
+      return end(refused(409, "conflict", BASE_MOVED), "base changed");
     if (pull.mergedAt !== null)
       return end(
         refused(405, "not-mergeable", "Pull Request is not mergeable"),
@@ -933,6 +936,8 @@ function queueWriteRefs(
       reason: "queue",
       session: null,
       chain: [],
+      // No pull request's head: the queue's refs alone.
+      countsAs: null,
     },
     Date.now(),
     true,

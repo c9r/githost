@@ -84,5 +84,4 @@ show_decision	/docs/using/connect /docs/api/mcp
 via-client	/docs/using/connect /docs/api/mcp
 stale decision view	/docs/using/connect /docs/using/troubleshooting
 not_yours	/docs/using/troubleshooting /docs/using/connect
-pnpm selfhost refuses	/docs/using/troubleshooting /docs/selfhost
-wrangler isn't logged in	/docs/using/troubleshooting
+pnpm selfhost	/docs/selfhost /docs/selfhost/deploy

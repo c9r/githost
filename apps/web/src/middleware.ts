@@ -276,7 +276,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       return status("/429");
     }
     if (id.kind === "refused")
-      return new Response("Bad credentials\n", {
+      return new Response(`${id.message}\n`, {
         status: 401,
         headers: {
           "content-type": "text/plain; charset=utf-8",

@@ -181,6 +181,8 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
   run records `threw`, saying so. However often it runs, each hook's effects for one push apply
   once.
 - **No loops:** nothing a hook does sets off a `pushed` hook, its commits to issue files included.
+- **Not for saved work:** a push to `ended/…`, where a stopped agent's unfinished work is kept, sets
+  off none.
 - **Caps are errors, never cuts:** at most 5 notices a reaction, 50 logins a notice, 500
   characters of text and 100 of `key`; at most 3 comments of 8,192 characters. Going past one
   throws from `$` (`$.notify: at most 50 recipients a notice (51 given)`), and the reaction does

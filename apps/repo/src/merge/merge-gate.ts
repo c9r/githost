@@ -9,6 +9,8 @@
 // CiSql.checkStates: a report of such a context is "reported", and blocks as required_check_source.
 import type * as Protection from "../protection/protection.ts";
 import type * as Repo from "../repo/repo.ts";
+import { isAgentId } from "@githost/directory/read";
+import * as Reach from "../tenant/reach/reach.ts";
 import type * as Merge from "./merge.ts";
 
 /** A reviewer's latest verdict, as PullsSql.selectVerdicts reads it. */
@@ -17,6 +19,8 @@ interface Verdict {
   readonly authorOwnerId: Repo.AccountId | null;
   /** The reviewer's agent chain: an agent whose chain holds the author is the author's side. */
   readonly authorChain: readonly Repo.AccountId[];
+  /** Whom a required review counts the reviewer as; null, itself (Reach.RoleAnswer.countsAs). */
+  readonly countsAs: Reach.CountsAs | null;
   readonly state: string;
   readonly revision: number;
   readonly teams: readonly number[];
@@ -39,6 +43,8 @@ interface GateInput extends GateVerdicts {
   } | null;
   readonly pull: {
     readonly author: Repo.AccountId;
+    /** Whom a required review counts the author as; null, itself. */
+    readonly authorCountsAs: Reach.CountsAs | null;
     readonly baseRef: string;
     readonly head: Repo.Oid;
     readonly revision: number;
@@ -47,7 +53,10 @@ interface GateInput extends GateVerdicts {
   /** The base's current tip, or null when the base branch doesn't exist. */
   readonly tip: Repo.Oid | null;
   /** Who pushed the current revision, if recorded. */
-  readonly pusher: Repo.AccountId | null;
+  readonly pusher: {
+    readonly accountId: Repo.AccountId;
+    readonly countsAs: Reach.CountsAs | null;
+  } | null;
   readonly checks: readonly Merge.CheckState[];
   readonly unresolvedThreads: number;
   /** The stored check, used only while it's for this head and tip. */
@@ -110,6 +119,28 @@ function ownersNeeded(
           v.teams.some((t) => set.teams.includes(t)),
       ),
   );
+}
+
+/**
+ * Why approvals given weren't enough, naming whom they counted as: the author, the last pusher, or
+ * one another. `sides` are the fresh approvals' that counted for nothing more, by their account.
+ */
+function countedHint(
+  sides: ReadonlyMap<Repo.AccountId, { readonly login: string; n: number }>,
+  author: Repo.AccountId,
+  pusher: Repo.AccountId | null,
+): string {
+  const why = [...sides].slice(0, HINT_SETS).map(([id, { login, n }]) => {
+    const approvals = `${String(n)} ${plural(n, "approval counts", "approvals count")} as ${login}'s`;
+    return id === author
+      ? `${approvals}, and so does the pull request`
+      : id === pusher
+        ? `${approvals}, and so does its last push`
+        : `${approvals}, so as one`;
+  });
+  return why.length === 0
+    ? ""
+    : `. ${why.join("; ")}: an agent given a role of its own here counts as itself`;
 }
 
 function evaluate(input: GateInput): Merge.Gate {
@@ -176,18 +207,50 @@ function evaluate(input: GateInput): Merge.Gate {
   // Approvals that count: each reviewer's latest verdict, an approval not dismissed; at the current
   // revision when stale approvals are dismissed; never the author's, nor an agent the author owns or
   // whose chain holds the author (however the review was delegated to it); never the last pusher's
-  // when the rule asks for an approval of the last push.
-  const pusher = reviews?.lastPush === true ? input.pusher : null;
-  const counted = input.verdicts.filter(
+  // when the rule asks for an approval of the last push. An agent an agent made that nobody gave a
+  // role counts as the agent above it that was given one (countsAs): so the author, the pusher and
+  // each approver are compared as whom they count as, and those who count as one approve once. Given
+  // a role of its own, an agent may approve what an agent above it wrote.
+  const sideOf = (v: Verdict): Repo.AccountId =>
+    Reach.countedAs(v.authorId, v.countsAs);
+  const author = Reach.countedAs(pull.author, pull.authorCountsAs);
+  const pusher =
+    reviews?.lastPush !== true || input.pusher === null
+      ? null
+      : // The author's own push is the author's side, whatever role it was given since it opened this.
+        input.pusher.accountId === pull.author
+        ? author
+        : Reach.countedAs(input.pusher.accountId, input.pusher.countsAs);
+  const fresh = input.verdicts.filter(
     (v) =>
       v.state === "APPROVED" &&
       v.authorId !== pull.author &&
       v.authorOwnerId !== pull.author &&
-      !v.authorChain.includes(pull.author) &&
-      (reviews?.dismissStale !== true || v.revision === pull.revision) &&
-      (pusher === null || v.authorId !== pusher),
+      (isAgentId(pull.author) || !v.authorChain.includes(pull.author)) &&
+      (reviews?.dismissStale !== true || v.revision === pull.revision),
   );
-  const approvals = counted.map((v) => v.authorId).sort((a, b) => a - b);
+  const counted = fresh.filter((v) => {
+    const side = sideOf(v);
+    return side !== author && side !== pusher;
+  });
+  const approvals = [
+    ...new Map(counted.map((v) => [sideOf(v), v.authorId])).values(),
+  ].sort((a, b) => a - b);
+  const sides = new Map<Repo.AccountId, { login: string; n: number }>();
+  for (const v of fresh) {
+    const side = sideOf(v);
+    const login =
+      v.countsAs?.login ??
+      (side === author ? pull.authorCountsAs?.login : undefined) ??
+      (side === pusher ? input.pusher?.countsAs?.login : undefined);
+    const held = sides.get(side);
+    if (held !== undefined)
+      sides.set(side, { login: login ?? held.login, n: held.n + 1 });
+    else sides.set(side, { login: login ?? "", n: 1 });
+  }
+  for (const [side, { login, n }] of sides)
+    if (login === "" || (side !== author && side !== pusher && n < 2))
+      sides.delete(side);
   const required = reviews?.count ?? 0;
   if (reviews !== null) {
     if (input.verdictsCut)
@@ -212,7 +275,7 @@ function evaluate(input: GateInput): Merge.Gate {
       add({
         rule: "required_pull_request_reviews",
         reason: "approval required",
-        hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pusher === null ? "" : " other than its last pusher"}`,
+        hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pusher === null ? "" : " other than its last pusher"}${countedHint(sides, author, pusher)}`,
         scope: "pull",
       });
     }

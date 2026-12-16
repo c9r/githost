@@ -46,8 +46,8 @@ const CLOSE_RETRY_MS = 60_000;
 /**
  * record/close: the closer judged as they stand now (canStill: role, grant, the default branch's
  * protection and path grants), then one commit. Never throws: a refusal (the closer may not write
- * there) is logged and dropped, as the gateway's was; a failure that may pass (the engine, the
- * branch moving twice) is tried again later by a copy of itself, CLOSE_TRIES in all.
+ * there) is logged and dropped, as the gateway's was; a failure that may pass (the engine, a
+ * file or the branch moving meanwhile) is tried again later by a copy of itself, CLOSE_TRIES in all.
  */
 async function receiveClose(
   access: Repo.ContextAccess,
@@ -120,8 +120,9 @@ const recordPolicies: Queue.Policies<RecordMessage> = {
   },
   "record/close": {
     kind: "must-not-be-lost",
-    why: "\"Closes #n\" for issue files, queued by the closing pass (issues/closes) in its transaction: a commit as the closer, which can't be made there. Lost, the issue files would stay open. The receiver never throws: a refusal is logged and dropped, a failure that may pass is retried by a copy of itself, backing off, CLOSE_TRIES in all. can() 1, the directory's login 1, the engine's read 1 (2 with the one re-read after a 409), the commit's tenant reserve and engine write 2.",
-    cost: 6,
+    why: '"Closes #n" for issue files, queued by the closing pass (issues/closes) in its transaction: a commit as the closer, which can\'t be made there. Lost, the issue files would stay open. The receiver never throws: a refusal is logged and dropped, a failure that may pass is retried by a copy of itself, backing off, CLOSE_TRIES in all.',
+    // canStill's role, then the login, the files' read and their commit.
+    cost: 1 + RecordWrites.CLOSE_CALLS,
   },
 };
 

@@ -475,7 +475,11 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 - **One container per dispatch, never shared.** The gateway's Runner Durable Object is named by
   the dispatch id (`ci/runner.ts`, `idFromName(dispatchId)`), so each dispatch gets its own
   container. A re-run is a new dispatch, so a new container. The container sleeps 5 minutes after
-  its last request, and its disk goes with it.
+  its last request, and its disk goes with it. While a step's command runs, the runner reports
+  at least every 30 seconds, so a job runs for as long as its timeout allows, and a deploy of
+  githost doesn't end it. Only reports githost accepts count, so nothing a job leaves behind keeps
+  its container. One thing is missing: the runner doesn't report during its own `actions/checkout`,
+  so one that takes over 5 minutes can be cut off.
 - **The internet, as on GitHub.** A step can install packages, call any service and connect on any
   port. So a job can send out anything its workflow was given, its secrets included, as on GitHub:
   give a workflow only what you'd trust everyone who can change it with. A pull request from a fork
@@ -606,14 +610,11 @@ Once the job is done, `…/actions/jobs/<id>/logs` is the whole log, up to 64 Mi
 so if the runner cut it. `…/actions/runs/<id>/logs` is a ZIP of a run's job logs, for runs of up
 to 8 jobs.
 
-A job's log and its annotations are kept 90 days after the job completes, as on GitHub. A
+A job's log is kept 90 days, as on GitHub. A
 repository can shorten that with `PUT …/actions/permissions/artifact-and-log-retention`
 `{"days"}`, which also caps new artifacts' `retention-days`. After that the log answers `410`,
-the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title
-and summary, with how many annotations it had ([Data retention](../selfhost/retention.md)). Rows for expired artifacts and
-evicted caches go 90 days after they ended. A check run's `output.text`, and a job's `steps` when they're
-over 8 KB, move to R2 90 days after it completes. A `GET` of the job or check run still returns
-them, and lists leave them out.
+the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title,
+summary and annotations ([Data retention](../selfhost/retention.md)).
 
 ### Secrets
 
@@ -662,6 +663,8 @@ work, whatever the history.
 
 Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360,
 and the job's log says so in a line.
+
+A push to `ended/…`, where an agent's unfinished work is saved when it's stopped, starts no run.
 
 A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
 tags, it starts none for tags, as GitHub does. Every ref still updates.

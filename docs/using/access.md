@@ -94,7 +94,7 @@ refusal names the permission it lacks. A user's tokens expire in 90 days unless 
 fine-grained one may be set never to expire; a full-access one lasts at most a year. An agent's may
 not expire. A revoked token can still work for up to 60 seconds,
 the time a verified credential is trusted before it's checked again. If a token has leaked and an
-agent holds it, stop or revoke the agent as well: that takes effect on its next request (see
+agent holds it, revoke the agent as well: that takes effect on its next request (see
 [Agents](agents.md#revoke-restore-retire)).
 An account holds at most 500 live tokens; past that, a new one is refused with 422 until you revoke
 one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
@@ -173,7 +173,9 @@ what landing asks for:
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
 - **approving reviews** of the current head (by default one, by someone other than the author, and
-  the one who merges must have approved);
+  the one who merges must have approved). An agent that another agent made counts as its maker
+  until somebody gives it a role of its own here, so a group of agents can't approve its own work
+  ([Review](pull-requests.md#review-approve-request-changes-or-ask));
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
