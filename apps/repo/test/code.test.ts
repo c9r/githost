@@ -34,7 +34,7 @@ import type { EnginePort } from "../src/packs/engine-port.ts";
 import type { CodeBytes, SurfaceAccess } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -157,7 +157,7 @@ async function repository(
         },
         1,
       );
-      ProtectionSql.put(sql, "main", null, 11, 1);
+      Rules.put(sql, "main", null, 11, 1);
     },
   );
   return calls;
@@ -859,6 +859,37 @@ describe("RepoService /code", () => {
         { oid: DEV, kind: "tree", recursive: false, api: "https://h/api" },
       ],
     ]);
+  });
+
+  it("answers several files' text at a ref in one engine read, and refuses a list it can't send", async () => {
+    const calls = await repository(3140, "blobs", "private", REFS, () => ({
+      ok: true,
+      value: { files: [{ path: "a.md", oid: "b".repeat(40), text: "hi" }] },
+    }));
+    const a = access(owner, serviceEngine([]));
+    const repo = { owner: "acme", name: "blobs" };
+    const read = (params: { commit: string; paths: string[] }) =>
+      codeClient.read(a, { repo, action: "blobs", params });
+    expect(
+      await read({ commit: "dev", paths: ["a.md", "a.md", "b.md"] }),
+    ).toMatchObject({
+      ok: true,
+      value: { files: [{ path: "a.md", text: "hi" }] },
+    });
+    // Each path once, at the ref's commit.
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      ["blobs", { commit: DEV, paths: ["a.md", "b.md"] }],
+    ]);
+    for (const paths of [
+      [],
+      [""],
+      Array.from({ length: 101 }, (_, i) => String(i)),
+    ])
+      expect(await read({ commit: "dev", paths })).toMatchObject({
+        ok: false,
+        status: 400,
+      });
+    expect(calls).toHaveLength(1);
   });
 
   it("reads HEAD as the default branch wherever a ref is taken, as git and GitHub do", async () => {

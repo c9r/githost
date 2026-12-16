@@ -131,9 +131,9 @@ export const CEILINGS: Record<string, number> = {
   // repositories), the latest events: 11 whatever the data, +1 when a stale users cursor reads again from
   // the start. A site administrator's "Everyone here" makes fewer (the directory and auth's agents).
   "agents/index.astro": 12,
-  "orgs/[org]/settings/runners/index.astro": 8, // the org, its runners, plus the shell's (registering adds one write)
+  "orgs/[org]/settings/runners/index.astro": 10, // the org, its runners, its Claude key and who gave it, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 8, // the org, the runner, plus the shell's
-  "settings/runners/index.astro": 6, // the runners, plus the shell's (registering adds one write)
+  "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)
   "settings/runners/[id].astro": 6, // the runner, plus the shell's (a write redirects before it)
   "index.astro": 11, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts). Only when nothing waits on you, the first run's two: your repositories and your agents (GET /repos, GET /api/v3/user/agents), fixed whatever the data
   "new.astro": 6,

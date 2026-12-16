@@ -33,7 +33,7 @@ import { portsFromEnv } from "../src/repo/ports.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -526,14 +526,14 @@ describe("forks", () => {
         domain(forkId),
         (_: RepoDomain, state: DurableObjectState) =>
           on
-            ? ProtectionSql.put(
+            ? Rules.put(
                 state.storage.sql,
                 "refs/heads/main",
                 { ...Protection.MIGRATED, reviews: null, linearHistory: true },
                 null,
                 Date.now(),
               )
-            : ProtectionSql.remove(state.storage.sql, "refs/heads/main"),
+            : Rules.remove(state.storage.sql, "refs/heads/main"),
       );
     await linearRule(true);
     const linear = await sync();
@@ -1765,7 +1765,7 @@ describe("forks", () => {
         const row = PullsSql.selectRow(sql, number);
         const migrated = Protection.MIGRATED.reviews;
         if (row === undefined || migrated === null) throw new Error("no pull");
-        ProtectionSql.put(
+        Rules.put(
           sql,
           "refs/heads/main",
           {
@@ -1796,7 +1796,7 @@ describe("forks", () => {
           number,
         );
         sql.exec("DELETE FROM reviews WHERE review_id = 9000");
-        ProtectionSql.remove(sql, "refs/heads/main");
+        Rules.remove(sql, "refs/heads/main");
         return approvals.length;
       });
     expect(await approvedBy(lead + 2, { accountId: lead, login: "lead" })).toBe(

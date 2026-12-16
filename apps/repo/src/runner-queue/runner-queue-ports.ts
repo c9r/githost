@@ -41,24 +41,51 @@ async function refusalText(res: Response): Promise<string> {
   return "the container service answered " + String(res.status);
 }
 
+/** Ask the engine about one runner's container, under repo's seal for its agent. */
+async function ask(
+  env: Env,
+  path: "boot" | "forget",
+  runner: Ctx.Boot,
+): Promise<Response> {
+  const seal = await mintRepoSeal(env.SERVICE_KEYS, {
+    sub: {
+      kind: "service",
+      purpose: "container." + path,
+      for: runner.agentId,
+    },
+    aud: ["engine"],
+    rid: crypto.randomUUID(),
+  });
+  const res = await env.ContainerDomain.getByName(runner.runnerId).fetch(
+    "https://container/" + path,
+    {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + seal,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ kind: "agent", ...runner }),
+    },
+  );
+  return new Response(res.body, res);
+}
+
+async function forget(env: Env, runner: Ctx.Boot): Promise<boolean> {
+  try {
+    const res = await ask(env, "forget", runner);
+    const text = await res.text();
+    if (!res.ok)
+      console.error("runner-queue forget", runner.runnerId, res.status, text);
+    return res.ok;
+  } catch (error) {
+    console.error("runner-queue forget " + runner.runnerId, error);
+    return false;
+  }
+}
+
 async function boot(env: Env, runner: Ctx.Boot): Promise<Ctx.Booted> {
   try {
-    const seal = await mintRepoSeal(env.SERVICE_KEYS, {
-      sub: { kind: "service", purpose: "container.boot", for: runner.agentId },
-      aud: ["engine"],
-      rid: crypto.randomUUID(),
-    });
-    const res = await env.ContainerDomain.getByName(runner.runnerId).fetch(
-      "https://container/boot",
-      {
-        method: "POST",
-        headers: {
-          authorization: "Bearer " + seal,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ kind: "agent", ...runner }),
-      },
-    );
+    const res = await ask(env, "boot", runner);
     if (res.ok) {
       const failed: unknown = Reflect.get(Object(await res.json()), "failed");
       return {
@@ -66,7 +93,7 @@ async function boot(env: Env, runner: Ctx.Boot): Promise<Ctx.Booted> {
         error: typeof failed === "string" ? failed.slice(0, 300) : null,
       };
     }
-    const error = await refusalText(new Response(res.body, res));
+    const error = await refusalText(res);
     return { kind: FINAL.has(res.status) ? "refused" : "retry", error };
   } catch (error) {
     console.error("runner-queue boot " + runner.runnerId, error);
@@ -77,6 +104,7 @@ async function boot(env: Env, runner: Ctx.Boot): Promise<Ctx.Booted> {
 function portsFromEnv(env: Env): Ctx.Ports {
   return {
     boot: (runner) => boot(env, runner),
+    forget: (runner) => forget(env, runner),
     async sendMoves(messages) {
       await env.SessionMovedQueue.sendBatch(messages.map((body) => ({ body })));
     },

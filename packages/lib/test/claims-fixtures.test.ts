@@ -1,8 +1,10 @@
 // The claims contract fixtures (fixtures/claims/*.json, written by its generate.ts): each request,
 // presented at its Worker at its time, opens to its claims or is refused for its reason, with the
-// test keys (fixtures/keys.ts) as every Worker would hold them. A fixture is never edited: a change
-// that breaks one changed the contract.
+// test keys (fixtures/keys.ts) as every Worker would hold them. A fixture's request is never remade:
+// a change that breaks one changed the contract. frozen.json holds each released fixture's digest
+// (its request, and the claims it opens to), so a remade one fails here before it ships.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
@@ -112,8 +114,39 @@ async function outcomeOf(f: ClaimsFixture): Promise<Record<string, unknown>> {
   }
 }
 
+/**
+ * What of fixture `name` is frozen once released, as a SHA-256 in hex: its request (Worker, time,
+ * headers and what the callee resolved) and, when it opens, the claims it opens to. A refusal's
+ * status and type may change with the reader, as a changeover's 401 became 503.
+ */
+function frozenDigest(name: string): string {
+  const f = fixture(name);
+  const frozen = {
+    self: f.self,
+    now: f.now,
+    headers: f.headers,
+    grantCurrent: f.grantCurrent ?? null,
+    jobRepo: f.jobRepo ?? null,
+    packsScope: f.packsScope ?? null,
+    opens: f.expect.outcome === "refused" ? null : f.expect,
+  };
+  return createHash("sha256").update(JSON.stringify(frozen)).digest("hex");
+}
+
+/** frozen.json: each released fixture's name and frozenDigest. */
+function frozenList(): ReadonlyMap<string, string> {
+  const value: unknown = JSON.parse(
+    readFileSync(new URL("frozen.json", DIR), "utf8"),
+  );
+  if (!isRecord(value)) throw new Error("frozen.json isn't an object");
+  const list = new Map<string, string>();
+  for (const [name, digest] of Object.entries(value))
+    if (typeof digest === "string") list.set(name, digest);
+  return list;
+}
+
 const names = readdirSync(DIR)
-  .filter((file) => file.endsWith(".json"))
+  .filter((file) => file.endsWith(".json") && file !== "frozen.json")
   .map((file) => file.slice(0, -".json".length))
   .sort();
 
@@ -159,6 +192,16 @@ void describe("the claims contract fixtures", () => {
         ),
         acting,
       );
+  });
+
+  void it("keep every released request as it was made", () => {
+    const frozen = frozenList();
+    for (const [name, digest] of frozen) {
+      assert.ok(names.includes(name), name + " was released and is gone");
+      assert.equal(frozenDigest(name), digest, name + " was remade");
+    }
+    for (const name of names)
+      assert.ok(frozen.has(name), name + " isn't in frozen.json yet");
   });
 
   for (const name of names)
