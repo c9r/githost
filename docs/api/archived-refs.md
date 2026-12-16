@@ -55,8 +55,11 @@ from the repository's ref log, and are null if the log no longer has the update.
 
 The list is newest first. Without `ref`, it shows every kept tip in the repository. It takes
 `per_page` and `before` (the last `name` of the previous page), and a `Link: rel="next"` header
-says when there's more. You need read access to the repository (`contents:read` for a
-fine-grained token).
+says when there's more.
+
+**Only someone who can write there sees the list** (`contents:write` for a fine-grained token),
+public repository or not. Rewriting is how people take something back, and the list would point at
+it. Everyone else gets 403, or 401 signed out.
 
 ### Deleted branches
 
@@ -85,7 +88,8 @@ a new branch instead. A `ref` that already exists, other than the tip's own, is 
 A restore is a ref update like a push:
 
 - **Who may.** Anyone who may push that ref now: write access, a token whose permissions and refs
-  include it, and the branch's protection rule. A reader gets 403.
+  include it, and the branch's protection rule. A reader gets 403. A writer limited to some paths may
+  restore only to a new ref.
 - **What it replaces is kept too.** If the branch has moved on since, its current tip becomes a
   kept tip in turn. A restore can always be undone the same way.
 - **Protected branches.** Restoring over the tip of a branch whose rule refuses force pushes is a
@@ -95,6 +99,31 @@ A restore is a ref update like a push:
   `bypass`, when it went past a protection rule), and who made it.
 
 A name that isn't a kept tip, or has expired, is 404.
+
+## Removing one for good
+
+If the old commits hold something that must not be there, such as a password, don't wait 90 days.
+An administrator of the repository can remove a kept tip now:
+
+```sh
+curl -X DELETE -H "Authorization: Bearer $TOKEN" \
+  "https://githost.example/api/v3/repos/acme/web/archived-refs?archive=refs/archive/heads/main/20261214T120000Z-41"
+```
+
+`?all=1` removes every kept tip in the repository instead. The answer is 202 with
+`{"removed": 1}`: how many were removed. It can't be undone.
+
+- **The tip leaves the list at once,** and nobody can restore it. With `?all=1` they all go a
+  moment later.
+- **Its commits are served until storage is rewritten without them.** That starts at once and
+  runs in the background, longer on a large repository. Until it finishes, anyone who can read the
+  repository and has the SHA can still fetch it. Afterwards nothing serves it: not git, the
+  API or the web.
+- **A commit stays if something else still reaches it:** another branch or tag, another kept tip
+  (each force push keeps its own), or a pull request. The name of each kept tip is in the list
+  above, so check it for others.
+- **A secret that was public is known.** Change it as well. Removing the commits doesn't reach
+  anyone's clone or fork.
 
 ## After 90 days
 

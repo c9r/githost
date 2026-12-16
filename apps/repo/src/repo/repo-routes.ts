@@ -199,7 +199,25 @@ const REPO_ROUTES: readonly Route[] = [
     accepts: [anonymous, principal, COLLAB],
     subrequests: 1,
     summary:
-      "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:read).",
+      "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:write: it lists what was taken back).",
+  },
+  {
+    aspect: "refs",
+    method: "DELETE",
+    path: "/refs/kept",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Every kept tip removed for good, by the repository's administrator (members:admin, 1): on the expiry pass, now, with reclaim due. 202 `{removed}`.",
+  },
+  {
+    aspect: "refs",
+    method: "DELETE",
+    path: "/refs/kept/:seq(\\d+)",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "One kept tip removed for good, by the repository's administrator (members:admin, 1), with reclaim due now: its commits are served by SHA until the packs are rewritten without them. `?name=` is its whole name; another for its seq is 404. 202 `{removed: 1}`.",
   },
   {
     aspect: "refs",
@@ -217,7 +235,7 @@ const REPO_ROUTES: readonly Route[] = [
     accepts: [principal, COLLAB],
     subrequests: 4,
     summary:
-      "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push): can (1), then the push hooks as a push of that tip (pushhooks-write.ts judgeWrite: ≤ 1 engine call and ≤ 2 hooks calls, none when no hook covers the ref and it isn't the default branch). `name` is the kept tip's whole name; another for its seq is 404. 422 with the hooks' refusal.",
+      "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push): can (1), a path-limited writer's only to a new ref and only a commit that has been a branch's or tag's tip here (403), then the push hooks as a push of that tip (pushhooks-write.ts judgeWrite: ≤ 1 engine call and ≤ 2 hooks calls, none when no hook covers the ref and it isn't the default branch). `name` is the kept tip's whole name; another for its seq is 404. 422 with the hooks' refusal.",
   },
 ];
 

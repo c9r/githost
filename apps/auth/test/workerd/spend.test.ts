@@ -606,6 +606,30 @@ describe("budget", () => {
     });
   });
 
+  it("hands on at most what's left, all of it, and says how much that is", async () => {
+    await world();
+    await funded(1_000_000);
+    await spendMicros(ACCOUNTS.agent, 100_000);
+    const childId = ACCOUNTS.agent + 102;
+    await child(childId, ACCOUNTS.agent);
+    const give = async (amount: number) =>
+      (
+        await call(
+          ACCOUNTS.agent,
+          await seal("agent"),
+          "PUT",
+          "/budget/children/" + String(childId),
+          { amount },
+        )
+      ).body;
+    expect(await give(1_000_000)).toEqual({ allotted: false, short: 900_000 });
+    expect(await give(900_000)).toMatchObject({
+      allotted: true,
+      state: { budget: 1_000_000, allotted: 900_000, exhaustedAt: anyNumber },
+    });
+    expect(await give(1)).toEqual({ allotted: false, short: 0 });
+  });
+
   it("with no budget of its own, hands on from the one it spends from", async () => {
     const MID = 1_099_511_700_003;
     const LEAF = 1_099_511_700_004;

@@ -47,6 +47,7 @@ interface Fakes {
 function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
   room = true,
+  paths: readonly string[] = [],
 ): Fakes {
   const calls: string[] = [];
   return {
@@ -62,7 +63,16 @@ function fakes(
             inside: (roles.get(q.accountId) ?? null) !== null,
             epoch: 1,
             refs: [],
-            paths: [],
+            paths:
+              paths.length === 0
+                ? []
+                : [
+                    {
+                      accountId: q.accountId,
+                      login: "u" + String(q.accountId),
+                      patterns: paths,
+                    },
+                  ],
             hooks: false,
             grantVersion: 0,
             grant: null,
@@ -485,6 +495,53 @@ describe("releases", () => {
       ).status,
     ).toBe(403);
     expect(asked).toHaveLength(2);
+  });
+
+  it("tags only what a branch or a tag has been at, for a writer limited to some paths", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]), true, ["docs/"]);
+    const OLD = "c".repeat(40);
+    const ports: Repo.Ports = {
+      ...f.ports,
+      engine: {
+        ...noEngine,
+        code: async <T>(_g: unknown, _action: string, params: unknown) => ({
+          ok: true as const,
+          value: (params as { readonly oids: readonly string[] }).oids.map(
+            (oid) => ({ oid }),
+          ) as T,
+        }),
+      },
+    };
+    const stub = await repo(nextRepo++, { ...f, ports });
+    const post = (body: unknown): Promise<Answer> =>
+      as(stub, MEMBER, "POST", "/releases", body);
+    expect((await post({ tag: "v1", target: "dev" })).status).toBe(201);
+    // Stored, as a proposal's or a job's commit is, and no branch's or tag's yet.
+    expect(await post({ tag: "v0", target: OLD })).toMatchObject({
+      status: 403,
+    });
+    expect(await tagOid(stub, "v0")).toBeNull();
+    // A draft makes no tag; publishing it does, so that's refused.
+    const draft = await post({ tag: "v0", target: OLD, draft: true });
+    expect(draft.status).toBe(201);
+    expect(
+      (
+        await as(
+          stub,
+          MEMBER,
+          "PATCH",
+          "/releases/" + String(release(draft).releaseId),
+          { draft: false },
+        )
+      ).status,
+    ).toBe(403);
+    expect(await tagOid(stub, "v0")).toBeNull();
+    // A full writer's release makes it a tag's, for everyone after.
+    expect(
+      (await as(stub, OWNER, "POST", "/releases", { tag: "v2", target: OLD }))
+        .status,
+    ).toBe(201);
+    expect((await post({ tag: "v3", target: OLD })).status).toBe(201);
   });
 
   it("shows a draft only to a caller who may write, in one Tenant call", async () => {

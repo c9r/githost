@@ -275,6 +275,15 @@ function settleTag(
       type: "conflict",
       message: ref + " changed while creating the release; try again",
     });
+  // The tag starts CI runs of what it's at, so a writer limited to some paths (a job's token too)
+  // makes it only where someone else already put a branch or a tag.
+  const was = RefsSql.wasTip(context.sql, oid);
+  if (answer.paths.limited && !was.ok)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "target_commitish: " + was.why,
+    });
   const actor = authorOf(answer);
   const write: Refs.Write = {
     act: answer.act,

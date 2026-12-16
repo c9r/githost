@@ -326,10 +326,19 @@ async function routePulls(
       );
       const acting = await writerOrJob(access, "pulls:write");
       const edited = tx(() => {
+        const before = PullsSql.selectRow(sql, number())?.baseRef;
         const e = PullsOps.editPull(
           access,
           acting,
-          { number: number(), patch, mentions },
+          {
+            number: number(),
+            patch,
+            mentions,
+            keepApprovals:
+              patch.base !== undefined &&
+              MergeOps.ruleFor(sql, patch.base.ref)?.rule.reviews
+                ?.dismissStale !== true,
+          },
           now,
         );
         // Closing, a draft or a new base: auto-merge and the queue follow (merge-queue-ops).
@@ -340,7 +349,7 @@ async function routePulls(
           {
             state: patch.state,
             draft: patch.draft,
-            baseChanged: patch.base !== undefined,
+            baseBy: e.base.ref === before ? undefined : acting.actor.accountId,
           },
           e.base.ref,
           now,

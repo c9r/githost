@@ -32,7 +32,9 @@ ours: `agent`, `user` or `admin`).
   (a branch, tag or commit id; default: the default branch), in the same transaction as the
   release: compare-and-swap, logged in the ref log and `/acceptance/repos/<r>/log`, attributed to
   the caller, subject to the caller's ref scope and protected patterns (403 otherwise; a scoped
-  agent can still release a tag that exists). Errors: 422 `already_exists` (tag has a release),
+  agent can still release a tag that exists). A caller limited to some paths, a job's token
+  included, can target only a commit that is or was a branch's or a tag's here
+  (403 otherwise). Errors: 422 `already_exists` (tag has a release),
   422 `invalid` (bad tag name or target), 409 (the tag appeared concurrently; retry).
   `make_latest`, as on GitHub: `"true"` makes it the latest release until a later one is
   published, `"false"` keeps it from being the latest, and `"legacy"` goes by publication date, as
@@ -62,16 +64,11 @@ tags at `/<owner>/<repo>/tags`.
 Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); a request never holds them in memory.
 
 - `POST …/releases/{id}/assets?name=&label=` with the bytes as the body (`Content-Type` is kept;
-  `Content-Length` required, at most 100 MB, one R2 put) → 201 asset. This is `upload_url`.
+  `Content-Length` required, from 1 byte to 2 GiB) → 201 asset. This is `upload_url`.
   Names outside `[A-Za-z0-9._+@~-]` have those characters replaced by `.`; a name already
   uploaded on the release is 422 `already_exists`. At most 1000 assets per release.
-- Larger assets (ours; GitHub has no equivalent): `POST …/releases/{id}/assets/uploads?name=&label=&size=&part_size=`
-  → 201 `{…asset (state "starter"), part_size, parts, parts_url, complete_url}` (`part_size`: 5 MiB..64 MiB,
-  default 64 MiB). `PUT parts_url` (`…/releases/assets/{asset}/parts/{n}`, n from 1) with each part
-  (every part but the last exactly `part_size`) → `{part_number, etag}`; then
-  `POST complete_url` (`…/releases/assets/{asset}/complete`) `{parts: [{part_number, etag}]}` → the asset,
-  state `uploaded`. Each request is one R2 call. Until complete, the asset isn't downloadable; an
-  upload to the same name starts over.
+- One request carries the whole asset, so a host behind Cloudflare also refuses one over its zone's own
+  request limit (100 MB on Cloudflare's Free and Pro plans). Uploading an asset in parts is missing.
 - `GET …/releases/{id}/assets` → the release's assets.
 - `GET …/releases/assets/{asset}` → the asset as JSON; with `Accept: application/octet-stream`, its
   bytes (200, streamed from one R2 get; GitHub redirects, we answer directly).

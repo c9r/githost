@@ -235,6 +235,14 @@ async function ownFiles(
   };
 }
 
+/**
+ * Whether the dispatch's code isn't the repository's own yet (a fork's): its runs get no secrets,
+ * and read-only tokens.
+ */
+function untrusted(body: Pick<Dispatch.Body, "pr"> | undefined): boolean {
+  return body?.pr?.fork === true;
+}
+
 /** A fork's job permissions: whatever the workflow asks, read at most (as GitHub's). */
 function readOnly(
   perms: Dispatch.RegisterJob["perms"],
@@ -373,10 +381,10 @@ function groupIsGone(sql: Repo.Context["sql"], d: Dispatch.Val): boolean {
   );
 }
 
-/** Queue ci/dispatch for `due` unless one is queued for no later. */
+/** Queue ci/dispatch for `due`, in place of any waiting, unless one is queued for no later. */
 function armDispatch(sql: Repo.Context["sql"], due: number): void {
   if (CiDispatchSql.arm(sql, due))
-    QueueSql.enqueue(
+    QueueSql.replace(
       sql,
       { type: "ci/dispatch" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
@@ -390,6 +398,10 @@ function armDispatch(sql: Repo.Context["sql"], due: number): void {
  */
 async function sendDue(context: Repo.Context, now: number): Promise<void> {
   const { sql, ports } = context;
+  // Only the message the mark names goes on. Arming replaces the one waiting, but not one that threw
+  // and is held: that one ends here if a sooner step has run since.
+  const armed = CiDispatchSql.selectArmed(sql);
+  if (armed !== null && armed > now) return;
   const swept = sweep(context, now);
   const { due, room } = context.storage.transactionSync(() => {
     CiDispatchSql.disarm(sql);
@@ -502,20 +514,21 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
     }
   }
   context.storage.transactionSync(() => {
+    const at: number[] = [];
     const next = CiDispatchSql.selectNextDue(sql);
     // At the cap (this step took the last room), look again in a while rather than at once.
     if (next !== null)
-      armDispatch(
-        sql,
+      at.push(
         Math.max(next, room > due.length ? now : now + IN_FLIGHT_WAIT_MS),
       );
     // And when the longest silent runner will have been silent too long (at once past a full batch).
     const seen = CiDispatchSql.selectFirstSeen(sql);
     if (seen !== null)
-      armDispatch(
-        sql,
+      at.push(
         swept ? now : Math.max(now, seen + CiDispatchSql.DISPATCH_GRACE_MS),
       );
+    // Once, for the sooner: armed for the later first, both would be queued.
+    if (at.length > 0) armDispatch(sql, Math.min(...at));
   });
 }
 
@@ -1115,7 +1128,7 @@ function registerInTransaction(
     );
   if (hold && d.body.pr !== undefined)
     return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
-  const fork = d.body.pr?.fork === true;
+  const readonly = untrusted(d.body);
   CiJobsOps.recordRequested(context, run, now);
   const jobs = reg.jobs.map((j) => {
     const job = CiSql.insertCheck(
@@ -1140,7 +1153,7 @@ function registerInTransaction(
           attempt: 1,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: readonly ? readOnly(j.perms) : j.perms,
         },
       },
       now,
@@ -1207,7 +1220,7 @@ function registerRerun(
     ),
   );
   const attempt = run.attempt + 1;
-  const fork = CiDispatchSql.select(sql, ref)?.body.pr?.fork === true;
+  const readonly = untrusted(CiDispatchSql.select(sql, ref)?.body);
   CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
   const next: Ci.RunVal = {
     ...run,
@@ -1244,7 +1257,7 @@ function registerRerun(
           attempt,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: readonly ? readOnly(j.perms) : j.perms,
         },
       },
       now,
@@ -1321,7 +1334,8 @@ function holdRun(
         summary:
           "Pull request #" +
           String(pr.number) +
-          " comes from a fork, and its author can't write to this repository, so its workflows run once someone with write access approves them: Approve on this run or the pull request, or POST /repos/{owner}/{repo}/actions/runs/" +
+          " comes from a fork, and its author can't write to this repository" +
+          ", so its workflows run once someone with write access approves them: Approve on this run or the pull request, or POST /repos/{owner}/{repo}/actions/runs/" +
           String(run.runId) +
           "/approve.",
         text: null,
@@ -1389,6 +1403,7 @@ export {
   APPROVAL_JOB,
   awaitsApproval,
   forkAuthorOf,
+  untrusted,
   DISPATCH_BATCH,
   DISPATCH_HORIZON_MS,
   MAX_IN_FLIGHT,

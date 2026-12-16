@@ -391,6 +391,8 @@ const forkWrite = (act: Acts.Def): Refs.Write => ({
   reason: "fork",
   session: null,
   chain: [],
+  // The branches whoever forked chose to start from.
+  accepted: true,
 });
 
 /**
@@ -668,7 +670,13 @@ async function followStep(
       MergeQueuePath.domainPath,
       actor === null
         ? null
-        : { actor: m.by, role: null, relation: "contributor", chain: [] },
+        : {
+            actor: m.by,
+            role: null,
+            relation: "contributor",
+            chain: [],
+            refs: null,
+          },
       {
         branch: m.ref,
         before: m.before,
