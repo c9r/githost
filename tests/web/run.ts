@@ -7415,10 +7415,7 @@ try {
         const text = await r.text();
         const json: unknown =
           text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : {};
-        return {
-          status: r.status,
-          body: typeof json === "object" && json !== null ? { ...json } : {},
-        };
+        return { status: r.status, body: { ...(Object(json) as object) } };
       };
       const is = (
         what: string,
