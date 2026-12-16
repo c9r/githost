@@ -328,7 +328,7 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     ];
     skip.extend(processes.clone());
     let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
-    let mut memory = Memory::new(&person, skip, Box::new(store));
+    let mut memory = Memory::new(&person, skip, Box::new(store)).lean_clones(cfg.host());
     let from = std::time::Instant::now();
     let found = memory
         .restore()
@@ -1232,9 +1232,68 @@ impl Runner {
         }
     }
 
+    /// git's environment for running it as the session's agent: githost's credential from the
+    /// runner, and no other (the empty helper clears every one configured before it).
+    fn git_as(&self, s: &Session) -> Vec<(String, String)> {
+        let helper = format!(
+            "!{} credential --socket {} --session {}",
+            quote(&self.exe.display().to_string()),
+            quote(&self.helper_addr()),
+            s.nonce
+        );
+        let mut env = self.base_env();
+        env.extend(
+            [
+                ("GIT_TERMINAL_PROMPT", "0".to_string()),
+                ("GIT_CONFIG_COUNT", "2".into()),
+                ("GIT_CONFIG_KEY_0", "credential.helper".into()),
+                ("GIT_CONFIG_VALUE_0", String::new()),
+                ("GIT_CONFIG_KEY_1", "credential.helper".into()),
+                ("GIT_CONFIG_VALUE_1", helper),
+            ]
+            .map(|(k, v)| (k.to_string(), v)),
+        );
+        env
+    }
+
+    /// In a container: the clones its memory brought back without their objects, made whole from
+    /// githost as the agent (clones.rs). One that can't be is said so and left as it is, its saved
+    /// work kept, and the session starts anyway: its other work shouldn't wait on one clone.
+    fn wake_clones(&self, s: &Session) {
+        let Some(m) = &self.memory else { return };
+        let waiting = m.lock().unwrap().waiting_clones();
+        if waiting.is_empty() {
+            return;
+        }
+        let env = self.git_as(s);
+        for g in waiting {
+            let began = Instant::now();
+            let r = crate::clones::wake(&g, &env);
+            let repo = g.parent().unwrap_or(&g).display().to_string();
+            eprintln!(
+                "githostd: {repo}: {} ({} ms)",
+                match &r {
+                    Ok(()) => "its objects are back".to_string(),
+                    Err(e) => format!("its objects couldn't be put back: {e}"),
+                },
+                began.elapsed().as_millis()
+            );
+            record(
+                &self.home,
+                match r {
+                    Ok(()) => {
+                        json!({ "session": s.session, "woke": repo, "ms": began.elapsed().as_millis() as u64 })
+                    }
+                    Err(e) => json!({ "session": s.session, "not_woken": repo, "why": e }),
+                },
+            );
+        }
+    }
+
     /// Clone the job's repositories that aren't in the folder yet. This is the only git the runner
     /// runs, into a fresh directory, where nothing of the agent's exists yet.
     fn clone_repos(&self, s: &Session, repos: &[crate::api::Repo]) -> Res<()> {
+        self.wake_clones(s);
         for r in repos {
             let name = r.dir.clone().unwrap_or_else(|| {
                 r.url
@@ -1252,19 +1311,8 @@ impl Runner {
             if dest.exists() {
                 continue;
             }
-            let helper = format!(
-                "!{} credential --socket {} --session {}",
-                quote(&self.exe.display().to_string()),
-                quote(&self.helper_addr()),
-                s.nonce
-            );
-            let mut env = self.base_env();
-            env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+            let env = self.git_as(s);
             let args: Vec<String> = vec![
-                "-c".into(),
-                "credential.helper=".into(),
-                "-c".into(),
-                format!("credential.helper={helper}"),
                 "clone".into(),
                 "-q".into(),
                 r.url.clone(),

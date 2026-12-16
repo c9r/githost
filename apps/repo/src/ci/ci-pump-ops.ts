@@ -33,9 +33,12 @@ import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSecretsOps from "./ci-secrets-ops.ts";
 import * as CiStopOps from "./ci-stop-ops.ts";
 
-/** Most starts a pump makes, and most stops and cancels together. */
-const STARTS = 4;
-const STOPS = 4;
+/**
+ * Most starts a pump makes, and most stops and cancels together: as many as keep PUMP_COST within the
+ * Repo's alarm budget (routes.ts ALARM_BUDGETS; alarms.test.ts), or the drain never runs the pump.
+ */
+const STARTS = 3;
+const STOPS = 3;
 /** A pump's most calls: the Tenant's; a start's three (the agent's home, its keys, its container); a stop's two. */
 const PUMP_COST = 1 + 3 * STARTS + 2 * STOPS;
 /** The most jobs past a limit one pump ends. */
