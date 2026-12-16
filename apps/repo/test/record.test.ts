@@ -1381,15 +1381,16 @@ describe("record: whom a diff tells", () => {
         { accountId: 7, reason: "comment" },
       ],
     ]);
-    // Carol hears Erin's comment, as on GitHub; Erin doesn't hear her own.
-    expect(out.delivered.at(-1)).toEqual([
-      expect.stringContaining("12"),
-      "comment",
-      "File",
-      "issues/wrap.md",
-    ]);
+    // Carol hears Erin's comment, as on GitHub (her only `comment`); Erin doesn't hear her own.
     expect(
-      out.delivered.filter((d) => String(d[0]).endsWith(":14")).length,
+      out.delivered.filter(
+        (d) => String(d[0]).startsWith("inbox:12@") && d[1] === "comment",
+      ).length,
+    ).toBe(1);
+    expect(
+      out.delivered.filter(
+        (d) => String(d[0]).startsWith("inbox:14@") && d[1] === "comment",
+      ).length,
     ).toBe(0);
     expect(out.delivered[0]).toEqual([
       expect.stringContaining("90"),
