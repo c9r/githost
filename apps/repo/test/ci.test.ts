@@ -140,6 +140,7 @@ describe("ci checks and statuses", () => {
         actor: { accountId: 33, ownerId: null },
         role: "write",
         relation: "collaborator",
+        refs: [],
       });
       expect(() =>
         CiOps.updateCheck(

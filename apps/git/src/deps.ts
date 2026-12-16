@@ -2,6 +2,7 @@
 // signed with git's own key and cached per isolate, the per-IP limiter, and the seal cache. Each
 // cache is this isolate's: a seal until 10 s before it expires (lib's CACHE_MARGIN_MS).
 import type { PacksClient } from "@githost/repo/packs";
+import { endedAgentMessage } from "@githost/auth/credential";
 import * as ServiceClient from "@githost/auth/service-client";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -105,6 +106,8 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
           ? { refused: "credential" }
           : { seal: v.seal, exp };
       } catch (e) {
+        const ended = endedAgentMessage(e);
+        if (ended !== undefined) return { refused: "ended", message: ended };
         // A credential auth can't read (422: past its length, say) is as refused as a wrong one:
         // git's challenge, never a 500.
         if (
