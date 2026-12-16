@@ -69,7 +69,7 @@ const attemptQ = Number(Astro.url.searchParams.get("attempt")) || undefined;
 const jobsCursor = Astro.url.searchParams.get("jobs_cursor") ?? undefined;
 const data = await load(Astro, () => runPage(Astro.locals.services, found.repoId, runId, attemptQ !== undefined && attemptQ >= 1 ? attemptQ : undefined, jobsCursor));
 if (data instanceof Response) return data;
-const { run, jobs } = data;
+const { run, jobs, heldFor } = data;
 const attempt = attemptQ && attemptQ >= 1 && attemptQ < run.run_attempt ? attemptQ : undefined;
 const note = flash(Astro.url);
 
@@ -77,7 +77,7 @@ const st = ciState(run.status, run.conclusion);
 const writer = !!me && viewerCan(repo, "actions:write");
 const live = run.status !== "completed";
 const runTook = tookOf(run.run_started_at, run.updated_at, !live, run.conclusion);
-// A run from a fork whose author can't write here, waiting for someone who can (POST …/approve).
+// A run of a commit that isn't the repository's own yet, waiting for someone who can approve it (POST …/approve); heldFor says why.
 const waiting = !attempt && run.conclusion === "action_required";
 const failed = jobs.some((j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out");
 
@@ -126,9 +126,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       </PageHeader></div>
       {waiting && (
         <Flash variant="attention" title="This run needs approval and hasn't started.">
-          It comes from a pull request by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} forWhom={run.actor.agent_owner?.login} />, who can't write to this repository, or not at every path it changes, so its workflows start once someone who can write to all of it approves them.
-          {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone with write access approves it."}
-          {" "}Agents: <code class="api-call">POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
+          {heldFor ?? "Someone who can write the whole repository approves it."}
+          {writer && " Read its changes first: approved, it runs with no secrets and a read-only token, but it runs."}
         </Flash>
       )}
       {attempt && <Flash variant="attention" title="Earlier attempt">This is attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}

@@ -196,7 +196,7 @@ const watches: Tool = {
   name: "watches",
   title: "Your watches",
   description:
-    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never).",
+    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never); or, for one that answers once, `once`: the thing it waits on, why, and when it ends.",
   inputSchema: object(
     {
       page: {

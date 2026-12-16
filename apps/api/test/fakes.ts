@@ -326,6 +326,26 @@ async function dispatchSeal(repoId: number, dispatch: string): Promise<string> {
   });
 }
 
+/** The engine's claim for one of its containers' agents, or another issuer's or purpose's like it. */
+async function keyUseSeal(
+  agentId: number,
+  {
+    iss = "engine",
+    purpose = "key",
+  }: { iss?: IssuerName; purpose?: string } = {},
+): Promise<string> {
+  const key = await importSigningKey(testServiceKeys(iss), {
+    iss,
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "service", purpose, for: agentId },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 async function sealFor(
   principal: Principal,
   aud: readonly IssuerName[],
@@ -2028,6 +2048,7 @@ const REPO_VIEW: Repo.View = {
   openPulls: 0,
   inside: false,
   record: false,
+  issueFiles: false,
   usage: null,
 };
 
@@ -2079,6 +2100,7 @@ const RECORD_SUMMARY = {
   projectsTotal: 0,
   projectActivity: [],
   activityMore: false,
+  workers: [],
   decisions: null,
   issues: null,
 };
@@ -2145,6 +2167,7 @@ const RECORD_PROJECTS = {
   ],
   next: "web",
   truncated: false,
+  workers: [],
   pending: false,
 };
 
@@ -3551,6 +3574,8 @@ interface FakeOptions {
   readonly account?: ((s: Sent) => Answer | undefined) | undefined;
   /** A RunnerQueue's answers (undefined: 404). */
   readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A repository's keys object's answers (undefined: 404). */
+  readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -3710,6 +3735,10 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
             (st) => options.runnerQueue?.(st) ?? NOT_FOUND,
           ),
       },
+      KeysDomain: {
+        getByName: (name: string) =>
+          fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
+      },
       InboxDomain: {
         getByName: (name: string) =>
           fakeStub(
@@ -3811,6 +3840,7 @@ export {
   dispatchSeal,
   fakeWorld,
   field,
+  keyUseSeal,
   newToken,
   update,
 };
