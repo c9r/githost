@@ -1170,7 +1170,7 @@ function mirrorUse(
 
 function answerMirrorUses(
   access: Keys.ContextAccess,
-  { uses }: Keys.MirrorUseBody,
+  { mirror, uses }: Keys.MirrorUseBody,
 ): Keys.UseAnswer {
   const { context } = access;
   const { sql } = context;
@@ -1180,6 +1180,8 @@ function answerMirrorUses(
     answers: uses.map((asked) => {
       const id = KeyPlace.parseKeyId(asked.key);
       if (
+        // Another repository's mirror: never this one's keys, whatever object it reached.
+        mirror !== context.ref.repoId ||
         id === undefined ||
         id.scope !== Keys.keysName(context.ref) ||
         !given.has(id.number)

@@ -396,11 +396,12 @@ interface JobUseBody extends UseBody {
 }
 
 /**
- * POST /use for the repository's mirror, on the engine's `mirror-key` claim (anonymous): `mirror: true` says
- * whose uses these are. Only this object's own keys given to the mirror are answered.
+ * POST /use for the repository's mirror, on the engine's `mirror-key` claim (anonymous): `mirror` is the id of the
+ * repository whose mirror asks. Only this object's own keys given to the mirror are answered, and only when
+ * `mirror` is this object's repository.
  */
 interface MirrorUseBody extends UseBody {
-  readonly mirror: true;
+  readonly mirror: number;
 }
 
 /**
