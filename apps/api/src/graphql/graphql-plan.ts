@@ -42,6 +42,7 @@ import {
   FREE_WITH,
   LEVEL_IMPLIES,
   LEVEL_WITHIN,
+  NEEDED_UNLESS,
   NEEDS,
   PROVIDES,
   STICKY,
@@ -354,7 +355,9 @@ function planOf(
             ),
           );
       }
-      const need = NEEDS.get(key);
+      const unless = NEEDED_UNLESS.get(key);
+      const need =
+        unless !== undefined && w.have.has(unless) ? undefined : NEEDS.get(key);
       const within = need === undefined ? undefined : LEVEL_WITHIN.get(need);
       if (
         need !== undefined &&

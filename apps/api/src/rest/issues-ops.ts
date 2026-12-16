@@ -398,6 +398,58 @@ async function assigneesRoute(
   );
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/issues/:number/sub_issues */
+async function listSubIssues(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  const page = await Issues.listSubIssues(
+    deps,
+    owner,
+    name,
+    n,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/issues/:number/parent */
+async function getParent(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  return json(await Issues.getParent(deps, owner, name, n));
+}
+
+/**
+ * @route POST /api/v3/repos/:owner/:repo/issues/:number/sub_issues
+ * @route DELETE /api/v3/repos/:owner/:repo/issues/:number/sub_issue
+ * @route PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority
+ */
+async function subIssueRoute(
+  call: RestCall,
+  how: "add" | "remove" | "reprioritize",
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps, body } = await writing(call);
+  if (how === "add")
+    return json(await Issues.addSubIssue(deps, owner, name, n, body), 201);
+  if (how === "remove")
+    return json(await Issues.removeSubIssue(deps, owner, name, n, body));
+  return json(await Issues.reprioritizeSubIssue(deps, owner, name, n, body));
+}
+
 /**
  * @route PUT /api/v3/repos/:owner/:repo/issues/:number/lock
  * @route DELETE /api/v3/repos/:owner/:repo/issues/:number/lock
@@ -560,6 +612,9 @@ export {
   milestoneRoute,
   getIssue,
   listComments,
+  listSubIssues,
+  getParent,
+  subIssueRoute,
   patchIssue,
   postComment,
   postIssue,

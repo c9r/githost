@@ -1395,6 +1395,31 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { assignees: ["mona"] },
   ],
   [
+    "GET",
+    R_ + "/issues/:number/sub_issues",
+    PIN_ + "/issues/1/sub_issues",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/sub_issues",
+    PIN_ + "/issues/1/sub_issues",
+    { sub_issue_id: 2 },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/sub_issue",
+    PIN_ + "/issues/1/sub_issue",
+    { sub_issue_id: 2 },
+  ],
+  [
+    "PATCH",
+    R_ + "/issues/:number/sub_issues/priority",
+    PIN_ + "/issues/1/sub_issues/priority",
+    { sub_issue_id: 2, before_id: 3 },
+  ],
+  ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
+  [
     "PUT",
     R_ + "/issues/:number/lock",
     PIN_ + "/issues/1/lock",
@@ -3456,6 +3481,12 @@ const CASES: readonly Case[] = [
         undefined,
       ],
       [
+        "GET",
+        "/api/v3/users/:agent/usage/goals",
+        "/api/v3/users/mona/scout/usage/goals",
+        undefined,
+      ],
+      [
         "POST",
         "/api/v3/users/:agent/stop",
         "/api/v3/users/mona/scout/stop",
@@ -4094,6 +4125,16 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.assignIssue,
       "DELETE /api/v3/repos/:owner/:repo/issues/:number/assignees":
         3 + Issues.BOUNDS.assignIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/sub_issues":
+        3 + Issues.BOUNDS.listSubIssues,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/sub_issues":
+        3 + Issues.BOUNDS.addSubIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/sub_issue":
+        3 + Issues.BOUNDS.removeSubIssue,
+      "PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority":
+        3 + Issues.BOUNDS.reprioritizeSubIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/parent":
+        3 + Issues.BOUNDS.getParent,
       "PUT /api/v3/repos/:owner/:repo/issues/:number/lock":
         3 + Issues.BOUNDS.lockIssue,
       "DELETE /api/v3/repos/:owner/:repo/issues/:number/lock":

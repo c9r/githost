@@ -71,6 +71,8 @@ const issue: IssueFacts = {
   updatedAt: T0 + 500,
   closedAt: null,
   closedBy: null,
+  parent: 7,
+  subIssues: { total: 3, completed: 1 },
 };
 const comment: CommentFacts = {
   commentId: 1,
@@ -126,6 +128,12 @@ void describe("issues", () => {
     assert.equal(j.closed_at, null);
     assert.equal(j.closed_by, null);
     assert.equal("pull_request" in j, false);
+    assert.deepEqual(j.sub_issues_summary, {
+      total: 3,
+      completed: 1,
+      percent_completed: 33,
+    });
+    assert.equal(j.parent_issue_url, `${API}/issues/7`);
   });
 
   void it("resolves the author and assignees through people", () => {

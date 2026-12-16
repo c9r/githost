@@ -890,7 +890,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         creatorId: 101,
         chain: [101],
         ownerId: 101,
-        retiredAt: null,
+        retired: null,
         cascade: null,
         stopped: null,
       },
@@ -3468,6 +3468,18 @@ function fakeIssues(s: Sent): Answer | undefined {
     return { status: 200, body: { ...issue, labels: [label] } };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
+  if (s.method === "GET" && /^\/issues\/\d+\/sub_issues(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: { items: [{ ...issue, number: 2, parent: 1 }], next: null },
+    };
+  if (
+    /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: { ...issue, subIssues: { total: 1, completed: 0 } },
+    };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return { status: 200, body: { items: [event], next: null } };
@@ -3610,6 +3622,8 @@ const DIRECTORY = {
     { id: 2 ** 40 + 1025, owner_id: 101, name: "scout" },
     // The acceptance org's own agent: its owners set its caps.
     { id: 2 ** 40 + 2049, owner_id: 1, name: "deployer" },
+    // An agent of the person's that was retired: read as it was left, written to never.
+    { id: 2 ** 40 + 1026, owner_id: 101, name: "gone", retired_at: 7 },
   ],
   repos: [{ id: 501, owner_id: 1, name: "pin" }],
 } as const;
@@ -3642,7 +3656,7 @@ function agentRow(g: (typeof DIRECTORY.agents)[number]) {
     owner: owner?.login ?? "",
     owner_type: owner?.type ?? "User",
     name: g.name,
-    retired_at: null,
+    retired_at: "retired_at" in g ? g.retired_at : null,
   };
 }
 
@@ -3727,7 +3741,10 @@ function directoryRows(
       const name: unknown = pair[1];
       return DIRECTORY.agents.flatMap((g) => {
         const row = agentRow(g);
-        return row.owner === owner && g.name === name
+        const live = !sql.includes("g.retired_at IS NULL");
+        return row.owner === owner &&
+          g.name === name &&
+          (live || row.retired_at === null)
           ? [{ ...row, asked: row.owner + "/" + g.name }]
           : [];
       });
@@ -3856,6 +3873,7 @@ interface FakeWorld {
   readonly accounts: Readonly<Record<AccountName, FakeAccount>>;
   readonly sent: Sent[];
   readonly anon: FakeLimiter;
+  readonly verify: FakeLimiter;
   readonly credentials: FakeLimiter;
   /** Every subrequest made: the calls the fakes received and the limiters' charges. */
   subrequests(): number;
@@ -3871,6 +3889,8 @@ interface FakeOptions {
   /** ACCEPTANCE_TOKEN; the pool's by default. */
   readonly acceptanceToken?: string | undefined;
   readonly anonAllow?: number | undefined;
+  /** What VerifyLimiter allows each key: credentials checked from one address. */
+  readonly verifyAllow?: number | undefined;
   /** People who already hold a direct grant on the repository (the Tenant changes theirs at once). */
   readonly granted?: readonly number[] | undefined;
   /** Whether the Repo hides the repository from the caller (its GET / answers 404). */
@@ -4036,6 +4056,7 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const sent: Sent[] = [];
   const anon = new FakeLimiter(options.anonAllow);
+  const verify = new FakeLimiter(options.verifyAllow);
   const credentials = new FakeLimiter();
   const accounts = newAccounts();
   const known = Object.values(accounts);
@@ -4126,6 +4147,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       directory: fakeDirectory(sent, options.repos ?? []),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
+      VerifyLimiter: verify,
       SERVICE_KEYS: env.SERVICE_KEYS,
       ACCEPTANCE_TOKEN: options.acceptanceToken ?? env.ACCEPTANCE_TOKEN,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
@@ -4137,8 +4159,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     },
     sent,
     anon,
+    verify,
     credentials,
-    subrequests: () => sent.length + anon.keys.length + credentials.keys.length,
+    subrequests: () =>
+      sent.length +
+      anon.keys.length +
+      verify.keys.length +
+      credentials.keys.length,
     writes: () =>
       sent.filter(
         (s) =>
