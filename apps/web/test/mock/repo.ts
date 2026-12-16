@@ -4441,7 +4441,8 @@ const TENANTS: Record<
         url.searchParams.get("with") !== "101"
       )
         return json({ type: "not_found", message: "Not Found" }, 404);
-      const at = Date.UTC(2026, 11, 16, 9, 0, 0);
+      // Yesterday morning, as someone coming back finds it.
+      const at = Date.now() - 26 * 3_600_000;
       const line = (id: string, mins: number, mine: boolean, text: string) => ({
         id,
         at: at + mins * 60_000,

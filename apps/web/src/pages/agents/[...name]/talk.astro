@@ -96,6 +96,7 @@ const at = (ms: number) => new Date(ms).toISOString();
   .talk-lines { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
   .talk-older, .talk-empty { margin: 0; color: var(--fg-muted); }
   .talk-box { display: flex; flex-direction: column; gap: var(--space-2); }
-  .talk-h { margin: 0; padding-inline: var(--head-inset); font-size: var(--text-md); }
+  /* Over a box, not a sheet: in line with the box's edge. */
+  .talk-h { margin: 0; font-size: var(--text-md); }
   .talk-actions { display: flex; justify-content: flex-end; }
 </style>
