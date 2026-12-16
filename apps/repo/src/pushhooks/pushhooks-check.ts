@@ -5,6 +5,8 @@
 // repo holds them here, and nothing the sandbox answers is trusted further than this file says.
 import {
   isHookEvent,
+  startProblem,
+  type StartPick,
   type Effect,
   type Outcome,
   EFFECT_CAPS,
@@ -45,6 +47,14 @@ const globs = (v: unknown, max: number, what: string): string | null => {
   return null;
 };
 
+/** A checked start, copied: a login, or a pick's globs as a new list. */
+const startCopy = (v: string | StartPick): string | StartPick =>
+  typeof v === "string"
+    ? v
+    : "assignee" in v
+      ? { assignee: [...v.assignee] }
+      : { reviewer: [...v.reviewer] };
+
 /** One registered hook's problem, or null. */
 function hookProblem(h: unknown): string | null {
   if (!isObject(h)) return "a hook isn't an object";
@@ -66,12 +76,14 @@ function hookProblem(h: unknown): string | null {
   if (h.start !== undefined) {
     if (h.event === "pre-receive")
       return `${h.name}: a hook that judges a push starts no agent`;
-    if (
-      typeof h.start !== "string" ||
-      !h.start.includes("/") ||
-      !LOGIN.test(h.start)
-    )
-      return `${h.name}: start is one agent's whole login: "owner/agent"`;
+    // The sandbox answers a pick's globs as a list.
+    const p =
+      typeof h.start === "string" ||
+      (isObject(h.start) &&
+        Object.values(h.start).every((v) => Array.isArray(v)))
+        ? startProblem(h.event, h.start)
+        : "start: {assignee: globs} or {reviewer: globs}";
+    if (p !== null) return `${h.name}: ${p}`;
   }
   const r =
     globs(h.ref, REF_GLOB_CHARS, `${h.name}: ref`) ??
@@ -114,7 +126,7 @@ export function checkRegistered(
       partial: x.partial,
       catches: x.catches,
       from: x.from === "anyone" ? "anyone" : null,
-      ...(x.start === undefined ? {} : { start: x.start }),
+      ...(x.start === undefined ? {} : { start: startCopy(x.start) }),
     });
   }
   const total = out.reduce(
@@ -303,7 +315,21 @@ function effectOf(v: unknown): Effect | string {
       v.message.length > EFFECT_CAPS.startChars
     )
       return `$.start: the message is 1 to ${EFFECT_CAPS.startChars} characters`;
-    return { kind: "start", goal, message: clean(v.message) };
+    const { agent } = v;
+    if (
+      agent !== undefined &&
+      (typeof agent !== "string" ||
+        agent.length > 200 ||
+        !LOGIN.test(agent) ||
+        !agent.includes("/"))
+    )
+      return "$.start: agent is an agent's whole login";
+    return {
+      kind: "start",
+      ...(agent === undefined ? {} : { agent }),
+      goal,
+      message: clean(v.message),
+    };
   }
   return "an effect is a notice, a comment or a start";
 }
