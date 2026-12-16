@@ -154,8 +154,10 @@ const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next =
     flex-direction: column;
     gap: var(--space-3);
   }
+  /* In line with the page's title, which has no inset of its own. */
   .ag-h {
     margin: 0;
+    padding-inline: 0;
     font-size: var(--text-lg);
   }
   .ag-n {
@@ -172,7 +174,7 @@ const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next =
     font-size: var(--text-sm);
     color: var(--fg-muted);
   }
-  .ag-foot { margin: 0; padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-muted); }
+  .ag-foot { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .ag-sheet {
     list-style: none;
     margin: 0;
