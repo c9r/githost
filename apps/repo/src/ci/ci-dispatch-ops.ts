@@ -617,6 +617,7 @@ async function planOne(
         vars: CiSecretsOps.varsOf(context),
         runAttempt: attemptOf(sql, repoId, d.body),
         serverUrl: context.env.PUBLIC_ORIGIN.replace(/\/+$/, ""),
+        defaultBranch: context.entity.defaultBranch,
       },
       commit: head,
       ...(d.body.rerun !== undefined && named !== undefined
