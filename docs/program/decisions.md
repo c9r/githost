@@ -64,8 +64,15 @@ the default branch, such as an agent limited to its own branch, where the reposi
 `.githost/` directory: the MCP server's `ask_decision` has githost commit the question for them, in
 their name. That adds one new file in a decisions folder, which githost names from the date and the
 title (`decisions/2026-12-15-ship-on-friday.md`). It never changes a question already there,
-and a locked branch takes none. Who may answer stays as it is, so asking this way doesn't let
+and a locked branch takes none. A branch whose protection requires pull requests still takes it:
+`.githost/` is the owner's consent to that folder changing so, as it is for
+[issues kept as files](issues.md). Who may answer stays as it is, so asking this way doesn't let
 anyone decide.
+
+Without `.githost/`, it's refused, with what to do instead: "This repository doesn't keep decisions
+yet. Open an issue with your question, or ask an admin to let githost keep decisions here." Consent
+to githost's files is the owner's, never a role's: a file on the default branch of a mirror, or of a
+repository shared with GitHub, would split the two.
 
 Whoever is asked answers by setting `decided: friday` in the file, in a commit of their own. That
 commit is the record of the decision: githost reads who decided and when from it, never from
