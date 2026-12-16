@@ -746,6 +746,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.budgetView,
     call: (sent) => CALLS["GET /budget"](SessionF.budgetView, sent),
   },
+  budgetSpare: {
+    f: SessionF.budgetSpare,
+    call: (sent) => CALLS["GET /budget/spare"](SessionF.budgetSpare, sent),
+  },
   allotShort: {
     f: SessionF.allotShort,
     call: (sent) =>

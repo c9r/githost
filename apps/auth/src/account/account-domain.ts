@@ -380,6 +380,8 @@ class AccountDomain extends DurableObject<Env> {
         return UsageDomain.getDays(access, url);
       case "GET /budget":
         return BudgetDomain.getBudget(access, url);
+      case "GET /budget/spare":
+        return BudgetDomain.getSpare(access);
       case "PUT /budget/children/:id":
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":

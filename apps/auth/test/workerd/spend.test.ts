@@ -3,7 +3,12 @@
 // route's calls counted against its row in routes.ts.
 import type { DurableObjectNamespace } from "@cloudflare/workers-types";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
-import { env, runInDurableObject } from "cloudflare:test";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -253,7 +258,11 @@ async function deliveries(id: number): Promise<unknown[]> {
 }
 
 /** A child agent of the world's agent (or of `creatorId`), made afresh at `id`. */
-async function child(id: number, creatorId: number): Promise<void> {
+async function child(
+  id: number,
+  creatorId: number,
+  above: readonly number[] = [],
+): Promise<void> {
   for (const stub of [
     env.AccountDomain.getByName(Account.objectName({ accountId: id })),
     env.InboxDomain.getByName("i" + String(id)),
@@ -273,7 +282,7 @@ async function child(id: number, creatorId: number): Promise<void> {
     chain:
       creatorId === ACCOUNTS.person
         ? [ACCOUNTS.person]
-        : [creatorId, ACCOUNTS.person],
+        : [creatorId, ...above, ACCOUNTS.person],
   };
   const made = await call(
     id,
@@ -519,6 +528,130 @@ describe("usage", () => {
       ],
     }));
     expect((await report(models)).status).toBe(422);
+  });
+});
+
+describe("a budget running low", () => {
+  const LOW = 1_099_511_700_001;
+  const LOWER = 1_099_511_700_002;
+
+  /** `id`'s session spends `dollars`. */
+  const spends = async (id: number, dollars: number): Promise<void> => {
+    await spendMicros(id, dollars * 1e6);
+  };
+  /** Run what `id` queued about its money until none is left. */
+  const tells = async (id: number): Promise<void> => {
+    const stub = env.AccountDomain.getByName(
+      Account.objectName({ accountId: id }),
+    );
+    // Any request sets the alarm for what is queued, as a usage report would.
+    await call(id, await seal("person"), "GET", "/budget", null);
+    for (let i = 0; i < 12; i++) {
+      const left = await runInDurableObject(
+        stub,
+        (_instance, state) =>
+          state.storage.sql
+            .exec(
+              "UPDATE actor_queue SET scheduled = 0 WHERE type = 'budget/low' RETURNING messageId",
+            )
+            .toArray().length,
+      );
+      if (left === 0) return;
+      await runDurableObjectAlarm(stub);
+    }
+    throw new Error("it never settles");
+  };
+  const titles = async (id: number): Promise<unknown[]> =>
+    (await deliveries(id)).map((d) => field(d, "subject", "title"));
+
+  it("tells its person and itself once, and again only after it's given more", async () => {
+    await world();
+    await funded(10e6);
+    await spends(ACCOUNTS.agent, 4);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toEqual([]);
+    await spends(ACCOUNTS.agent, 2);
+    await spends(ACCOUNTS.agent, 1);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toEqual([
+      "mona/scout has $3.00 left, and spent $7.00 in the last day, so it may stop before tomorrow. Add to its budget to keep it going",
+    ]);
+    // $7 in five minutes is $84 an hour: $3 is about two minutes of that, said as five.
+    expect(await titles(ACCOUNTS.agent)).toEqual([
+      "Budget: you have $3.00 left, about 5 minutes at your pace. The person you work for has been told. If you need more to finish, tell them how much, and what's waiting on it",
+    ]);
+    const seen = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "GET",
+      "/budget",
+      null,
+    );
+    expect(field(seen.body, "pace")).toEqual({ perHour: 84e6, lastDay: 7e6 });
+    expect(field(seen.body, "lowAt")).toEqual(expect.any(Number));
+    await funded(20e6);
+    await spends(ACCOUNTS.agent, 1);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toHaveLength(1);
+    await spends(ACCOUNTS.agent, 8);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toHaveLength(2);
+  });
+
+  it("tells the agent that made it, and no person, when that agent can cover it", async () => {
+    await world();
+    await funded(1000e6);
+    await child(LOW, ACCOUNTS.agent);
+    await given(LOW, 10);
+    await spends(LOW, 8);
+    await tells(LOW);
+    expect(await titles(ACCOUNTS.person)).toEqual([]);
+    expect(await titles(ACCOUNTS.agent)).toEqual([
+      "mona/child" +
+        String(LOW) +
+        " has $2.00 left, about 5 minutes at its pace. Add to its budget to keep it going",
+    ]);
+    expect(String((await titles(LOW))[0])).toContain(
+      "mona/scout has been told",
+    );
+  });
+
+  it("goes past an agent that can't cover it to one that can give that one more", async () => {
+    await world();
+    await funded(1000e6);
+    await child(LOW, ACCOUNTS.agent);
+    await child(LOWER, LOW, [ACCOUNTS.agent]);
+    await given(LOW, 20);
+    await given(LOWER, 10);
+    await spends(LOWER, 8);
+    await tells(LOWER);
+    const maker = "mona/child" + String(LOW);
+    expect(await titles(ACCOUNTS.agent)).toEqual([
+      "mona/child" +
+        String(LOWER) +
+        " has $2.00 left, about 5 minutes at its pace. " +
+        maker +
+        " can't cover it: add to " +
+        maker +
+        "'s budget so it can",
+    ]);
+    expect(await titles(LOW)).toEqual([]);
+    expect(await titles(ACCOUNTS.person)).toEqual([]);
+  });
+
+  it("tells the person when no agent above can cover it", async () => {
+    await world();
+    await funded(25e6);
+    await child(LOW, ACCOUNTS.agent);
+    await given(LOW, 10);
+    await spends(LOW, 8);
+    await tells(LOW);
+    expect(await titles(ACCOUNTS.agent)).toEqual([]);
+    expect(await titles(ACCOUNTS.person)).toEqual([
+      "mona/child" +
+        String(LOW) +
+        " has $2.00 left, about 5 minutes at its pace. No agent above it can cover it. Add to its budget to keep it going",
+    ]);
   });
 });
 

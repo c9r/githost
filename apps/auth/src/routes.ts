@@ -765,18 +765,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "budget",
     method: "GET",
-    path: "/budget/used",
+    path: "/budget/spare",
     accepts: [service(["auth"], "budget")],
     subrequests: 0,
     summary:
-      "What an agent used from this budget, for that agent's own pages (auth `budget`, for that agent): summed by `by` (total, session, goal or day) and model, of `sessions` and since the day `since`, when they're given.",
+      "For an agent below whose money is running low (its queue's budget/low): this agent's login, whether it can act on it now (not revoked, retired, stopped or out of money itself), and what it could hand on.",
   },
   {
     aspect: "budget",
-    method: "POST",
-    path: "/budget/ask",
-    accepts: [service(["auth"], "budget")],
-    subrequests: 6,
+    method: "PUT",
+    path: "/budget/children/:id",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 1,
     summary:
       "May a call to Claude go (auth's own for the agent's owner, POST /claude/spend)? `ended` once it was stopped or retired, `spent` when nothing is left of the budget it spends from, its own or one above it (POST /budget/below/ask there, 1, and 1 for each it's passed on to), else `go` and which budget that is. Nothing is held for the call: what it costs is written when it's known.",
   },
