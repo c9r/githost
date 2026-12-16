@@ -1460,6 +1460,7 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
 
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
+  ["/api/v3", "/api/v3"],
   ["/api/v3/agents/:owner/:name/grant", "/api/v3/agents/acceptance/w/grant"],
   ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/user/plan", "/api/v3/user/plan"],
@@ -1958,6 +1959,27 @@ const CASES: readonly Case[] = [
           ...(body === undefined ? {} : { body }),
         },
       );
+      return w;
+    },
+  })),
+  ...(
+    [
+      ["GET", "", undefined],
+      ["PUT", "", { remote: "github.com/c9r/pin", key: "SITE_TOKEN" }],
+      ["DELETE", "", undefined],
+      ["POST", "/push", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route: "/api/repos/:owner/:repo/mirror" + below,
+    name: "a repository's mirror: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin/mirror" + below, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
       return w;
     },
   })),
@@ -3570,6 +3592,7 @@ describe("each route's subrequest bound", () => {
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
+      "/api/v3": 3,
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
@@ -3624,6 +3647,8 @@ describe("each route's subrequest bound", () => {
       "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "/api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "/api/repos/:owner/:repo/mirror": 3 + 2,
+      "/api/repos/:owner/:repo/mirror/push": 3 + 2,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -4043,6 +4068,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/signin": 4,
       "POST /api/admin/signin/invites": 5,
       "GET /api/instance": 2,
+      "GET /api/v3": 3,
       "GET /api/me": 3 + Me.BOUNDS.viewerMe,
       "GET /api/signin": 2,
       "PUT /api/admin/instance": 4,
@@ -4075,6 +4101,10 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "PUT /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
       "DELETE /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "GET /api/repos/:owner/:repo/mirror": 3 + 2,
+      "PUT /api/repos/:owner/:repo/mirror": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/mirror": 3 + 2,
+      "POST /api/repos/:owner/:repo/mirror/push": 3 + 2,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,

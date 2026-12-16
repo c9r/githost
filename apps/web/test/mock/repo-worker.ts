@@ -83,8 +83,9 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
       .bind(Date.now() - 2 * 86_400_000, Date.now() - 86_400_000),
     // ada's agent builder-1, who opens pull requests in the repo stand-in's collab answers.
     db.prepare(
-      // old-bot is revoked, as auth's mock lists it: the directory's copy says so too.
-      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc, revoked, created_at) VALUES (1099511627777, 101, 'builder-1', 'builder-1', 0, 1793664000000), (1099511627779, 101, 'old-bot', 'old-bot', 1, NULL), (1099511627785, 101, 'x-sync', 'x-sync', 0, 1793664000000)",
+      // old-bot is revoked, as auth's mock lists it: the directory's copy says so too. ledger-bot,
+      // which builder-1 made, for the part of the tree below it.
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc, revoked, created_at) VALUES (1099511627777, 101, 'builder-1', 'builder-1', 0, 1793664000000), (1099511627779, 101, 'old-bot', 'old-bot', 1, NULL), (1099511627785, 101, 'x-sync', 'x-sync', 0, 1793664000000), (1099511627781, 101, 'ledger-bot', 'ledger-bot', 0, 1793664000000)",
     ),
     // builder-1 reaches 2 repositories as its home counted them (repo's agent_reach); old-bot
     // isn't counted yet.

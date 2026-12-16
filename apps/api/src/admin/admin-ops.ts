@@ -39,13 +39,18 @@ interface AdminCall {
   readonly request: Request;
 }
 
-/** What auth's meter charges a verify for an administrator's write. */
+/**
+ * What auth's meter charges a verify for an administrator's call: a write counts against the
+ * secondary limit on writes, as GitHub's does, and a read (GET, HEAD) doesn't, so an operator
+ * watching reclaim's state isn't refused their next write.
+ */
 const ADMIN_METER: Meter = {
   resource: "core",
   cost: 1,
   write: true,
   conditional: false,
 };
+const ADMIN_READ_METER: Meter = { ...ADMIN_METER, write: false };
 
 const unauthenticated = (): never => {
   throw new HttpError({
@@ -83,7 +88,10 @@ async function adminCaller(
   const req: CallerRequest = {
     ip,
     rid: request.headers.get("cf-ray") ?? crypto.randomUUID(),
-    meter: ADMIN_METER,
+    meter:
+      request.method === "GET" || request.method === "HEAD"
+        ? ADMIN_READ_METER
+        : ADMIN_METER,
     now: Date.now(),
   };
   const who = await authenticate(env, credential, req);

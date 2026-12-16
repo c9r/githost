@@ -49,7 +49,7 @@ import {
 import { env } from "./env.ts";
 import { RESOURCES } from "../config/all-resources.ts";
 import { LOCAL_ORIGIN } from "../config/resources.ts";
-import type { Role } from "../config/workers.ts";
+import { type Role, workerSpec } from "../config/workers.ts";
 import {
   buildSystem,
   migrateSystem,
@@ -334,7 +334,14 @@ try {
     // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
       ...projects,
-      ghLocalWorker({ GATEWAY: "githost-web", API: "githost-api" }),
+      ghLocalWorker({
+        GATEWAY: "githost-web",
+        API: "githost-api",
+        AUTH: {
+          worker: "githost-auth",
+          patterns: workerSpec("auth").apex ?? [],
+        },
+      }),
     ],
     port,
     persist: join(state, "workers"),

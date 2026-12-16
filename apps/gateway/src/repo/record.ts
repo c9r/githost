@@ -1278,7 +1278,7 @@ function putIssueFile(
   else if (f.kind === "comment") commentFileId(sql, f.path);
 }
 
-/** Comment files' ids start here (migrations/record/0019-file-comment-ids.sql): far above the database's. */
+/** Comment files' ids start here (migrations/record/0018-file-comment-ids.sql): far above the database's. */
 export const FILE_COMMENT_BASE = 1_500_000_000;
 
 /**
@@ -1361,7 +1361,7 @@ export function fileCommentById(
 }
 
 /**
- * An issue file's number (migrations/record/0016-file-numbers.sql): the next in the repository's
+ * An issue file's number (migrations/record/0015-file-numbers.sql): the next in the repository's
  * one issue and pull request sequence, the first time its path is indexed; kept after.
  */
 function numberFile(sql: SqlStorage, path: string): void {

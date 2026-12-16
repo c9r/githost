@@ -118,11 +118,17 @@ pub struct Concurrency {
 pub struct Triggers {
     pub push: Option<RefFilter>,
     pub pull_request: Option<PrFilter>,
+    /// `pull_request_target`: pull_request's filters, but the workflow is the default branch's own,
+    /// run at its tip with the base repository's standing (githost holds it in public repositories
+    /// until a repository admin allows it).
+    pub pull_request_target: Option<PrFilter>,
     pub workflow_dispatch: Option<Dispatch>,
     /// `merge_group`: `types` (only checks_requested) and branch filters on the queue's base branch.
     pub merge_group: Option<PrFilter>,
+    /// `release`: its `types`, or None for every type (GitHub's default).
+    pub release: Option<Option<Vec<String>>>,
     /// Events the runner doesn't judge: githost starts the ones for the default branch itself
-    /// (schedule, issues, issue_comment), and the rest (release, ...) are accepted and start nothing.
+    /// (schedule, issues, issue_comment), and the rest (workflow_run, ...) are accepted and start nothing.
     pub ignored: Vec<String>,
 }
 
@@ -257,14 +263,17 @@ impl Step {
     }
 }
 
-/// Events GitHub defines besides the ones judged here (push, pull_request, merge_group and
-/// workflow_dispatch), accepted so existing workflows parse. githost starts schedule, issues and
+/// GitHub's `release` activity types.
+pub const RELEASE_TYPES: &[&str] = &["published", "unpublished", "created", "edited", "deleted", "prereleased", "released"];
+
+/// Events GitHub defines besides the ones judged here (push, pull_request, pull_request_target,
+/// merge_group, release and workflow_dispatch), accepted so existing workflows parse. githost starts schedule, issues and
 /// issue_comment itself; the rest never fire.
 const GITHUB_EVENTS: &[&str] = &[
     "branch_protection_rule", "check_run", "check_suite", "create", "delete", "deployment", "deployment_status",
     "discussion", "discussion_comment", "fork", "gollum", "image_version", "issue_comment", "issues", "label",
     "milestone", "page_build", "public", "pull_request_review", "pull_request_review_comment",
-    "pull_request_target", "registry_package", "release", "repository_dispatch", "schedule", "status", "watch",
+    "registry_package", "repository_dispatch", "schedule", "status", "watch",
     "workflow_call", "workflow_run",
 ];
 
@@ -542,20 +551,24 @@ impl P {
                 self.check_filter(line, name, &f);
                 t.push = Some(f);
             }
-            "pull_request" => {
+            "pull_request" | "pull_request_target" => {
                 let mut f = PrFilter::default();
                 if let Some(c) = cfg {
-                    for (k, v) in self.map(c, "on.pull_request") {
+                    for (k, v) in self.map(c, &format!("on.{name}")) {
                         let key = k.key();
                         if key == "types" {
-                            f.types = Some(self.strings(v, "on.pull_request.types"));
+                            f.types = Some(self.strings(v, &format!("on.{name}.types")));
                         } else if key.starts_with("tags") || !self.ref_filter(&key, v, &mut f.refs) {
-                            self.err(k.line, format!("unknown key on.pull_request.{key} (allowed: types, branches, branches-ignore, paths, paths-ignore)"));
+                            self.err(k.line, format!("unknown key on.{name}.{key} (allowed: types, branches, branches-ignore, paths, paths-ignore)"));
                         }
                     }
                 }
                 self.check_filter(line, name, &f.refs);
-                t.pull_request = Some(f);
+                if name == "pull_request" {
+                    t.pull_request = Some(f);
+                } else {
+                    t.pull_request_target = Some(f);
+                }
             }
             "merge_group" => {
                 let mut f = PrFilter::default();
@@ -576,6 +589,30 @@ impl P {
                 self.check_filter(line, name, &f.refs);
                 t.merge_group = Some(f);
             }
+            "release" => {
+                let mut types = None;
+                if let Some(c) = cfg {
+                    for (k, v) in self.map(c, "on.release") {
+                        if k.key() != "types" {
+                            self.err(k.line, format!("unknown key on.release.{} (allowed: types)", k.key()));
+                            continue;
+                        }
+                        // Left empty (`types:`), it's GitHub's default: every type.
+                        if v.is_null() {
+                            continue;
+                        }
+                        let ts = self.strings(v, "on.release.types");
+                        if ts.is_empty() {
+                            self.err(v.line, "on.release.types: empty, so nothing would start it (leave types out for every type)");
+                        }
+                        if let Some(bad) = ts.iter().find(|t| !RELEASE_TYPES.contains(&t.as_str())) {
+                            self.err(v.line, format!("on.release.types: {bad:?} isn't a release type (allowed: {})", RELEASE_TYPES.join(", ")));
+                        }
+                        types = Some(ts);
+                    }
+                }
+                t.release = Some(types);
+            }
             "workflow_dispatch" => {
                 let mut d = Dispatch::default();
                 if let Some(c) = cfg {
@@ -594,7 +631,7 @@ impl P {
                 t.workflow_dispatch = Some(d);
             }
             other if GITHUB_EVENTS.contains(&other) => t.ignored.push(other.to_string()),
-            other => self.err(line, format!("unknown event {other:?} in on: (githost runs push, pull_request, merge_group and workflow_dispatch)")),
+            other => self.err(line, format!("unknown event {other:?} in on: (githost runs push, pull_request, pull_request_target, merge_group, release and workflow_dispatch)")),
         }
     }
 
