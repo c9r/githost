@@ -982,9 +982,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(["auth"], "budget"),
       service(FRONTS, "budget"),
     ],
-    subrequests: 3,
+    subrequests: 2,
     summary:
-      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself. One exhausted until now is told on its own Inbox (1), so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
+      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself. It's told on its own Inbox from its queue (budget/tell), after the answer, so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
   },
   {
     aspect: "budget",
