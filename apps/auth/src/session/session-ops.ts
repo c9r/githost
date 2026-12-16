@@ -2567,7 +2567,8 @@ async function sessionMoved(
   if (session === undefined || session.runner !== body.runner) return;
   const until = waitOf(body, now);
   let moment: Moment | undefined;
-  let caughtUp = false;
+  // Set inside the write below: a property, since a closure's assignment to a `let` isn't seen here.
+  const caught = { up: false };
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
@@ -2605,7 +2606,7 @@ async function sessionMoved(
     ) {
       moment = { moment: "resumed", why: null, until: null, detail: null };
       // Its maker isn't told: nothing happened to it, its home just hadn't heard.
-      caughtUp = true;
+      caught.up = true;
     }
     if (moment !== undefined)
       StreamOps.record(
@@ -2634,7 +2635,7 @@ async function sessionMoved(
     return after;
   });
   // Back at work after a wait or a refused wake, or ended unasked: whoever made it hears (1).
-  if (moment?.moment === "resumed" && !caughtUp)
+  if (moment?.moment === "resumed" && !caught.up)
     await tellMaker(
       access,
       context.entity,
