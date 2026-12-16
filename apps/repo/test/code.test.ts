@@ -97,6 +97,7 @@ async function repository(
           // The fake's answers are the engine's JSON, which the caller types.
           return Promise.resolve(answering(action, params) as Engine.Answer<T>);
         },
+        receiveNothing: () => Promise.reject(new Error("not a code read")),
         listPacks: () => Promise.reject(new Error("not a code read")),
         deletePacks: () => Promise.reject(new Error("not a code read")),
         putPack: () => Promise.reject(new Error("not a code read")),
