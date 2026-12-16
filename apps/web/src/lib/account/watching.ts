@@ -17,6 +17,47 @@ import type { Services } from "../services/request";
 /** How many watches a page lists (at most MAX_LOOKUP, so one directory read names them). */
 export const WATCH_PAGE = 50;
 
+/** The one thing a watch waits on, as the page shows it. */
+export interface WaitsOn {
+  readonly words: string;
+  /** Its page, under its repository's. */
+  readonly path: string;
+  readonly why: string;
+  readonly expiresAt: number;
+}
+
+/** A thing (`run/41`) in words, with its page. */
+function waitsOn(once: {
+  readonly thing: string;
+  readonly why: string;
+  readonly expiresAt: number;
+}): WaitsOn {
+  const [kind = "", id = ""] = once.thing.split("/", 2);
+  const rest = { why: once.why, expiresAt: once.expiresAt };
+  switch (kind) {
+    case "run":
+      return {
+        words: `Build ${id} to finish`,
+        path: `actions/runs/${id}`,
+        ...rest,
+      };
+    case "commit":
+      return {
+        words: `Builds of ${id.slice(0, 7)} to finish`,
+        path: `commit/${id}`,
+        ...rest,
+      };
+    case "pull":
+      return {
+        words: `Pull request #${id} to merge or close`,
+        path: `pull/${id}`,
+        ...rest,
+      };
+    default:
+      return { words: `Issue #${id} to close`, path: `issues/${id}`, ...rest };
+  }
+}
+
 /** A watch as the page shows it. */
 export interface MyWatch {
   readonly id: string;
@@ -25,6 +66,8 @@ export interface MyWatch {
   /** Its repository's `owner/name`; null when the directory no longer has it. */
   readonly repo: string | null;
   readonly paths: readonly string[];
+  /** What it waits on, once, in place of paths: in words, with its page; null: it watches paths. */
+  readonly once: WaitsOn | null;
   /** The branch it follows, as given; null: the default branch, whichever it is. */
   readonly ref: string | null;
   /** When its thread last turned unread; null: never. */
@@ -83,6 +126,7 @@ export async function myWatches(
         repoId: w.repoId,
         repo: r === undefined ? null : `${r.owner}/${r.name}`,
         paths: w.paths,
+        once: w.once === undefined ? null : waitsOn(w.once),
         ref: w.ref,
         lastRangAt: w.lastRangAt,
       };

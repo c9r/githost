@@ -180,6 +180,12 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         "Alice <7+alice@noreply.githost.test>"
     );
 
+    // githost's MCP is where githost said, which isn't the host its API is on.
+    let mcp: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("sessions/s-alice-1/mcp.json")).unwrap())
+            .unwrap();
+    assert_eq!(mcp["mcpServers"]["githost"]["url"], support::MCP_URL);
+
     // The session's settings: the platform's, built from nothing.
     let settings: serde_json::Value = serde_json::from_slice(
         &std::fs::read(r.home.join("sessions/s-alice-1/settings.json")).unwrap(),

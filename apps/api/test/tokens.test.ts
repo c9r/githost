@@ -195,6 +195,36 @@ describe("REST v3 tokens", () => {
     expect((await call(w, "GET", path, {})).status).toBe(401);
   });
 
+  it("lists the runners one registered, with whose each is, a page at a time", async () => {
+    const w = world();
+    const path = "/api/v3/user/tokens/" + TOKEN_ID + "/runners";
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", path + "?after=09&limit=2", { auth });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({
+      runners: [
+        {
+          id: "0a",
+          name: "laptop",
+          owner: "mona",
+          at: new Date(1_700_000_000_000).toISOString(),
+        },
+        // An owner the directory no longer names.
+        {
+          id: "0b",
+          name: "ci",
+          owner: null,
+          at: new Date(1_700_000_000_001).toISOString(),
+        },
+      ],
+      next: "0b",
+    });
+    expect(toAccount(w)).toEqual([
+      ["a102", "GET", "/tokens/" + TOKEN_ID + "/runners?after=09&limit=2"],
+    ]);
+    expect((await call(w, "GET", path, {})).status).toBe(401);
+  });
+
   it("revokes one, 204; a stranger is refused", async () => {
     const w = world();
     const r = await call(w, "DELETE", "/api/v3/user/tokens/" + TOKEN_ID, {

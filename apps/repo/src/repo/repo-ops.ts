@@ -12,7 +12,9 @@ import * as ForksOps from "../forks/forks-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as RecordOps from "../record/record-ops.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
@@ -69,7 +71,8 @@ const validName = (name: string): boolean =>
 /**
  * POST /: construct. The caller (RepoService's create) has reserved the slot and claimed the name;
  * the slot's settle (`reservationId`) is queued in the same transaction, so it's counted once the
- * repository exists, however late the Tenant answers.
+ * repository exists, however late the Tenant answers. `restorer`, a site administrator making it for a backup
+ * under someone else's name, is recorded, so its owner can see who did.
  */
 function constructRepo(
   context: ConstructContext,
@@ -78,6 +81,7 @@ function constructRepo(
   now: number,
   fork: ForkPart | null = null,
   makers: readonly number[] = [],
+  restorer: number | null = null,
 ): Repo.Val {
   if (!validName(def.name)) return invalid("name", "Invalid repository name");
   return context.storage.transactionSync(() => {
@@ -92,12 +96,14 @@ function constructRepo(
       context,
       {
         type: "repo.created",
-        actor: null,
+        actor:
+          restorer === null ? null : { accountId: restorer, ownerId: null },
         subject: { kind: "repo", id: String(def.repoId) },
         payload: {
           name: def.name,
           visibility: def.visibility,
           parentId: def.parentId ?? null,
+          ...(restorer === null ? {} : { restore: true }),
         },
       },
       now,
@@ -139,6 +145,7 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
     inside: answer.inside,
     ...(answer.visitor === true ? { visitor: true } : {}),
     record: RecordSql.hasRecord(sql),
+    issueFiles: RecordOps.keepsIssueFiles(sql),
     usage,
   };
 }
@@ -162,8 +169,9 @@ const ACCEPTANCE_ORG_ID = 1;
 /**
  * PATCH /: an edit. A rename claims the new name in D1's directory first (repo is its one writer),
  * so a name the owner already uses is refused before anything here changes; if the row's own write
- * then fails, the directory holds the new name and a repeated rename settles it. At most 2
- * subrequests: can() and the directory.
+ * then fails, the directory holds the new name and a repeated rename settles it. A new
+ * default branch's register.ts is registered as a push of it would be. At most 4 subrequests: can(),
+ * the directory, and for a new default branch the engine and the hooks leaf.
  */
 async function editRepo(
   access: Repo.ContextAccess,
@@ -204,6 +212,13 @@ async function editRepo(
     context.entity.ownerId === ACCEPTANCE_ORG_ID
   )
     return invalid("visibility", "acceptance repositories are always private");
+  const hooks =
+    edit.defaultBranch !== undefined &&
+    edit.defaultBranch !== context.entity.defaultBranch
+      ? await PushHooksWrite.judgeSwitch(access, edit.defaultBranch, now)
+      : null;
+  if (hooks !== null && "refused" in hooks)
+    return invalid("default_branch", hooks.refused);
   if (edit.name !== undefined && edit.name !== context.entity.name) {
     const renamed = await context.ports.directory.rename(
       context.entity.repoId,
@@ -217,6 +232,7 @@ async function editRepo(
   }
   return context.storage.transactionSync(() => {
     const current = liveRow(context);
+    if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, now);
     const after = RepoSql.update(context.sql, current, edit, now);
     RecordEvent.event(
       context,

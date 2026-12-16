@@ -18,6 +18,7 @@
   "exports": {
     "./contract": "./src/contract.ts",
     "./client": "./src/client.ts",
+    "./sandbox": "./src/sandbox.ts",
     "./types": "./src/types.ts"
   },
   "dependencies": {

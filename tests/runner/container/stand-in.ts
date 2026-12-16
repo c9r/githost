@@ -23,7 +23,9 @@ type Body = {
 type Answer = { text: string } | { command: string };
 
 const blocks = (m: Message): Block[] =>
-  typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
+  typeof m.content === "string"
+    ? [{ type: "text", text: m.content }]
+    : m.content;
 const textOf = (m: Message): string =>
   blocks(m)
     .map((b) => (b.type === "text" ? (b.text ?? "") : ""))
@@ -33,27 +35,42 @@ function answer(body: Body): Answer {
   const last = body.messages.filter((m) => m.role === "user").at(-1);
   if (last === undefined) return { text: "ok" };
   const result = blocks(last).find((b) => b.type === "tool_result");
-  if (result !== undefined) return { text: `It printed: ${JSON.stringify(result.content)}` };
+  if (result !== undefined)
+    return { text: `It printed: ${JSON.stringify(result.content)}` };
   const said = textOf(last);
   // Claude Code asks what state the session is in after each turn, and wants JSON.
   if (JSON.stringify(body.system ?? "").includes("which of four states"))
-    return { text: '{"state":"done","detail":"answered","tempo":"idle","output":{}}' };
+    return {
+      text: '{"state":"done","detail":"answered","tempo":"idle","output":{}}',
+    };
   const run = /^RUN (.+)$/m.exec(said)?.[1];
-  if (run !== undefined && body.tools?.some((t) => t.name === "Bash")) return { command: run };
+  if (run !== undefined && body.tools?.some((t) => t.name === "Bash") === true)
+    return { command: run };
   if (/^RECALL$/m.test(said)) {
     const notes = body.messages
       .filter((m) => m.role === "user")
       .flatMap((m) => [...textOf(m).matchAll(/^REMEMBER (.+)$/gm)])
       .map((m) => m[1]);
-    return { text: `I remember: ${notes.join("; ") || "nothing"}` };
+    return {
+      text: `I remember: ${notes.length > 0 ? notes.join("; ") : "nothing"}`,
+    };
   }
   return { text: /^REMEMBER /m.test(said) ? "Noted." : "ok" };
 }
 
-const answers: (Answer & { model: string; messages: number; tools: string[]; said: string })[] = [];
+const answers: (Answer & {
+  model: string;
+  messages: number;
+  tools: string[];
+  said: string;
+})[] = [];
 let n = 0;
 
-async function handle(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+async function handle(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+): Promise<void> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
   if (req.method !== "POST" || path !== "/v1/messages") {
@@ -73,7 +90,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, path: string): 
     model: `${body.model} ${body.output_config?.effort ?? "none"}`,
     messages: body.messages.length,
     tools: (body.tools ?? []).map((t) => t.name),
-    said: textOf(body.messages.filter((m) => m.role === "user").at(-1) ?? { role: "user", content: "" }).slice(0, 300),
+    said: textOf(
+      body.messages.filter((m) => m.role === "user").at(-1) ?? {
+        role: "user",
+        content: "",
+      },
+    ).slice(0, 300),
   });
   n++;
   const tool = "command" in a;
@@ -101,8 +123,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, path: string): 
   }
   res.writeHead(200, { "content-type": "text/event-stream" });
   const send = (type: string, o: object): void =>
-    void res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...o })}\n\n`);
-  send("message_start", { message: { ...base, content: [], stop_reason: null, usage } });
+    void res.write(
+      `event: ${type}\ndata: ${JSON.stringify({ type, ...o })}\n\n`,
+    );
+  send("message_start", {
+    message: { ...base, content: [], stop_reason: null, usage },
+  });
   send("content_block_start", {
     index: 0,
     content_block: tool ? { ...block, input: {} } : { type: "text", text: "" },
@@ -112,7 +138,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, path: string): 
     delta: tool
       ? {
           type: "input_json_delta",
-          partial_json: JSON.stringify({ command: a.command, description: "Run it" }),
+          partial_json: JSON.stringify({
+            command: a.command,
+            description: "Run it",
+          }),
         }
       : { type: "text_delta", text: a.text },
   });

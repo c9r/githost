@@ -8,6 +8,7 @@ import {
   dispatch,
   maxSubrequests,
   raw,
+  service,
   type Route,
 } from "@githost/lib/route-table";
 
@@ -73,6 +74,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/events",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?repo=owner/name&actor=login&after=cursor&wait=s&before=older&limit=: what happened in the repositories the caller reads, oldest first, {events, cursor, older, omitted?, joined?}: the names asked for (1), Repo's GET / with repo= (1), repo's merged reads, which wait (1), and the page's names, or the head for a 410 (1) (rest feed). 410 {cursor} past the feed's window; 401 for anonymous without repo=; 503 when an owner's feed doesn't answer a first page.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/user/decisions",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -87,6 +97,15 @@ const ADMIN_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "?limit (≤500)&after (an id): every ready repository on the instance, by id, from the directory's primary (1), after the caller and auth's GET /service/site-admin (1). 200 [{name, full_name, id, createdAt}], a full page linking the next.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{owner, name}: an empty private repository made under any person or organization, for a backup to be restored into; the administrator gets no role on it. After the caller and auth's site-admin (1): the owner from the directory's primary (1), RepoService's create on S(api, admin) (1). 201 {name, full_name, id}; 400 a malformed body; 403 over the owner's limit; 404 no such owner; 409 a deleted repository holds the name; 422 a name taken or invalid.",
   },
   {
     aspect: "admin",
@@ -158,7 +177,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{role, refs?, paths?}: a direct grant restored from a backup, with no invitation (the repository as `owner%2Fname`, an agent as `owner/name`). After the caller and auth's site-admin (1): the repository and grantee from the directory's primary (1), its Tenant (1), the Tenant's PUT /reach/restore (1). 200 {name, role, permission, refs, paths, restore: true}; 400 for a malformed grant; 404 for no such repository, user or agent.",
+      "{role, refs?, paths?}: a direct grant restored from a backup, with no invitation (the repository as `owner%2Fname`, an agent as `owner/name`). After the caller and auth's site-admin (1): the repository and grantee from the directory's primary (1), its Tenant (1), the Tenant's PUT /reach/restore (1). 200 {name, role, permission, refs, paths, restore: true}. `{role: null}` shuts an agent out again as the backup had it: 200 {name, role: null, restore: true}. 400 for a malformed grant, or a person shut out; 404 for no such repository, user or agent.",
   },
   {
     aspect: "admin",
@@ -847,6 +866,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next. Who can write there only (the Repo decides).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removed",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who removed kept tips before they expired, newest first: the ref, when, how many and by whom, never a SHA: rest archivedRemovals (≤3). Link rel=next. Who can write there only (the Repo decides).",
   },
   {
     aspect: "rest",
@@ -2646,6 +2674,33 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/collaborators",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the repository's direct grants as they stand, after ?after= (the last page's next): {collaborators: [{login, role, refs, paths}], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/teams",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository maintainer's). A page of the repository's team grants as they stand, after ?after=: {teams: [{slug, role}], next}. The repository (1), its owner's Tenant (1). 400 a bad after.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/shut-out",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the agents shut out of the repository as they stand, after ?after=: {agents: [login], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/repos/:owner/:repo/export/:id/objects",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
@@ -2696,6 +2751,33 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A page of a table at the moment, after ?after= (a row number): RepoService (1), and for `people` one directory read there. 400 a bad after; 404 a table not in the export; 409 githost upgraded meanwhile. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/collaborators",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the repository's direct grants as they stand, after ?after= (the last page's next): {collaborators: [{login, role, refs, paths}], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/teams",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository maintainer's). A page of the repository's team grants as they stand, after ?after=: {teams: [{slug, role}], next}. The repository (1), its owner's Tenant (1). 400 a bad after. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/shut-out",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the agents shut out of the repository as they stand, after ?after=: {agents: [login], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",
@@ -3601,6 +3683,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/tokens/:token_id/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The runners one of the caller's tokens registered, for them or an organization, revoked token or not, by id (?after=&limit=, ≤100 a page): auth's GET /tokens/:id/runners (1), which takes a full credential, and their owners' names (1). 200 {runners: [{id, name, owner, at}], next}.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:login/tokens",
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
@@ -3660,6 +3751,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{amount_usd}: fund the agent: the agent by login (1), auth's POST /budget/fund (1), which decides who may (an agent out of the budget it spends from; never the agent itself).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/usage",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "What the agent used and spent by day, the last `days` (30 when none is asked, at most 92): the agent by login (1), auth's GET /usage/days (1), which decides who may read.",
   },
   {
     aspect: "principals",
@@ -3776,6 +3876,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
  * no call, and goes to repo's service. No caller step: the claims are repo's, not a credential.
  */
 const RUNNER_ROUTES: readonly Route[] = [
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/keys/use",
+    accepts: [service(["engine"], "key")],
+    subrequests: 1,
+    summary:
+      "May the request an agent's container is about to make carry this saved key now: {key, host, method, path, headers}, to the repository's keys object (1; its own 1). {may: true, box, where} or {may: false, message}.",
+  },
   {
     aspect: "runner",
     method: "GET",

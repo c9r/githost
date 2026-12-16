@@ -17,6 +17,7 @@ import {
   writer,
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
@@ -68,6 +69,18 @@ function settled(
   const s = review.state;
   if (s === "APPROVED" || s === "CHANGES_REQUESTED")
     DecisionsOps.settleBy(access, acting, review.pull, s, now);
+}
+
+/** `?order=`: asc, the default, or desc (newest first); 400 for another. */
+function orderOf(url: URL): Pulls.PageOrder {
+  const v = url.searchParams.get("order");
+  if (v === null || v === "asc") return "asc";
+  if (v === "desc") return "desc";
+  throw new HttpError({
+    status: 400,
+    type: "contract",
+    message: "order must be asc or desc",
+  });
 }
 
 /** Every route of PULLS_ROUTES: the row, the caller, one op. */
@@ -307,14 +320,18 @@ async function routePulls(
         number(),
       );
       return json(
-        PullsOps.readPullPage(access, readerOf(access, answer), number(), {
-          // Checked here (400), read again by the window.
-          timelineAfter:
-            Parse.timelineCursor(url, "timeline_after") === undefined
-              ? undefined
-              : (url.searchParams.get("timeline_after") ?? undefined),
-          timelineFrom: Parse.queryInt(url, "timeline_from"),
-        }),
+        IssuesOps.withholdPage(
+          access,
+          answer.withheld,
+          PullsOps.readPullPage(access, readerOf(access, answer), number(), {
+            // Checked here (400), read again by the window.
+            timelineAfter:
+              Parse.timelineCursor(url, "timeline_after") === undefined
+                ? undefined
+                : (url.searchParams.get("timeline_after") ?? undefined),
+            timelineFrom: Parse.queryInt(url, "timeline_from"),
+          }),
+        ),
       );
     }
     case "PATCH /pulls/:number(\\d+)": {
@@ -389,6 +406,7 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          orderOf(url),
         ),
       );
     }
@@ -615,6 +633,7 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, Pulls.PAGE_THREADS),
+          orderOf(url),
         ),
       );
     }

@@ -16,6 +16,7 @@ import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
+import { postRestoredRepo } from "./admin/admin-restored-repo.ts";
 import * as AdminNotifyStats from "./admin/admin-notify-stats.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
@@ -58,6 +59,7 @@ import {
   settleRate,
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
+import * as KeyOps from "./runner/key-ops.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
 import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
@@ -208,7 +210,11 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   const get =
     routing.request.method === "GET" || routing.request.method === "HEAD";
   if (s.length === 1 && s[0] === "repos")
-    return get ? await AdminLists.getInstanceRepos(call) : notAllowed();
+    return get
+      ? await AdminLists.getInstanceRepos(call)
+      : routing.request.method === "POST"
+        ? await postRestoredRepo(call)
+        : notAllowed();
   // One account as a backup carries it (an agent's `owner/name` as one segment, `owner%2Fname`).
   if (s.length === 2 && s[0] === "accounts" && s[1] !== undefined)
     return get
@@ -319,6 +325,7 @@ const UNDER_USER = new Set([
   "repository_invitations",
   "adopt",
   "budget",
+  "usage",
   "messages",
 ]);
 
@@ -515,6 +522,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await MessagesOps.postMessage(call, login);
     if (what === "budget" && rest.length === 0 && login.includes("/"))
       return await SessionsOps.budgetRoute(call, login);
+    if (what === "usage" && rest.length === 0 && login.includes("/"))
+      return await SessionsOps.usageRoute(call, login);
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
@@ -541,6 +550,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "agents"
   )
     return await get(() => TokensOps.getTokenAgents(call, c));
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "tokens" &&
+    c !== undefined &&
+    s[3] === "runners"
+  )
+    return await get(() => TokensOps.getTokenRunners(call, c));
   if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
     return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (
@@ -944,6 +961,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await ReposOps.deleteArchivedRefs(call, b, c);
       return await get(() => ReposOps.getArchivedRefs(call, b, c));
     }
+    if (
+      tail.length === 2 &&
+      tail[0] === "archived-refs" &&
+      tail[1] === "removed"
+    )
+      return await get(() => ReposOps.getArchivedRemovals(call, b, c));
     if (
       tail.length === 2 &&
       tail[0] === "archived-refs" &&
@@ -1810,6 +1833,11 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
+  // The engine's question about a saved key (key-ops.ts).
+  if (s.length === 2 && ci === "keys" && dispatches === "use")
+    return routing.request.method === "POST"
+      ? await KeyOps.postKeyUse(routing)
+      : notAllowed();
   // download-artifact's reads: …/dispatches/:id/runs/:runId/artifacts, …/dispatches/:id/artifacts/:id/zip.
   if (
     s.length === 6 &&
@@ -2017,6 +2045,15 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
   if (v3 === "me" && isPathEnd(rest))
     return routing.request.method === "GET" || routing.request.method === "HEAD"
       ? await RestOps.getMe({
+          env: routing.env,
+          request: routing.request,
+          url: routing.url,
+        })
+      : notAllowed();
+  // What happened in the repositories the caller reads, followed by a cursor (docs/api/events.md).
+  if (v3 === "events" && isPathEnd(rest))
+    return routing.request.method === "GET" || routing.request.method === "HEAD"
+      ? await ReposOps.getFeed({
           env: routing.env,
           request: routing.request,
           url: routing.url,

@@ -235,6 +235,18 @@ class AccountDomain extends DurableObject<Env> {
           params["tokenId"] ?? "",
           request,
         );
+      case "GET /tokens/:tokenId/runners":
+        return CredentialDomain.getTokenRunners(
+          access,
+          params["tokenId"] ?? "",
+          url.searchParams,
+        );
+      case "POST /tokens/:tokenId/runners":
+        return await CredentialDomain.postTokenRunner(
+          access,
+          params["tokenId"] ?? "",
+          request,
+        );
       case "POST /tokens/replace":
         return await AgentsDomain.postTokensReplace(access);
       case "POST /tokens/made-by":
@@ -371,6 +383,8 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "POST /session/usage":
         return await UsageDomain.postUsage(access, request);
+      case "GET /usage/days":
+        return UsageDomain.getDays(access, url);
       case "GET /budget":
         return BudgetDomain.getBudget(access, url);
       case "PUT /budget/children/:id":

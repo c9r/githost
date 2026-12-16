@@ -100,6 +100,7 @@ export function makeKeys(): KeySet {
   const principal = ed25519Ring();
   const vapid = vapidKeysSync();
   const claude = x25519Ring();
+  const saved = x25519Ring();
   return {
     service,
     servicePublic: JSON.stringify(servicePublic),
@@ -117,6 +118,10 @@ export function makeKeys(): KeySet {
       // half (CLAUDE_PUBLIC_KEYS) and can't read what it keeps.
       CLAUDE_KEYS: JSON.stringify(claude.ring),
       CLAUDE_PUBLIC_KEYS: JSON.stringify(claude.public),
+      // What opens the keys people save for their programs, the engine's alone; repo seals to the public
+      // half and can't read what it keeps (apps/repo/src/keys).
+      KEYS_PRIVATE_KEYS: JSON.stringify(saved.ring),
+      KEYS_PUBLIC_KEYS: JSON.stringify(saved.public),
       VAPID_KEYS: JSON.stringify(vapid),
       VAPID_PUBLIC_KEY: vapid.publicKey,
     },

@@ -85,6 +85,12 @@ interface PullAnswer {
    * it scanned (its `cursor` is non-null only when it stopped with more to read).
    */
   readonly head?: number | undefined;
+  /**
+   * Events and reviews: the permissions the reader's token or grant lacks, whose items aren't here
+   * (event-permissions.ts), by GitHub's names. Absent when it lacks none, or asked of one repository
+   * a visitor reads whole.
+   */
+  readonly withheld?: readonly string[] | undefined;
   /** The reader's role signature in this Tenant, as the rule computed it now; NO_SIG: never cache. */
   readonly sig: string;
   readonly epoch: number;

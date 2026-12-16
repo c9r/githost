@@ -5,12 +5,14 @@ import type {
   Queue,
   R2Bucket,
 } from "@cloudflare/workers-types";
+import type { ContainerDomain } from "./container-domain.ts";
 import type { EngineDomain } from "./engine-domain.ts";
+import type { RunnerDomain } from "./runner-domain.ts";
 
 interface EngineEnv {
   readonly EngineDomain: DurableObjectNamespace<EngineDomain>;
-  readonly RunnerDomain: DurableObjectNamespace;
-  readonly ContainerDomain: DurableObjectNamespace;
+  readonly RunnerDomain: DurableObjectNamespace<RunnerDomain>;
+  readonly ContainerDomain: DurableObjectNamespace<ContainerDomain>;
   /** Agents' home folders, saved from their containers: `<runner id>/<name>` (agent-egress.ts). */
   readonly folders: R2Bucket;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */
