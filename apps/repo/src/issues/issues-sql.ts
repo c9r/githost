@@ -83,6 +83,9 @@ type IssueRow = {
   readonly mergedAt: number | null;
   readonly version: number;
   readonly comments: number;
+  /** Its column on the repository's board, where it was moved (migration 11); null for none. */
+  readonly boardState: string | null;
+  readonly boardRank: string | null;
 };
 
 const ISSUE_COLUMNS =
@@ -91,7 +94,7 @@ const ISSUE_COLUMNS =
   "i.state_reason AS stateReason, i.locked, i.lock_reason AS lockReason, i.milestone, " +
   "i.created_at AS createdAt, i.updated_at AS updatedAt, i.closed_at AS closedAt, " +
   "i.closed_by_id AS closedById, i.closed_by_owner_id AS closedByOwnerId, " +
-  "i.merged_at AS mergedAt, i.version, " +
+  "i.merged_at AS mergedAt, i.version, i.board_state AS boardState, i.board_rank AS boardRank, " +
   "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments";
 
 type LabelRow = {
@@ -486,7 +489,7 @@ type IssueUpdate = IssueRowKey & {
   /** Its column on the repository's board (null: none, where its state puts it); a close or reopen without one clears it. */
   readonly boardState?: string | null | undefined;
   /** Its order in that column. */
-  readonly boardRank?: number | null | undefined;
+  readonly boardRank?: string | null | undefined;
   readonly updatedAt: Repo.Millis;
 };
 

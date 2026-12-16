@@ -28,6 +28,8 @@ import * as AnswersOps from "../src/answers/answers-ops.ts";
 import * as AnswersActor from "../src/answers/answers-actor.ts";
 import * as AnswersSql from "../src/answers/answers-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -1453,6 +1455,90 @@ describe("record: the board, similar issues, and decision files", () => {
       ["todo", [card(doing), card(later), card(first)]],
       ["doing", []],
       ["done", [card(shut)]],
+    ]);
+  });
+
+  it("moves a numbered issue on the board where it's kept, closing it in the closed column, with its move in its timeline", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const open = (title: string, minutes: number) => {
+        const n = IssuesSql.allocateNumber(sql, "issue", null, T0);
+        sql.exec(
+          "INSERT INTO issues (number, title, author_id, author_relation, created_at, updated_at) VALUES (?, ?, 1, 'owner', ?, ?)",
+          n,
+          title,
+          T0 + minutes * 60_000,
+          T0 + minutes * 60_000,
+        );
+        return n;
+      };
+      const acting = (role: "read" | "triage"): Issues.Acting =>
+        recorded({
+          actor: { accountId: 7, ownerId: null },
+          relation: "collaborator",
+          role,
+          act: actOf(7, null, { role }),
+        });
+      const columns = { closed: "done", first: "todo" };
+      const a = open("First", 1);
+      const b = open("Second", 2);
+      const refused = (() => {
+        try {
+          IssuesOps.placeOnBoard(
+            access,
+            acting("read"),
+            [{ number: a, column: "doing" }],
+            columns,
+            T0,
+          );
+          return null;
+        } catch (e) {
+          return e instanceof HttpError ? e.status : "other";
+        }
+      })();
+      IssuesOps.placeOnBoard(
+        access,
+        acting("triage"),
+        [
+          { number: a, column: "doing", rank: "2" },
+          { number: b, column: "done" },
+        ],
+        columns,
+        T0 + 10,
+      );
+      const lay = (x: Record_.Board) =>
+        x.columns.map((c) => [
+          c.value,
+          c.cards.map((k) => [k.number, k.rank, k.movable]),
+        ]);
+      return {
+        numbers: [a, b],
+        refused,
+        board: lay(RecordOps.board(access, "", null, T0, null, () => null)),
+        states: [a, b].map((n) => IssuesSql.selectRow(sql, n)?.state),
+        events: sql
+          .exec<{ number: number; event: string; data: string }>(
+            "SELECT number, event, data FROM issue_events ORDER BY event_id",
+          )
+          .toArray()
+          .map((r) => {
+            const d = JSON.parse(r.data) as { from?: string; column?: string };
+            return [r.number, r.event, d.from ?? null, d.column ?? null];
+          }),
+      };
+    });
+    const [a, b] = out.numbers;
+    expect(out.refused).toBe(403);
+    expect(out.board).toEqual([
+      ["todo", []],
+      ["doing", [[a, "2", true]]],
+      ["done", [[b, null, true]]],
+    ]);
+    expect(out.states).toEqual(["open", "closed"]);
+    // Moved from where it stood (the first open column); the closed one says it closed, no more.
+    expect(out.events).toEqual([
+      [a, "moved_columns_in_project", "todo", "doing"],
+      [b, "closed", null, null],
     ]);
   });
 

@@ -873,6 +873,13 @@ interface Written {
   readonly number: number | null;
 }
 
+/** PATCH /record/cards: a move's first card; `commit` null for numbered issues alone, which commit nothing. */
+interface Moved {
+  readonly path: string;
+  readonly commit: string | null;
+  readonly number: number | null;
+}
+
 /** POST /record/issues with `issues`: the files opened, in order, by one commit. */
 interface IssuesWritten {
   readonly commit: string;
@@ -985,6 +992,7 @@ const COUNTS_VALUE_CHARS = 100;
 
 export type {
   CardMove,
+  Moved,
   CardMoves,
   Asked,
   Question,

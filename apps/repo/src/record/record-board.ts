@@ -82,7 +82,7 @@ function numberedArm(state: "open" | "closed"): string {
     "json_object('labels', json((SELECT json_group_array(l.name) FROM issue_labels il JOIN labels l ON l.label_id = il.label_id AND l.deleted_at IS NULL WHERE il.number = i.number))), " +
     "i.updated_at, i.created_at, NULL, 0, NULL, NULL, i.number, " +
     (state === "closed" ? "'closed'" : "COALESCE(i.board_state, 'open')") +
-    ", CAST(i.board_rank AS TEXT), " +
+    ", i.board_rank, " +
     "(SELECT json_group_array(a.account_id) FROM issue_assignees a WHERE a.number = i.number) " +
     "FROM issues i INDEXED BY issues_state WHERE i.state = '" +
     state +
@@ -443,8 +443,12 @@ function readBoard(
       ...family(r.path, r.project),
       ...(r.who0 === null
         ? moves(writes, r)
-        : // A numbered issue: moving it is the next piece (projects-ux), so it reads as not moved here.
-          { movable: false, held: null, accounts: accountsOf(r.who0) }),
+        : // A numbered issue: on no branch, so whoever moves cards here moves it (triage, PATCH /record/cards).
+          {
+            movable: writes !== null,
+            held: null,
+            accounts: accountsOf(r.who0),
+          }),
     });
   }
   const columns: Record_.Column[] = [];
