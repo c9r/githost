@@ -260,13 +260,10 @@ error as `<path>:<line>: <message>`, such as
 Actions come from github.com. With a 404, check that the repository is public and that the branch,
 tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
 
-### `uses: <action> can't run here: it runs a Docker container …`
-Docker actions, `container:` and `services:` aren't built yet. Use an action that runs in JavaScript,
-or do the same in a `run:` step. [Steps](ci.md#steps)
-
-### `sudo: this job shares its container, so it cannot become root …`
-Install what the job needs without root: with a setup action, or a download into `$RUNNER_TEMP` that
-you add to `$GITHUB_PATH`. [What's installed](ci.md#actions-from-github)
+### `… needs Docker, which a job can't have while it shares its machine …`
+The job ran on a runner someone started on a machine of their own, where jobs run side by side. There,
+use an action that runs in JavaScript, or do the same in a `run:` step.
+[Isolation](ci.md#isolation)
 
 ### `jobs.<id>.runs-on: <label> asks for macOS, and githost doesn't have macOS runners yet …`
 githost runs jobs on x86 Linux only. A job that asks for macOS, Windows, ARM, a machine of your own
@@ -293,8 +290,8 @@ the 1st (UTC), or after an upgrade; running jobs finish.
 No runner has picked the run up. Whoever runs the instance checks the runner; re-run it once it's
 up.
 
-### `No sandbox on this runner`
-The runner can't isolate jobs, so it runs none. Whoever runs it installs a sandbox (bubblewrap on
+### `This runner has no working sandbox …`
+The runner can't keep jobs apart, so it runs none. Whoever runs it installs a sandbox (bubblewrap on
 Linux). [Isolation](ci.md#isolation)
 
 ### `waiting: this repository already has <n> dispatches in progress, the most it runs at once`
@@ -367,7 +364,7 @@ so it can't commit files, for one. [What the app can do](connect.md#what-the-app
 [Installing your own githost isn't ready yet](../selfhost/index.md), so the deploy command's errors
 aren't listed here. These two can happen on any instance.
 
-- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, where bubblewrap can't start, the container itself is the boundary (one container per dispatch, each job a user of its own), and that needs the runner to start as root: the refusal there means it didn't. A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md), *Isolation*).
+- **CI jobs fail with "This runner has no working sandbox"**: a runner on a machine of your own runs jobs side by side, and refuses to without a sandbox, so that a job can't read other jobs' files. Every job log's first lines say which it ran under. On Linux it needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md#isolation)).
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](repositories.md#large-pushes).
 
 ## Related
