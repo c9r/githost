@@ -1521,3 +1521,117 @@ describe("what's refused", () => {
     });
   });
 });
+
+describe("a CI job", () => {
+  /** Repo's ci/pump, as it starts or ends a job. */
+  const pump = async (
+    repoId: number,
+    method: "PUT" | "DELETE",
+    jobId: number,
+    body?: unknown,
+  ) =>
+    call<Keys.JobAnswer>(
+      keysOf(repoId),
+      await testSeal({
+        iss: "repo",
+        key: TEST_KEYS.repoPrivate,
+        sub: { kind: "service", purpose: "keys", anonymous: true },
+      }),
+      method,
+      "/jobs/" + String(jobId),
+      body,
+    );
+  /** The engine, for the job's container. */
+  const jobAsks = async (repoId: number, job: number, uses: Keys.Use[]) =>
+    (
+      await ok(
+        call<Keys.UseAnswer>(
+          keysOf(repoId),
+          await testSeal({
+            iss: "engine",
+            key: TEST_KEYS.enginePrivate,
+            sub: { kind: "service", purpose: "job-key", anonymous: true },
+          }),
+          "POST",
+          "/use",
+          { job, uses },
+        ),
+      )
+    ).answers.map((a) => a.may);
+  const HOUR = 3_600_000;
+
+  it("uses only what its workflow names, a workflow secret winning, until it ends", async () => {
+    const repoId = await makeRepo();
+    const named = await save(repoId);
+    const shadowed = await save(repoId, { name: "NPM_TOKEN" });
+    const unnamed = await save(repoId, { name: "NOT_NAMED" });
+    const start = {
+      names: ["SITE_TOKEN", "NPM_TOKEN", "MISSING"],
+      secrets: ["NPM_TOKEN"],
+      endsAt: Date.now() + HOUR,
+    };
+    const started = await ok(pump(repoId, "PUT", 7, start));
+    expect(started).toMatchObject({
+      keys: [{ key: named.id, name: "SITE_TOKEN", hosts: [HOST] }],
+      shadowed: ["NPM_TOKEN"],
+    });
+    expect(started.keys.length).toBe(1);
+    // Said again, the same.
+    expect(await ok(pump(repoId, "PUT", 7, start))).toEqual(started);
+    expect(
+      await jobAsks(repoId, 7, [
+        useOf(named),
+        useOf(shadowed),
+        useOf(unnamed),
+        useOf(named, { host: "elsewhere.example.com" }),
+      ]),
+    ).toEqual([true, false, false, false]);
+    // Another job, or none, has nothing.
+    expect(await jobAsks(repoId, 8, [useOf(named)])).toEqual([false]);
+    // Ended, its next use fails; and again, harmlessly.
+    expect((await pump(repoId, "DELETE", 7)).status).toBe(204);
+    expect((await pump(repoId, "DELETE", 7)).status).toBe(204);
+    expect(await jobAsks(repoId, 7, [useOf(named)])).toEqual([false]);
+  });
+
+  it("has nothing past its time, once the key is removed, or once the repository changes hands", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId);
+    const start = (endsAt: number) => ({
+      names: null,
+      secrets: [],
+      endsAt,
+    });
+    await ok(pump(repoId, "PUT", 1, start(Date.now() - 1)));
+    expect(await jobAsks(repoId, 1, [useOf(key)])).toEqual([false]);
+    await ok(pump(repoId, "PUT", 2, start(Date.now() + HOUR)));
+    expect(await jobAsks(repoId, 2, [useOf(key)])).toEqual([true]);
+    await transfer(repoId, OWNER, WRITER, 1);
+    expect(await jobAsks(repoId, 2, [useOf(key)])).toEqual([false]);
+    const other = await makeRepo();
+    const gone = await save(other);
+    await ok(pump(other, "PUT", 3, start(Date.now() + HOUR)));
+    await ok(asPerson(other, "DELETE", "/keys/" + String(gone.number)));
+    expect(await jobAsks(other, 3, [useOf(gone)])).toEqual([false]);
+  });
+
+  it("is refused to anyone but Repo and the engine, and an agent's claim can't ask as a job", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId);
+    const body = { names: null, secrets: [], endsAt: Date.now() + HOUR };
+    const asEngine = await testSeal({
+      iss: "engine",
+      key: TEST_KEYS.enginePrivate,
+      sub: { kind: "service", purpose: "job-key", anonymous: true },
+    });
+    expect(
+      (await call(keysOf(repoId), asEngine, "PUT", "/jobs/4", body)).status,
+    ).toBe(401);
+    await ok(pump(repoId, "PUT", 4, body));
+    // An agent's question with a job in it is still the agent's, and this agent was given nothing.
+    const agent = await makeAgent(repoId);
+    expect((await ask(repoId, agent, [useOf(key)])).body).toMatchObject({
+      answers: [{ may: false }],
+    });
+  });
+});

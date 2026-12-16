@@ -48,6 +48,26 @@ async function moved(
   await call(access, home, "PUT", "/owner", { ...owner, cause });
 }
 
+/** As a trusted plan's job starts: what it may use, by the names its workflow uses. */
+const startJob = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  jobId: number,
+  body: Keys.JobBody,
+): Promise<Keys.JobAnswer> =>
+  (
+    await call(access, home, "PUT", "/jobs/" + String(jobId), body)
+  ).json<Keys.JobAnswer>();
+
+/** As the job ends or is stopped: its next use fails. */
+async function endJob(
+  access: KeysAccess,
+  home: Keys.Home,
+  jobId: number,
+): Promise<void> {
+  await call(access, home, "DELETE", "/jobs/" + String(jobId));
+}
+
 /** At the repository's purge: every key, for good. */
 async function forget(
   access: KeysAccess,
@@ -155,6 +175,7 @@ const use = async (
 export type { KeysAccess as Access };
 export {
   change,
+  endJob,
   forget,
   give,
   givenTo,
@@ -163,6 +184,7 @@ export {
   moved,
   remove,
   save,
+  startJob,
   takeAway,
   use,
   view,

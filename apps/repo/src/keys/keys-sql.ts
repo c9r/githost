@@ -6,6 +6,7 @@ import migration0001 from "../../migrations/keys/0001-initial.sql";
 import { UNKNOWN_SHAPE, type Shape } from "@githost/lib/known-keys";
 import migration0002 from "../../migrations/keys/0002-shape.sql";
 import migration0003 from "../../migrations/keys/0003-audit.sql";
+import migration0004 from "../../migrations/keys/0004-jobs.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -13,6 +14,7 @@ const migrations: readonly Migration[] = [
   { aspect: "keys", version: 1, name: "initial", sql: migration0001 },
   { aspect: "keys", version: 2, name: "shape", sql: migration0002 },
   { aspect: "keys", version: 3, name: "audit", sql: migration0003 },
+  { aspect: "keys", version: 4, name: "jobs", sql: migration0004 },
 ];
 
 type KeyRow = {
@@ -302,8 +304,88 @@ function deleteUsers(sql: SqlStorage): void {
   sql.exec("DELETE FROM keys_users RETURNING number").toArray();
 }
 
+/** Jobs past their end that one write clears, at most. */
+const PRUNE_JOBS = 20;
+
+/** Job `jobId` may use exactly `numbers` until `endsAt`; what it had before is replaced. */
+function putJob(
+  sql: SqlStorage,
+  jobId: number,
+  endsAt: number,
+  numbers: readonly number[],
+  now: number,
+): void {
+  const ended = sql
+    .exec<{ job_id: number }>(
+      "DELETE FROM keys_jobs WHERE job_id IN (SELECT job_id FROM keys_jobs WHERE ends_at <= ? LIMIT ?) RETURNING job_id",
+      now,
+      PRUNE_JOBS,
+    )
+    .toArray()
+    .map((r) => r.job_id);
+  for (const id of [...ended, jobId])
+    sql
+      .exec("DELETE FROM keys_job_keys WHERE job_id = ? RETURNING number", id)
+      .toArray();
+  sql
+    .exec(
+      "INSERT INTO keys_jobs (job_id, ends_at) VALUES (?, ?) " +
+        "ON CONFLICT (job_id) DO UPDATE SET ends_at = excluded.ends_at RETURNING job_id",
+      jobId,
+      endsAt,
+    )
+    .toArray();
+  for (const number of numbers)
+    sql
+      .exec(
+        "INSERT INTO keys_job_keys (job_id, number) VALUES (?, ?) RETURNING number",
+        jobId,
+        number,
+      )
+      .toArray();
+}
+
+/** The keys job `jobId` may use now; none once it has ended or been removed. */
+function selectJobKeys(
+  sql: SqlStorage,
+  jobId: number,
+  now: number,
+): ReadonlySet<number> {
+  return new Set(
+    sql
+      .exec<{ number: number }>(
+        "SELECT k.number FROM keys_jobs j JOIN keys_job_keys k ON k.job_id = j.job_id " +
+          "WHERE j.job_id = ? AND j.ends_at > ?",
+        jobId,
+        now,
+      )
+      .toArray()
+      .map((r) => r.number),
+  );
+}
+
+/** Job `jobId` uses nothing more. */
+function deleteJob(sql: SqlStorage, jobId: number): void {
+  sql
+    .exec("DELETE FROM keys_job_keys WHERE job_id = ? RETURNING number", jobId)
+    .toArray();
+  sql
+    .exec("DELETE FROM keys_jobs WHERE job_id = ? RETURNING job_id", jobId)
+    .toArray();
+}
+
+/** No job uses anything: the repository changed hands. */
+function deleteJobs(sql: SqlStorage): void {
+  sql.exec("DELETE FROM keys_job_keys RETURNING number").toArray();
+  sql.exec("DELETE FROM keys_jobs RETURNING job_id").toArray();
+}
+
 export {
   countKeys,
+  deleteJob,
+  deleteJobs,
+  putJob,
+  selectJobKeys,
   deleteKey,
   deleteUser,
   deleteUsers,
