@@ -109,8 +109,8 @@ impl Masker {
 
 /// Where a job log's bytes go: live parts, in order from 0.
 pub trait Sink: Send {
-    /// Post part `seq`. Returns true when the gateway asks to cancel.
-    fn part(&mut self, seq: u32, bytes: &[u8]) -> bool;
+    /// Post part `seq`.
+    fn part(&mut self, seq: u32, bytes: &[u8]);
 }
 
 pub struct JobLog<S: Sink> {
@@ -122,14 +122,13 @@ pub struct JobLog<S: Sink> {
     seq: u32,
     live_bytes: usize,
     last_flush: Instant,
-    pub cancel_requested: bool,
 }
 
 const TRUNCATED: &[u8] = b"\n##[warning]This log was truncated at 64 MiB; the rest of the job's output was not kept.\n";
 
 impl<S: Sink> JobLog<S> {
     pub fn new(sink: S, masker: Masker) -> Self {
-        JobLog { masker, sink, whole: Vec::new(), truncated: false, part: Vec::new(), seq: 0, live_bytes: 0, last_flush: Instant::now(), cancel_requested: false }
+        JobLog { masker, sink, whole: Vec::new(), truncated: false, part: Vec::new(), seq: 0, live_bytes: 0, last_flush: Instant::now() }
     }
 
     /// Raw bytes in: masked, then kept and sent.
@@ -180,9 +179,7 @@ impl<S: Sink> JobLog<S> {
         while self.part.len() >= PART_MAX || (all && !self.part.is_empty()) {
             let n = self.part.len().min(PART_MAX);
             let chunk: Vec<u8> = self.part.drain(..n).collect();
-            if self.sink.part(self.seq, &chunk) {
-                self.cancel_requested = true;
-            }
+            self.sink.part(self.seq, &chunk);
             self.seq += 1;
             self.last_flush = Instant::now();
         }
@@ -270,12 +267,14 @@ mod tests {
         assert_eq!(iso_millis("2024-13-01T00:00:00Z"), None);
     }
 
+    /// Each part sent: its number and its bytes.
+    type Parts = std::sync::Arc<std::sync::Mutex<Vec<(u32, Vec<u8>)>>>;
+
     #[derive(Default)]
-    struct Collect(std::sync::Arc<std::sync::Mutex<Vec<(u32, Vec<u8>)>>>);
+    struct Collect(Parts);
     impl Sink for Collect {
-        fn part(&mut self, seq: u32, bytes: &[u8]) -> bool {
+        fn part(&mut self, seq: u32, bytes: &[u8]) {
             self.0.lock().unwrap().push((seq, bytes.to_vec()));
-            false
         }
     }
 

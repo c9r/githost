@@ -1,0 +1,145 @@
+---
+// Answering an agent's ask for a key it lacks (keys-store's asks): what it asked for and why, in its words,
+// then where the key may go, said by the person. The ask's place is only the agent's suggestion: where the
+// name is a service githost knows and the agent asked for another host, the known host is filled in and the
+// page says so first, naming both, since that's where a key could go to the wrong place; where the name isn't
+// known, each asked host is said plainly. With a key of that name saved already, answering lets the agent
+// use that one. A refusal shows the form again with everything but the key.
+//
+// Calls: the list (4: the keys, workflow secrets, the asks, the names); answering or declining 1 more.
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../../../../components/Button.astro";
+import Flash from "../../../../../../components/Flash.astro";
+import PageHeader from "../../../../../../components/PageHeader.astro";
+import Time from "../../../../../../components/Time.astro";
+import KeyFields from "../../../../../../components/keys/KeyFields.astro";
+import KeyPaste from "../../../../../../components/keys/KeyPaste.astro";
+import KeysFrame from "../../../../../../components/keys/KeysFrame.astro";
+import KeyWhy from "../../../../../../components/keys/KeyWhy.astro";
+import { viewerCan } from "../../../../../../lib/can";
+import { iso, repoParam, repoSettingsPath } from "../../../../../../lib/format";
+import { formText } from "../../../../../../lib/form";
+import { PASTE_AGAIN, firstProblem, readKey, readTyped, readUntil, readWhere, refusal, typedOf, type KeyProblems, type KeyTyped } from "../../../../../../lib/keys-form";
+import { answerAsk, declineAsk, keysList } from "../../../../../../lib/repo/keys";
+import { repoPage } from "../../../../../../lib/repo/page";
+
+const { services } = Astro.locals;
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const repo = found.detail.name;
+const list = repoSettingsPath(repo, "keys");
+if (!viewerCan(found.detail, "secrets:write")) return Astro.rewrite(list);
+const id = Number(Astro.params.id);
+const listed = await keysList(services, found);
+const ask = Number.isSafeInteger(id) ? listed.asks.find((a) => a.id === id) : undefined;
+if (ask === undefined) return Astro.redirect(`${list}?did=ask-gone`, 303);
+const here = `${list}/asks/${String(ask.id)}`;
+const agent = ask.agent ?? "This agent";
+const saved = listed.keys.find((k) => k.name === ask.name);
+// The known service's hosts, where the agent asked for others: filled in instead of the asked ones.
+const elsewhere = ask.usual !== null && !ask.usualHosts;
+const startAt: KeyTyped = { ...typedOf(ask.place), name: ask.name, hosts: (elsewhere && ask.usual !== null ? ask.usual.hosts : ask.place.hosts).join("\n") };
+const now = Date.now();
+
+let typed = startAt;
+let until = "";
+// Repo's warning that the pasted key looks like another service's than where it would go: asked once, then
+// the person may tick "Send it there anyway".
+let elsewhereKey: string | undefined;
+let sure = false;
+let problems: KeyProblems = {};
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  if (formText(form, "action") === "decline") {
+    await declineAsk(services, found, ask.id);
+    return Astro.redirect(`${list}?${new URLSearchParams({ did: "declined", key: ask.name })}`, 303);
+  }
+  until = formText(form, "until");
+  sure = formText(form, "sure") === "1";
+  const day = readUntil(until, now);
+  if ("problem" in day) problems.until = day.problem;
+  let body: Parameters<typeof answerAsk>[3] | undefined;
+  if (saved !== undefined) {
+    if (!("problem" in day)) body = { value: null, where: null, until: day.until };
+  } else {
+    typed = { ...readTyped(form), name: ask.name };
+    const key = readKey(form);
+    const where = readWhere(typed);
+    if ("problems" in where) problems = { ...problems, ...where.problems };
+    if ("problem" in key) problems.key = key.problem;
+    else if ("place" in where && !("problem" in day)) body = { value: key.key, where: where.place, until: day.until, ...(sure ? { sure: true } : {}) };
+  }
+  if (body !== undefined) {
+    try {
+      await answerAsk(services, found, ask.id, body);
+      return Astro.redirect(`${list}?${new URLSearchParams({ did: "answered", key: ask.name })}`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || (e.status >= 500 && e.type !== "unavailable")) throw e;
+      if (e.status === 404) return Astro.redirect(`${list}?did=ask-gone`, 303);
+      if (e.type === "looks-elsewhere") elsewhereKey = e.message.replace(/\.?\s*Send it again with sure: true.*$/s, ".");
+      else problems = { ...problems, ...refusal(e, { repo, key: ask.name, agent }) };
+    }
+  }
+  if (saved === undefined) problems.key ??= PASTE_AGAIN;
+  Astro.response.status = 422;
+}
+const focus = firstProblem(problems);
+const hostList = (hosts: readonly string[]) => hosts.join(", ");
+---
+<KeysFrame title={`${ask.name} for ${agent}`} found={found} shut={false}>
+  <PageHeader title={`${agent} asks for ${ask.name}`}>
+    <Fragment slot="description">Asked <Time at={ask.askedAt} />. Nothing is sent until you answer.</Fragment>
+  </PageHeader>
+  <div class="stack-lg">
+    {elsewhere && ask.usual !== null && (
+      <Flash variant="attention" title="Check where it goes.">
+        {agent} asks to use it at <span class="mono">{hostList(ask.place.hosts)}</span>; this key is for <span class="mono">{hostList(ask.usual.hosts)}</span>, {ask.usual.service}’s. That’s what’s filled in below. Change it only if you know the asked address is {ask.usual.service}’s.
+      </Flash>
+    )}
+    {ask.why !== "" && (
+      <section class="set-sec" aria-labelledby="why-h">
+        <h2 id="why-h">Why, in its words</h2>
+        <blockquote class="ask-why">{ask.why}</blockquote>
+      </section>
+    )}
+    <form method="post" action={here} class="set-sheet key-form" aria-labelledby="answer-h">
+      <div class="set-body">
+        <h2 id="answer-h" class="ask-h">{saved !== undefined ? `Let ${agent} use ${ask.name}` : `Save ${ask.name} for ${agent}`}</h2>
+        {saved !== undefined ? (
+          <p class="key-plain">There’s a key called {ask.name} here already, so {agent} gets to use that one, where it’s allowed to go: {hostList(saved.hosts)}.</p>
+        ) : (
+          <>
+            {!elsewhere && <p class="key-plain">{agent} asks to use it at <span class="mono">{hostList(ask.place.hosts)}</span>{ask.usual === null ? ". githost doesn’t know this name, so check that address is the service’s own." : `, which is ${ask.usual.service}’s.`}</p>}
+            <KeyPaste label="The key" why={problems.key} focus={focus === "key"} hint={`Once it’s saved, nobody can read it back here, you included, and ${agent} uses it without having it.`} />
+            <KeyFields typed={typed} problems={problems} focus={focus} />
+            {elsewhereKey !== undefined && (
+              <div class="ask-sure" role="alert">
+                <p>{elsewhereKey} Check the address above. The key isn’t kept until you save again.</p>
+                <label class="ask-sure-box"><input type="checkbox" name="sure" value="1" /> Send it there anyway</label>
+              </div>
+            )}
+          </>
+        )}
+        <div class="field">
+          <label for="key-until">Until</label>
+          <input id="key-until" name="until" type="date" class="input" min={iso(now).slice(0, 10)} value={until} aria-describedby={problems.until === undefined ? "key-until-hint" : "key-until-why key-until-hint"} aria-invalid={problems.until === undefined ? undefined : "true"} />
+          <KeyWhy id="key-until-why" why={problems.until} />
+          <span class="hint" id="key-until-hint">Leave it empty to let it use the key until you take it away.</span>
+        </div>
+        <KeyWhy id="key-form-why" why={problems.form ?? problems.agent} />
+      </div>
+      <div class="set-foot">
+        <button type="submit" class="btn" name="action" value="decline" formnovalidate>Decline</button>
+        <Button type="submit" variant="primary" name="action" value="answer">{saved !== undefined ? `Let ${agent} use it` : `Save it and let ${agent} use it`}</Button>
+      </div>
+    </form>
+  </div>
+</KeysFrame>
+
+<style>
+  .ask-why { margin: 0; padding: var(--space-3) var(--space-4); border-left: 3px solid var(--border-default); color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ask-h { margin: 0; font-size: var(--text-md); }
+  .ask-sure { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-container); background: var(--bg-attention-subtle); }
+  .ask-sure p { margin: 0; }
+  .ask-sure-box { display: flex; gap: var(--space-2); align-items: center; font-weight: 600; }
+</style>

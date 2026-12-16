@@ -25,7 +25,6 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { prefixOf } from "./agent-egress.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
-import type * as KeySwap from "./key-swap.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { GATEWAY_HOST, agentStart } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
@@ -79,30 +78,6 @@ function githostOf(env: EngineEnv): AgentGithost.Githost {
   };
 }
 
-/** What a KeyDoor is given: key-egress.ts's props, and whose container it is, to ask about its keys. */
-interface KeyDoorProps {
-  readonly of: AgentGithost.Of;
-  readonly who: string;
-  readonly host: string;
-  readonly standIns: readonly KeySwap.StandIn[];
-}
-
-/**
- * Hosts a key never takes in an agent's container: githost's own, which githostd calls with the agent's
- * credential, and Claude's, which ContainerEgress answers. An intercept there would be a second door.
- */
-function answeredElsewhere(env: EngineEnv): ReadonlySet<string> {
-  const hosts = new Set<string>();
-  for (const origin of [env.RUNNER_GATEWAY, env.CLAUDE_API])
-    try {
-      hosts.add(new URL(origin).hostname.toLowerCase());
-    } catch {
-      // not set here: nothing to keep out
-    }
-  hosts.add("api.anthropic.com");
-  return hosts;
-}
-
 class ContainerDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
   /** Undefined where no Container is bound (local development, tests, an instance without them). */
@@ -126,12 +101,16 @@ class ContainerDomain extends DurableObject<EngineEnv> {
               githostOf(env),
               of,
               env.KEYS_PRIVATE_KEYS,
-              answeredElsewhere(env),
+              AgentKeys.answeredElsewhere([env.RUNNER_GATEWAY, env.CLAUDE_API]),
             );
             for (const [host, standIns] of keys.hosts)
               await container.interceptOutboundHttps(
                 host,
-                this.keyDoor(of, host, standIns),
+                AgentKeys.keyDoor(this.ctx.exports, {
+                  caller: { kind: "agent", of },
+                  host,
+                  standIns,
+                }),
               );
             return agentStart(
               container.images["agent"],
@@ -166,31 +145,6 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     // Cloudflare stops a container shortly after its object goes idle unless told otherwise, and a
     // restarted object (a deploy, an eviction) has to say it again.
     void ctx.blockConcurrencyWhile(() => life.resume());
-  }
-
-  /** KeyDoor (index.ts), for one host's calls: whose container calls it, and the stand-ins that go there. */
-  private keyDoor(
-    of: AgentGithost.Of,
-    host: string,
-    standIns: readonly KeySwap.StandIn[],
-  ): Fetcher {
-    const door: unknown = Reflect.get(this.ctx.exports, "KeyDoor");
-    const fetcher: unknown =
-      typeof door === "function"
-        ? Reflect.apply(door, undefined, [
-            {
-              props: {
-                of,
-                who: AgentKeys.whoOf(of),
-                host,
-                standIns,
-              } satisfies KeyDoorProps,
-            },
-          ])
-        : door;
-    if (!isFetcher(fetcher))
-      throw new Error("ContainerDomain: no KeyDoor in ctx.exports");
-    return fetcher;
   }
 
   /** ContainerEgress, knowing whose container calls it. */
@@ -346,5 +300,4 @@ class ContainerDomain extends DurableObject<EngineEnv> {
   }
 }
 
-export type { KeyDoorProps };
 export { ContainerDomain, githostOf };

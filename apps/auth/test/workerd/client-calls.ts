@@ -645,6 +645,10 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.reportUsage(access, ref, f.body);
   },
+  "POST /usage/claude": (
+    f: Fixture<Readonly<Record<string, unknown>>, unknown>,
+    sent: Sent[],
+  ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -722,6 +726,14 @@ const CALLS = {
       since: params.get("since"),
       sessions: params.get("sessions"),
     });
+  },
+  "PUT /budget": (
+    f: Fixture<Budget.SetBody, Budget.SetAnswer>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.setBudget(access, ref, f.body);
   },
   "POST /budget/above": (f: Fixture<Budget.AboveBody, null>, sent: Sent[]) => {
     const access = account(f, sent);

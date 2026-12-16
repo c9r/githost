@@ -1,14 +1,15 @@
 // The dependency cache's runner door in RepoService (the gateway's ci/cache.ts cacheInternal): the
 // R2 calls around each of the Repo's decisions (ci-caches-ops.ts), since RepoService holds the
-// packs bucket. Under the dispatch's claims, passed on as they came; the Repo checks them and that
-// the job is a running one of that dispatch.
+// packs bucket. Under the runner's claims, passed on as they came; the Repo checks them and that the
+// job is running. A job in a machine of its own calls the same under `/ci/:repoId/running/:jobId`
+// (ci-path.ts).
 //
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches/lookup            Repo 1
-//   GET  /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId          Repo 1 + R2 1 (streamed)
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches                   Repo 1 (+ its Tenant 1) + R2 1 + Repo 1
-//   PUT  /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n Repo 1 + R2 1
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId/complete R2 1 + Repo 1 (+ R2 1 to delete a refused one)
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId/abort    Repo 1 + R2 1
+//   POST /ci/:repoId/running/:jobId/caches/lookup            Repo 1
+//   GET  /ci/:repoId/running/:jobId/caches/:cacheId          Repo 1 + R2 1 (streamed)
+//   POST /ci/:repoId/running/:jobId/caches                   Repo 1 (+ its Tenant 1) + R2 1 + Repo 1
+//   PUT  /ci/:repoId/running/:jobId/caches/:cacheId/parts/:n Repo 1 + R2 1
+//   POST /ci/:repoId/running/:jobId/caches/:cacheId/complete R2 1 + Repo 1 (+ R2 1 to delete a refused one)
+//   POST /ci/:repoId/running/:jobId/caches/:cacheId/abort    Repo 1 + R2 1
 //
 // Bound: 3 subrequests (a start whose record fails aborts its upload in that call's place). A
 // multipart upload the runner never ends is aborted by its entry's ci/abandon-cache,
@@ -20,27 +21,17 @@ import type { Env } from "../cloudflare.ts";
 import { callRepo } from "../issues/issues-client.ts";
 import type * as Ci from "./ci.ts";
 import { CACHE_PART } from "./ci-caches-ops.ts";
+import { type JobPath, jobBase, jobPath } from "./ci-path.ts";
 
-/** The path's ids and what follows `caches`, or undefined when it isn't a cache path. */
-function cachePath(path: string):
-  | {
-      readonly repoId: number;
-      readonly dispatchId: string;
-      readonly jobId: number;
-      readonly rest: readonly string[];
-    }
-  | undefined {
-  const m =
-    /^\/([1-9]\d{0,15})\/dispatches\/([A-Za-z0-9_-]{1,128})\/jobs\/([1-9]\d{0,15})\/caches((?:\/[^/]+){0,3})$/.exec(
-      path,
-    );
-  if (m === null) return undefined;
-  return {
-    repoId: Number(m[1]),
-    dispatchId: m[2] ?? "",
-    jobId: Number(m[3]),
-    rest: (m[4] ?? "").split("/").slice(1),
-  };
+/** What follows `caches` in a runner's path, or undefined when it isn't a cache path. */
+function cachePath(
+  path: string,
+): (JobPath & { readonly parts: readonly string[] }) | undefined {
+  const at = jobPath(path);
+  const parts = at?.rest.split("/").slice(1);
+  if (at === undefined || parts?.[0] !== "caches" || parts.length > 4)
+    return undefined;
+  return { ...at, parts: parts.slice(1) };
 }
 
 const bad = (status: number, message: string): never => {
@@ -99,7 +90,7 @@ function partsOf(
   });
 }
 
-/** `/ci/:repoId/dispatches/:id/jobs/:jobId/caches…`, or undefined for any other path. */
+/** `/ci/:repoId/running/:jobId/caches…`, or undefined for any other path. */
 async function routeCacheService(
   routing: Routing<Env>,
 ): Promise<Response | undefined> {
@@ -113,15 +104,10 @@ async function routeCacheService(
     throw new HttpError({
       status: 401,
       type: "unauthenticated",
-      message: "The dispatch's claims are required",
+      message: "The runner's claims are required",
     });
   const access = { RepoDomain: env.RepoDomain, token };
-  const base =
-    "/ci/dispatches/" +
-    encodeURIComponent(at.dispatchId) +
-    "/jobs/" +
-    String(at.jobId) +
-    "/caches";
+  const base = "/ci" + jobBase(at.jobId) + "/caches";
   const repo = async <T>(
     method: "GET" | "POST",
     path: string,
@@ -129,7 +115,7 @@ async function routeCacheService(
   ): Promise<T> =>
     (await callRepo(access, at.repoId, method, base + path, body)).json<T>();
   const method = request.method;
-  const [first, second, third] = at.rest;
+  const [first, second, third] = at.parts;
 
   if (first === undefined && method === "POST") {
     const reserved = await repo<Ci.CacheReserved>(

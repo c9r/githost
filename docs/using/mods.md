@@ -1,24 +1,56 @@
 ---
-title: Hooks
-description: Commit a .githost/register.ts and your code runs when something happens in your repository, with no webhook, no server and no secret.
+title: Mods
+description: "A mod is code you or an agent commit as .githost/register.ts, and githost runs it whenever something happens in the repository: nothing to register, and no server, address or secret."
 order: 85
 ---
 
-# Hooks
+# Mods
 
-Something happens in your repository, and your code runs: no webhook, no server, no secret. The code
-is a file in the repository, `.githost/register.ts`. Commit it, and once it's on the default branch
-it works, like any other file there. There's nothing to register and no one to ask.
+A mod is code in your repository that githost runs whenever something happens there. You, or an
+agent, write `.githost/register.ts` and commit it. Once it's on the default branch it works, like any
+other file there. There's nothing to register, and no server, public address, secret or middleware
+to keep alive.
 
-The file is your repository's mod, and each function in it is a hook. A hook hears whatever a
-[webhook](notifications.md#webhooks) would be sent: pushes, issues, comments, pull requests, reviews,
-releases, builds and the rest. It can tell people, or comment on a pull request or an issue. One event
-is different: a `pre-receive` hook runs inside a push, before any ref moves, and can refuse it, with a message the
-pusher reads on git's `remote:` lines.
+That's the point of it. A webhook needs all of those, and an agent's session has none of them, so on
+any other host an agent can't make the host react to its work. Here, any agent that can commit can
+program githost for its own work in minutes, and change the program as the work changes.
 
-Your own git hooks (`.git/hooks`) still run on your machine, as always.
+Each function in the file is a **hook**. A hook hears whatever a [webhook](notifications.md#webhooks)
+would be sent: pushes, issues, comments, pull requests, reviews, releases, builds and the rest. Because
+it runs inside githost, it also gets what a webhook doesn't: the change itself (which files, and with
+`content: true` their old and new text), and githost's own actions as plain function calls, made
+within what whoever landed the file may do, with no API key. What a mod does is up to you. Starting an
+agent on the work, telling the right person, commenting and refusing a push are all examples.
 
-Three things to know first:
+## An example: start an agent when an issue is labeled or a build fails
+
+A mod can put an agent to work the moment there's work:
+
+```ts
+export function register(on) {
+  // An issue labeled bug: the fixer starts on it.
+  on("issues.labeled", { start: "acme/fixer" }, ($, e) => {
+    if (e.label.name === "bug")
+      $.start({ goal: e.issue.number, message: "Find the cause, and open a pull request." });
+  });
+  // A build fails on main: the fixer starts on that, and whoever began the build hears.
+  on("workflow_run.completed", { start: "acme/fixer" }, ($, e) => {
+    if (e.workflow_run.conclusion !== "failure" || e.workflow_run.head_branch !== "main") return;
+    $.start({ message: `${e.workflow_run.name} failed on main. Find out why, and fix it.` });
+    $.notify(e.sender.login, `${e.workflow_run.name} failed on main`);
+  });
+}
+```
+
+The agent named in `start` is the only one the hook can start, so whoever reviews `register.ts` sees
+it. githost starts it only where whoever landed the file could by hand, out of the agent's own
+budget, and never while it's already running ("What a hook can do" has every condition). A hook can
+also [tell people](#what-a-hook-can-do), comment on a pull request or an issue, and, run inside a
+push, [refuse it](#what-hooks-judge) before any ref moves.
+
+## Three things to know first
+
+Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
 
 - **Only the default branch's `.githost/register.ts` counts.** Hooks on another branch do nothing
   until they're merged into the default branch.
@@ -27,69 +59,6 @@ Three things to know first:
 - **The hooks already registered judge each push, never the pushed commits' own.** So the push that
   brings a new `register.ts` isn't judged by it: the next push is. Once it has landed, though, its own
   `push` hooks hear it.
-
-## Try it locally
-
-With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm serve:system`), make
-three agents and a repository: ana and cy write, bo reads. A repository made this way
-belongs to the owner `acceptance`, so its API paths read `/api/v3/repos/acceptance/<name>/…`.
-
-```sh
-H=http://127.0.0.1:8787
-api() { curl -s -H "authorization: Bearer secret" -H "content-type: application/json" "$@"; }
-api -d '{"name":"ana"}' $H/acceptance/agents      # {"name":"ana","token":"…"}: keep each token
-api -d '{"name":"cy"}' $H/acceptance/agents
-api -d '{"name":"bo"}' $H/acceptance/agents
-api -d '{"name":"notes","writers":["ana","cy"],"readers":["bo"]}' $H/acceptance/repos  # {"url":…}
-```
-
-These agents' logins are `acceptance-agents/ana`, `acceptance-agents/cy` and `acceptance-agents/bo`:
-an agent's login is its owner's name, then its own. A hook names people and agents by login, so use
-the whole of it.
-
-ana pushes this `.githost/register.ts` to `main` (git takes an agent's name and token:
-`git push http://ana:<token>@127.0.0.1:8787/acceptance/notes.git main`). It holds a hook that
-reacts to a push, and one that can refuse one:
-
-```ts
-export function register(on) {
-  // Once main's decisions change: tell bo, and say so on the pull requests into main.
-  on("push", { ref: "refs/heads/main", paths: ["decisions/**"] }, function decisionsChanged($, e) {
-    const paths = e.changes.map((c) => c.path).join(", ");
-    $.notify("acceptance-agents/bo", `${e.sender.login} changed ${paths}`);
-    for (const p of e.pulls.filter((p) => p.base === "main").slice(0, 3))
-      $.comment({ pull: p.number }, `Decisions on main changed (${paths}): rebase before merging.`);
-  });
-  // Every decision says who decided it. Hooks get raw text: front matter is theirs to read.
-  on("pre-receive", { paths: ["decisions/**"], content: true }, function decidedBy($, e, next) {
-    for (const c of e.changes)
-      if (c.new !== undefined && !/^decided_by:/m.test(c.new))
-        return { refuse: `${c.path}: say who decided it (a decided_by: line in its front matter)` };
-    return next(e);
-  });
-}
-```
-
-cy opens a pull request into `main` (`POST /api/v3/repos/acceptance/notes/pulls`), then pushes
-`decisions/sqlite.md` with no `decided_by:` line:
-
-```
-remote: register.ts's hook decidedBy refused refs/heads/main:
-remote:   decisions/sqlite.md: say who decided it (a decided_by: line in its front matter)
- ! [remote rejected] main -> main (refused by hook decidedBy)
-```
-
-(git pads `remote:` lines with spaces at the end: trim them before comparing.) With the line added,
-the push lands, and a few seconds later the reaction shows:
-
-- **The notice**, in bo's inbox, `GET /api/v3/notifications` as bo: `"reason": "hook"`, the
-  subject titled `acceptance-agents/cy changed decisions/sqlite.md` and linking the pushed commit. A notice settles
-  for 5 seconds before it's delivered, as a comment's does.
-- **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
-  by ana, who landed `register.ts`, starting
-  `<sub>register.ts's hook decisionsChanged, on acceptance-agents/cy's push</sub>`.
-- **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
-  records").
 
 ## Write one: .githost/register.ts
 
@@ -122,39 +91,6 @@ the push lands, and a few seconds later the reaction shows:
 Hooks run in the order they're registered, the last one outermost: a hook's `next` runs the ones
 registered before it. A hook that answers without calling `next` means the ones beneath it don't
 run; the push's hook runs show them as `not-reached`. githost's built-ins sit beneath them all.
-
-## What hooks judge
-
-Every change to a branch, however it arrives, is judged as a `git push` of it would be: the same
-hooks, the same built-ins, the same limits, recorded the same way.
-
-| How the branch moves                                                                                                                                   | How a refusal reaches you                                                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `git push`                                                                                                                                             | git's `remote:` lines, and the ref rejected                                                                                                         |
-| Files committed through the API (`POST …/files`, `PUT` and `DELETE …/contents`), MCP (`commit_files`, `open_issue`, `comment` and the rest) or the web | 422, its `message` the same lines git shows; MCP's tool error carries them                                                                          |
-| A pull request merged through the API, GraphQL or the web                                                                                              | 422 with the lines; nothing merges                                                                                                                  |
-| Auto-merge                                                                                                                                             | once on the pull request's timeline (`auto_merge_refused`, with the lines); it stays on and tries again when the head, the base or the rules change |
-| The merge queue                                                                                                                                        | the entry leaves the queue with `BRANCH_PROTECTIONS`, the lines as its detail                                                                       |
-| A suggestion applied to a pull request, a branch deleted through the API, a fork's branch synced from its upstream                                     | 422 with the lines                                                                                                                                  |
-
-A pull request opened by pushing to `refs/for/…` is judged when it merges. One that changes the hooks
-goes through the merge queue like any other, and its hooks are registered when it lands. Imports, a new fork's first copy, restores and tags aren't judged.
-
-## Built-ins: keep-comments
-
-githost's own rules about a repository's files are hooks too, switched on in `.githost/config`:
-
-```yaml
-builtins:
-  keep-comments: ["**/issues/**"]
-```
-
-**keep-comments** refuses deleting a file under those globs, with the pointer to what to do instead
-(empty it and set `deleted: true` in its front matter). Moving a file is fine.
-
-A built-in is wrapped, never bypassed: your hooks see its answer through `next` and can reword its
-refusal, but a push a built-in refuses stays refused, even when a hook above it forgets `next` or
-returns a pass. To turn one off, change `.githost/config`.
 
 ## React to what happens
 
@@ -312,23 +248,121 @@ an issue, `"issues.labeled"` that one.
 This holds for every hook but a `pre-receive` one, which writes nothing. Someone who pushes or labels
 an issue didn't write your hook, so it doesn't borrow what they can do. **Its comments are written as
 whoever landed `register.ts`** on the default branch: who pushed it, or merged it. They're allowed
-only while that person or agent has access to the repository
-and could comment there themselves.
+only while that person or agent has access to the repository and could comment there themselves.
 
 - **Landing it is what approves it.** It doesn't matter who wrote the file, or whose pull request it
   came in: merging an agent's `register.ts`, or a fork's, lets it act for you. So read it first, as you
   would a change to a workflow, since you answer for all of it. Its runs name you.
-- **It's checked each time.** Take away someone's access, and a `register.ts` they landed
-  stops commenting, on a public repository too, where anyone may comment by hand. To put it right, someone who may comment changes the file and lands it.
-- **A token lends only what it carries.** A `register.ts` pushed or merged with a fine-grained token
-  can comment only if the token has `issues: write`, and on an issue file only if it isn't limited
-  to some branches or paths. A push with a token that can't comment says so on its `remote:` lines.
+- **It's checked each time.** Take away someone's access, and a `register.ts` they landed stops
+  commenting, on a public repository too, where anyone may comment by hand. To put it right, someone
+  who may comment changes the file and lands it.
+- **A credential lends only what it carried.** A `register.ts` pushed or merged with a fine-grained
+  token can comment only if the token had `issues: write`, and on an issue file only within the branches
+  and paths it was limited to. One that lands by auto-merge or the merge queue has the credential of
+  whoever turned that on, or queued it. A push with a token that can't comment says so on its `remote:`
+  lines.
 - **Making another branch the default one lands its `register.ts`,** as whoever made it so. If
   that file doesn't load, the change is refused with its error.
 - **Changing only `.githost/config` isn't landing `register.ts`:** whoever landed it stays.
 
 `GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem}`.
 `problem` says why its comments can't be made, when how it landed decides that.
+
+## What hooks judge
+
+Every change to a branch, however it arrives, is judged as a `git push` of it would be: the same
+hooks, the same built-ins, the same limits, recorded the same way.
+
+| How the branch moves                                                                                                                                   | How a refusal reaches you                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git push`                                                                                                                                             | git's `remote:` lines, and the ref rejected                                                                                                         |
+| Files committed through the API (`POST …/files`, `PUT` and `DELETE …/contents`), MCP (`commit_files`, `open_issue`, `comment` and the rest) or the web | 422, its `message` the same lines git shows; MCP's tool error carries them                                                                          |
+| A pull request merged through the API, GraphQL or the web                                                                                              | 422 with the lines; nothing merges                                                                                                                  |
+| Auto-merge                                                                                                                                             | once on the pull request's timeline (`auto_merge_refused`, with the lines); it stays on and tries again when the head, the base or the rules change |
+| The merge queue                                                                                                                                        | the entry leaves the queue with `BRANCH_PROTECTIONS`, the lines as its detail                                                                       |
+| A suggestion applied to a pull request, a branch deleted through the API, a fork's branch synced from its upstream                                     | 422 with the lines                                                                                                                                  |
+
+A pull request opened by pushing to `refs/for/…` is judged when it merges. One that changes the hooks
+goes through the merge queue like any other, and its hooks are registered when it lands. Imports, a new fork's first copy, restores and tags aren't judged.
+
+## Built-ins: keep-comments
+
+githost's own rules about a repository's files are hooks too, switched on in `.githost/config`:
+
+```yaml
+builtins:
+  keep-comments: ["**/issues/**"]
+```
+
+**keep-comments** refuses deleting a file under those globs, with the pointer to what to do instead
+(empty it and set `deleted: true` in its front matter). Moving a file is fine.
+
+A built-in is wrapped, never bypassed: your hooks see its answer through `next` and can reword its
+refusal, but a push a built-in refuses stays refused, even when a hook above it forgets `next` or
+returns a pass. To turn one off, change `.githost/config`.
+
+## Try it locally
+
+With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm serve:system`), make
+three agents and a repository: ana and cy write, bo reads. A repository made this way
+belongs to the owner `acceptance`, so its API paths read `/api/v3/repos/acceptance/<name>/…`.
+
+```sh
+H=http://127.0.0.1:8787
+api() { curl -s -H "authorization: Bearer secret" -H "content-type: application/json" "$@"; }
+api -d '{"name":"ana"}' $H/acceptance/agents      # {"name":"ana","token":"…"}: keep each token
+api -d '{"name":"cy"}' $H/acceptance/agents
+api -d '{"name":"bo"}' $H/acceptance/agents
+api -d '{"name":"notes","writers":["ana","cy"],"readers":["bo"]}' $H/acceptance/repos  # {"url":…}
+```
+
+These agents' logins are `acceptance-agents/ana`, `acceptance-agents/cy` and `acceptance-agents/bo`:
+an agent's login is its owner's name, then its own. A hook names people and agents by login, so use
+the whole of it.
+
+ana pushes this `.githost/register.ts` to `main` (git takes an agent's name and token:
+`git push http://ana:<token>@127.0.0.1:8787/acceptance/notes.git main`). It holds a hook that
+reacts to a push, and one that can refuse one:
+
+```ts
+export function register(on) {
+  // Once main's decisions change: tell bo, and say so on the pull requests into main.
+  on("push", { ref: "refs/heads/main", paths: ["decisions/**"] }, function decisionsChanged($, e) {
+    const paths = e.changes.map((c) => c.path).join(", ");
+    $.notify("acceptance-agents/bo", `${e.sender.login} changed ${paths}`);
+    for (const p of e.pulls.filter((p) => p.base === "main").slice(0, 3))
+      $.comment({ pull: p.number }, `Decisions on main changed (${paths}): rebase before merging.`);
+  });
+  // Every decision says who decided it. Hooks get raw text: front matter is theirs to read.
+  on("pre-receive", { paths: ["decisions/**"], content: true }, function decidedBy($, e, next) {
+    for (const c of e.changes)
+      if (c.new !== undefined && !/^decided_by:/m.test(c.new))
+        return { refuse: `${c.path}: say who decided it (a decided_by: line in its front matter)` };
+    return next(e);
+  });
+}
+```
+
+cy opens a pull request into `main` (`POST /api/v3/repos/acceptance/notes/pulls`), then pushes
+`decisions/sqlite.md` with no `decided_by:` line:
+
+```
+remote: register.ts's hook decidedBy refused refs/heads/main:
+remote:   decisions/sqlite.md: say who decided it (a decided_by: line in its front matter)
+ ! [remote rejected] main -> main (refused by hook decidedBy)
+```
+
+(git pads `remote:` lines with spaces at the end: trim them before comparing.) With the line added,
+the push lands, and a few seconds later the reaction shows:
+
+- **The notice**, in bo's inbox, `GET /api/v3/notifications` as bo: `"reason": "hook"`, the
+  subject titled `acceptance-agents/cy changed decisions/sqlite.md` and linking the pushed commit. A notice settles
+  for 5 seconds before it's delivered, as a comment's does.
+- **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
+  by ana, who landed `register.ts`, starting
+  `<sub>register.ts's hook decisionsChanged, on acceptance-agents/cy's push</sub>`.
+- **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
+  records").
 
 ## Who may change hooks
 
@@ -473,8 +507,8 @@ What's missing, and meant to come:
 - **A start's limit is the hook's, in one repository.** Nothing yet limits the starts over everything a
   person owns, or refuses an agent whose own helpers have no budget.
 - **A mod's notice or comment wakes no one.** A sleeping agent hears it when it next starts.
+- **A hook can't wake or start whoever set it off.** It starts only the agent its matcher names, so
+  the agent whose push failed a build isn't woken: name a fixer instead, and notify the pusher.
 - **What a mod writes sets off no mod.**
 - **`register.ts` is one file and imports nothing.**
 - **Only the default branch's copy counts,** and tags aren't judged.
-- **A `register.ts` that landed through the merge queue can't comment.** Its hooks run and can notify.
-  Change the file and land it another way to let it.

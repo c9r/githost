@@ -165,6 +165,13 @@ async function call(
 }
 
 /** A call that must succeed; its JSON answer, or null for 204. */
+/** One field of a JSON answer, or undefined where it isn't an object. */
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? (Reflect.get(value, key) as unknown)
+    : undefined;
+}
+
 async function ok(
   object: string,
   method: string,
@@ -1250,13 +1257,11 @@ describe("membership", () => {
       });
     }
     // A team takes it, and gives it the team's role.
-    const team = Object(
-      await ok(t(), "POST", "/reach/teams", as("person"), {
-        slug: "builders",
-        name: "Builders",
-      }),
-    );
-    const at = "/reach/teams/" + String(Reflect.get(team, "teamId"));
+    const team: unknown = await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "builders",
+      name: "Builders",
+    });
+    const at = "/reach/teams/" + String(field(team, "teamId"));
     await ok(t(), "PUT", at + "/members/" + String(A.agent), as("person"));
     await ok(
       t(),
@@ -5308,7 +5313,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       },
     ]);
     expect(await listed()).toEqual([1, 1]);
-    const grant = { refs: null, paths: null, expiresAt: null };
+    const grant = {
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    };
     // As auth tells it: nothing allowed while revoked, and its own grant again on a restore.
     await tell(4, { ...grant, scopes: {}, repos: [] });
     expect(await listed()).toEqual([0, 0]);
@@ -8793,6 +8803,7 @@ describe("a person's agent in their organization, on its own seal", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       }),
     ]);
     expect([
@@ -8813,11 +8824,12 @@ describe("a person's agent in their organization, on its own seal", () => {
   it("the organization's own agent leaves its members when it retires, and not when it's revoked", async () => {
     const org = tenantName("org");
     const isMember = async () =>
-      Object(
+      field(
         await ok(org, "POST", "/reach/members/which", repoSvc("members"), {
           ids: [A.orgAgent],
         }),
-      ).members as unknown;
+        "members",
+      );
     await ok(org, "PUT", member(A.orgAgent), as("member"), { role: "member" });
     const stream = { kind: "account", id: A.orgAgent } as const;
     await deliver(org, stream, [
@@ -8834,13 +8846,15 @@ describe("a person's agent in their organization, on its own seal", () => {
 describe("roles given on agents: write", () => {
   beforeEach(buildWorld);
 
-  const LIMITS: Reach.AgentGrant = {
+  /** The token's limits: a grant's, but for makesRepos, which a token's are not given. */
+  const TOKEN_LIMITS: Omit<Reach.AgentGrant, "makesRepos"> = {
     scopes: { contents: "write", metadata: "read" },
     repos: [REPOS.orgRepo],
     refs: null,
     paths: null,
     expiresAt: null,
   };
+  const LIMITS: Reach.AgentGrant = { ...TOKEN_LIMITS, makesRepos: false };
 
   /** The person's token that manages org's agents, changed as the test needs. */
   async function managing(
@@ -8852,7 +8866,7 @@ describe("roles given on agents: write", () => {
       key: TEST_KEYS.authPrivate,
       sub: {
         ...principal(who),
-        token: { id: "t-enroll", ...LIMITS, agentsOrg: A.org, ...change },
+        token: { id: "t-enroll", ...TOKEN_LIMITS, agentsOrg: A.org, ...change },
         credential: { kind: "token", id: "t-enroll", expiresAt: null },
       },
     });

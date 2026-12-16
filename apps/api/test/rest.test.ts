@@ -570,6 +570,20 @@ describe("a fine-grained token's account and org writes", () => {
       body: { title: "t" },
     });
     expect(issue.status).not.toBe(403);
+    // So are a repository's keys: its Repo decides, by the token's secrets permission.
+    const key = await call(
+      w,
+      "PUT",
+      "/api/repos/acceptance/pin/keys/SITE_TOKEN",
+      {
+        auth: narrow,
+        body: {
+          value: "made-up",
+          where: { hosts: ["api.example.com"], headers: [], calls: null },
+        },
+      },
+    );
+    expect(JSON.stringify(key.body)).not.toContain("fine-grained tokens can't");
     // Nothing reached a Domain for the refused ones.
     expect(
       w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")

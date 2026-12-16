@@ -4,7 +4,7 @@
 // person's profile is at `/<login>`: pages/[org].astro rewrites to here and says so in
 // locals.profileAt, and a person's login asked for here answers 301 there, with its tab.
 //
-// Calls (lib/account/profile.ts): an agent's page 13 at most (agentProfile); a person's 2 (their
+// Calls (lib/account/profile.ts): an agent's page 15 at most (agentProfile); a person's 2 (their
 // Account), then together their repositories' first page 3 (the count), the overview's or
 // Activity's acts 3 (4 for a refused cursor) or a later Repositories page 3 (4 for a refused key),
 // and the overview's tokens 1 (auth lists them to the person and an administrator): 9 at most.
@@ -25,6 +25,7 @@ import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
+import StopPanel from "../../components/sessions/StopPanel.astro";
 import { tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdExact, usdRow, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
@@ -87,6 +88,32 @@ if (Astro.request.method === "POST") {
       return backTo({ fund: "1", failed: `That didn't work: ${e.message}.` });
     }
   }
+  // Stop does it, with nothing to confirm: Start it again undoes it. The page it lands on says what it did.
+  if (action === "stop") {
+    try {
+      await agentAct(s, name, { kind: "stop" });
+      return Astro.redirect(here, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `It wasn't stopped: ${e.message}.` })}`, 303);
+    }
+  }
+  // Start it again: resume the conversation the stop ended, with its goal; or, for an agent githost
+  // didn't start, let it work again. Either lifts the stop.
+  if (action === "again") {
+    const goal = parseGoal(field("goal"));
+    try {
+      if (field("how") === "resume" && goal !== undefined) {
+        await agentAct(s, name, { kind: "start", runner: null, goal, message: field("message") || null });
+        return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name.slice(name.indexOf("/") + 1)} goes on from where it was, once its computer takes the work.` })}`, 303);
+      }
+      await agentAct(s, name, { kind: "lift" });
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name.slice(name.indexOf("/") + 1)} can change things on githost again.` })}`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "again", failed: `It wasn't started: ${e.message}.` })}#again`, 303);
+    }
+  }
   // Start (components/sessions/StartForm.astro): a refusal renders the form again below, with what
   // was typed but the key.
   if (action === "start") {
@@ -100,7 +127,7 @@ if (Astro.request.method === "POST") {
     startRefused = r;
     Astro.response.status = r.status;
   }
-  if (action === "goal" || action === "renew" || action === "stop" || action === "wake") {
+  if (action === "goal" || action === "renew" || action === "wake") {
     const back = (q: Record<string, string>) => Astro.redirect(sessionsPath(name, q), 303);
     const goal = parseGoal(field("goal"));
     const message = field("message") || null;
@@ -113,10 +140,6 @@ if (Astro.request.method === "POST") {
       if (action === "renew") {
         const r = await agentAct(s, name, { kind: "renew", goal, message });
         return Astro.redirect(`${sessionPath(name, r.session ?? "")}?${new URLSearchParams({ done: `Renewed. The old session is stopping, its work kept; this one starts from ${name}'s record.` })}`, 303);
-      }
-      if (action === "stop") {
-        await agentAct(s, name, { kind: "stop" });
-        return back({ done: `Stopping. ${name}'s session ends once its runner has kept its work.` });
       }
       await agentAct(s, name, { kind: "wake" });
       return back({ done: `Waking ${name}.` });
@@ -259,6 +282,12 @@ const activityOlder = feed !== null && feed.older !== null ? withParam(Astro.url
 const agentPerson = a === null ? null : (a.chain.at(-1) ?? a.creator ?? null);
 // An agent goes by its short name in sentences; its heading and handle keep the full one.
 const who = short;
+// Someone stopped it: the stop panel, at the top of every tab, with its computer's last call.
+const halt = a?.halt ?? null;
+const haltRunner = live === undefined ? null : (() => {
+  const r = runners.find((x) => x.id === live.runner);
+  return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
+})();
 ---
 <ProfileLayout login={login} kind={a !== null ? "Bot" : "User"} name={a?.name ?? person?.name ?? null} owner={owner !== null && owner !== "acceptance" ? owner : null} person={agentPerson} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
@@ -267,11 +296,34 @@ const who = short;
     {a?.creator && a.creator !== agentPerson && <><dt>Made by</dt><dd><a href={profilePath(a.creator)}>{a.creator}</a></dd></>}
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
-  {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} />}
+  {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} halted={halt !== null} />}
   {a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
     </Flash>
+  )}
+  {halt !== null && (
+    <div class="profile-flash halt-at">
+      <StopPanel short={short} halt={halt} state={compact.state} hadSession={sessions.length > 0} runner={haltRunner} viewer={me.name} canAct={canAct} here={here} asking={confirm === "again" && compact.state === "none"} />
+      {canAct && confirm === "again" && compact.state === "none" && (halt.resumes !== null ? (
+        <Confirm id="again" level={3} neutral title={`Start ${short} again`} action={here} value="again" confirm={`Start ${short}`} cancel={here}>
+          <Fragment slot="fields">
+            <input type="hidden" name="how" value="resume" />
+            <input type="hidden" name="goal" value={goalText(halt.resumes.goal)} />
+            <div class="field">
+              <label for="again-message">Anything it should know first?</label>
+              <textarea id="again-message" name="message" rows="3" maxlength="10000" aria-describedby="again-message-hint"></textarea>
+              <span class="hint" id="again-message-hint">It reads this before it goes on. You can leave it empty.</span>
+            </div>
+          </Fragment>
+          {halt.by === me.name ? "You" : halt.by} stopped it <Time at={halt.at} />. It still has its files and its conversation.
+        </Confirm>
+      ) : (
+        <Confirm id="again" level={3} neutral title={`Let ${short} work again`} action={here} value="again" confirm="Let it work again" cancel={here}>
+          {halt.by === me.name ? "You" : halt.by} stopped it <Time at={halt.at} />. {sessions.length > 0 ? `It has no conversation to go on from, so this lets it change things on githost again, and Start a session starts it afresh.` : "githost didn't start it, so this lets it change things on githost again; nothing starts."}
+        </Confirm>
+      ))}
+    </div>
   )}
   {a !== null && a.pausedSince !== null && (
     <Flash variant="attention" title="Paused." class="profile-flash">
@@ -415,12 +467,6 @@ const who = short;
           : <Button size="sm" variant="primary" href={sessionsPath(name, { start: "1" })} icon="play">Start a session…</Button>)}
       </div>
 
-      {canAct && confirm === "stop" && live && (
-        <Confirm id="stop" level={3} title={`Stop ${name}'s session?`} action={sessionsPath(name)} value="stop" confirm="Yes, stop it" cancel={sessionsPath(name)}>
-          <Fragment slot="fields"><input type="hidden" name="session" value={live.id} /></Fragment>
-          {runnerName(live.runner) ?? "Its runner"} ends it now, even in the middle of a turn. Its work is kept: before the session ends, anything uncommitted or unpushed in its folder is pushed to a branch <code>ended/{name}/…</code> in the repository it was in. Until then it reads Stopping, and can still push.
-        </Confirm>
-      )}
       {canAct && confirm === "renew" && live && (
         <Confirm id="renew" level={3} neutral title={`Renew ${name}?`} action={sessionsPath(name)} value="renew" confirm="Renew" cancel={sessionsPath(name)}>
           <Fragment slot="fields">
@@ -441,7 +487,7 @@ const who = short;
       )}
 
       {sessionForm === "start" && startOwner !== null && (
-        <StartForm agent={name} short={short} owner={startOwner} runners={runners} claude={startClaude} mayGiveKey={mayGiveKey} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
+        <StartForm short={short} owner={startOwner} runners={runners} claude={startClaude} mayGiveKey={mayGiveKey} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
       )}
       {sessionForm === "goal" && live && (
         <form method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="goal-h">
@@ -544,6 +590,7 @@ const who = short;
     color: var(--fg-subtle);
   }
   :global(.profile-flash) { margin-bottom: var(--space-4); }
+  .halt-at { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf { display: flex; flex-direction: column; gap: var(--space-6); }
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }

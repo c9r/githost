@@ -7,11 +7,17 @@
 //
 // Interleaving: each await here (a seal, the Tenant) lets other requests in. What was read before one is
 // read again after it, and the write or the answer follows in the same synchronous stretch.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
-import { keyShapeOf } from "@githost/lib/known-keys";
+import {
+  KNOWN_KEYS,
+  keyShapeOf,
+  knownKeyByValue,
+  type KnownKey,
+} from "@githost/lib/known-keys";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
@@ -128,6 +134,8 @@ function settled(
         KeysSql.deleteUsers(sql);
         // A job started under the last owner was given what that owner chose.
         KeysSql.deleteJobs(sql);
+        // Asked of the last owner, by agents whoever has it now didn't choose.
+        KeysSql.deleteAsks(sql);
       },
     );
   KeysSql.putOwner(sql, owner, Keys.keysName(context.ref));
@@ -287,6 +295,22 @@ function view(access: Keys.ContextAccess, ref: Keys.Ref): Keys.View {
   return viewOf(context, key, KeysSql.selectUsers(context.sql, ref));
 }
 
+/** 409 when a key has the name already, 422 when the repository has all it may. */
+function requireRoomFor(sql: SqlStorage, name: string): void {
+  if (KeysSql.hasName(sql, name))
+    throw refusal(
+      409,
+      "name-taken",
+      "There's already a key called " + name + " here",
+    );
+  if (KeysSql.countKeys(sql) >= Keys.MAX_KEYS)
+    throw refusal(
+      422,
+      "keys-full",
+      "At most " + String(Keys.MAX_KEYS) + " keys a repository",
+    );
+}
+
 /** POST /keys: a new key, which nobody may use yet. 409 when the name is taken. */
 async function save(
   access: Keys.ContextAccess,
@@ -298,18 +322,7 @@ async function save(
   const by = actingFor(access);
   requireElsewhere(context, body.where);
   const judge = (): void => {
-    if (KeysSql.hasName(sql, body.name))
-      throw refusal(
-        409,
-        "name-taken",
-        "There's already a key called " + body.name + " here",
-      );
-    if (KeysSql.countKeys(sql) >= Keys.MAX_KEYS)
-      throw refusal(
-        422,
-        "keys-full",
-        "At most " + String(Keys.MAX_KEYS) + " keys a repository",
-      );
+    requireRoomFor(sql, body.name);
   };
   judge();
   const number = storage.transactionSync(() => {
@@ -332,6 +345,35 @@ async function save(
     return viewOf(context, key, []);
   });
 }
+
+/**
+ * The service an answer's value looks like the key of, when `where` goes nowhere that service is: an agent's ask
+ * can name one service and be answered with another's key, so the person sees it before the key leaves. Hosts
+ * are compared whole. Undefined when it looks like no known key, or goes where its service is.
+ */
+function looksElsewhere(
+  value: string,
+  where: KeyPlace.Place,
+): KnownKey | undefined {
+  const known = knownKeyByValue(value);
+  if (known === undefined) return undefined;
+  if (where.hosts.some((host) => known.where.hosts.includes(host)))
+    return undefined;
+  return known;
+}
+
+const looksRefused = (known: KnownKey, where: KeyPlace.Place): HttpError =>
+  refusal(
+    422,
+    "looks-elsewhere",
+    "This looks like a key for " +
+      known.service +
+      "; it would go to " +
+      where.hosts.join(", ") +
+      ", not " +
+      known.where.hosts.join(", ") +
+      ". Send it again with sure: true if that's what you mean",
+  );
 
 const changedMeanwhile = (): HttpError =>
   refusal(
@@ -470,6 +512,30 @@ const CUT_OFF: Readonly<Record<Reach.KeyRefusal, string>> = {
 };
 
 /**
+ * Before an agent is given a key: 422 when it may not use one here now (the payer's Tenant, 1), then its
+ * home hears of it first (1), so its list of where the agent has keys is never one short.
+ */
+async function admit(
+  context: Keys.Context,
+  tenantId: number,
+  user: { readonly agentId: number; readonly ownerId: number },
+): Promise<void> {
+  const stands = await standing(context, tenantId, user);
+  if (!stands.may)
+    throw new HttpError({
+      status: 422,
+      type: CANT[stands.why],
+      message: "It can't use this key: " + CUT_OFF[stands.why],
+    });
+  await TenantClient.noteAgentKeys(
+    await tenantAccess(context, user.agentId),
+    { tenantId: user.ownerId },
+    user.agentId,
+    context.ref.repoId,
+  );
+}
+
+/**
  * PUT /keys/:number/users/:agentId: let an agent use the key, until a time or until it's taken away.
  * Again, it replaces what it had. 422 for an agent that couldn't use it, so the page never lists one
  * whose every use would fail.
@@ -487,21 +553,7 @@ async function give(
   if (body.until !== null && body.until <= now)
     throw invalid("until: a time still to come");
   if (KeysSql.selectKey(sql, ref) === undefined) throw notFound();
-  const user = { agentId, ownerId: body.ownerId };
-  const stands = await standing(context, body.tenantId, user);
-  if (!stands.may)
-    throw new HttpError({
-      status: 422,
-      type: CANT[stands.why],
-      message: "It can't use this key: " + CUT_OFF[stands.why],
-    });
-  // Its home hears first (1), so its list of where the agent has keys is never one short.
-  await TenantClient.noteAgentKeys(
-    await tenantAccess(context, agentId),
-    { tenantId: body.ownerId },
-    agentId,
-    context.ref.repoId,
-  );
+  await admit(context, body.tenantId, { agentId, ownerId: body.ownerId });
   return write(access, body, now, () => {
     const key = KeysSql.selectKey(sql, ref);
     if (key === undefined) throw notFound();
@@ -901,7 +953,188 @@ function answerJobUses(
   };
 }
 
+/**
+ * POST /asks: the agent the claim is for asks for a key it lacks. One open ask an agent and name (asked again,
+ * it replaces the last), at most MAX_ASKS here. 409 when it may use a key of that name already.
+ */
+function ask(
+  access: Keys.ContextAccess,
+  body: Keys.AskBody & Keys.Owner,
+  now: number,
+): Keys.Ask {
+  const { context } = access;
+  const { sql, storage } = context;
+  const agentId = actingFor(access);
+  requireElsewhere(context, body.where);
+  return storage.transactionSync(() => {
+    settle(context, body, now);
+    const held = KeysSql.selectKeys(sql).find((k) => k.name === body.name);
+    if (
+      held !== undefined &&
+      KeysSql.selectUser(sql, { number: held.number, agentId, fromId: 0 }) !==
+        undefined
+    )
+      throw refusal(409, "has-it", "It may use " + body.name + " here already");
+    const again = KeysSql.hasAsk(sql, agentId, body.name);
+    if (!again && KeysSql.countAsksBy(sql, agentId) >= Keys.MAX_AGENT_ASKS)
+      throw refusal(
+        422,
+        "asks-full",
+        "This agent has " +
+          String(Keys.MAX_AGENT_ASKS) +
+          " asks waiting here already: ask again once one is answered",
+      );
+    if (!again && KeysSql.countAsks(sql) >= Keys.MAX_ASKS)
+      throw refusal(
+        422,
+        "asks-full",
+        "This repository has " +
+          String(Keys.MAX_ASKS) +
+          " asks waiting already: ask again once one is answered",
+      );
+    return KeysSql.putAsk(sql, {
+      agentId,
+      ownerId: body.ownerId,
+      name: body.name,
+      place: body.where,
+      why: body.why,
+      askedAt: now,
+    });
+  });
+}
+
+/** An ask with what githost knows of its name, so a person isn't led to send a key where it doesn't go. */
+function askView(asked: Keys.Ask): Keys.AskView {
+  const known = KNOWN_KEYS.find((k) => k.name === asked.name);
+  return {
+    ...asked,
+    usual:
+      known === undefined
+        ? null
+        : { service: known.service, hosts: known.where.hosts },
+    usualHosts:
+      known !== undefined &&
+      asked.place.hosts.every((host) => known.where.hosts.includes(host)),
+  };
+}
+
+/** GET /asks: what agents have asked for, oldest first. */
+function asks(access: Keys.ContextAccess): Keys.AsksAnswer {
+  return { asks: KeysSql.selectAsks(access.context.sql).map(askView) };
+}
+
+/** DELETE /asks/:id: declined; the agent's next ask for it is a new one. */
+function decline(access: Keys.ContextAccess, id: number): void {
+  const { context } = access;
+  if (
+    !context.storage.transactionSync(() => KeysSql.deleteAsk(context.sql, id))
+  )
+    throw notFound();
+}
+
+/**
+ * PUT /asks/:id: a person answers an ask by giving the agent the key. A key of that name saved already is
+ * given as it is, and `value` is refused (its own page changes it). Otherwise `value` saves it, at `where`,
+ * which the person says (never the ask's alone), and the agent's use comes with it in the same write, so neither is ever there without the
+ * other. Either way the ask goes.
+ */
+async function answer(
+  access: Keys.ContextAccess,
+  id: number,
+  body: Keys.AnswerBody,
+  now: number,
+): Promise<Keys.View> {
+  const { context } = access;
+  const { sql, storage } = context;
+  const by = actingFor(access);
+  if (body.until !== null && body.until <= now)
+    throw invalid("until: a time still to come");
+  const asked = KeysSql.selectAsk(sql, id);
+  if (asked === undefined) throw notFound();
+  const user = { agentId: asked.agentId, ownerId: asked.ownerId };
+  const held = KeysSql.selectKeys(sql).find((k) => k.name === asked.name);
+  if (held !== undefined) {
+    if (body.value !== null)
+      throw refusal(
+        409,
+        "name-taken",
+        "There's already a key called " +
+          asked.name +
+          " here: give that one, or change it on its page",
+      );
+    const view = await give(
+      access,
+      { number: held.number },
+      asked.agentId,
+      { ...body, ownerId: asked.ownerId },
+      now,
+    );
+    storage.transactionSync(() => KeysSql.deleteAsk(sql, id));
+    return view;
+  }
+  if (body.value === null)
+    throw refusal(
+      422,
+      "key-needed",
+      "No key called " + asked.name + " is saved here: paste it to give it",
+    );
+  const value = body.value;
+  // Where a person's key goes is theirs to say as they give it: the ask's place is the agent's, and a
+  // familiar name can come with an address that isn't the service's. The page may fill it in from the ask;
+  // the person sends it.
+  const where = body.where;
+  if (where === null)
+    throw invalid(
+      "where: where this key may go, said by you; the ask's is only the agent's suggestion",
+    );
+  requireElsewhere(context, where);
+  // Sent on despite looking like another service's key: said in the key's audit entry, as the person's choice.
+  const despite = looksElsewhere(value, where);
+  if (despite !== undefined && !body.sure) throw looksRefused(despite, where);
+  requireRoomFor(sql, asked.name);
+  await admit(context, body.tenantId, user);
+  const number = storage.transactionSync(() => {
+    settle(context, body, now);
+    return KeysSql.takeNumber(sql);
+  });
+  const box = await seal(context, number, where, value);
+  return write(access, body, now, () => {
+    requireRoomFor(sql, asked.name);
+    if (KeysSql.selectAsk(sql, id) === undefined) throw notFound();
+    const key = KeysSql.insertKey(
+      sql,
+      {
+        number,
+        name: asked.name,
+        about: asked.why,
+        box,
+        place: where,
+        shape: keyShapeOf(value, where.hosts),
+        savedBy: by,
+        savedAt: now,
+      },
+      despite?.service ?? null,
+    );
+    KeysSql.upsertUser(sql, {
+      number,
+      agentId: asked.agentId,
+      fromId: 0,
+      ownerId: asked.ownerId,
+      givenBy: by,
+      givenAt: now,
+      until: body.until,
+      mayPassOn: false,
+    });
+    KeysSql.deleteAsk(sql, id);
+    return viewOf(context, key, KeysSql.selectUsers(sql, { number }));
+  });
+}
+
 export {
+  answer,
+  ask,
+  asks,
+  decline,
   used,
   change,
   endJob,

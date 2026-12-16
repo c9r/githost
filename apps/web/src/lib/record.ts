@@ -4,6 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import type { ReachMark } from "./reach";
+import { decisionSlug } from "@githost/lib/decision-page";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -435,7 +436,7 @@ export type Heard = {
 };
 /** A decision's page: /<owner>/<repo>/decisions/<path>. */
 export const decisionPath = (repo: string, path: string) =>
-  `${repoPath(repo)}/decisions/${path.split("/").map(encodeURIComponent).join("/")}`;
+  `${repoPath(repo)}/decisions/${decisionSlug(path).split("/").map(encodeURIComponent).join("/")}`;
 /** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
   config: Config;

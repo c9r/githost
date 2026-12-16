@@ -33,6 +33,7 @@ import {
   openClaims,
   packsDigest,
   type Principal,
+  type Token as ClaimsToken,
   sealExpiry,
 } from "@githost/lib/claims";
 import { updateRefusal } from "../src/git/git-push-checks.ts";
@@ -75,7 +76,8 @@ import {
   PART,
   TOO_MANY_IMPORT_UPDATES,
 } from "../src/imports/imports.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -145,7 +147,8 @@ async function repository(
       crossRefs: NO_CROSS_REFS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
-      runner: NO_RUNNER,
+      jobs: NO_JOBS,
+      planner: NO_PLANNER,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async () => ({
@@ -189,6 +192,7 @@ async function repository(
             : { ok: true, reservationId: "res-" + String(repoId) };
         },
         chargeCi: () => Promise.resolve(),
+        places: () => Promise.reject(new Error("no places here")),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           tenant.settles.push({
@@ -966,7 +970,7 @@ describe("RepoService POST /git/receive", () => {
     // As on GitHub, whatever its permissions, it can't create or change a workflow.
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
-      n: [".github/workflows/", ".githost/register.ts"],
+      n: [".github/workflows/", ".githost/workflows/", ".githost/register.ts"],
     });
     expect(await send(writer, "refs/heads/plants", B)).toEqual({
       report: {
@@ -975,7 +979,7 @@ describe("RepoService POST /git/receive", () => {
           {
             ref: "refs/heads/plants",
             error:
-              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/register.ts; this changes .github/workflows/new.yml",
+              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts; this changes .github/workflows/new.yml",
             code: "path_limit",
           },
         ],
@@ -2501,6 +2505,75 @@ describe("RepoService POST /git/receive", () => {
       await push(await pushClaim(OWNER), r.name, [gone], engine),
     ).toMatchObject({ report: { refs: [{ ref: gone.ref, ok: true }] } });
     expect(r.tenant.reserved.at(-1)).toBe(0);
+  });
+
+  it("holds a token without workflows: write off each path that runs with secrets, and lets one with it through", async () => {
+    const r = await repository("private");
+    const paths = [
+      ".github/workflows/x.yml",
+      ".githost/workflows/x.yml",
+      ".githost/register.ts",
+    ];
+    // The engine finds each branch's one change outside what may change: branch i changes paths[i].
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside: h.commands.map(({ ref }) => {
+          const path = paths[Number(ref.slice(-1))];
+          return h.pathGrant === null || path === undefined
+            ? { ref }
+            : { ref, outside: [path], count: 1 };
+        }),
+      }),
+    );
+    const withToken = (scopes: ClaimsToken["scopes"]): Principal => ({
+      ...OTHER,
+      token: {
+        id: "t",
+        scopes,
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+      credential: { kind: "token", id: "t", expiresAt: null },
+    });
+    const branches = paths.map((_, i) => ({
+      ref: "refs/heads/b" + String(i),
+      old: ZERO_OID,
+      new: A,
+    }));
+    const narrow = await push(
+      await pushClaim(withToken({ contents: "write" })),
+      r.name,
+      branches,
+      engine,
+    );
+    expect(calls[0]?.head.pathGrant).toEqual({
+      s: [],
+      n: [".github/workflows/", ".githost/workflows/", ".githost/register.ts"],
+    });
+    expect(narrow).toMatchObject({
+      report: {
+        refs: paths.map((path, i) => ({
+          ref: "refs/heads/b" + String(i),
+          error: `this token lacks workflows: write, which changing ${path} takes (create a token with workflows: write)`,
+          code: "token_limit",
+        })),
+      },
+    });
+    const wide = await push(
+      await pushClaim(withToken({ contents: "write", workflows: "write" })),
+      r.name,
+      branches,
+      engine,
+    );
+    expect(calls[1]?.head.pathGrant).toBeNull();
+    expect(wide).toMatchObject({
+      report: {
+        refs: branches.map(({ ref }) => ({ ref, ok: true })),
+      },
+    });
   });
 
   it("hands a path-limited writer's scopes to the engine and refuses a branch that leaves them", async () => {

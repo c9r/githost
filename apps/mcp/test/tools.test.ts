@@ -144,6 +144,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
+    set_budget: { agent: "scout", budget_usd: 3, was_usd: 5 },
     read_file: { repo: "mona/kiosk", path: "README.md" },
     list_tree: { repo: "mona/kiosk", path: "src", limit: 10 },
     log: { repo: "mona/kiosk", path: "src", limit: 5 },
@@ -591,6 +592,19 @@ function accountAnswer(s: Sent): Answer {
         next: null,
       },
     };
+  if (s.path === "/budget" && s.method === "PUT")
+    return at(s.body, "was") === 5_000_000
+      ? {
+          status: 200,
+          body: {
+            set: true,
+            state: { ...FIVE_DOLLARS, budget: Number(at(s.body, "budget")) },
+            floor: false,
+            back: 1_000_000,
+            resumed: false,
+          },
+        }
+      : { status: 200, body: { set: false, state: FIVE_DOLLARS } };
   if (s.path === "/budget/fund")
     return {
       status: 200,
@@ -3360,6 +3374,7 @@ describe("the supervisor tools", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       },
     });
     expect(
@@ -3552,6 +3567,35 @@ describe("the supervisor tools", () => {
       amount_usd: 0,
     });
     expect(at(zero.body, "result", "isError")).toBe(true);
+  });
+
+  it("set_budget sets it from the number its setter saw, and says so when that changed", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const token = w.accounts.person.token;
+    const s = await callTool(w, token, "set_budget", {
+      agent: "scout",
+      budget_usd: 3,
+      was_usd: 5,
+    });
+    expect(at(s.body, "result", "structuredContent")).toMatchObject({
+      set: true,
+      budget_usd: 3,
+      back_usd: 1,
+    });
+    expect(
+      w.repoCalls().find((c) => c.path === "/budget" && c.method === "PUT")
+        ?.body,
+    ).toEqual({ budget: 3_000_000, was: 5_000_000 });
+    const stale = await callTool(w, token, "set_budget", {
+      agent: "scout",
+      budget_usd: 3,
+      was_usd: 4,
+    });
+    expect(at(stale.body, "result", "isError")).toBe(true);
+    expect(at(stale.body, "result", "structuredContent")).toMatchObject({
+      set: false,
+      budget_usd: 5,
+    });
   });
 });
 
@@ -4549,7 +4593,7 @@ describe("the decision tools", () => {
     // The file is the one the repo says it wrote: it names it for one who can't push.
     const answer = at(r.body, "result", "structuredContent");
     expect(at(answer, "path")).toBe("decisions/named.md");
-    expect(at(answer, "page")).toMatch(/\/decisions\/decisions\/named\.md$/);
+    expect(at(answer, "page")).toMatch(/\/mona\/kiosk\/decisions\/named\.md$/);
     const bad = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "notes/x.txt",
@@ -4584,6 +4628,51 @@ describe("the decision tools", () => {
       },
     ]);
   });
+
+  it("decide waits for the record to read the answer, so reading it back straight after finds it", async () => {
+    const BLOB = "e".repeat(40);
+    let reads = 0;
+    const w = fakeWorld({
+      repo: (q) => {
+        if (q.path === "/commits")
+          return {
+            status: 201,
+            body: {
+              commit: "f".repeat(40),
+              tree: "a".repeat(40),
+              old: HEAD,
+              blobs: { "decisions/ship.md": BLOB },
+            },
+          };
+        if (q.path.startsWith("/record/file?path=decisions")) {
+          reads += 1;
+          const c = decisionConversation("decisions/ship.md") as {
+            file: object;
+          };
+          // Before the commit, and on the first read after it, the record hasn't caught up.
+          return reads < 3
+            ? { status: 200, body: c }
+            : {
+                status: 200,
+                body: {
+                  ...c,
+                  file: { ...c.file, oid: BLOB },
+                  after: { told: [], replies: [] },
+                },
+              };
+        }
+        return repoAnswer(q);
+      },
+      reads: answerFor,
+    });
+    const r = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      option: "yes",
+    });
+    expect(at(r.body, "result", "structuredContent", "recorded")).toBe(true);
+    expect(reads).toBe(3);
+  }, 15_000);
 
   it("decide refuses whom the file doesn't ask, and an answer that isn't an option, before writing", async () => {
     const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
@@ -4711,7 +4800,7 @@ describe("the decision tools", () => {
       accountId: 101,
     });
     expect(String(at(sent(w2)[2]?.body, "body"))).toMatch(
-      /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
+      /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
     );
     // From a repository not everyone reads, the comment names neither it nor the question.
     const w3 = fakeWorld({

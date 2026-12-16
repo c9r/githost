@@ -115,6 +115,39 @@ const used = async (
     )
   ).json<Keys.UsedAnswer>();
 
+/** An agent asks for a key it lacks: {name, where, why}. */
+const ask = async (
+  access: CollabAccess,
+  repoId: number,
+  body: unknown,
+): Promise<Keys.Ask> =>
+  (await callRepo(access, repoId, "POST", "/keys/asks", body)).json<Keys.Ask>();
+
+const asks = async (
+  access: CollabAccess,
+  repoId: number,
+): Promise<Keys.AsksAnswer> =>
+  (await callRepo(access, repoId, "GET", "/keys/asks")).json<Keys.AsksAnswer>();
+
+/** A person gives the agent what it asked for: {value? (or encrypted_value and key_id), where?, until?}. */
+const answer = async (
+  access: CollabAccess,
+  repoId: number,
+  id: number,
+  body: unknown,
+): Promise<Keys.View> =>
+  (
+    await callRepo(access, repoId, "PUT", "/keys/asks/" + String(id), body)
+  ).json<Keys.View>();
+
+async function decline(
+  access: CollabAccess,
+  repoId: number,
+  id: number,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", "/keys/asks/" + String(id));
+}
+
 async function removeNamed(
   access: CollabAccess,
   repoId: number,
@@ -145,6 +178,10 @@ async function takeNamed(
 
 export type { Change, Give, Save };
 export {
+  answer,
+  ask,
+  asks,
+  decline,
   change,
   give,
   giveNamed,
