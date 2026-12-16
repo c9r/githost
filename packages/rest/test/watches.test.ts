@@ -207,14 +207,11 @@ void describe("a repository's watches (the Repo object's)", () => {
     const ws = await repoWatches(list.deps, "hubber", "web");
     assert.equal(ws.length, 1);
     assert.equal(ws[0]?.id, "agents");
-    assert.equal(
-      ws[0]?.url,
-      ORIGIN + "/api/v3/repos/hubber/web/watches/agents",
-    );
-    assert.equal(ws[0]?.repository.full_name, "hubber/web");
-    assert.deepEqual(ws[0]?.paths, REPO_WATCH.paths);
-    assert.equal(ws[0]?.branch, null);
-    assert.equal("last_rang_at" in (ws[0] ?? {}), false);
+    assert.equal(ws[0].url, ORIGIN + "/api/v3/repos/hubber/web/watches/agents");
+    assert.equal(ws[0].repository.full_name, "hubber/web");
+    assert.deepEqual(ws[0].paths, REPO_WATCH.paths);
+    assert.equal(ws[0].branch, null);
+    assert.equal("last_rang_at" in ws[0], false);
     assert.equal(
       list.collabCalls[0]?.method + " " + list.collabCalls[0]?.path,
       "GET /watches",

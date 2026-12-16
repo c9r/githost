@@ -61,8 +61,7 @@ const ciPolicies: Queue.Policies<CiMessage> = {
   "ci/dispatch": {
     kind: "must-not-be-lost",
     why: "It is the only sender of pending dispatches: lost, the armed mark stays set, nothing arms another, and every run asked for from then on waits forever.",
-    // One logins read, then per dispatch the Tenant's admission and the Runner's call.
-    cost: 1 + CiDispatchOps.DISPATCH_BATCH * 2,
+    cost: CiDispatchOps.DISPATCH_COST,
   },
   "ci/charge": {
     kind: "must-not-be-lost",
@@ -83,8 +82,8 @@ const ciPolicies: Queue.Policies<CiMessage> = {
     cost: 1,
   },
   "ci/expire-artifacts": {
-    kind: "may-be-dropped",
-    why: "Each artifact queues one for its own expiry, and each step retires every artifact due: lost, the next one's step retires this one's too, and until then it lists as it did, downloadable a while past expires_at. Its bytes go through releases/delete-objects, which retries. Its receiver never throws.",
+    kind: "must-not-be-lost",
+    why: "One waits for the repository, for the next artifact to expire, and each step queues the next: lost, nothing expires until another artifact is uploaded, and what's past its expiry stays downloadable and billed. Its bytes go through releases/delete-objects, which retries. Its receiver never throws.",
     // SQL only: the deletes and settles are queued.
     cost: 0,
   },

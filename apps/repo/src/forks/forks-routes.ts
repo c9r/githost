@@ -68,7 +68,7 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a base, from a head repository whose branch moved ({head, ref, before, after, forced, by} → {open}): its open pulls from that branch follow it in one queued forks/follow, each while its author still reads the head (hardening M1), as a push here would move them (the outdate and the compute queued). `open` 0 tells the head to forget this base.",
+      "In a base, from a head repository whose branch moved ({head, ref, before, after, forced, act} → {open}): its open pulls from that branch follow it in one queued forks/follow, each while its author still reads the head (hardening M1), as a push here would move them (the outdate and the compute queued). `open` 0 tells the head to forget this base.",
   },
   {
     aspect: "forks",

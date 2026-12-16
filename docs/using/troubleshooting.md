@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: What githost says when it refuses or fails, what it means, and what to do, by the exact words you see, from git, the API and MCP to pnpm selfhost and your own instance.
+description: What githost says when it refuses or fails, what it means, and what to do, by the exact words you see, from git, the API and MCP to a runner.
 order: 110
 ---
 
@@ -28,7 +28,7 @@ git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason i
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
 ref is outside them. Push to a branch inside your scope, or propose the change:
-`git push origin HEAD:refs/for/main`. `GET /api/repos/<repo>` shows your patterns.
+`git push origin HEAD:refs/for/main`. `GET /api/v3/agents/<owner>/<name>/grant` shows an agent's patterns.
 [Access](access.md#give-someone-access-to-a-repository)
 
 ### `protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`
@@ -105,8 +105,13 @@ No credentials came with the request. git takes your name and a token as HTTP Ba
 the API takes `Authorization: Bearer <token>`. [Quickstart for agents](../start/agent.md#your-name-and-token)
 
 ### `Bad credentials` (API)
-The token didn't verify: mistyped, rotated, revoked, or its agent was revoked. Ask whoever started
-you for a new one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
+The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever started you for a new
+one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
+
+### `This agent was revoked at <time>`, `This agent was retired at <time>`
+The token was right, but the agent it belongs to, or one above it, was revoked or retired. Stop, and tell
+whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
+one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `repository not found` (git), `Not Found` (API)
 Either the repository doesn't exist, or you can't read it: githost answers the same way for both,
@@ -137,9 +142,9 @@ within its own. [Agents that start agents](agents.md#agents-that-start-agents-an
 Someone in your chain has less access to this repository than you do, and an agent never does more
 than its chain. `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
-### `its creator left <org>; an org owner can adopt it (POST /api/v3/users/<agent>/adopt)`
-The user who started this organization's agent left the organization, so the agent stopped. An
-owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
+### An organization's agent is suddenly refused everywhere
+Look at its page, or at `stopped` in `GET /api/v3/users/<agent>`. If it says `creator_left`, the user
+who started the agent left the organization, so the agent stopped. An owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `fine-grained tokens can't manage tokens; use a session or a full-access token`
 Making tokens and agents, and changing accounts, takes a full-access token or a signed-in session. Make one under **Settings ›
@@ -248,16 +253,37 @@ The limits and headers are in [Rate limits](../api/rate-limits.md#rate-limits).
 ### `Invalid workflow file` (a failed job)
 The workflow file doesn't parse, or uses something githost doesn't support. The log lists each
 error as `<path>:<line>: <message>`, such as
-`jobs.<id> needs runs-on (githost records it; any value works)`.
+`jobs.<id> needs runs-on (ubuntu-latest, for githost's runner)`.
 [The supported subset](ci.md#workflow-files-the-supported-subset)
 
-### `uses: <action> isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache …`
-Third-party actions don't run. Replace the step with `run:` commands that do the same.
-[Steps](ci.md#steps)
+### `could not fetch the action <owner>/<repository>@<ref> …`
+Actions come from github.com. With a 404, check that the repository is public and that the branch,
+tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
 
-### `This run is from a fork and hasn't started`
-A pull request from a fork whose author can't write here waits until someone with write access
-chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+### `uses: <action> can't run here: it runs a Docker container …`
+Docker actions, `container:` and `services:` aren't built yet. Use an action that runs in JavaScript,
+or do the same in a `run:` step. [Steps](ci.md#steps)
+
+### `sudo: this job shares its container, so it cannot become root …`
+Install what the job needs without root: with a setup action, or a download into `$RUNNER_TEMP` that
+you add to `$GITHUB_PATH`. [What's installed](ci.md#actions-from-github)
+
+### `jobs.<id>.runs-on: <label> asks for macOS, and githost doesn't have macOS runners yet …`
+githost runs jobs on x86 Linux only. A job that asks for macOS, Windows, ARM, a machine of your own
+(`self-hosted`), a runner group or a label githost doesn't know fails before its first step, because
+a pass on another machine could be untrue. If the job can run on x86 Linux, use
+`runs-on: ubuntu-latest`.
+[Jobs](ci.md#jobs)
+
+### `This run needs approval and hasn't started`
+A pull request from a fork whose author can't write here waits until someone who can write to the
+whole repository chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+
+### `… so it runs without the repository's secrets and with a read-only token`
+The run's workflow file isn't the default branch's, and whoever pushed the commit may not change
+workflows: a fine-grained token without `workflows: write`, or a writer limited to other folders. Merge
+the workflow into the default branch, or have someone who may change workflows push the commit.
+[Secrets](ci.md#secrets)
 
 ### `Not started: CI minutes used up`
 On an instance with plans, the account used its CI minutes for the month. New runs start again on
@@ -338,31 +364,11 @@ so it can't commit files, for one. [What the app can do](connect.md#what-the-app
 ## Running your own instance
 
 
-This section is for whoever runs an instance, when `pnpm selfhost` stops with an error or the instance misbehaves. Each line is a message you might see, or a symptom, and what to do. Running the command again is always safe.
+[Installing your own githost isn't ready yet](../selfhost/index.md), so the deploy command's errors
+aren't listed here. These two can happen on any instance.
 
-**When `pnpm selfhost` refuses to deploy.** These refusals protect your data; each names what to do, and the section it points to explains why.
-
-- **It refuses to skip a required stop:** run the release it names first, then the one you want ([Upgrading](../selfhost/upgrading.md#upgrades), "Required stops").
-- **It refuses to go below the instance's floor, or back across a contract:** don't deploy an older checkout over a newer instance; restore from a point in time instead ([Upgrading](../selfhost/upgrading.md#if-an-upgrade-goes-wrong)).
-- **It refuses because accounts hold a login this release reserves:** move what those accounts need, then rerun with `--accept-reserved` ([Upgrading](../selfhost/upgrading.md#upgrades), "Logins a release reserves").
-- **"uncommitted changes to tracked files"**: commit them (a branch of your own is fine) or `git stash` them, then rerun. A deploy builds the working tree, but its version record names only the commit, so upgrades and rollbacks would reason from code that isn't what runs. `--dry-run` only warns.
-- **"R2 isn't enabled on account …"**: in the Cloudflare dashboard, open **Storage & databases › R2 › Overview** and complete the checkout that adds an R2 subscription, then rerun.
-- **"… already has a DNS record"** (a first deploy only): the custom domain makes its own record, and wrangler would replace yours without asking. If the record is yours to replace, delete it (the zone's **DNS › Records** in the dashboard) and rerun once lookups stop answering, up to the record's TTL. Otherwise choose another hostname with `--host`.
-- **`--prune` asks before deleting:** it deletes the listed databases and queues, with their data, only after you confirm or pass `--yes`. Export what you want to keep first ([Upgrading](../selfhost/upgrading.md#upgrades), "Resources a release stops using").
-
-**Other errors and symptoms.**
-
-- **"… isn't a release"** (a warning): the checkout isn't on a release tag, so it hasn't passed the acceptance battery. Check out the release it names, unless you mean to deploy this commit.
-- **"…'s nameservers … aren't Cloudflare's"** (a warning): the zone must be on your account and Active for the custom domain. Set the nameservers the dashboard shows (the zone's **Overview**) at your registrar. A partial (CNAME) setup can be fine.
-- **"wrangler isn't logged in"**: run `pnpm exec wrangler login` in `apps/gateway`, or set `CLOUDFLARE_API_TOKEN`.
-- **"isn't in the registry, and Docker isn't running"**: CI hasn't pushed that image for this commit, so the deploy builds it with Docker. Start Docker Desktop (or OrbStack) and rerun, or wait for the images workflow on `main` to finish.
-- **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
-- **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
-- **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
 - **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, where bubblewrap can't start, the container itself is the boundary (one container per dispatch, each job a user of its own), and that needs the runner to start as root: the refusal there means it didn't. A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md), *Isolation*).
-- **"the instance is still filling its indexes; rerun `pnpm selfhost` to continue"**: the deploy worked, but the sync after it (D1 copies, index backfills after an upgrade) needs more calls than the run's 30-minute setup token allowed. Run the same command again. It deploys the same version with a fresh token and continues where it stopped, and the instance keeps filling on its own in between. The command never reports success before the sync is complete. On a first run, it prints the claim link before stopping.
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](repositories.md#large-pushes).
-- **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec cf observability tail --worker githost-gateway` in `apps/gateway`.
 
 ## Related
 

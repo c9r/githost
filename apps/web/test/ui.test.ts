@@ -1957,6 +1957,46 @@ void describe("server rendering", () => {
     assert.doesNotMatch(one, /<td class="num muted"[^>]*>66<\/td>/);
   });
 
+  void test("an administrator removes a kept tip for good from the ref log, once asked", async () => {
+    const at = `${base}/acceptance/atlas/log`;
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (await fetch(at, { headers: { cookie } })).text();
+    const archive = decodeURIComponent(
+      /confirm=remove&(?:amp;)?archive=(refs%2Farchive%2F[^"#&]+)#remove"/.exec(
+        page,
+      )![1]!,
+    );
+    const asked = await (
+      await fetch(
+        `${at}?${new URLSearchParams({ confirm: "remove", archive })}`,
+        { headers: { cookie } },
+      )
+    ).text();
+    assert.match(asked, /Remove [0-9a-f]{8} for good\?/);
+    assert.match(asked, /If they held a secret, change it too/);
+    const post = (name: string) =>
+      fetch(at, {
+        method: "POST",
+        body: new URLSearchParams({ action: "remove", archive: name }),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie,
+        },
+        redirect: "manual",
+      });
+    const said = async (name: string): Promise<URLSearchParams> => {
+      const r = await post(name);
+      assert.equal(r.status, 303);
+      return new URL(r.headers.get("location")!, base).searchParams;
+    };
+    assert.match((await said(archive)).get("done") ?? "", /^Removed\. /);
+    assert.match(
+      (await said(archive.replace(/\d+$/, "9999"))).get("failed") ?? "",
+      /^Not removed: /,
+    );
+  });
+
   void test("a kept tip restores from the ref log, and a taken name is refused beside the field", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/log`, {
@@ -4137,6 +4177,31 @@ void describe("server rendering", () => {
       /label-attention[^>]*>no access<\/span> <a href="\/hopper"[^>]*>hopper<\/a> has none here/,
     );
     assert.doesNotMatch(page, /Limited to what/);
+    // An agent scout made acts with scout's role, and says so; another is shut out, to let back in.
+    assert.match(
+      page,
+      /Through <a href="[^"]*scout"[^>]*>acceptance\/scout<\/a>, which made it/,
+    );
+    assert.match(page, /aria-label="Shut out acceptance\/lookout"/);
+    assert.match(page, /aria-label="Let acceptance\/courier back in"/);
+    const shutting = await get(
+      "/acceptance/atlas/settings/access?confirm=remove&login=acceptance%2Flookout",
+    );
+    assert.match(shutting, /acceptance\/scout keeps its own/);
+    assert.match(
+      where(
+        await post({
+          action: "remove",
+          login: "acceptance/lookout",
+          maker: "acceptance/scout",
+        }),
+      ),
+      /done=acceptance\/lookout is shut out of this repository\./,
+    );
+    assert.match(
+      await get("/acceptance/atlas/settings/access?edit=acceptance%2Fcourier"),
+      /Let acceptance\/courier back in<\/h2>/,
+    );
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);
     assert.match(page, /hopper/);

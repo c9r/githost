@@ -65,6 +65,8 @@ export interface Names {
   readonly repos: ReadonlyMap<number, DirectoryRepo>;
   /** People and orgs, and owned agents as Bots named `owner/name` with their owner. */
   readonly accounts: ReadonlyMap<number, Account>;
+  /** Of the agents named, the retired ones: history still names them. */
+  readonly retired: ReadonlySet<number>;
 }
 
 /** `xs` in lists of at most MAX_LOOKUP, as each directory lookup takes them. */
@@ -88,7 +90,7 @@ export async function namesOf(
   const repoSet = [...new Set(repoIds)];
   const accountSet = [...new Set(accountIds)];
   if (repoSet.length === 0 && accountSet.length === 0)
-    return { repos: new Map(), accounts: new Map() };
+    return { repos: new Map(), accounts: new Map(), retired: new Set() };
   const rows = await batch(deps.directory, [
     ...chunks(repoSet).map(reposByIdsQuery),
     ...chunks(accountSet.filter((id) => !isAgentId(id))).map(
@@ -98,6 +100,7 @@ export async function namesOf(
   ]);
   const repos = new Map<number, DirectoryRepo>();
   const accounts = new Map<number, Account>();
+  const retired = new Set<number>();
   // The kinds share one batch of chunks, so each row tells its kind by its columns: only
   // accounts have a login, and of the others only repositories their owner's login version.
   for (const r of rows.flat()) {
@@ -114,15 +117,17 @@ export async function namesOf(
         ownerLoginV: r.login_v,
         redirected: false,
       });
-    else
+    else {
       accounts.set(r.id, {
         id: r.id,
         login: r.owner + "/" + r.name,
         type: "Bot",
         owner: { login: r.owner, type: r.owner_type },
       });
+      if (r.retired_at !== null) retired.add(r.id);
+    }
   }
-  return { repos, accounts };
+  return { repos, accounts, retired };
 }
 
 /** The directory account a login names (an old login follows its rename), or 404. 1 call. */

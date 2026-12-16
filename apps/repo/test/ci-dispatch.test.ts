@@ -31,10 +31,12 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
 import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import { handleRepoService } from "../src/service.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import { ALARM_BUDGETS } from "../src/routes.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -64,6 +66,8 @@ interface World {
   readonly logs: Map<string, Uint8Array>;
   /** The roles the payer's Tenant answers, by account; anyone else's read is a mistake here. */
   readonly roles: Map<number, Reach.RoleAnswer["role"]>;
+  /** Accounts whose writes are limited to docs/. */
+  readonly limited: Set<number>;
   /** An agent's grant version at its home, by account; none: unversioned. */
   readonly versions: Map<number, number>;
   readonly repoId: number;
@@ -114,6 +118,7 @@ async function world(): Promise<World> {
     engineCalls: [],
     logs: new Map(),
     roles: new Map(),
+    limited: new Set(),
     versions: new Map(),
     repoId,
     runner: { kind: "taken" },
@@ -121,7 +126,12 @@ async function world(): Promise<World> {
     reserves: [],
     reserve: { ok: true, reservationId: "res-1" },
     onDispatch: null,
-    files: [{ path: ".github/workflows/ci.yml", content: "on: push" }],
+    files: [
+      {
+        path: ".github/workflows/ci.yml",
+        content: "on: [push, pull_request, merge_group]",
+      },
+    ],
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
@@ -143,8 +153,17 @@ async function world(): Promise<World> {
                   q.chain.every((id) => w.roles.get(id) !== null),
                 epoch: 1,
                 refs: [],
-                paths: [],
+                paths: w.limited.has(q.accountId)
+                  ? [
+                      {
+                        accountId: q.accountId,
+                        login: "limited",
+                        patterns: ["docs/"],
+                      },
+                    ]
+                  : [],
                 hooks: false,
+                countsAs: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],
@@ -275,8 +294,8 @@ async function pushed(
     (instance: RepoDomain, state: DurableObjectState) => {
       const context = instance.context;
       if (context === undefined) throw new Error("not constructed");
-      state.storage.transactionSync(() =>
-        RecordEvent.event(
+      state.storage.transactionSync(() => {
+        return RecordEvent.event(
           context,
           {
             type: "refs.pushed",
@@ -285,8 +304,8 @@ async function pushed(
             payload: { ref, old, new: now, forced: false, session: null },
           },
           Date.now(),
-        ),
-      );
+        );
+      });
     },
   );
 }
@@ -313,17 +332,33 @@ const contextOf = (w: World) =>
     return instance.context;
   });
 
-/** One ci/dispatch step at `now`. */
-const step = (w: World, now = Date.now()) =>
+/** One ci/dispatch step at `now`, every one due taken with it, or only `taken` of them. */
+const step = (w: World, now = Date.now(), taken = -1) =>
   runInDurableObject(w.stub, async (instance: RepoDomain) => {
     const context = instance.context;
     if (context === undefined) throw new Error("not constructed");
     // As the alarm would: the ci/dispatch due by now is claimed and runs.
     context.sql.exec(
-      "DELETE FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ?",
+      "DELETE FROM actor_queue WHERE messageId IN (SELECT messageId FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ? LIMIT ?)",
       now,
+      taken,
     );
     await CiDispatchOps.sendDue(context, now);
+  });
+
+/** Every ci/dispatch due by `now`, each claimed and run on its own, as the alarm does. → how many. */
+const runDue = (w: World, now: number) =>
+  runInDurableObject(w.stub, async (instance: RepoDomain) => {
+    const context = instance.context;
+    if (context === undefined) throw new Error("not constructed");
+    const due = context.sql
+      .exec(
+        "DELETE FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ? RETURNING messageId",
+        now,
+      )
+      .toArray();
+    for (const _ of due) await CiDispatchOps.sendDue(context, now);
+    return due.length;
   });
 
 /** Send the queued ci/charge messages, as the alarm would, and answer what they carried. */
@@ -382,6 +417,8 @@ describe("dispatchFor", () => {
       { ref: "refs/pull/1/head", old: A, new: B },
       { ref: "refs/for/main", old: ZERO, new: B },
       { ref: "refs/heads/gh-readonly-queue/main/pr-1-" + A, old: ZERO, new: B },
+      // Saved work: a stopped agent could have changed a workflow in it.
+      { ref: "refs/heads/ended/helper/20261215T2315Z", old: ZERO, new: B },
       { ref: "refs/heads/main", old: A, new: "not-an-oid" },
     ])
       expect(CiDispatchOps.dispatchFor(event(p)), p.ref).toBeUndefined();
@@ -621,6 +658,101 @@ describe("ci/dispatch", () => {
     expect(w.sent).toHaveLength(3);
   });
 
+  /** The repository's CI at its cap, so what's pending waits and each step queues the next. */
+  const atCap = (w: World) =>
+    withAccess(w, (a) =>
+      a.context.sql.exec(
+        "INSERT INTO ci_run_counts (dim, value, n) VALUES ('status', 'in_progress', ?) " +
+          "ON CONFLICT (dim, value) DO UPDATE SET n = excluded.n",
+        CiDispatchOps.MAX_IN_FLIGHT,
+      ),
+    );
+
+  it("goes on with one step queued, however many pushes armed it for sooner while one waited", async () => {
+    const w = await world();
+    await atCap(w);
+    let now = Date.now();
+    for (let i = 0; i < 20; i++) {
+      await pushed(w, "refs/heads/s" + String(i), ZERO, A);
+      // In place of the one waiting 30 s, not beside it.
+      expect(await queued(w)).toHaveLength(1);
+      now = Math.max(now, Date.now());
+      await runDue(w, now);
+    }
+    for (let i = 0; i < 4; i++) {
+      now += 31_000;
+      await runDue(w, now);
+      expect(await queued(w)).toEqual([now + 30_000]);
+    }
+    expect(w.sent).toEqual([]);
+  });
+
+  it("drains a queue already flooded with steps, and still sends what waits", async () => {
+    const w = await world();
+    await atCap(w);
+    await pushed(w, "refs/heads/main", ZERO, A);
+    let now = Date.now();
+    await withAccess(w, (a) => {
+      for (let i = 0; i < 1_000; i++)
+        a.context.sql.exec(
+          "INSERT INTO actor_queue (type, payload, priority, scheduled, attempts, createdAt) " +
+            "SELECT type, payload, priority, scheduled, attempts, createdAt FROM actor_queue WHERE type = 'ci/dispatch' LIMIT 1",
+        );
+    });
+    expect(await queued(w)).toHaveLength(1_001);
+    // The first step clears the rest as it arms the next.
+    now = Math.max(now, Date.now());
+    await step(w, now, 1);
+    expect(await queued(w)).toEqual([now + 30_000]);
+    await withAccess(w, (a) => {
+      a.context.sql.exec("UPDATE ci_run_counts SET n = 0");
+    });
+    now += 30_000;
+    await runDue(w, now);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("leaves a step that threw to wait out its backoff, and it adds nothing when it runs", async () => {
+    const w = await world();
+    await atCap(w);
+    await pushed(w, "refs/heads/main", ZERO, A);
+    let now = Math.max(Date.now(), (await queued(w))[0] ?? 0);
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "UPDATE actor_queue SET heldUntil = ?, attempts = 1 WHERE type = 'ci/dispatch'",
+        now + 60_000,
+      );
+      a.context.sql.exec("DELETE FROM ci_dispatch_armed");
+    });
+    await pushed(w, "refs/heads/next", ZERO, A);
+    expect(await queued(w)).toHaveLength(2);
+    now += 60_000;
+    await runDue(w, now);
+    expect(await queued(w)).toEqual([now + 30_000]);
+  });
+
+  it("queues one step, for the sooner, at the cap with a silent runner nearly due", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/silent", ZERO, A);
+    await step(w);
+    await pushed(w, "refs/heads/waits", ZERO, A);
+    const now = Date.now();
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "INSERT INTO ci_run_counts (dim, value, n) VALUES ('status', 'in_progress', ?) " +
+          "ON CONFLICT (dim, value) DO UPDATE SET n = excluded.n",
+        CiDispatchOps.MAX_IN_FLIGHT,
+      );
+      a.context.sql.exec(
+        "UPDATE ci_dispatch_watch SET seen_at = ?",
+        now - CiDispatchSql.DISPATCH_GRACE_MS + 10_000,
+      );
+      a.context.sql.exec("DELETE FROM actor_queue WHERE type = 'ci/dispatch'");
+    });
+    await step(w, now);
+    expect(await queued(w)).toEqual([now + 10_000]);
+  });
+
   it("makes a pull_request dispatch of a pull opened, reopened or pushed to, a fork's marked", async () => {
     const w = await world();
     const sent = await runInDurableObject(
@@ -656,6 +788,7 @@ describe("ci/dispatch", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: [],
             topic: null,
+            countsAs: null,
           });
           return number;
         };
@@ -761,7 +894,7 @@ describe("ci/dispatch", () => {
     const ok = await read(first, await claims(first));
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({
-      files: [{ path: ".github/workflows/ci.yml", content: "on: push" }],
+      files: w.files,
       truncated: false,
     });
     // The commit is the dispatch's own.
@@ -860,8 +993,18 @@ describe("ci/dispatch", () => {
     expect((await register(body, other)).status).toBe(403);
   });
 
-  it("keeps the step within the Repo's alarm budget", () => {
-    expect(1 + CiDispatchOps.DISPATCH_BATCH * 2).toBeLessThanOrEqual(12);
+  it("declares what a full step calls, within the Repo's alarm budget", async () => {
+    const w = await world();
+    for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH; i++)
+      await pushed(w, "refs/heads/b" + String(i), ZERO, A);
+    await step(w);
+    // One logins read, and the calls of each dispatch on its first try.
+    expect(1 + w.admits.length + w.engineCalls.length + w.sent.length).toBe(
+      CiDispatchOps.DISPATCH_COST,
+    );
+    expect(CiDispatchOps.DISPATCH_COST).toBeLessThanOrEqual(
+      ALARM_BUDGETS.RepoDomain,
+    );
   });
 
   it("only moves a pending dispatch", async () => {
@@ -1327,7 +1470,10 @@ const ownerAnswer: CanAnswer = {
     chain: [],
   },
   pushes: true,
+  withheld: [],
   bypass: null,
+  countsAs: null,
+  refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
 
@@ -1613,6 +1759,8 @@ describe("run control", () => {
       ["refs/heads/d", "d".repeat(40)],
     ] as const)
       await pushed(w, ref, ZERO, at);
+    // One more than a step sends.
+    await step(w);
     await step(w);
     const ids = await withAccess(w, (a) =>
       a.context.sql
@@ -2624,6 +2772,7 @@ describe("a fork's runs", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: chain,
             topic: null,
+            countsAs: null,
           });
           RecordEvent.event(
             context,
@@ -2671,6 +2820,8 @@ describe("a fork's runs", () => {
     actor,
     role: "write",
     relation: "collaborator",
+    countsAs: null,
+    refs: [],
   });
 
   it("holds a non-writer's run for approval, which the author can't give and a writer's starts read-only", async () => {
@@ -2762,14 +2913,63 @@ describe("a fork's runs", () => {
     ).toEqual({ contents: "read" });
   });
 
+  /** Approve run `runId` as `actor`, send its next attempt and register it: the answer, and its job's permissions. */
+  const approveAndStart = async (
+    w: World,
+    runId: number,
+    actor: Repo.Actor,
+    jobs: unknown,
+  ) => {
+    const { dispatchId } = await withAccess(w, (a) =>
+      CiControlOps.approve(a, acting(actor), runId, Date.now()),
+    );
+    await step(w);
+    return startedWith(w, dispatchId, jobs);
+  };
+
+  const startedWith = async (w: World, dispatchId: string, jobs: unknown) => {
+    const res = await register(w, dispatchId, jobs);
+    const text = await res.text();
+    expect(res.status, text).toBe(201);
+    const reg = JSON.parse(text) as Dispatch.Registered & {
+      readonly secrets?: unknown;
+    };
+    const job = reg.jobs[0];
+    if (job === undefined) throw new Error("one job: " + text);
+    const perms = await withAccess(w, (a) =>
+      CiRunsSql.selectJobPerms(a.context.sql, job.jobId),
+    );
+    return { reg, perms, secrets: reg.secrets };
+  };
+
+  const withSecret = (w: World) =>
+    runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      await CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1);
+    });
+
+  const lastDispatch = (w: World) =>
+    withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>(
+            "SELECT dispatch_id AS id FROM ci_dispatches ORDER BY created_at DESC, rowid DESC LIMIT 1",
+          )
+          .one().id,
+    );
+
   it("runs a writer's fork at once, still read-only, and asks no one", async () => {
     const w = await world();
+    await withSecret(w);
     w.roles.set(WRITER.accountId, "write");
     const id = await forkPull(w, WRITER);
     const res = await register(w, id, [
       { key: "build", name: "build", permissions: { contents: "write" } },
     ]);
     expect(res.status, await res.clone().text()).toBe(201);
+    expect(await res.clone().text()).not.toContain("s3cr3t");
     const reg = await res.json<Dispatch.Registered>();
     expect(reg.cancelled).toBeUndefined();
     const job = reg.jobs[0];
@@ -2865,12 +3065,6 @@ describe("a fork's runs", () => {
     );
     expect(made.status).toBe(201);
     expect(await made.json()).toMatchObject({ secrets: { TOKEN: "s3cr3t" } });
-    // A fork's pull gets none.
-    await runInDurableObject(w.stub, async (instance: RepoDomain) => {
-      const context = instance.context;
-      if (context === undefined) throw new Error("not constructed");
-      expect(await CiSecretsOps.secretsForRun(context, true)).toEqual({});
-    });
   });
 });
 
@@ -3250,7 +3444,26 @@ describe("artifacts", () => {
         "UPDATE ci_artifacts SET expires_at = 1 WHERE artifact_id = ?",
         s.artifactId,
       );
+      // Another, uploaded since, whose expiry the one message covers too: the step queues it.
+      const later = Date.now() + 86_400_000;
+      a.context.sql.exec(
+        "INSERT INTO ci_artifacts (repo_id, run_id, attempt, job_id, name, bytes, state, created_at, " +
+          "updated_at, expires_at) SELECT repo_id, run_id, attempt, job_id, 'later', 1, 'uploading', 1, 1, ? " +
+          "FROM ci_artifacts WHERE artifact_id = ?",
+        later,
+        s.artifactId,
+      );
+      a.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'ci/expire-artifacts'",
+      );
       expect(CiArtifactsOps.expireArtifacts(a.context, Date.now())).toBe(false);
+      expect(
+        a.context.sql
+          .exec<{ scheduled: number }>(
+            "SELECT scheduled FROM actor_queue WHERE type = 'ci/expire-artifacts'",
+          )
+          .toArray(),
+      ).toEqual([{ scheduled: later }]);
     });
     const expired = await w.stub.fetch(
       "https://repo/ci/artifacts/" + String(s.artifactId),
@@ -3586,6 +3799,55 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
     }
   });
 
+  it("starts no runner for a push none of whose workflows start, and frees its place at once", async () => {
+    for (const files of [
+      [],
+      [
+        { path: ".github/workflows/pr.yml", content: "on: pull_request" },
+        {
+          path: ".github/workflows/rel.yml",
+          content: "on:\n  push:\n    tags: ['v*']\n",
+        },
+      ],
+    ]) {
+      const w = await world();
+      w.files = files;
+      await pushed(w, "refs/heads/main", ZERO, A);
+      const t0 = Date.now();
+      await step(w, t0);
+      await step(w, t0 + 60_000);
+      expect(w.sent).toEqual([]);
+      expect(w.engineCalls).toHaveLength(1);
+      expect(await allRuns(w)).toEqual([]);
+      expect(await eventTypes(w)).toEqual([]);
+      const d = await runInDurableObject(
+        w.stub,
+        (_i: RepoDomain, state: DurableObjectState) => ({
+          row: state.storage.sql
+            .exec("SELECT state, next_at, error FROM ci_dispatches")
+            .one(),
+          inFlight: CiDispatchSql.countInFlight(state.storage.sql, 0, 20),
+        }),
+      );
+      expect(d).toEqual({
+        row: {
+          state: "cancelled",
+          next_at: null,
+          error: "None of the commit's workflows start on this event",
+        },
+        inFlight: 0,
+      });
+    }
+  });
+
+  it("still sends a push whose workflow file can't be read, for the runner to say why", async () => {
+    const w = await world();
+    w.files = [{ path: ".github/workflows/ci.yml", content: "on: [push" }];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    expect(w.sent).toHaveLength(1);
+  });
+
   it("makes none when the engine can't read the files, and reads again on the next try", async () => {
     const w = await world();
     w.runner = { kind: "retry", error: "down" };
@@ -3611,6 +3873,11 @@ describe("a runner that stops answering", () => {
       state.storage.sql.exec(
         "UPDATE ci_dispatch_watch SET seen_at = ?",
         at - ago,
+      );
+      // The sweep armed when it was heard from moves with it.
+      state.storage.sql.exec(
+        "UPDATE ci_dispatch_armed SET due = ?",
+        at - ago + CiDispatchSql.DISPATCH_GRACE_MS,
       );
     });
   const watched = (w: World) =>

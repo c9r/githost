@@ -110,7 +110,9 @@ function kindOf(reason: string): SettleKind {
     reason === "delegated" ||
     reason === "decision" ||
     reason === "goal" ||
-    reason === "message"
+    reason === "message" ||
+    // An agent stopped or goes on by it.
+    reason === "budget"
   )
     return "ask";
   if (
@@ -861,6 +863,20 @@ async function settle(
       const answer = await context.ports.tenant.roles(turn.tenantId, {
         repos: [...turn.repos],
         accounts: [...turn.accounts],
+        // An agent another agent made reads what its maker does, wherever its home is.
+        ...(chain === undefined
+          ? {}
+          : {
+              chains: [
+                {
+                  accountId: self,
+                  chain: [
+                    ...chain.chain.filter((id) => id !== chain.owner),
+                    chain.owner,
+                  ],
+                },
+              ],
+            }),
         // Held by a grant, a team or membership: that a repository is public says nothing about who's
         // asking, and who has left an organization still reads its public ones.
         granted: true,

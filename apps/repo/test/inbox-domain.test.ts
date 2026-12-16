@@ -1437,7 +1437,6 @@ describe("involved: what a delivery's item makes searchable", () => {
     kind: "issue",
     key: "7",
     title,
-    body: "the ledger rounds pennies",
     authorId: A.stranger,
     updatedAt,
   });
@@ -1470,7 +1469,6 @@ describe("involved: what a delivery's item makes searchable", () => {
     );
     expect(await search("penny")).toEqual(["Penny drift"]);
     expect(await search("rounding")).toEqual([]);
-    expect(await search("pennies")).toEqual(["Penny drift"]);
     // An older snapshot arriving late changes nothing.
     await deliver(
       name,
@@ -1479,23 +1477,20 @@ describe("involved: what a delivery's item makes searchable", () => {
     expect(await search("stale")).toEqual([]);
   });
 
-  it("lists an excerpt of a long body, finds a word past it, and forgets an item after 152 days", async () => {
+  it("keeps what an item is called and not its text, and forgets it after 152 days", async () => {
     const name = inboxName("person");
     const now = Date.now();
-    const long: Inbox.Involved = {
+    // A sender from before this sends the text too: it isn't kept.
+    const long = {
       ...involved("Long report", now),
       key: "8",
-      body: "word ".repeat(400) + "zeppelin",
+      body: "the zeppelin's password",
     };
     await deliver(name, delivery(8, { event: "inv-long", involved: long }));
-    const found = await ok(name, "GET", "/involved?q=zeppelin", as("person"));
-    expect(found).toMatchObject({
-      items: [{ title: "Long report", truncated: true }],
-      next: null,
-    });
-    const items: unknown = Reflect.get(Object(found), "items");
-    const item: unknown = Array.isArray(items) ? items[0] : undefined;
-    expect(String(Reflect.get(Object(item), "body"))).toHaveLength(1_024);
+    expect(await search("report")).toEqual(["Long report"]);
+    expect(await search("zeppelin")).toEqual([]);
+    const found = await ok(name, "GET", "/involved?q=report", as("person"));
+    expect(JSON.stringify(found)).not.toContain("zeppelin");
     // Past retention, a newer delivery's prune takes the old item, index and all.
     fake.skew += RetentionOps.KEEP_MS + 3_600_000;
     await deliver(
@@ -1507,8 +1502,8 @@ describe("involved: what a delivery's item makes searchable", () => {
       }),
     );
     await settle(name);
-    expect(await search("zeppelin")).toEqual([]);
-    expect(await search("pennies")).toEqual(["Fresh"]);
+    expect(await search("report")).toEqual([]);
+    expect(await search("fresh")).toEqual(["Fresh"]);
     const far = await call(name, "GET", "/involved?cursor=1000", as("person"));
     expect(far.status).toBe(400);
     await far.text();
@@ -3290,6 +3285,32 @@ describe("what an agent's line says changed", () => {
     await ok(name, "POST", path, as("agent"));
     return taken.threads.map((t) => [t.reason, t.change?.text]);
   }
+
+  it("tells an agent its budget was raised within seconds, and every time it is", async () => {
+    const name = await fresh("agent");
+    for (const v of [1, 2, 3]) {
+      await deliver(
+        name,
+        delivery(1, {
+          event: "budget:funded:" + String(v),
+          repo: null,
+          subject: {
+            type: "Session",
+            title: "Budget: funded",
+            url: "/agents/mona/scout#budget",
+          },
+          reason: "budget",
+          state: {
+            v,
+            now: { budget: "funded@" + String(v) },
+            was: { budget: "" },
+          },
+        }),
+      );
+      await settle(name, 3_000);
+      expect(await hear(name)).toEqual([["budget", "budget"]]);
+    }
+  });
 
   it("rings again for what came after an agent acknowledged, though it never opened the issue", async () => {
     const name = await fresh("agent");

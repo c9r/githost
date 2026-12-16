@@ -498,7 +498,8 @@ async function until<T>(
  * owner's token (POST /api/v3/user/agents). Answers main's {name, token}.
  */
 async function principal(
-  adminToken: string,
+  /** The administrator's signed-in session: a sign-in link is never made on a token. */
+  adminSession: string,
   p:
     | { kind: "user"; name: string; admin?: boolean | undefined }
     | { kind: "agent"; name: string; ownerToken: string },
@@ -511,7 +512,7 @@ async function principal(
     );
     return { name: made.login, token: made.token };
   }
-  const asAdmin = `Bearer ${adminToken}`;
+  const asAdmin = `Bearer ${adminSession}`;
   await api("POST", "/api/v3/admin/users", {
     auth: asAdmin,
     body: { login: p.name },
@@ -2724,7 +2725,7 @@ try {
   await check(
     "accounts: a bot's profile shows its owner; /<login> serves orgs and users, and sends agents to their page",
     async () => {
-      await principal(ada.token, {
+      await principal(adaClaimed.session, {
         kind: "agent",
         name: "ada-bot",
         ownerToken: ada.token,
@@ -2756,7 +2757,10 @@ try {
       );
       // A user's profile is /<login>, as on GitHub: it renders there, says User, and its forms post
       // there. /agents/<login> answers 301 to it, keeping ?tab=.
-      const unaP = await principal(ada.token, { kind: "user", name: "una" });
+      const unaP = await principal(adaClaimed.session, {
+        kind: "user",
+        name: "una",
+      });
       // Home's first run: a user with no repositories and no agents gets the steps, in order, each
       // with its button or command; Agent activity and Open questions wait until there's something.
       const ub = browser();
@@ -2980,7 +2984,10 @@ try {
     "invitations: ada accepts a repository invitation for herself and declines one for her agent; an org's, as its owner; each page axe-clean",
     async () => {
       // H6: rhea's own repository; her PUT collaborator invites ada and ada-bot (not rhea's agent).
-      const rhea = await principal(ada.token, { kind: "user", name: "rhea" });
+      const rhea = await principal(adaClaimed.session, {
+        kind: "user",
+        name: "rhea",
+      });
       const asRhea = { auth: `Bearer ${rhea.token}` };
       await api("POST", "/api/v3/user/repos", {
         ...asRhea,
@@ -3891,7 +3898,7 @@ try {
 
   // The next two checks act as hale, a second administrator with a session of its own: the person
   // a retired agent's work is handed back to, and one whose approval no earlier check has touched.
-  const hale = await principal(ada.token, {
+  const hale = await principal(adaClaimed.session, {
     kind: "user",
     name: "hale",
     admin: true,
@@ -4073,7 +4080,7 @@ try {
     "a person goes from a branch their agent pushed to an open pull request: the prompt, compare's form, the new PR; readers get no form",
     async () => {
       // ada's own agent pushes a branch for her; the prompt offers it to ada (on_behalf_of), never to the reader.
-      const scout = await principal(ada.token, {
+      const scout = await principal(adaClaimed.session, {
         kind: "agent",
         name: "ada-scout",
         ownerToken: ada.token,
@@ -6253,7 +6260,7 @@ try {
       const made = await b.post(page, {
         action: "promote",
         item: "Write the copy",
-        base: base ?? "",
+        base,
       });
       const back = await b.get(made.location ?? page);
       expect(
@@ -6823,7 +6830,7 @@ try {
     "revoke, then rotate, an agent's token from its page, behind a confirmation",
     async () => {
       // An agent of ada's own (her agents' pages are hers to manage), reading atlas.
-      const keys = await principal(ada.token, {
+      const keys = await principal(adaClaimed.session, {
         kind: "agent",
         name: "ada-keys",
         ownerToken: ada.token,
@@ -7373,7 +7380,7 @@ try {
         const text = await r.text();
         const json: unknown =
           text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : {};
-        return { status: r.status, body: { ...Object(json) } };
+        return { status: r.status, body: { ...(Object(json) as object) } };
       };
       const is = (
         what: string,
@@ -7516,6 +7523,74 @@ try {
       );
       is("widened, it opens one", await issue("widened"), 201);
 
+      // And git: the agent pushes with its token in a credential helper, which git empties when a
+      // server answers 401. A grant changed since its last push never costs it the token.
+      const wt = join(tmp, "enroll");
+      const held = join(tmp, "enroll-credentials");
+      const stored = new URL(BASE);
+      stored.username = "x-access-token";
+      stored.password = second;
+      writeFileSync(held, `${stored.href.replace(/\/$/, "")}\n`, {
+        mode: 0o600,
+      });
+      await git(tmp, "init", "-q", "-b", "main", wt);
+      // The empty helper first drops this machine's own.
+      await git(wt, "config", "credential.helper", "");
+      await git(
+        wt,
+        "config",
+        "--add",
+        "credential.helper",
+        `store --file="${held}"`,
+      );
+      await git(wt, "remote", "add", "origin", `${BASE}/${org}/plans.git`);
+      const push = async (title: string): Promise<string> => {
+        await git(wt, "commit", "-q", "--allow-empty", "-m", title);
+        let refused = "";
+        try {
+          await git(wt, "push", "-q", "origin", "main");
+        } catch (e) {
+          refused = String(e);
+        }
+        expect(
+          readFileSync(held, "utf8").includes(second),
+          `${title}: the helper lost the token: ${refused}`,
+        );
+        return refused;
+      };
+      const regrant = async (what: string, grant: unknown): Promise<void> => {
+        const now = await as(enroll, "GET", grantAt);
+        is(
+          what,
+          await as(enroll, "PUT", grantAt, {
+            version: now.body["version"],
+            grant,
+          }),
+          200,
+        );
+      };
+      const pushes = async (title: string): Promise<void> => {
+        const refused = await push(title);
+        expect(refused === "", `${title}: ${refused}`);
+        const tip = await as(second, "GET", `${plans}/commits/main`);
+        const head = await git(wt, "rev-parse", "HEAD");
+        expect(tip.body["sha"] === head, `${title}: main isn't at ${head}`);
+      };
+      await pushes("first push");
+      await regrant("a grant that still writes", {
+        ...reads,
+        permissions: { ...reads.permissions, contents: "write" },
+      });
+      await pushes("pushed after its grant changed");
+      await regrant("a grant that only reads", reads);
+      const refused = await push("pushed with a grant that only reads");
+      expect(
+        refused.includes("403"),
+        `with a grant that only reads: ${refused === "" ? "it pushed" : refused}`,
+      );
+      await regrant("its grant again", limits);
+      await pushes("pushed once it writes again");
+
       // An agent with no grant is out of its reach, whoever made it.
       is(
         "made by the owner",
@@ -7537,7 +7612,17 @@ try {
       );
 
       is("revoked", await as(enroll, "POST", `${at}/revoke`), 200);
-      is("it's out", await as(second, "GET", plans), 401);
+      const out = await as(second, "GET", plans);
+      is("it's out", out, 401);
+      expect(
+        String(out.body["message"]).startsWith("This agent was revoked at 20"),
+        `it isn't told: ${JSON.stringify(out.body)}`,
+      );
+      const told = await push("pushed once it's revoked").catch(String);
+      expect(
+        told.includes("This agent was revoked at 20"),
+        `git doesn't say it was revoked: ${told}`,
+      );
       is("no new token", await as(enroll, "POST", `${at}/token`), 409);
       is("no restore", await as(enroll, "POST", `${at}/restore`), 403);
       const kept = await as(enroll, "POST", agents, {
@@ -8512,7 +8597,10 @@ try {
 
       // Signed in but outside the repository (reading it only because it's public): its owner on
       // People, not who else has access (githost-product, 2026-12-12); no Access panel on the code page.
-      const otto = await principal(ada.token, { kind: "user", name: "otto" });
+      const otto = await principal(adaClaimed.session, {
+        kind: "user",
+        name: "otto",
+      });
       const ob = browser();
       await ob.post("/signin", { name: "otto", token: otto.token });
       const people = await ob.get(`${R}/people`);

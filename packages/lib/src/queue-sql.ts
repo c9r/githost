@@ -77,6 +77,53 @@ function advanceQueueMessage<M extends Queue.Message>(
 }
 
 /**
+ * Queue `message` unless one like it waits already (its type and payload, as enqueued), which is
+ * brought forward if it was due later, and raised if it was less urgent: for work that covers everything up to when it runs, so one
+ * waiting is enough however often it's asked for. The one waiting keeps its place, where replacing it
+ * would send it to the back each time, and a queue that's behind would never reach it.
+ *
+ * - It only moves earlier. So a receiver whose mark says when it's due, run before then, ensures itself
+ *   again for that time: the one that would have run then may be the one that just did.
+ * - One a receiver threw on is left out: joining it would share its backoff, and its end.
+ */
+function ensureQueueMessage<M extends Queue.Message>(
+  sql: SqlStorage,
+  message: M,
+  params: Queue.EnqueueParams,
+): void {
+  const waits = sql
+    .exec(
+      "UPDATE actor_queue SET scheduled = MIN(scheduled, ?), priority = MIN(priority, ?) " +
+        "WHERE type = ? AND payload = ? AND claimedAt IS NULL AND heldUntil IS NULL RETURNING messageId",
+      params.scheduled ?? Date.now(),
+      params.priority,
+      message.type,
+      JSON.stringify(message),
+    )
+    .toArray();
+  if (waits.length === 0) enqueueQueueMessage(sql, message, params);
+}
+
+/**
+ * Queue `message` in place of every one like it still waiting (its type and payload, as enqueued), in
+ * the caller's transaction: for an aspect whose mark says when the next is due, where a plain enqueue
+ * for sooner would leave the one before it behind. One a receiver threw on stays: it's waiting out
+ * its backoff, and replacing it would skip that and forget its attempts.
+ */
+function replaceQueueMessage<M extends Queue.Message>(
+  sql: SqlStorage,
+  message: M,
+  params: Queue.EnqueueParams,
+): void {
+  sql.exec(
+    "DELETE FROM actor_queue WHERE type = ? AND payload = ? AND claimedAt IS NULL AND heldUntil IS NULL",
+    message.type,
+    JSON.stringify(message),
+  );
+  enqueueQueueMessage(sql, message, params);
+}
+
+/**
  * The head of the queue, claimed, its attempt counted as it's claimed (so a claim left by an
  * invocation that died counts too): the first unclaimed message due by `now` in order (priority, due
  * time, then enqueue order). Undefined when nothing is due, or when the head is held: a message whose
@@ -195,6 +242,18 @@ function selectNextQueueDue(sql: SqlStorage, now: number): number | null {
     .one().next;
 }
 
+/**
+ * When the oldest claimed message was claimed: one a drain is running now, or one left by a drain
+ * that died. Null when none is.
+ */
+function selectOldestQueueClaim(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ claimed: number | null }>(
+      "SELECT MIN(claimedAt) AS claimed FROM actor_queue WHERE claimedAt IS NOT NULL",
+    )
+    .one().claimed;
+}
+
 export type {
   QueueRow as Row,
   QueueReleaseParams as ReleaseParams,
@@ -204,9 +263,12 @@ export {
   queueMigrations as migrations,
   advanceQueueMessage as advance,
   enqueueQueueMessage as enqueue,
+  ensureQueueMessage as ensure,
+  replaceQueueMessage as replace,
   claimQueueMessage as claim,
   deleteQueueMessage as delete,
   releaseQueueMessage as release,
   selectStaleQueueClaims as staleClaims,
   selectNextQueueDue as nextDue,
+  selectOldestQueueClaim as oldestClaim,
 };
