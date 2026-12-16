@@ -400,6 +400,8 @@ export async function run(t: Helpers): Promise<void> {
         );
 
         // The worker's plugin: one delivery, both messages, each labeled and quoted whole.
+        // Each message settles 2 s after its own send; past both, they're one delivery.
+        await new Promise((r) => setTimeout(r, 3000));
         const c = new Courier(port(to.host));
         for (let i = 0; i < 3 && to.transcript.length === 0; i++)
           await c.tick();

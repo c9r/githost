@@ -74,6 +74,10 @@ export async function run(t: Helpers) {
       expect(/^[0-9a-f]{16}$/.test(a.json.id), `id ${a.json.id}`);
       const b = await send(person, worker.name, "And from me.");
       eq(b.status, 201, "person → worker");
+      // Each message settles 2 s after its own send (docs/api/mcp.md, Messages), so a take parked
+      // before then wakes at the first and leaves the second for the next one. Past both, a burst is
+      // one delivery.
+      await new Promise((r) => setTimeout(r, 3000));
       const d = (await take(worker, 15)).delivery;
       expect(d !== null, "a delivery");
       eq(
@@ -90,14 +94,19 @@ export async function run(t: Helpers) {
             "message",
             "",
             "Rebase onto main.",
-            { login: lead.name, kind: "agent", owner: person.name },
+            {
+              login: lead.name,
+              kind: "agent",
+              owner: person.name,
+              your_person: false,
+            },
           ],
           [
             "message",
             "message",
             "",
             "And from me.",
-            { login: person.name, kind: "user" },
+            { login: person.name, kind: "user", your_person: true },
           ],
         ],
         "the lines",

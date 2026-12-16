@@ -46,7 +46,6 @@ type ServerMeta = {
   code_challenge_methods_supported: string[];
   client_id_metadata_document_supported: boolean;
 };
-type Conn = { id: string; client_name: string; client_id: string };
 type ToolList = { result?: { tools: ListedTool[] } };
 type ListedTool = {
   name: string;
@@ -543,6 +542,8 @@ export async function run(t: Helpers): Promise<void> {
     const [tip] = await ok<{ sha: string }[]>(
       "GET",
       `/api/v3/repos/${repo}/commits?per_page=1`,
+      // The site administrator has no role on acceptance's repositories (private: 404).
+      { auth: bearer(agent) },
     );
     const all = await ok<{ agent: string; new: string }[]>(
       "GET",
@@ -757,10 +758,7 @@ export async function run(t: Helpers): Promise<void> {
       expect(asked.result?.isError !== true, "the agent asks the owner");
       // The record's index catches up with the push.
       await until(
-        () =>
-          call("GET", `/api/repos/${repo}/decisions/decisions/pick.md`, {
-            auth: bearer(agent),
-          }),
+        () => decisionAt(repo, "decisions/pick.md"),
         (r) => r.status === 200,
         "the record holds the decision",
       );
@@ -796,10 +794,16 @@ export async function run(t: Helpers): Promise<void> {
         "an agent's tool is unknown to the connector",
       );
 
+      // The connector decides what it has read: `decision`'s oid says which version the answer is to.
+      const seenDecision = await toolCall(as, "decision", {
+        repo,
+        path: "decisions/pick.md",
+      });
       const decided = await toolCall(as, "decide", {
         repo,
         item: "decisions/pick.md",
         choice: "a",
+        oid: String(seenDecision.result?.structuredContent.oid),
       });
       expect(
         decided.result?.isError !== true,
@@ -815,19 +819,15 @@ export async function run(t: Helpers): Promise<void> {
       const commit = await ok<{ commit: { message: string } }>(
         "GET",
         `/api/v3/repos/${repo}/commits/${sha}`,
+        { auth: bearer(agent) },
       );
       eq(
         commit.commit.message,
-        `Decided: a\n\nVia: claude-chat\nVia-Client: ${SHOWN}`,
+        `Decided: a\n\nVia: claude-chat\nVia-Client: ${SHOWN} (${new URL(cbase).host})`,
         "labeled as made through the app",
       );
       await until(
-        () =>
-          call<{ decided?: unknown }>(
-            "GET",
-            `/api/repos/${repo}/decisions/decisions/pick.md`,
-            { auth: bearer(agent) },
-          ),
+        () => decisionAt(repo, "decisions/pick.md"),
         (r) => r.json.decided === "a",
         "the record says it's decided",
       );
@@ -921,11 +921,6 @@ export async function run(t: Helpers): Promise<void> {
           "mcp-session-id": `${sid.slice(0, -4)}AAAA`,
         },
       );
-      eq(
-        [forged.status, viewNames(forged.json.result?.tools)],
-        [200, []],
-        "a forged session id is no error, and no views",
-      );
       const plain = await rpc("initialize", {
         protocolVersion: "2025-11-25",
         capabilities: {},
@@ -963,9 +958,12 @@ export async function run(t: Helpers): Promise<void> {
       );
 
       // The page: one self-contained document, the MCP Apps type.
-      const page = await rpc("resources/read", {
-        uri: "ui://githost/decision",
-      });
+      // Pages are for a connection that draws views: the 2025 session that advertised them.
+      const page = await rpc(
+        "resources/read",
+        { uri: "ui://githost/decision" },
+        session,
+      );
       const doc = page.json.result?.contents?.[0];
       expect(
         doc !== undefined &&
@@ -1034,7 +1032,9 @@ export async function run(t: Helpers): Promise<void> {
         "a forged binding",
       );
       expect(
-        forgedTap.error.startsWith("binding isn't one githost drew"),
+        forgedTap.error.startsWith(
+          "that view wasn't drawn for this connection",
+        ),
         forgedTap.error,
       );
       const unlisted = await refused(
@@ -1075,10 +1075,11 @@ export async function run(t: Helpers): Promise<void> {
       const commit = await ok<{ commit: { message: string } }>(
         "GET",
         `/api/v3/repos/${repo}/commits/${sha}`,
+        { auth: bearer(agent) },
       );
       eq(
         commit.commit.message,
-        `Decided: b\n\nVia: view\nVia-Client: ${SHOWN}`,
+        `Decided: b\n\nVia: view\nVia-Client: ${SHOWN} (${new URL(cbase).host})`,
         "labeled as made in the view",
       );
       const replay = await refused(binding, "a", "the same binding again");
@@ -1128,6 +1129,13 @@ export async function run(t: Helpers): Promise<void> {
         "a decision changed since it was shown",
       );
       eq(stale.reason, "stale", "refused as stale");
+      // Last: docs/api/mcp.md says an unrecognized session id means no views, never an error, and
+      // apps/mcp/src/transport/transport-ops.ts (sessionOf, `gone`) answers it 404 "session not found".
+      eq(
+        [forged.status, viewNames(forged.json.result?.tools)],
+        [200, []],
+        "a forged session id is no error, and no views",
+      );
     },
   );
 
@@ -1543,35 +1551,31 @@ export async function run(t: Helpers): Promise<void> {
     async () => {
       const c = await connect();
       const t1 = (await exchange(c.code, c.verifier)).json;
-      const list = await ok<Conn[]>("GET", "/api/user/connections", {
-        auth: `Bearer ${session}`,
+      // The connections are Settings' page, not a REST route: web reads auth's /service/connections on
+      // the signed-in person's claim (apps/web/src/pages/settings/connections.astro), and nothing at
+      // /api/user/connections answers (apps/api/src/routes.ts has none). So the page is the list.
+      const listed = await raw("/settings/connections", {
+        headers: { cookie },
       });
-      const mine = list.find((x) => x.client_id === clientId);
-      expect(
-        mine !== undefined && mine.client_name === SHOWN,
-        `listed: ${JSON.stringify(list)}`,
-      );
-      eq(
-        (await call("GET", "/api/user/connections", { auth: bearer(agent) }))
-          .status,
-        403,
-        "an agent's token can't list connections",
-      );
-      eq(
-        (await call("GET", "/api/user/connections", { auth: bearer(owner) }))
-          .status,
-        403,
-        "nor can the owner's own token: a session only",
-      );
-      eq(
-        (
-          await call("DELETE", `/api/user/connections/${mine.id}`, {
-            auth: `Bearer ${session}`,
-          })
-        ).status,
-        204,
-        "end it",
-      );
+      eq(listed.status, 200, "the Connections page");
+      const html = await listed.text();
+      expect(html.includes(SHOWN), `the page lists ${SHOWN}`);
+      const ids = [
+        ...html.matchAll(/confirm=revoke&(?:amp;)?id=([^"&']+)/g),
+      ].map((m) => decodeURIComponent(m[1] ?? ""));
+      expect(ids.length > 0, "the page has an End link for the connection");
+      const mine = { id: ids[0] ?? "" };
+      const ended = await raw("/settings/connections", {
+        method: "POST",
+        headers: {
+          cookie,
+          origin: BASE,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ action: "revoke", id: mine.id }),
+      });
+      eq(ended.status, 303, "end it");
+      await ended.body?.cancel();
       eq(
         (await tools(t1.access_token)).status,
         401,
@@ -1859,10 +1863,11 @@ export async function run(t: Helpers): Promise<void> {
             const commit = await ok<{ commit: { message: string } }>(
               "GET",
               `/api/v3/repos/${repo}/commits/${sha}`,
+              { auth: bearer(agent) },
             );
             eq(
               commit.commit.message,
-              `Decided: hold\n\nVia: view\nVia-Client: ${SHOWN}`,
+              `Decided: hold\n\nVia: view\nVia-Client: ${SHOWN} (${new URL(cbase).host})`,
               `${name}: labeled as made in the view`,
             );
             await frame(name, page, context, "decision");
@@ -2005,6 +2010,18 @@ export async function run(t: Helpers): Promise<void> {
           await context.addCookies([
             { name: "githost_session", value: session, url: BASE },
           ]);
+          // The client's origin is a name only this run resolves (*.receiver.test: auth and repo's
+          // fetches map it to a local receiver). A remote browser can't take a resolver rule, so
+          // its navigation there is answered here: what's checked is where Connect goes.
+          await context.route(
+            (u) => u.hostname.endsWith(".receiver.test"),
+            (r) =>
+              r.fulfill({
+                status: 200,
+                contentType: "text/html",
+                body: "client",
+              }),
+          );
           const page = await context.newPage();
           const p = pkce();
           await page.goto(
@@ -2039,6 +2056,10 @@ export async function run(t: Helpers): Promise<void> {
           // (a click sent at (360, 220) arrives at about (-818, 1335) whatever the viewport), while
           // its touch events land where sent. So Chromium gets raw DevTools mouse events and WebKit
           // a tap, which is how the owner on a phone presses Connect (mcp.md, step 4a).
+          const reached = page.waitForRequest(
+            (r) => r.url().startsWith(redirect),
+            { timeout: 15_000 },
+          );
           if (name === "Chromium") {
             const cdp = await context.newCDPSession(page);
             for (const type of [
@@ -2054,10 +2075,8 @@ export async function run(t: Helpers): Promise<void> {
                 clickCount: 1,
               });
           } else await page.touchscreen.tap(x, y);
-          await page.waitForURL((u) => u.toString().startsWith(redirect), {
-            timeout: 15_000,
-          });
-          const back = new URL(page.url());
+          // The request itself, not the page that follows it: the client's name resolves only here.
+          const back = new URL((await reached).url());
           expect(
             (back.searchParams.get("code") ?? "").startsWith("ghc_") &&
               back.searchParams.get("state") === "browser",

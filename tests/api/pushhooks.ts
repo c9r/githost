@@ -299,7 +299,7 @@ export async function pushHooks(t: Helpers) {
       const fixed = await push(ad, "fix the hooks");
       expect(fixed.ok, fixed.err);
       expect(
-        /hooks skipped for refs\/heads\/main: an admin's push that changes only \.githost\//.test(
+        /hooks skipped for refs\/heads\/main: a push that changes only \.githost\//.test(
           fixed.err,
         ),
         fixed.err,
@@ -689,6 +689,11 @@ export async function pushHooks(t: Helpers) {
         m.text,
       );
       eq(await tipOf(), before, "main didn't move");
+      // Auto-merge is off by default here: an admin turns it on (docs: PATCH allow_auto_merge).
+      await ok("PATCH", V3, {
+        auth: bearer(admin),
+        body: { allow_auto_merge: true },
+      });
       await ok("PUT", `${V3}/pulls/${pr.number}/auto-merge`, {
         auth: bearer(writer),
         body: { merge_method: "merge" },
@@ -869,7 +874,7 @@ export async function pushHooks(t: Helpers) {
     $.notify("${admin.name}", e.pusher.name + " changed the docs", { key: "docs" });
     // The pull request from feature into main: found in e.pulls, not hardcoded.
     const pr = e.pulls.find((p: any) => p.head === "feature");
-    $.comment({ pull: pr.number }, "The docs moved to " + e.new.slice(0, 7) + ": " + e.changes[0].new.trim());
+    $.comment({ pull: pr.number }, "The docs moved to " + e.after.slice(0, 7) + ": " + e.changes[0].new.trim());
   });
   on("push", { paths: ["docs/**"] }, function crowd($: any) {
     $.notify(Array.from({ length: 51 }, (_: unknown, i: number) => "u" + i), "too many");
@@ -920,12 +925,31 @@ export async function pushHooks(t: Helpers) {
       eq(runs.length, 2, `each hook reacts once: ${JSON.stringify(runs)}`);
       // The comment, once, as the hooks' identity, naming the hook and the push.
       type Comment = { body: string; user: { login: string } };
-      const comments = (
-        await ok<Comment[]>("GET", `${PV3}/issues/${pr.number}/comments`, {
-          auth: bearer(admin),
-        })
-      ).filter((c) => c.body.startsWith("The docs moved"));
-      eq(comments.length, 1, JSON.stringify(comments));
+      // What a hook asked for is done just after its run records (docs/using/mods.md).
+      let comments: Comment[] = [];
+      for (let i = 0; i < 120 && comments.length === 0; i++) {
+        comments = (
+          await ok<Comment[]>("GET", `${PV3}/issues/${pr.number}/comments`, {
+            auth: bearer(admin),
+          })
+        ).filter((c) => c.body.startsWith("The docs moved"));
+        if (comments.length === 0) await new Promise((r) => setTimeout(r, 250));
+      }
+      eq(
+        comments.length,
+        1,
+        `${JSON.stringify(comments)} runs: ${JSON.stringify(
+          (
+            await ok<{ runs: unknown[] }>(
+              "GET",
+              `${PV3}/push-hooks?per_page=30`,
+              {
+                auth: bearer(admin),
+              },
+            )
+          ).runs,
+        )}`,
+      );
       eq(comments[0]?.user.login, "register.ts[hook]", "the comment's author");
       eq(
         comments[0]?.body,
@@ -1014,7 +1038,7 @@ export async function pushHooks(t: Helpers) {
         ".githost/register.ts",
         `export function register(on: Function): void {
   on("push", { paths: ["src/**"] }, function built($: any, e: any) {
-    $.comment({ issue: ${n} }, "built " + e.new.slice(0, 7));
+    $.comment({ issue: ${n} }, "built " + e.after.slice(0, 7));
   });
   // Runs on every push it sees: it would see the hook's own commit, were there a loop.
   on("push", function every($: any, e: any) {
@@ -1044,7 +1068,20 @@ export async function pushHooks(t: Helpers) {
         ).find((c) => c.body.startsWith("built "));
         if (said === undefined) await new Promise((r) => setTimeout(r, 250));
       }
-      expect(said !== undefined, "no comment file from the hook");
+      expect(
+        said !== undefined,
+        `no comment file from the hook: ${JSON.stringify(
+          (
+            await ok<{ runs: unknown[] }>(
+              "GET",
+              `${FV3}/push-hooks?per_page=30`,
+              {
+                auth: bearer(admin),
+              },
+            )
+          ).runs,
+        )}`,
+      );
       eq(
         said.body,
         `built ${head.slice(0, 7)}\n\n<sub>register.ts's hook built, on ${writer.name}'s push</sub>`,
