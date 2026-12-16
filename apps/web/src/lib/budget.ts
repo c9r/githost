@@ -11,6 +11,14 @@
  */
 export const BUDGET = 20;
 
+/**
+ * Calls a page may make again, apart from its BUDGET, when a seal is refused for its grant
+ * (lib/grant.ts): a `grant-stale` costs 2 (auth's fresh seal, then the call), a `grant-pending` 1.
+ * Past it, the refusal stands instead, so a page at its full count still answers an agent whose
+ * grant just changed, and its calls stay at most BUDGET + RETRIES.
+ */
+export const RETRIES = 4;
+
 export class SubrequestBudgetExceeded extends Error {
   readonly used: number;
   readonly limit: number;
@@ -39,9 +47,25 @@ export class Budget implements Spender {
   // Declared, not parameter properties, so Node runs this module as it is (type stripping).
   readonly limit: number;
   readonly enforce: boolean;
-  constructor(limit = BUDGET, enforce = false) {
+  /** Calls made again for a refused grant, counted apart from `used` (RETRIES). */
+  retried = 0;
+  readonly retryLimit: number;
+  constructor(limit = BUDGET, enforce = false, retryLimit = RETRIES) {
     this.limit = limit;
     this.enforce = enforce;
+    this.retryLimit = retryLimit;
+  }
+  /**
+   * Before a refused call is made again: `calls` more go to the retries' count, and the refused
+   * call leaves the page's own (its repeat spends it again). False, counting nothing, when the
+   * retries' count would pass its limit: then the refusal stands.
+   */
+  retry(what: string, calls: number): boolean {
+    if (this.retried + calls > this.retryLimit) return false;
+    this.retried += calls;
+    this.used = Math.max(0, this.used - 1);
+    this.log.push(`retry (${String(calls)}): ${what}`);
+    return true;
   }
   spend(what: string): void {
     this.used++;
