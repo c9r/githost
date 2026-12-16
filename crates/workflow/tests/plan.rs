@@ -72,9 +72,9 @@ fn ended(o: &StepOut) -> Vec<(&str, &str)> {
 #[test]
 fn starts_the_workflows_an_event_starts_and_shows_the_broken_ones() {
     let files = [
-        ("a.yml", "name: A\non: push\njobs: {j: {runs-on: x, steps: [{run: x}]}}"),
-        ("b.yml", "on: pull_request\njobs: {j: {runs-on: x, steps: [{run: x}]}}"),
-        ("c.yml", "on: push\njobs: {j: {runs-on: x}}"),
+        ("a.yml", "name: A\non: push\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("b.yml", "on: pull_request\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("c.yml", "on: push\njobs: {j: {runs-on: ubuntu-latest}}"),
     ];
     let out = start_with(&files, push(), json!({"commit": {"message": "Fix it\n\nbody"}}));
     let seen: Vec<_> = out.runs.iter().map(|r| (r.path.as_str(), r.name.as_str(), r.error.is_some())).collect();
@@ -96,7 +96,7 @@ fn starts_the_workflows_an_event_starts_and_shows_the_broken_ones() {
 
 #[test]
 fn asks_for_the_changed_files_only_when_they_decide() {
-    let docs = "on: {push: {branches: [main], paths: ['docs/**']}}\njobs: {j: {runs-on: x, steps: [{run: x}]}}";
+    let docs = "on: {push: {branches: [main], paths: ['docs/**']}}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}";
     let of = |rest: Value| start_with(&[("a.yml", docs)], push(), rest);
     assert!(of(json!({})).needs_changed);
     assert_eq!(of(json!({"changedRead": true, "changed": ["docs/a.md"]})).runs.len(), 1);
@@ -112,7 +112,7 @@ fn asks_for_the_changed_files_only_when_they_decide() {
 #[test]
 fn goes_in_needs_order_and_carries_outputs() {
     let mut r = Run::new(
-        "  build: {runs-on: x, outputs: {v: 1}, steps: [{run: x}]}\n  test: {needs: build, runs-on: x, steps: [{run: x}]}\n  no: {needs: build, if: \"needs.build.outputs.v == '2'\", runs-on: x, steps: [{run: x}]}\n  after: {needs: [test, no], runs-on: x, steps: [{run: x}]}\n  always: {needs: [no], if: always(), runs-on: x, steps: [{run: x}]}\n",
+        "  build: {runs-on: ubuntu-latest, outputs: {v: 1}, steps: [{run: x}]}\n  test: {needs: build, runs-on: ubuntu-latest, steps: [{run: x}]}\n  no: {needs: build, if: \"needs.build.outputs.v == '2'\", runs-on: ubuntu-latest, steps: [{run: x}]}\n  after: {needs: [test, no], runs-on: ubuntu-latest, steps: [{run: x}]}\n  always: {needs: [no], if: always(), runs-on: ubuntu-latest, steps: [{run: x}]}\n",
     );
     assert_eq!(ready(&r.step()), ["build"]);
     // Asked again with nothing new, it says nothing new.
@@ -127,7 +127,7 @@ fn goes_in_needs_order_and_carries_outputs() {
 
 #[test]
 fn a_failure_stops_its_matrix_and_what_needs_it() {
-    let matrix = "  m:\n    runs-on: x\n    strategy: {max-parallel: 2, matrix: {n: [1, 2, 3]}}\n    steps: [{run: x}]\n  after: {needs: m, runs-on: x, steps: [{run: x}]}\n  onfail: {needs: m, if: failure(), runs-on: x, steps: [{run: x}]}\n";
+    let matrix = "  m:\n    runs-on: ubuntu-latest\n    strategy: {max-parallel: 2, matrix: {n: [1, 2, 3]}}\n    steps: [{run: x}]\n  after: {needs: m, runs-on: ubuntu-latest, steps: [{run: x}]}\n  onfail: {needs: m, if: failure(), runs-on: ubuntu-latest, steps: [{run: x}]}\n";
     let mut r = Run::new(matrix);
     assert_eq!(ready(&r.step()), ["m (1)", "m (2)"]);
     let o = r.done("m (1)", "failure", json!({}));
@@ -143,7 +143,7 @@ fn a_failure_stops_its_matrix_and_what_needs_it() {
     assert_eq!((ready(&o), o.cancel.len()), (vec!["m (3)"], 0));
 
     // One allowed to fail stops nothing, and counts as success.
-    let mut r = Run::new("  m:\n    runs-on: x\n    continue-on-error: ${{ matrix.n == 1 }}\n    strategy: {matrix: {n: [1, 2]}}\n    steps: [{run: x}]\n  after: {needs: m, runs-on: x, steps: [{run: x}]}\n");
+    let mut r = Run::new("  m:\n    runs-on: ubuntu-latest\n    continue-on-error: ${{ matrix.n == 1 }}\n    strategy: {matrix: {n: [1, 2]}}\n    steps: [{run: x}]\n  after: {needs: m, runs-on: ubuntu-latest, steps: [{run: x}]}\n");
     assert_eq!(r.step().ready.iter().map(|x| x.continues).collect::<Vec<_>>(), [true, false]);
     assert_eq!(r.done("m (1)", "failure", json!({})), StepOut::default());
     assert_eq!(ready(&r.done("m (2)", "success", json!({}))), ["after"]);
@@ -151,7 +151,7 @@ fn a_failure_stops_its_matrix_and_what_needs_it() {
 
 #[test]
 fn a_matrix_from_an_earlier_jobs_outputs_is_filled_in_when_it_ends() {
-    let late = "  list: {runs-on: x, steps: [{run: x}]}\n  each:\n    needs: list\n    runs-on: x\n    permissions: {contents: read}\n    strategy: {matrix: {n: \"${{ fromJSON(needs.list.outputs.ns) }}\"}}\n    steps: [{run: x}]\n  after: {needs: each, runs-on: x, steps: [{run: x}]}\n";
+    let late = "  list: {runs-on: ubuntu-latest, steps: [{run: x}]}\n  each:\n    needs: list\n    runs-on: ubuntu-latest\n    permissions: {contents: read}\n    strategy: {matrix: {n: \"${{ fromJSON(needs.list.outputs.ns) }}\"}}\n    steps: [{run: x}]\n  after: {needs: each, runs-on: ubuntu-latest, steps: [{run: x}]}\n";
     let mut r = Run::new(late);
     assert_eq!(r.jobs.iter().map(|j| j["late"].as_bool().unwrap()).collect::<Vec<_>>(), [false, true, false]);
     assert_eq!(ready(&r.step()), ["list"]);
@@ -181,7 +181,7 @@ fn a_matrix_from_an_earlier_jobs_outputs_is_filled_in_when_it_ends() {
 
 #[test]
 fn a_cancelled_run_starts_nothing_more() {
-    let mut r = Run::new("  a: {runs-on: x, steps: [{run: x}]}\n  b: {needs: a, if: always(), runs-on: x, steps: [{run: x}]}\n");
+    let mut r = Run::new("  a: {runs-on: ubuntu-latest, steps: [{run: x}]}\n  b: {needs: a, if: always(), runs-on: ubuntu-latest, steps: [{run: x}]}\n");
     r.step();
     r.cancelled = true;
     assert_eq!(ended(&r.step()), [("b", "cancelled")]);
@@ -189,11 +189,11 @@ fn a_cancelled_run_starts_nothing_more() {
 
 #[test]
 fn a_job_that_cannot_run_ends_failed_and_its_matrix_with_it() {
-    let mut r = Run::new("  a: {if: \"fromJSON('x')\", runs-on: x, steps: [{run: x}]}\n  s: {runs-on: x, services: {db: {image: pg}}, steps: [{run: x}]}\n  m:\n    runs-on: x\n    concurrency: \"${{ matrix.n == 2 && fromJSON('x') || 'g' }}\"\n    strategy: {matrix: {n: [1, 2]}}\n    steps: [{run: x}]\n");
+    let mut r = Run::new("  a: {if: \"fromJSON('x')\", runs-on: ubuntu-latest, steps: [{run: x}]}\n  s: {uses: ./.github/workflows/other.yml}\n  m:\n    runs-on: ubuntu-latest\n    concurrency: \"${{ matrix.n == 2 && fromJSON('x') || 'g' }}\"\n    strategy: {matrix: {n: [1, 2]}}\n    steps: [{run: x}]\n");
     let o = r.step();
     assert_eq!(ready(&o), Vec::<&str>::new());
     assert_eq!(ended(&o), [("a", "failure"), ("s", "failure"), ("m (2)", "failure"), ("m (1)", "cancelled")]);
-    assert!(o.end[1].error.as_ref().unwrap().contains("services"));
+    assert!(o.end[1].error.as_ref().unwrap().contains("uses"), "{:?}", o.end[1].error);
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn names_the_secrets_a_job_reads() {
         let names = |r: &plan::Ready| r.secrets.iter().filter(|s| !s.starts_with("ACTIONS_")).cloned().collect::<Vec<_>>().join(" ");
         o.ready.iter().map(|r| (names(r), r.all_secrets)).collect::<Vec<_>>()
     };
-    let one = |step: &str| of(&format!("  j: {{runs-on: x, steps: [{step}]}}\n"), "").remove(0);
+    let one = |step: &str| of(&format!("  j: {{runs-on: ubuntu-latest, steps: [{step}]}}\n"), "").remove(0);
     let s = |names: &str, all: bool| (names.to_string(), all);
 
     assert_eq!(one("{run: echo hi}"), s("", false));
@@ -221,26 +221,29 @@ fn names_the_secrets_a_job_reads() {
     assert_eq!(one("{run: \"${{ join(secrets.*, ',') }}\"}"), s("", true));
     assert_eq!(one("{run: \"${{ secrets[env.WHICH] }}\"}"), s("", true));
     assert_eq!(one("{run: \"${{ secrets[secrets.WHICH] }}\"}"), s("WHICH", true));
+    // What its containers sign in and start with.
+    let c = "  j:\n    runs-on: ubuntu-latest\n    container: {image: a/b, credentials: {username: u, password: '${{ secrets.HUB }}'}}\n    services: {db: {image: pg, env: {P: '${{ secrets.DB }}'}}}\n    steps: [{run: x}]\n";
+    assert_eq!(of(c, ""), [s("DB HUB", false)]);
     // Another job's aren't this one's; the workflow's own env is every job's.
-    let two = "  a: {runs-on: x, steps: [{run: \"${{ secrets.A }}\"}]}\n  b: {runs-on: x, steps: [{run: \"${{ secrets.B }}\"}]}\n";
+    let two = "  a: {runs-on: ubuntu-latest, steps: [{run: \"${{ secrets.A }}\"}]}\n  b: {runs-on: ubuntu-latest, steps: [{run: \"${{ secrets.B }}\"}]}\n";
     assert_eq!(of(two, ""), [s("A", false), s("B", false)]);
     assert_eq!(of(two, "env: {E: \"${{ secrets.E }}\"}\n"), [s("A E", false), s("B E", false)]);
     // A matrix's value is known by the time each starts.
-    let m = "  m:\n    runs-on: x\n    strategy: {matrix: {k: [ONE, TWO]}}\n    steps: [{run: \"${{ secrets[matrix.k] }}\"}]\n";
+    let m = "  m:\n    runs-on: ubuntu-latest\n    strategy: {matrix: {k: [ONE, TWO]}}\n    steps: [{run: \"${{ secrets[matrix.k] }}\"}]\n";
     assert_eq!(of(m, ""), [s("ONE", false), s("TWO", false)]);
 }
 
 #[test]
 fn a_run_past_the_most_jobs_says_so() {
     let n: Vec<u32> = (0..200).collect();
-    let j = |id: &str| format!("  {id}: {{runs-on: x, strategy: {{matrix: {{n: {}}}}}, steps: [{{run: x}}]}}\n", json!(n));
+    let j = |id: &str| format!("  {id}: {{runs-on: ubuntu-latest, strategy: {{matrix: {{n: {}}}}}, steps: [{{run: x}}]}}\n", json!(n));
     let out = start_with(&[(PATH, &format!("on: push\njobs:\n{}{}", j("a"), j("b")))], push(), json!({}));
     assert!(out.runs[0].error.as_ref().unwrap().contains("at most 256"));
 }
 
 #[test]
 fn types_a_dispatchs_inputs() {
-    let file = "on:\n  workflow_dispatch:\n    inputs:\n      a: {required: true}\n      b: {type: boolean, default: true}\n      c: {type: choice, options: [x, y], default: x}\n      n: {type: number}\njobs: {j: {runs-on: x, steps: [{run: x}]}}\n";
+    let file = "on:\n  workflow_dispatch:\n    inputs:\n      a: {required: true}\n      b: {type: boolean, default: true}\n      c: {type: choice, options: [x, y], default: x}\n      n: {type: number}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}\n";
     let of = |inputs: Value| {
         let mut e = push();
         e["event"] = json!("workflow_dispatch");
@@ -254,4 +257,27 @@ fn types_a_dispatchs_inputs() {
         let r = of(inputs);
         assert!(r.error.as_ref().unwrap().contains(why), "{:?}", r.error);
     }
+}
+
+#[test]
+fn a_job_githost_has_no_machine_for_ends_without_running() {
+    let matrix = |more: &str| format!("  t:\n    strategy:\n{more}      matrix: {{os: [macos-latest, ubuntu-latest]}}\n    runs-on: ${{{{ matrix.os }}}}\n    steps: [{{run: x}}]\n  after: {{needs: t, runs-on: ubuntu-latest, steps: [{{run: x}}]}}\n");
+    let mut r = Run::new(&matrix(""));
+    let o = r.step();
+    assert_eq!(ready(&o), ["t (ubuntu-latest)"], "the other combination still runs");
+    assert_eq!(ended(&o), [("t (macos-latest)", "failure")]);
+    assert!(o.end[0].error.as_ref().unwrap().starts_with("jobs.t.runs-on: macos-latest asks for macOS"), "{o:?}");
+    assert!(o.cancel.is_empty());
+    let o = r.done("t (ubuntu-latest)", "success", json!({}));
+    assert_eq!(ended(&o), [("after", "skipped")], "the run doesn't pass without it");
+
+    let o = Run::new(&matrix("      fail-fast: true\n")).step();
+    assert_eq!(ready(&o), Vec::<&str>::new());
+    assert_eq!(ended(&o), [("t (macos-latest)", "failure"), ("t (ubuntu-latest)", "cancelled"), ("after", "skipped")]);
+
+    // What it asks for may come from an earlier job.
+    let mut r = Run::new("  a: {runs-on: ubuntu-latest, outputs: {os: x}, steps: [{run: x}]}\n  b: {needs: a, runs-on: '${{ needs.a.outputs.os }}', steps: [{run: x}]}\n");
+    r.step();
+    let o = r.done("a", "success", json!({"os": "windows-2025"}));
+    assert!(o.end[0].error.as_ref().unwrap().contains("Windows"), "{o:?}");
 }

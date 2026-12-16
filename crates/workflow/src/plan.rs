@@ -426,7 +426,7 @@ pub fn step(i: &StepIn) -> Result<StepOut, String> {
         }
         // One said to be ready before a job of its matrix ended failed here doesn't start after all.
         for n in 0..jobs.len() {
-            if jobs[n].state == State::Active && jobs[n].fail_fast() && sibling_failed(&jobs, &jobs[n]) {
+            if jobs[n].state == State::Active && jobs[n].fail_fast() && sibling_failed(&wf, &base, &jobs, &jobs[n]) {
                 let key = jobs[n].key.clone();
                 if let Some(at) = out.ready.iter().position(|r| r.key == key) {
                     out.ready.remove(at);
@@ -441,7 +441,7 @@ pub fn step(i: &StepIn) -> Result<StepOut, String> {
             break;
         }
     }
-    out.cancel = jobs.iter().filter(|j| j.state == State::Active && j.fail_fast() && sibling_failed(&jobs, j)).map(|j| j.key.clone()).collect();
+    out.cancel = jobs.iter().filter(|j| j.state == State::Active && j.fail_fast() && sibling_failed(&wf, &base, &jobs, j)).map(|j| j.key.clone()).collect();
     Ok(out)
 }
 
@@ -452,15 +452,40 @@ enum Turn {
     Expand(Vec<NewJob>),
 }
 
-/// Another of the job's matrix failed, and wasn't allowed to.
-fn sibling_failed(jobs: &[JobNow], j: &JobNow) -> bool {
-    jobs.iter().any(|q| q.id == j.id && q.key != j.key && q.state == State::Done && q.result() == "failure")
+/// Another of the job's matrix failed, and wasn't allowed to. One that only asked for a machine githost
+/// doesn't have says nothing about the code, so it stops the others only where the file says fail-fast.
+fn sibling_failed(wf: &Workflow, base: &Scope, jobs: &[JobNow], j: &JobNow) -> bool {
+    let Some(job) = wf.job(&j.id) else { return false };
+    let written = job.strategy.as_ref().is_some_and(|s| s.fail_fast.is_some());
+    jobs.iter().filter(|q| q.id == j.id && q.key != j.key && q.state == State::Done && q.result() == "failure").any(|q| written || !matches!(machine(job, &job_scope(base, job, jobs, q)), Err((true, _))))
+}
+
+/// Whether githost has the machine the job's `runs-on` asks for. If not, why, and whether that's for
+/// want of one (true) or because the expression is wrong.
+fn machine(job: &Job, scope: &Scope) -> Result<(), (bool, String)> {
+    let (missing, why) = match expr::eval_deep(&job.runs_on, scope) {
+        Ok(v) => match crate::runs_on::refusal(&v) {
+            None => return Ok(()),
+            Some(m) => (true, m),
+        },
+        Err(e) => (false, e.to_string()),
+    };
+    Err((missing, format!("jobs.{}.runs-on: {why}", job.id)))
+}
+
+/// What the job's own keys read: the run's contexts, the jobs it needs, and its place in its matrix.
+fn job_scope(base: &Scope, job: &Job, jobs: &[JobNow], now: &JobNow) -> Scope {
+    let mut s = base.clone();
+    s.set("needs", needs_context(job, jobs));
+    s.set("matrix", Value::Object(now.matrix.clone()));
+    s.set("strategy", now.strategy.clone());
+    s
 }
 
 fn turn(wf: &Workflow, i: &StepIn, base: &Scope, jobs: &[JobNow], n: usize) -> Turn {
     let now = &jobs[n];
     let Some(job) = wf.job(&now.id) else { return Turn::Wait };
-    if i.cancelled || (now.fail_fast() && sibling_failed(jobs, now)) {
+    if i.cancelled || (now.fail_fast() && sibling_failed(wf, base, jobs, now)) {
         return Turn::End("cancelled", None);
     }
     let needed = || jobs.iter().filter(|q| job.needs.contains(&q.id));
@@ -498,6 +523,9 @@ fn turn(wf: &Workflow, i: &StepIn, base: &Scope, jobs: &[JobNow], n: usize) -> T
     }
     if let Some(u) = &job.unsupported {
         return wrong(u.clone());
+    }
+    if let Err((_, why)) = machine(job, &scope) {
+        return wrong(why);
     }
     let most = expr::to_number(&now.strategy["max-parallel"]);
     let active = jobs.iter().filter(|q| q.id == now.id && q.state == State::Active).count();
@@ -551,6 +579,9 @@ fn secrets(wf: &Workflow, job: &Job, scope: &Scope) -> (BTreeSet<String>, bool) 
         }
         for (_, v) in &job.outputs {
             each_in(Some(v), &mut see);
+        }
+        for v in job.container.iter().chain(job.services.iter().map(|(_, v)| v)) {
+            each_expr(v, &mut see);
         }
         for v in [&job.timeout_minutes, &job.continue_on_error].into_iter().flatten() {
             each_expr(v, &mut see);
