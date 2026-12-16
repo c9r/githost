@@ -1889,12 +1889,13 @@ fn image_runner(fake: &Fake, data: &Path, sandbox: Option<Sandbox>) -> Arc<Share
 }
 
 /// GitHub's cache service as its library calls it, from an action: what one run saves the next finds.
+/// setup-node then uses it through the library itself.
 #[test]
-fn an_action_uses_the_cache_service() {
+#[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
+fn image_caches_for_actions() {
     let root = tmp("cache-service");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    let sh = shared(&fake, &root.join("data"));
     let js = r###"
 const base = process.env.ACTIONS_CACHE_URL + "_apis/artifactcache/";
 const version = "v".repeat(64), size = 12 * 2 ** 20 + 5;
@@ -1923,26 +1924,31 @@ const find = (keys) => fetch(`${base}cache?keys=${encodeURIComponent(keys)}&vers
   await post("caches", { key: "left", version, cacheSize: size });
 })();
 "###;
-    let wf = "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./js\n      - run: echo \"url=[$ACTIONS_CACHE_URL]\"\n";
-    let sha = commit(&repos, "acme/service", &[(".github/workflows/w.yml", wf), ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"), ("js/main.js", js)]);
-    let run = |id: &str| {
-        let mut d = push("acme/service", &sha, None);
-        d.dispatch_id = id.into();
-        dispatch::handle(&sh, d);
-        let s = fake.state.lock().unwrap();
-        String::from_utf8_lossy(s.whole.values().next_back().unwrap()).into_owned()
-    };
-    let first = run("one");
-    for want in ["stranger 404", "miss 204", "sent 204 204 204 204 saved 204", "half 204 400", "url=[]"] {
-        assert!(first.contains(want), "no {want:?}: {first}");
+    let steps = "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./js\n      - run: echo \"url=[$ACTIONS_CACHE_URL]\"\n      - uses: actions/setup-node@v4\n        with: {node-version: 24, cache: npm}\n      - run: npm ci\n";
+    let wf = format!("on: push\njobs:\n  one:\n{steps}  two:\n{steps}");
+    let sha = commit(
+        &repos,
+        "acme/own",
+        &[
+            (".github/workflows/w.yml", &wf),
+            ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"),
+            ("js/main.js", js),
+            ("package.json", include_str!("image/package.json")),
+            ("package-lock.json", include_str!("image/package-lock.json")),
+        ],
+    );
+    let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
+    let first = run_own(&fake, &sh, &sha, &wf, 1, "one");
+    for want in ["stranger 404", "miss 204", "sent 204 204 204 204 saved 204", "half 204 400", "url=[]", "Cache saved with the key: node-cache-"] {
+        assert!(first.contains(want), "no {want:?}");
     }
     let parts: Vec<usize> = fake.state.lock().unwrap().caches[0].parts.values().map(Vec::len).collect();
     assert_eq!(parts, [5 << 20, 5 << 20, (2 << 20) + 5]);
     let left: Vec<(String, bool)> = fake.state.lock().unwrap().caches.iter().filter(|c| c.aborted).map(|c| (c.key.clone(), c.done)).collect();
     assert_eq!(left, [("half".into(), false), ("left".into(), false)], "what wasn't finished is given up");
-    let second = run("two");
-    for want in ["found a key/1 true", "again 409"] {
-        assert!(second.contains(want), "no {want:?}: {second}");
+    let second = run_own(&fake, &sh, &sha, &wf, 2, "two");
+    for want in ["found a key/1 true", "again 409", "Cache restored from key: node-cache-"] {
+        assert!(second.contains(want), "no {want:?}");
     }
 }
 
@@ -1967,10 +1973,6 @@ fn image_runs_a_workflow_from_github() {
     let sh = image_runner(&fake, &root.join("data"), None);
     println!("sandbox: {}", sh.cfg.sandbox.describe());
     dispatch::handle(&sh, push("acme/app", &sha, None));
-    // Again, with what setup-node saved of npm's the first time.
-    let mut again = push("acme/app", &sha, None);
-    again.dispatch_id = "again".into();
-    dispatch::handle(&sh, again);
     let jobs: Vec<String> = fake.state.lock().unwrap().job_ids.values().cloned().collect();
     for j in &jobs {
         println!("===== {j}: {}\n{}", fake.conclusion(j), fake.log(j));
@@ -1978,10 +1980,6 @@ fn image_runs_a_workflow_from_github() {
     assert!(jobs.len() >= 3, "{jobs:?}");
     for j in &jobs {
         assert_eq!(fake.conclusion(j), "success", "{j}");
-    }
-    let logs: Vec<String> = fake.state.lock().unwrap().whole.values().map(|l| String::from_utf8_lossy(l).into_owned()).collect();
-    for want in ["Cache saved with the key: node-cache-", "Cache restored from key: node-cache-"] {
-        assert!(logs.iter().any(|l| l.contains(want)), "no {want:?}");
     }
 }
 

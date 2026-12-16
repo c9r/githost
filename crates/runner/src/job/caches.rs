@@ -4,7 +4,7 @@
 //! kept here: it streams through, a part at a time.
 //!
 //! This is the first version of that service's protocol, which the library speaks to any host that
-//! isn't GitHub's own. The address holds a secret, so a job beside this one can't use it.
+//! isn't GitHub's own. The address holds a secret, as does the token the library wants beside it.
 
 use crate::gateway::{Gateway, UploadedPart};
 use serde::Deserialize;
@@ -21,13 +21,16 @@ const READ: usize = 1 << 20;
 
 impl super::Runner<'_> {
     /// Tell an action where the cache service is. One that can't start costs time, not the job.
+    ///
+    /// Only in a container of the job's own. The library files an entry under the full paths in it, and
+    /// where jobs share a machine each has another folder: they'd save every time and never find it.
     pub(super) fn offer_caches(&mut self, env: &mut Vec<(String, String)>, in_container: bool) {
         // A workflow that names a cache service of its own keeps it.
-        if env.iter().any(|(k, _)| k == "ACTIONS_CACHE_URL") {
+        if !self.owns_container() || env.iter().any(|(k, _)| k == "ACTIONS_CACHE_URL") {
             return;
         }
         if self.caches.is_none() {
-            match Caches::start(self.env.gw.clone(), &self.env.repo, self.job_id, self.owns_container()) {
+            match Caches::start(self.env.gw.clone(), &self.env.repo, self.job_id) {
                 Ok(c) => {
                     self.log.masker.add(&c.secret);
                     self.caches = Some(c);
@@ -89,9 +92,9 @@ struct Reserve {
 }
 
 impl Caches {
-    /// Start answering: on this machine alone, or also to the containers of a job that has the machine to itself.
-    pub(super) fn start(gw: Arc<dyn Gateway>, repo: &str, job_id: u64, containers: bool) -> Result<Caches, String> {
-        let server = tiny_http::Server::http(if containers { "0.0.0.0:0" } else { "127.0.0.1:0" }).map_err(|e| e.to_string())?;
+    /// Start answering, to the job's own containers too: the machine is the job's alone.
+    pub(super) fn start(gw: Arc<dyn Gateway>, repo: &str, job_id: u64) -> Result<Caches, String> {
+        let server = tiny_http::Server::http("0.0.0.0:0").map_err(|e| e.to_string())?;
         let server = Arc::new(server);
         let port = server.server_addr().to_ip().ok_or("no port")?.port();
         let mut random = [0u8; 32];
