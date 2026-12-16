@@ -510,6 +510,43 @@ describe("replacing an agent's token", () => {
     ).toBe(201);
   });
 
+  it("takes an owner signed in once it, or an agent under it, has a saved key; a limited token is refused", async () => {
+    const { seal } = await makeToken("person");
+    const session = await signedIn("person");
+    const keyed = await makeAgent(session, "keyed");
+    const lead = await makeAgent(session, "lead");
+    const neither = await makeAgent(session, "neither");
+    const atHome = async (name: string, value: unknown): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName("t" + String(ACCOUNTS.org)),
+        async (_instance, state) => {
+          await state.storage.put(name, value);
+        },
+      );
+    };
+    await atHome("keyed", { given: [keyed.id], above: [lead.id] });
+    for (const { id, token } of [keyed, lead]) {
+      expect(await call(id, seal, "POST", "/tokens/replace")).toMatchObject({
+        status: 403,
+        body: { type: "agent-has-keys" },
+      });
+      expect(await live(id, token)).toBe(true);
+    }
+    // Its home can't say: nothing is replaced.
+    await atHome("down", true);
+    expect(
+      (await call(neither.id, seal, "POST", "/tokens/replace")).status,
+    ).toBe(503);
+    expect(await live(neither.id, neither.token)).toBe(true);
+    expect(
+      (await call(neither.id, seal, "POST", "/tokens/replace")).status,
+    ).toBe(201);
+    for (const { id } of [keyed, lead, neither])
+      expect((await call(id, session, "POST", "/tokens/replace")).status).toBe(
+        201,
+      );
+  });
+
   it("never restores: a revoked or a retired agent is 409", async () => {
     const { seal } = await makeToken("person");
     const { id } = await makeAgent(seal, "deployer");

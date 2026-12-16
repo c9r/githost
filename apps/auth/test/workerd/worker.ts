@@ -92,6 +92,30 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         owners: asked.filter((id) => owners.includes(Number(id))),
       });
     }
+    // Where an agent was given a saved key, as its home answers it, from what a test stored (`keyed`: the
+    // agents given one, and those above them), or down (`down`), once.
+    if (
+      request.method === "GET" &&
+      url.pathname.startsWith("/reach/agent-keys/")
+    ) {
+      if ((await this.ctx.storage.get<boolean>("down")) === true) {
+        await this.ctx.storage.delete("down");
+        return Response.json(
+          { type: "unavailable", message: "The Tenant is down" },
+          { status: 503 },
+        );
+      }
+      const keyed = await this.ctx.storage.get<{
+        given: number[];
+        above: number[];
+      }>("keyed");
+      const id = Number(url.pathname.split("/").at(-1));
+      return Response.json({
+        repoIds: keyed?.given.includes(id) === true ? [1] : [],
+        more: false,
+        below: keyed?.above.includes(id) === true,
+      });
+    }
     // teamsWhich, as the Tenant answers it: of the slugs asked, the teams a test stored (`teams`).
     if (request.method === "POST" && url.pathname === "/reach/teams/which") {
       const slugs: unknown =
