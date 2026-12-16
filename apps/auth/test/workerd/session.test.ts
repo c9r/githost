@@ -623,6 +623,68 @@ describe("an agent with nothing left of its budget", () => {
     ).toBe(204);
   });
 
+  it("a raise above wakes it only when money stopped it: not one a person stopped or retired", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    const HOLDER = 1_099_511_799_999;
+    const spentAbove = (): Promise<void> =>
+      inAccount(AGENT, (c) => {
+        c.storage.transactionSync(() => {
+          BudgetOps.spend(c, 100_000, [], id, Date.now());
+        });
+      });
+    const raise = async (): Promise<void> => {
+      const answer = await call(
+        AGENT,
+        await serviceSeal("auth", "budget", { for: HOLDER }),
+        "POST",
+        "/budget/above",
+        {
+          holderId: HOLDER,
+          state: { ...Budget.NONE, budget: 9_000_000, spent: 5_000_000 },
+        },
+      );
+      expect(answer.status).toBe(204);
+    };
+    const funded = async (): Promise<number> =>
+      (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter(
+        (s) =>
+          s.path === "/deliver" &&
+          JSON.stringify(s.body).includes(
+            "the budget you spend from was raised",
+          ),
+      ).length;
+    // Stopped for money, then raised: told, and the delivery may wake it.
+    await spentAbove();
+    expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
+    await raise();
+    expect(await funded()).toBe(1);
+    expect(await wakeCheck({})).toMatchObject({ wake: true, session: id });
+    // Stopped by a person, and the money runs out meanwhile: a raise tells it, but nothing it hears
+    // wakes it, as it has no live session; only a start lifts the stop.
+    await spentAbove();
+    const stop = await call(AGENT, await seal("person"), "PUT", "/stop", null);
+    expect(stop.status).toBe(200);
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    await raise();
+    expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
+    // Retired: not even told.
+    await spentAbove();
+    const told = await funded();
+    await inAccount(AGENT, (c) => {
+      AccountSql.update(c.sql, { accountId: AGENT, retiredAt: Date.now() });
+    });
+    await runInDurableObject(
+      env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+      (instance) => {
+        if (instance instanceof AccountDomain) instance.context = undefined;
+      },
+    );
+    await raise();
+    expect(await funded()).toBe(told);
+  });
+
   it("is refused when the spend lands during the owner's pick", async () => {
     await world();
     const refused = await startDuringPick(spendAll);
