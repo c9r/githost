@@ -9051,6 +9051,22 @@ jobs:
         "a stranger isn't asked to sign in",
       );
 
+      // Its mirror, with none yet: the form to set one up, offering its saved keys by name; an
+      // outsider is told it isn't theirs.
+      const mirrorAt = "/ada/e2e-new/settings/mirror";
+      const noMirror = await get(mirrorAt);
+      expect(
+        noMirror.status === 200 &&
+          noMirror.html.includes('name="remote"') &&
+          noMirror.html.includes('<option value="TIDEWATER_KEY"'),
+        `${mirrorAt}: ${noMirror.status}`,
+      );
+      await audited(mirrorAt, noMirror.html);
+      expect(
+        (await out.get(mirrorAt)).status === 403,
+        "an outsider at the mirror",
+      );
+
       const version = (html: string) =>
         /name="version" value="(\d+)"/.exec(html)?.[1] ?? "";
       const changing = await get(`${page}?edit=where`);
