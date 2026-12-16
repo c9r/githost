@@ -30,6 +30,7 @@ import migration0023 from "../../migrations/ci/0023-default-events.sql";
 import migration0024 from "../../migrations/ci/0024-workflow-asks.sql";
 import migration0025 from "../../migrations/ci/0025-annotations-gone.sql";
 import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
+import migration0027 from "../../migrations/ci/0027-pull-target.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -68,6 +69,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 24, name: "workflow-asks", sql: migration0024 },
   { aspect: "ci", version: 25, name: "annotations-gone", sql: migration0025 },
   { aspect: "ci", version: 26, name: "jobs-apart", sql: migration0026 },
+  { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -275,6 +277,23 @@ function setRetentionDays(sql: SqlStorage, days: number): void {
   sql.exec(
     "INSERT INTO ci_retention (id, days) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET days = excluded.days",
     days,
+  );
+}
+
+/** Whether an admin has allowed pull_request_target (ci_pull_target); not until one has. */
+function selectPullTargetAllowed(sql: SqlStorage): boolean {
+  const row = sql
+    .exec<{ allowed: number }>(
+      "SELECT allowed FROM ci_pull_target WHERE id = 1",
+    )
+    .toArray()[0];
+  return row !== undefined && row.allowed !== 0;
+}
+
+function setPullTargetAllowed(sql: SqlStorage, allowed: boolean): void {
+  sql.exec(
+    "INSERT INTO ci_pull_target (id, allowed) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET allowed = excluded.allowed",
+    allowed ? 1 : 0,
   );
 }
 
@@ -1587,6 +1606,8 @@ export {
   retentionMs,
   selectRetentionDays,
   setRetentionDays,
+  selectPullTargetAllowed,
+  setPullTargetAllowed,
   CHECK_COLUMNS,
   CHECK_RUN_JOIN,
   fromCheckRow,

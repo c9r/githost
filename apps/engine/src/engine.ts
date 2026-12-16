@@ -1478,8 +1478,36 @@ export type Job =
       base: string | null;
       segments: SearchSegment[];
       prefix: string;
+    }
+  /**
+   * The repository's mirror: githost's own push of `refs` to `remote` (crates/engine push.rs), with the
+   * saved key `key` (given to the mirror; its value never leaves the key door). Fast-forwards only: a
+   * mirror never forces.
+   */
+  | {
+      kind: "mirror";
+      repoId: number;
+      remote: MirrorRemote;
+      refs: [string, string][];
+      key: MirrorKey;
     };
 
+/** Where a mirror pushes: `https://<host>/<path>.git`. */
+export interface MirrorRemote {
+  host: string;
+  /** `owner/name`. */
+  path: string;
+}
+
+/** The saved key a mirror pushes with, as the keys object lists it for a stand-in. */
+export interface MirrorKey {
+  key: string;
+  name: string;
+  shape: { prefix: string; length: number; alphabet: string };
+  hosts: string[];
+}
+
+  digest: string;
 /** A code search index segment in R2 (search.rs SegRef): `search/<repo>/<name>.seg`. */
 export interface SearchSegment {
   key: string;
@@ -1559,9 +1587,24 @@ export type ReachesResult = HoldsResult | NotCommitResult;
 
 /** A cover job's answer (cover.rs): the pack stored at `key`, its header's count and its length. */
 export interface CoverResult {
+  key: string;
   objects: number;
-/** A mirror's push (push.rs): each ref's outcome, and what it cost. */
   bytes: number;
+}
+
+/** A mirror's push (push.rs): each ref's outcome, and what it cost. */
+export interface MirrorResult {
+  refs: {
+    ref: string;
+    old: string;
+    new: string;
+    ok: boolean;
+    message: string;
+  }[];
+  unpack?: string;
+  upToDate?: boolean;
+  bytes: number;
+  ms: number;
 }
 /** The id asked about is a tag's, a tree's or a file's: nothing here says what holds it. */
 export interface NotCommitResult {
@@ -1892,6 +1935,7 @@ export interface PackJobReport {
     | { ok: true; kind: "check"; value: CheckResult }
     | { ok: true; kind: "reaches"; value: ReachesResult }
     | { ok: true; kind: "cover"; value: CoverResult }
+    | { ok: true; kind: "mirror"; value: MirrorResult }
     | { ok: false; error: string };
 }
 

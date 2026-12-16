@@ -27,6 +27,8 @@ import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import type * as Mirror from "../mirror/mirror.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 
 interface PacksReceiveExpireMessage {
   readonly type: "packs/receive-expire";
@@ -53,6 +55,7 @@ type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
   | CheckOps.CheckMessage
+  | Mirror.MirrorMessage
   | CollectOps.CollectMessage
   | OrphansOps.OrphansMessage
   | Jobs.CommitsMessage
@@ -163,6 +166,8 @@ async function receivePacksMessage(
       return SearchOps.index(access.context);
     case "packs/check":
       return CheckOps.start(access.context, message);
+    case "packs/mirror":
+      return MirrorOps.start(access.context);
     case "packs/commits":
       return CommitsOps.walk(access.context);
     case "packs/collect":
@@ -332,6 +337,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "may-be-dropped",
     why: "A code index build, marked by a push to HEAD's branch or a query that found the index behind: ordered against the pack jobs, one at a time. Lost, its mark stays set and the next job's end, push or query sends it again; only the index's freshness waits. Its one call starts the Container job; a failed start is recorded and marked again, never thrown.",
     cost: 1,
+  },
+  "packs/mirror": {
+    kind: "may-be-dropped",
+    why: "The mirror's push, wanted when its default branch or a v* tag moves, when it's set up, or when an admin asks: ordered against the pack jobs, one at a time. Lost, its want stays on the mirror's row and the next pack job's end, push or ask sends it again; only the mirror's freshness waits. Two calls: the key as given to the mirror, and the Container job's start; a failed start is recorded and tried again later, never thrown.",
+    cost: 2,
   },
   "packs/check": {
     kind: "must-not-be-lost",
