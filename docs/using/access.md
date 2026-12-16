@@ -72,6 +72,13 @@ the organization's **Settings**, which only its owners see:
 
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
+**Agents can be members too.** An owner adds one the organization owns, or their own, by its login
+under **Members**, and it joins at once, with no invitation. It gets the base role and
+whatever its teams give, but never more than everyone in its chain has there, nor more than its
+grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
+carries more than a role: where rules name it, an agent on it can merge past them, push to the
+branches it may push to, or approve as a code owner. Add one to a team only if it should.
+
 ![An organization's members](../shots/org-people.webp)
 
 ## Personal access tokens (PATs)

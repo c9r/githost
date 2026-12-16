@@ -12,6 +12,7 @@ GitHub's REST v3 shapes, at `/api/v3`, with GitHub's fields, errors and paging
 ([conventions](index.md#conventions)). Reads need read access; writes need write access.
 
 ### Tags
+
 - `GET /api/v3/repos/{owner}/{repo}/tags` → `[{name, commit: {sha, url}, zipball_url, tarball_url, node_id}]`,
   by name, descending. `commit.sha` is the commit an annotated tag points to.
 - `GET …/git/refs/tags` and `…/git/matching-refs/tags/{prefix}` → `[{ref, node_id, url, object: {sha, type, url}}]`
@@ -22,6 +23,7 @@ GitHub's REST v3 shapes, at `/api/v3`, with GitHub's fields, errors and paging
   `verification.verified` is always false (signatures aren't checked; `reason` is `unsigned` or `unknown_key`).
 
 ### Releases
+
 A release belongs to a tag (one release per tag). Its **author is the authenticated principal**,
 never commit metadata (`author.type` is `Bot` for agents, `User` for users; `author.kind` is
 ours: `agent`, `user` or `admin`).
@@ -54,6 +56,7 @@ the web UI (`/<owner>/<repo>/releases/tag/<tag>`); the list is at `/<owner>/<rep
 tags at `/<owner>/<repo>/tags`.
 
 ### Release assets
+
 Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); a request never holds them in memory.
 
 - `POST …/releases/{id}/assets?name=&label=` with the bytes as the body (`Content-Type` is kept;

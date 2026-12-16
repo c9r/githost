@@ -70,6 +70,24 @@ function boundOf(method: string, path: string): number {
   return route.subrequests;
 }
 
+/** A status as REST answers it (fakes.ts's Tenant keeps it). */
+const SAID = {
+  id: 4,
+  at: "2026-12-03T00:00:00.000Z",
+  agent: "mona/scout",
+  session: null,
+  text: "Moving the carriers",
+  issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
+  assuming: ["One server runs it; I haven't checked."],
+  answered: [
+    {
+      n: 1,
+      at: "2026-12-03T00:00:00.000Z",
+      decision: "decisions/one-server.md",
+    },
+  ],
+};
+
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
 const RUNNER_CREDENTIAL = Credential.mint("n", 9);
 
@@ -1571,6 +1589,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       "/api/v3/orgs/acceptance/teams",
       { name: "Docs" },
       OrgV3.BOUNDS.postTeam,
+    ],
+    [
+      "DELETE",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      undefined,
+      OrgV3.BOUNDS.deleteTeam,
     ],
     [
       "PUT",
@@ -3243,6 +3268,130 @@ const CASES: readonly Case[] = [
         },
       );
       expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return w;
+    },
+  })),
+  // What agents say they're on (statuses-ops.ts).
+  {
+    method: "POST",
+    route: "/api/v3/user/statuses",
+    name: "an agent says what it's on",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3/user/statuses", {
+        auth: "Bearer " + w.accounts.agent.token,
+        body: {
+          text: "Moving the carriers",
+          issue: "acceptance/pin#7",
+          assuming: ["One server runs it; I haven't checked."],
+        },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toEqual({
+        ...SAID,
+        readers: "Anyone can read it, because acceptance/pin is public.",
+      });
+      expect(
+        w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
+      ).toEqual({
+        text: "Moving the carriers",
+        issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+        assuming: ["One server runs it; I haven't checked."],
+      });
+      return w;
+    },
+  },
+  ...(
+    [
+      ["/api/v3/users/:agent/statuses", "/api/v3/users/mona/scout/statuses"],
+      [
+        "/api/v3/users/:login/statuses/agents",
+        "/api/v3/users/mona/statuses/agents",
+      ],
+      [
+        "/api/v3/users/:login/statuses/latest",
+        "/api/v3/users/mona/statuses/latest",
+      ],
+    ] as const
+  ).map(([route, path]): Case => ({
+    method: "GET",
+    route,
+    name: "what agents said they were on",
+    // One under, as above.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual(
+        path.endsWith("latest")
+          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
+          : [SAID],
+      );
+      return w;
+    },
+  })),
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/agent-statuses",
+    name: "what agents said about an issue, one of them removed",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", PIN_ + "/agent-statuses?issue=7", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual([
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: "mona/scout",
+          text: "",
+          issue: { number: 7 },
+          assuming: [],
+          answered: [],
+          removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
+        },
+      ]);
+      expect(r.headers.get("link")).toContain("before=4");
+      expect(w.sent.some((s) => s.path === "/statuses?number=7&limit=30")).toBe(
+        true,
+      );
+      return w;
+    },
+  },
+  ...(
+    [
+      [
+        "/api/v3/users/:agent/statuses/:id",
+        "/api/v3/users/mona/scout/statuses/4",
+        "/statuses/4",
+      ],
+      [
+        "/api/v3/repos/:owner/:repo/agent-statuses/:agent/:id",
+        PIN_ + "/agent-statuses/mona%2Fscout/4",
+        "/statuses/101/4",
+      ],
+    ] as const
+  ).map(([route, path, sent]): Case => ({
+    method: "DELETE",
+    route,
+    name: "a status removed",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "DELETE", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      expect(
+        w.sent.filter((s) => s.method === "DELETE").map((s) => s.path),
+      ).toEqual([sent]);
       return w;
     },
   })),

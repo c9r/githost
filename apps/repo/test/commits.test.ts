@@ -23,6 +23,8 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type { HooksService } from "@githost/hooks/client";
+import * as AuditSql from "@githost/lib/audit-sql";
+import type { Claims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
@@ -129,6 +131,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
     pushes: true,
     withheld: [],
     bypass: null,
+    skipped: [],
     act: actOf(OWNER, null, {
       login: "octo",
       role: scopes.length > 0 ? "write" : "admin",
@@ -212,6 +215,48 @@ describe("POST /commits", () => {
     expect(await after({ ...owner(), refs: [["refs/heads/trunk"]] })).toBe(
       "main",
     );
+  });
+
+  it("writes a commit can() let past its branch's rule to the audit log with it, and nothing for one it didn't", async () => {
+    const caller: Claims = {
+      kind: "user",
+      id: OWNER,
+      login: "octo",
+      owner: null,
+      chain: [],
+      token: null,
+      grantVersion: null,
+      credential: { kind: "signed-in" },
+      session: null,
+    };
+    const skips = (by: CanAnswer) =>
+      withCollab(async (base) => {
+        const w = world(base);
+        const access = { ...w.access, claims: caller };
+        await CommitsOps.commitFiles(access, by, {
+          branch: "main",
+          expect: null,
+          message: "Start\n",
+          edits: [edit("README.md", "# web\n")],
+        });
+        return AuditSql.selectAfter(access.context.sql, 0, 50)
+          .map((e) => e.entry)
+          .filter((e) => e.what === "bypass")
+          .map((e) => [e.by?.id, e.after]);
+      });
+    const past = await skips({
+      ...owner(),
+      bypass: "refs/heads/main",
+      skipped: ["pull_request"],
+    });
+    expect(past).toHaveLength(1);
+    expect(past[0]?.[0]).toBe(OWNER);
+    expect(past[0]?.[1]).toMatchObject({
+      ref: "refs/heads/main",
+      skipped: ["pull_request"],
+      pull: null,
+    });
+    expect(await skips(owner())).toEqual([]);
   });
 
   it("makes the first commit of an empty repository, then one on it against the file's base", async () => {

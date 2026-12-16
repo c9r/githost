@@ -487,7 +487,7 @@ const haltRunner = live === undefined ? null : (() => {
       )}
 
       {sessionForm === "start" && startOwner !== null && (
-        <StartForm agent={name} short={short} owner={startOwner} runners={runners} claude={startClaude} mayGiveKey={mayGiveKey} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
+        <StartForm short={short} owner={startOwner} runners={runners} claude={startClaude} mayGiveKey={mayGiveKey} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
       )}
       {sessionForm === "goal" && live && (
         <form method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="goal-h">

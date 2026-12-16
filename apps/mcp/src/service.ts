@@ -5,6 +5,7 @@ import { boundedBindings } from "./transport/bounded.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { mcpMaxSubrequests } from "./routes.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { requestLine } from "./request-log.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -98,6 +99,7 @@ async function handleMcpRequest(
   const answer = await answerMcp(request, env);
   const out = new Response(answer.body, answer);
   out.headers.set("x-content-type-options", "nosniff");
+  console.log(JSON.stringify(requestLine(request, out.status)));
   return out;
 }
 

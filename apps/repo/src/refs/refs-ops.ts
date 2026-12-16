@@ -468,6 +468,7 @@ async function restoreKept(
           new: kept.oid,
           peeled: kept.peeled,
           forced: true,
+          skipped: answer.skipped,
         },
       ],
       write,
