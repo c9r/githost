@@ -4273,6 +4273,7 @@ function fakeIssues(s: Sent): Answer | undefined {
                 state: i === 0 ? "closed" : null,
                 draft: null,
                 mergedAt: i === 0 ? 1_700_000_000_000 : null,
+                sentence: null,
               },
             },
           })),

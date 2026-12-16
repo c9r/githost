@@ -461,6 +461,11 @@ type IssueEventData =
        */
       readonly sourceTitle?: string;
       readonly sourceIsPull?: boolean;
+      /**
+       * The sentence that named this one, from a source here or in a public repository; absent for a
+       * private one's, and for references kept before githost kept it.
+       */
+      readonly sourceSentence?: string;
     }
   | {
       readonly event: "merged";
@@ -601,6 +606,8 @@ interface IssueSource {
   readonly state: IssueState | null;
   readonly draft: boolean | null;
   readonly mergedAt: Repo.Millis | null;
+  /** The sentence that named this one (EventData's sourceSentence); null where none was kept. */
+  readonly sentence: string | null;
 }
 
 interface IssueEventVal {
@@ -703,6 +710,11 @@ interface IssueViewer {
   readonly can: Readonly<Record<IssueViewerAction, IssueAllowance>>;
   /** The caller's own reactions on the issue (none for an anonymous caller). */
   readonly reactions: readonly IssueReaction[];
+  /**
+   * The caller's subscription to it, as `GET /issues/:n/subscription` answers it: subscribed or
+   * not, and what subscribed it; null for an anonymous caller or one who never was.
+   */
+  readonly subscription: Subscription | null;
 }
 
 /** A picker's first page and how many there are in all (filter with the list route's `q`). */
