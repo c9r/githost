@@ -371,6 +371,87 @@ describe("an agent makes an agent", () => {
   });
 });
 
+describe("the tree below an agent", () => {
+  /** (login's name, depth, children) of each agent in a tree page, and its `next`. */
+  const shape = (answer: Answer) => ({
+    status: answer.status,
+    agents: [field(answer.body, "agents")].flat().map((g) => [
+      String(field(g, "key", "login"))
+        .split("/")
+        .at(-1),
+      field(g, "depth"),
+      field(g, "children"),
+    ]),
+    next: field(answer.body, "next"),
+  });
+
+  it("is everything it made and they made, nested, bounded and paged; nobody else's", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    madeOf(await makes(worker, body("helper", READ)));
+    const asks = async (who: Agent, q: string) =>
+      shape(
+        await send(
+          ACCOUNTS.person,
+          await verified(who.id, who.token),
+          "GET",
+          "/agents?tree=1&" + q,
+        ),
+      );
+    expect(await asks(maker, "under=" + String(maker.id))).toEqual({
+      status: 200,
+      agents: [
+        ["worker", 1, 1],
+        ["helper", 2, 0],
+      ],
+      next: null,
+    });
+    // One level: worker, and that it made one more, to look at below it.
+    expect(
+      (await asks(maker, "under=" + String(maker.id) + "&depth=1")).agents,
+    ).toEqual([["worker", 1, 1]]);
+    // A page at a time: the cursor goes on where the page ended.
+    const first = await asks(maker, "under=" + String(maker.id) + "&limit=1");
+    expect(first.agents).toEqual([["worker", 1, 1]]);
+    expect(typeof first.next).toBe("string");
+    expect(
+      (
+        await asks(
+          maker,
+          "under=" +
+            String(maker.id) +
+            "&limit=1&after=" +
+            encodeURIComponent(String(first.next)),
+        )
+      ).agents,
+    ).toEqual([["helper", 2, 0]]);
+    // The worker sees what's below it, not what's above or beside it.
+    expect((await asks(worker, "under=" + String(worker.id))).agents).toEqual([
+      ["helper", 1, 0],
+    ]);
+    expect((await asks(worker, "under=" + String(maker.id))).status).toBe(403);
+    expect((await asks(worker, "")).status).toBe(403);
+    // Its person sees it all, from the top.
+    const all = await send(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "GET",
+      "/agents?tree=1",
+    );
+    // (The world's own agent is there too, at the top.)
+    expect(
+      shape(all).agents.filter(([n]) =>
+        ["lead", "worker", "helper"].includes(String(n)),
+      ),
+    ).toEqual([
+      ["lead", 1, 1],
+      ["worker", 2, 1],
+      ["helper", 3, 0],
+    ]);
+  });
+});
+
 describe("narrowing an agent that made agents", () => {
   const NARROW: Agents.Grant = {
     ...GRANT,

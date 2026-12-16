@@ -359,13 +359,16 @@ interface SessionListedBody {
   readonly usage: UsageListed | null;
   /** Its budget, spend and allotments; null until it has a budget or spends. */
   readonly budget: Budget.State | null;
+  /** What its live session is on (goalKey); null with no goal or no live session. */
+  readonly goal: string | null;
 }
 
-/** An agent as its owner's list keeps it (SessionListed): its compact state, usage and budget. */
+/** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
 interface SessionOwnerListed {
   readonly session: SessionCompact;
   readonly usage: UsageListed | null;
   readonly budget: Budget.State | null;
+  readonly goal: string | null;
 }
 
 type UsageActivity = "working" | "idle";

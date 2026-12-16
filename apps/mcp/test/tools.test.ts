@@ -519,10 +519,12 @@ function accountAnswer(s: Sent): Answer {
             },
             usage: null,
             budget: FIVE_DOLLARS,
+            goal: "mona/kiosk#7",
+            depth: 1,
+            children: 0,
           },
         ],
         next: null,
-        total: 1,
       },
     };
   if (s.path.startsWith("/session/list"))
@@ -3208,6 +3210,46 @@ describe("the merge tools", () => {
 });
 
 describe("the supervisor tools", () => {
+  it("agents reads the tree below the caller: a person's from the top, an agent's below it, or below `under`", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const r = await callTool(w, w.accounts.person.token, "agents", {});
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      agents: [
+        {
+          login: "mona/scout",
+          depth: 1,
+          creator: "mona",
+          children: 0,
+          state: "running",
+          on: "mona/kiosk#7",
+        },
+      ],
+      next: null,
+    });
+    const asked = (world: ReturnType<typeof fakeWorld>) =>
+      world
+        .repoCalls()
+        .find((c) => c.to === "account" && c.path.startsWith("/agents?"))?.path;
+    expect(asked(w)).toBe("/agents?tree=1&limit=50");
+    // An agent: below itself; with `under`, below that one (auth judges it's below the caller).
+    const a = fakeWorld({ account: accountAnswer });
+    await callTool(a, a.accounts.agent.token, "agents", { depth: 2 });
+    expect(asked(a)).toMatch(/^\/agents\?tree=1&under=\d+&depth=2&limit=50$/);
+    const u = fakeWorld({ account: accountAnswer });
+    await callTool(u, u.accounts.person.token, "agents", { under: "scout" });
+    expect(asked(u)).toBe(
+      "/agents?tree=1&under=" + String(SCOUT) + "&limit=50",
+    );
+    expect(
+      at(
+        (await callTool(u, u.accounts.person.token, "agents", { depth: 9 }))
+          .body,
+        "result",
+        "isError",
+      ),
+    ).toBe(true);
+  });
+
   it("agent finds the report by name, reads its newest sessions and names who started them", async () => {
     const w = fakeWorld({ account: accountAnswer });
     const r = await callTool(w, w.accounts.person.token, "agent", {

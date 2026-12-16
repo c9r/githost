@@ -147,6 +147,21 @@ interface AgentsListed {
   readonly session: Session.Compact;
   readonly usage: Session.Listed | null;
   readonly budget: Budget.State | null;
+  /** What its live session is on (`owner/name#12`, `owner/name:path`); null for nothing. */
+  readonly goal: string | null;
+}
+
+/** An agent in a tree (GET /agents?tree=1): how far below its root, and how many it made. */
+interface AgentsInTree extends AgentsListed {
+  readonly depth: number;
+  readonly children: number;
+}
+
+/** GET /agents?tree=1: a page of a tree, depth first by name. */
+interface AgentsTreePage {
+  readonly agents: readonly AgentsInTree[];
+  /** The cursor to pass as `after` for the next page; null: the last. */
+  readonly next: string | null;
 }
 
 /** GET /agents?after=&limit=&creator=: a page by name. */
@@ -490,6 +505,8 @@ export type {
   AgentsRebuilt as Rebuilt,
   AgentsListed as Listed,
   AgentsPage as Page,
+  AgentsInTree as InTree,
+  AgentsTreePage as TreePage,
   TreeRetireBody as RetireBody,
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,

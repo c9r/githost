@@ -176,6 +176,78 @@ function pageOwned(
   return rows.toArray().map(fromOwnedRow);
 }
 
+/** An agent in a tree's page: how deep below its root, its path there (the cursor), its children. */
+interface InTree extends Owned {
+  readonly depth: number;
+  readonly path: string;
+  /** How many live agents it made: past the depth asked, where to look further. */
+  readonly children: number;
+}
+
+/**
+ * The made, live agents below `under` (made by it, by those, and so on), at most `depth` levels
+ * down, depth first by name, after the cursor `after` (a page's last path), at most `limit` + 1.
+ * `under` null: from the top, the agents no agent here made. Names are joined with U+0001 in a
+ * path, below any character a name holds, so a subtree sorts together.
+ */
+function pageTree(
+  sql: SqlStorage,
+  under: number | null,
+  depth: number,
+  after: string | null,
+  limit: number,
+): InTree[] {
+  const rows = sql
+    .exec<OwnedRow & { depth: number; path: string; children: number }>(
+      "WITH RECURSIVE T (id, depth, path) AS (" +
+        "SELECT accountId, 1, nameLc FROM OwnedAgent WHERE retiredAt IS NULL AND made = 1 AND " +
+        "(CASE WHEN ? IS NULL THEN creatorId NOT IN (SELECT accountId FROM OwnedAgent) " +
+        "ELSE creatorId = ? END) " +
+        "UNION ALL SELECT o.accountId, T.depth + 1, T.path || char(1) || o.nameLc " +
+        "FROM T JOIN OwnedAgent o ON o.creatorId = T.id " +
+        "WHERE T.depth < ? AND o.retiredAt IS NULL AND o.made = 1) " +
+        "SELECT " +
+        OWNED_COLUMNS.split(", ")
+          .map((c) => "a." + c)
+          .join(", ") +
+        ", T.depth AS depth, T.path AS path, " +
+        "(SELECT count(*) FROM OwnedAgent c WHERE c.creatorId = T.id AND c.retiredAt IS NULL " +
+        "AND c.made = 1) AS children " +
+        "FROM T JOIN OwnedAgent a ON a.accountId = T.id WHERE T.path > ? " +
+        "ORDER BY T.path LIMIT ?",
+      under,
+      under,
+      depth,
+      after ?? "",
+      limit + 1,
+    )
+    .toArray();
+  return rows.map((r) => ({
+    ...fromOwnedRow(r),
+    depth: r.depth,
+    path: r.path,
+    children: r.children,
+  }));
+}
+
+/** Whether `id` is below `above`: made by it, or by one it made, and so on (MAX_CLAIMS_CHAIN up). */
+function isBelow(sql: SqlStorage, id: number, above: number): boolean {
+  return (
+    sql
+      .exec(
+        "WITH RECURSIVE Up (headId, depth) AS (" +
+          "SELECT creatorId, 1 FROM OwnedAgent WHERE accountId = ? " +
+          "UNION ALL SELECT o.creatorId, Up.depth + 1 FROM Up JOIN OwnedAgent o " +
+          "ON o.accountId = Up.headId WHERE Up.depth < ?) " +
+          "SELECT 1 FROM Up WHERE headId = ? LIMIT 1",
+        id,
+        MAX_CLAIMS_CHAIN,
+        above,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** How many live agents `creatorId` made here (the by-creator index). */
 function selectCreatedCount(sql: SqlStorage, creatorId: number): number {
   return sql
@@ -365,7 +437,7 @@ function markListed(
   return true;
 }
 
-export type { Owned, Tree };
+export type { InTree, Owned, Tree };
 /** A member who left, as of `at`: a newer leaving starts the walk again; an older one is ignored. */
 function putMemberLeft(sql: SqlStorage, memberId: number, at: number): boolean {
   return (
@@ -501,6 +573,8 @@ export {
   markListed,
   rechain,
   pageOwned,
+  pageTree,
+  isBelow,
   selectGrant,
   selectLiveByName,
   selectCreatedCount,
