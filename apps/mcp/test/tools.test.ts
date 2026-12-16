@@ -647,6 +647,7 @@ const RECORD = {
   projectsTotal: 1,
   projectActivity: [],
   activityMore: false,
+  workers: [],
   decisions: {
     open: [
       {
@@ -763,6 +764,11 @@ function repoAnswer(s: Sent): Answer {
         more: true,
       },
     };
+  if (s.path === "/record/decisions" && s.method === "POST")
+    return {
+      status: 201,
+      body: { path: "decisions/named.md", commit: "c".repeat(40) },
+    };
   if (s.path === "/commits" && s.method === "POST")
     return {
       status: 201,
@@ -846,6 +852,27 @@ function repoAnswer(s: Sent): Answer {
     return { status: 200, body: { items: [SENT_BACK], next: "3" } };
   if (s.method === "GET" && s.path.startsWith("/pulls/7/threads?"))
     return { status: 200, body: { items: [THREAD], next: null } };
+  if (s.method === "POST" && s.path === "/pulls/7/comments")
+    return {
+      status: 201,
+      body: {
+        commentId: 12,
+        path: "src/a.ts",
+        line: 4,
+        createdAt: Date.UTC(2026, 11, 3),
+      },
+    };
+  if (s.path === "/pulls/comments/11/resolution")
+    return { status: 204, body: null };
+  if (s.method === "GET" && s.path === "/pulls/comments/11")
+    return { status: 200, body: { commentId: 11, pull: 7 } };
+  if (s.path === "/pulls/comments/14/resolution")
+    return { status: 503, body: { type: "unavailable", message: "later" } };
+  if (s.path === "/pulls/comments/13/resolution")
+    return {
+      status: 403,
+      body: { type: "forbidden", message: "this conversation is locked" },
+    };
   if (s.path === "/pulls/7/reviews")
     return {
       status: 200,
@@ -924,6 +951,31 @@ function repoAnswer(s: Sent): Answer {
   if (s.path === "/issues")
     return { status: 201, body: { ...ISSUE, number: 8 } };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
+  if (s.path === "/watches/fix/once")
+    return at(s.body, "thing") === "issue/7"
+      ? {
+          status: 200,
+          body: { done: { what: "closed as completed", how: "", by: null } },
+        }
+      : {
+          status: 201,
+          body: {
+            watch: {
+              accountId: PERSON.id,
+              watchId: "fix",
+              ref: null,
+              paths: [],
+              once: {
+                thing: at(s.body, "thing"),
+                why: at(s.body, "why"),
+                expiresAt: 0,
+              },
+              createdAt: 0,
+              updatedAt: 0,
+            },
+            waitsFor: "2 builds of the commit to finish",
+          },
+        };
   if (s.path === "/watches/agents")
     return s.method === "DELETE"
       ? { status: 204, body: null }
@@ -1704,6 +1756,61 @@ describe("the watch tools", () => {
     ).toEqual(["DELETE"]);
   });
 
+  it("watch waits for one thing, or says it's done already", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const sha = "a".repeat(40);
+    const r = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "fix",
+      commit: sha,
+      why: "then merge #7",
+    });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path, s.body])).toEqual([
+      [
+        "PUT",
+        "/watches/fix/once",
+        { thing: "commit/" + sha, why: "then merge #7" },
+      ],
+    ]);
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      id: "fix",
+      commit: sha,
+      why: "then merge #7",
+      expires_at: "1970-01-01T00:00:00.000Z",
+      waits_for: "2 builds of the commit to finish",
+    });
+    const done = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "fix",
+      issue: 7,
+      why: "then merge #7",
+    });
+    expect(at(done.body, "result", "structuredContent")).toEqual({
+      id: "fix",
+      issue: 7,
+      done: "closed as completed",
+    });
+  });
+
+  it("refuses to wait without a why, on two things, or on a short sha, before any call", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    for (const args of [
+      { issue: 7 },
+      { issue: 7, run: 1, why: "x" },
+      { commit: "abc1234", why: "x" },
+      { issue: 7, paths: ["docs/**"], why: "x" },
+    ]) {
+      const r = await callTool(w, w.accounts.agent.token, "watch", {
+        repo: "mona/kiosk",
+        id: "fix",
+        ...args,
+      });
+      expect(at(r.body, "result", "isError"), JSON.stringify(args)).toBe(true);
+    }
+    expect(w.repoCalls()).toEqual([]);
+  });
+
   it("refuses a watch without paths before any call", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const r = await callTool(w, w.accounts.agent.token, "watch", {
@@ -1888,6 +1995,156 @@ describe("the pull request tools", () => {
     expect(w.repoCalls().filter((s) => s.path === "/pulls/7/reviews")).toEqual(
       [],
     );
+  });
+});
+
+describe("comments on a pull request's lines", () => {
+  const at7 = { repo: "mona/kiosk", number: 7 };
+
+  it("review_pull_request sends each on its line, whom it mentions its own, and needs no body then", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "review_pull_request",
+      {
+        ...at7,
+        event: "REQUEST_CHANGES",
+        commit_id: HEAD,
+        comments: [
+          { path: "src/a.ts", line: 4, body: "Off by one." },
+          {
+            path: "src/b.ts",
+            line: 9,
+            start_line: 7,
+            side: "LEFT",
+            markdown: "@mona/scout, why did this go?",
+          },
+        ],
+        reach: { "mona/scout": "now" },
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "structuredContent", "line_comments")).toBe(2);
+    const sent = w.repoCalls().find((s) => s.path === "/pulls/7/reviews");
+    expect(sent?.body).toEqual({
+      event: "REQUEST_CHANGES",
+      commitOid: HEAD,
+      comments: [
+        { path: "src/a.ts", line: 4, side: "RIGHT", body: "Off by one." },
+        {
+          path: "src/b.ts",
+          line: 9,
+          startLine: 7,
+          side: "LEFT",
+          body: "@mona/scout, why did this go?",
+          mentions: [SCOUT],
+          reach: { [String(SCOUT)]: "now" },
+        },
+      ],
+    });
+  });
+
+  it("review_pull_request refuses one that isn't on a line, saying which, before anything is sent", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    for (const [comments, why] of [
+      [
+        [
+          { path: "a", line: 1, body: "x" },
+          { path: "a", body: "x" },
+        ],
+        "[1]",
+      ],
+      [[{ path: "a", line: 0, body: "x" }], "[0]"],
+      [[{ path: "a", line: 1, body: "x", side: "BOTH" }], "side"],
+      [[{ line: 1, body: "x" }], "path"],
+      ["a.ts:4", "list"],
+    ] as const) {
+      const r = await callTool(
+        w,
+        w.accounts.person.token,
+        "review_pull_request",
+        { ...at7, event: "COMMENT", comments },
+      );
+      expect(at(r.body, "result", "isError")).toBe(true);
+      expect(
+        String(at(r.body, "result", "structuredContent", "error")),
+      ).toContain(why);
+    }
+    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+  });
+
+  it("comment answers one in its thread and settles it, and says so when it can't settle it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const say = (args: Readonly<Record<string, unknown>>) =>
+      callTool(w, w.accounts.person.token, "comment", {
+        ...at7,
+        markdown: "Fixed.",
+        ...args,
+      });
+    const settled = await say({ in_reply_to: 11, resolve: true });
+    expect(at(settled.body, "result", "structuredContent")).toMatchObject({
+      id: 12,
+      path: "src/a.ts",
+      line: 4,
+      resolved: true,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toMatchObject([
+      ["POST", "/pulls/7/comments", { inReplyTo: 11, body: "Fixed." }],
+      ["PUT", "/pulls/comments/11/resolution", { resolved: true }],
+    ]);
+    // The answer was made: an error would have it made again.
+    const refused = await say({ in_reply_to: 13, resolve: true });
+    expect(at(refused.body, "result", "isError")).toBeUndefined();
+    expect(at(refused.body, "result", "structuredContent")).toMatchObject({
+      id: 12,
+      resolved: false,
+      not_resolved: "this conversation is locked",
+    });
+    const later = await say({ in_reply_to: 14, resolve: true });
+    expect(at(later.body, "result", "isError")).toBeUndefined();
+    const answer = at(later.body, "result", "structuredContent");
+    expect(answer).toMatchObject({ id: 12, resolved: false });
+    expect(String(at(answer, "not_resolved"))).toContain("no text");
+    // As it says: without text, only the thread is settled.
+    const before = w.repoCalls().filter((s) => s.to === "repo").length;
+    const only = await callTool(w, w.accounts.person.token, "comment", {
+      ...at7,
+      in_reply_to: 11,
+      resolve: true,
+    });
+    expect(at(only.body, "result", "structuredContent")).toEqual({
+      number: 7,
+      resolved: true,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .slice(before)
+        .map((s) => s.path),
+    ).toEqual(["/pulls/comments/11", "/pulls/comments/11/resolution"]);
+    const other = await callTool(w, w.accounts.person.token, "comment", {
+      repo: "mona/kiosk",
+      number: 8,
+      in_reply_to: 11,
+      resolve: true,
+    });
+    expect(at(other.body, "result", "structuredContent", "error")).toBe(
+      "comment 11 is on #7, not #8",
+    );
+    const silent = await callTool(w, w.accounts.person.token, "comment", {
+      ...at7,
+      in_reply_to: 11,
+    });
+    expect(at(silent.body, "result", "isError")).toBe(true);
+    const alone = await say({ resolve: true });
+    expect(at(alone.body, "result", "isError")).toBe(true);
   });
 });
 
@@ -2554,6 +2811,7 @@ describe("report_usage", () => {
           turn: "t1",
           state: "idle",
           at: "2026-12-14T10:00:00Z",
+          cost_usd: 0.1234567,
           usage: [
             {
               model: "claude-opus-5-5",
@@ -2585,6 +2843,7 @@ describe("report_usage", () => {
               output: 20,
               cacheCreation: 0,
               cacheRead: 30,
+              cacheCreation1h: 0,
             },
           ],
         },
@@ -2602,6 +2861,13 @@ describe("report_usage", () => {
       turns: [{ turn: "t2", state: "busy", at: "2026-12-14T10:00:00Z" }],
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
+    const owed = await callTool(w, w.accounts.agent.token, "report_usage", {
+      session: "0123456789abcdef0123",
+      turns: [
+        { turn: "t3", state: "idle", at: "2026-12-14T10:00:00Z", cost_usd: -1 },
+      ],
+    });
+    expect(at(owed.body, "result", "isError")).toBe(true);
     expect(w.repoCalls()).toHaveLength(1);
   });
 });
@@ -2919,9 +3185,9 @@ describe("the decision tools", () => {
     expect(at(out, "asked_by", "login")).toBe("mona");
   });
 
-  it("ask_decision commits the file as new (base null), front matter and sections", async () => {
+  it("ask_decision sends the question's parts, which the repo writes as a new file", async () => {
     const w = fakeWorld({ repo: repoAnswer });
-    await callTool(w, w.accounts.agent.token, "ask_decision", {
+    const r = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "decisions/new.md",
       title: "Ship it?",
@@ -2931,16 +3197,21 @@ describe("the decision tools", () => {
       for: ["mona"],
       means: { no: "Wait a week." },
     });
-    const commit = sent(w).find((c) => c.path === "/commits");
-    expect(at(commit?.body, "message")).toBe("Ask: Ship it?");
-    expect(at(commit?.body, "edits")).toEqual([
-      {
-        path: "decisions/new.md",
-        content:
-          "---\noptions:\n  - yes\n  - no\nrecommend: yes\nfor:\n  - mona\n---\n# Ship it?\n\nWhy.\n\n## no\n\nWait a week.\n",
-        base: null,
-      },
-    ]);
+    const asked = sent(w).find((c) => c.path === "/record/decisions");
+    expect(asked?.body).toEqual({
+      path: "decisions/new.md",
+      title: "Ship it?",
+      question: "Why.",
+      options: ["yes", "no"],
+      recommend: "yes",
+      for: ["mona"],
+      means: { no: "Wait a week." },
+    });
+    expect(sent(w).some((c) => c.path === "/commits")).toBe(false);
+    // The file is the one the repo says it wrote: it names it for one who can't push.
+    const answer = at(r.body, "result", "structuredContent");
+    expect(at(answer, "path")).toBe("decisions/named.md");
+    expect(at(answer, "page")).toMatch(/\/decisions\/decisions\/named\.md$/);
     const bad = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "notes/x.txt",

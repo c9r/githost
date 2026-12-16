@@ -87,6 +87,7 @@ function fakes(
             refs: [],
             paths: [],
             hooks: false,
+            countsAs: null,
             grantVersion: null,
             grant: null,
             teams: [],
@@ -360,7 +361,11 @@ describe("Repo shell", () => {
       return r.json<Repo.View>();
     };
     const owner = await view(await as(OWNER));
-    expect(owner).toMatchObject({ inside: true, record: false });
+    expect(owner).toMatchObject({
+      inside: true,
+      record: false,
+      issueFiles: false,
+    });
     expect(owner.usage?.warnings).toEqual([{ limit: "storage", level: 80 }]);
     // A reader by grant is inside; someone reading only because it's public isn't; neither sees usage.
     expect(await view(await as(MEMBER))).toMatchObject({
@@ -533,7 +538,11 @@ describe("Repo shell", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/next", old: ZERO, new: "a".repeat(40) }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );

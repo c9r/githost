@@ -20,6 +20,8 @@ import migration0009 from "../../../migrations/reach/0009-users.sql";
 import migration0010 from "../../../migrations/reach/0010-team-ids.sql";
 import migration0011 from "../../../migrations/reach/0011-invitations-made.sql";
 import migration0012 from "../../../migrations/reach/0012-role-askers.sql";
+import migration0013 from "../../../migrations/reach/0013-agents-made.sql";
+import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -46,6 +48,7 @@ const reachMigrations: readonly Migration[] = [
     sql: migration0011,
   },
   { aspect: "reach", version: 12, name: "role-askers", sql: migration0012 },
+  { aspect: "reach", version: 13, name: "agents-made", sql: migration0013 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -166,6 +169,49 @@ interface RankSql {
   readonly args: readonly number[];
 }
 
+/** A link that limits nothing: above every role's rank. */
+const NO_LIMIT = 6;
+
+/**
+ * Whether link `i` of `accounts` (a principal, then its chain) acts with its maker's role: an agent
+ * another agent made. What a person makes holds only what it's given.
+ */
+const inherits = (accounts: readonly number[], i: number): boolean => {
+  const maker = accounts[i + 1];
+  return maker !== undefined && isAgentId(maker);
+};
+
+/**
+ * One link's rank where `r` is a `repos` row. An agent that an agent made needs no role of its own:
+ * with none, it doesn't lower its maker's, which the chain's next link gives. With one, it counts as
+ * anyone's (the lower wins); shut out of the repository, it has none, whatever its maker has.
+ */
+function linkRank(
+  accounts: readonly number[],
+  i: number,
+  options: RankOptions,
+): RankSql {
+  const id = accounts[i] ?? 0;
+  if (!inherits(accounts, i)) {
+    const rank = reachRank(options);
+    return { sql: rank.sql, args: rank.args(id) };
+  }
+  // Public reach alone is no role: it's neither counted as one here, nor lost with one.
+  const own = reachRank({ public: false, direct: true });
+  return {
+    sql:
+      "(CASE WHEN EXISTS (SELECT 1 FROM shut_out so WHERE so.repo_id = r.repo_id" +
+      " AND so.account_id = ?) THEN " +
+      (options.public ? TERMS.public.sql : "0") +
+      " ELSE COALESCE(NULLIF(" +
+      own.sql +
+      ", 0), " +
+      String(NO_LIMIT) +
+      ") END)",
+    args: [id, ...own.args(id)],
+  };
+}
+
 /**
  * The lowest rank over a principal and each link of its chain, as SQL over a `repos` row `r` (a
  * list computes it per row). One account's is its own rank; MIN over several is SQLite's scalar
@@ -175,34 +221,102 @@ function lowestRank(
   accounts: readonly number[],
   options: RankOptions,
 ): RankSql {
-  const rank = reachRank(options);
-  const args = accounts.flatMap((a) => rank.args(a));
-  if (accounts.length === 1) return { sql: rank.sql, args };
-  return {
-    sql: "MIN(" + accounts.map(() => rank.sql).join(", ") + ")",
-    args,
-  };
+  const links = accounts.map((_, i) => linkRank(accounts, i, options));
+  const args = links.flatMap((l) => l.args);
+  const [only] = links;
+  if (only !== undefined && links.length === 1) return only;
+  return { sql: "MIN(" + links.map((l) => l.sql).join(", ") + ")", args };
 }
 
 /** A signed-out reader's rank: read on a public repository, nothing else. */
 const PUBLIC_RANK: RankSql = { sql: TERMS.public.sql, args: [] };
 
-/** An account's rank on one repository (0 when the repository isn't here). */
+/** An account's own rank on one repository (0 when the repository isn't here). */
 function rankOn(
   sql: SqlStorage,
   repoId: number,
   accountId: number,
   options: RankOptions,
 ): number {
-  const rank = reachRank(options);
+  return chainRankOn(sql, repoId, [accountId], options);
+}
+
+/** The lowest rank over a principal and its chain on one repository (0 when it isn't here). */
+function chainRankOn(
+  sql: SqlStorage,
+  repoId: number,
+  accounts: readonly number[],
+  options: RankOptions,
+): number {
+  const rank = lowestRank(accounts, options);
   const row = sql
     .exec<{ readonly rank: number }>(
       "SELECT " + rank.sql + " AS rank FROM repos r WHERE r.repo_id = ?",
-      ...rank.args(accountId),
+      ...rank.args,
       repoId,
     )
     .toArray()[0];
   return row?.rank ?? 0;
+}
+
+/** Shut an agent out of a repository, whatever its maker's role there; whether it wasn't already. */
+function shutOut(sql: SqlStorage, repoId: number, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO shut_out (repo_id, account_id) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING repo_id",
+        repoId,
+        accountId,
+      )
+      .toArray().length > 0
+  );
+}
+
+function isShutOut(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 AS found FROM shut_out WHERE repo_id = ? AND account_id = ?",
+        repoId,
+        accountId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** A page of who is shut out of a repository, by account id. */
+function listShutOut(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT account_id AS accountId FROM shut_out WHERE repo_id = ? AND account_id > ? " +
+        "ORDER BY account_id LIMIT ?",
+      repoId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+/** Whether an agent is shut out of any repository here. */
+function isShutOutAnywhere(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 AS found FROM shut_out WHERE account_id = ? LIMIT 1",
+        accountId,
+      )
+      .toArray().length > 0
+  );
 }
 
 // ---- members and base ----
@@ -812,6 +926,13 @@ function putAccess(
   accountId: number,
   grant: Reach.GrantPut,
 ): AccessRow {
+  sql
+    .exec(
+      "DELETE FROM shut_out WHERE repo_id = ? AND account_id = ? RETURNING repo_id",
+      repoId,
+      accountId,
+    )
+    .toArray();
   return sql
     .exec<AccessRow>(
       "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, ?, ?) " +
@@ -863,18 +984,25 @@ function repoWindowEnd(
  * The repositories in (after, through] an account holds a role on by its own standing (a public one
  * isn't its), by id, at most `limit`, each with the role it acts with: the lowest over it and each
  * link of its chain, as GET /reach/role ranks them. `seen` (a viewer's lowestRank; null: no
- * filter) keeps only the repositories it ranks above 0, in the same read.
+ * filter) keeps only the repositories it ranks above 0, and `only` (null: no filter) those it names,
+ * in the same read. An agent another agent made has the standing of the agent above it that a
+ * person made, except where it or one between them is shut out.
  */
 function rankedRepos(
   sql: SqlStorage,
   accountId: number,
   chain: readonly number[],
   seen: RankSql | null,
+  only: readonly number[] | null,
   after: number,
   through: number | null,
   limit: number,
 ): { readonly repoId: number; readonly rank: number }[] {
-  const own = lowestRank([accountId], { public: false, direct: true });
+  const person = chain.findIndex((id) => !isAgentId(id));
+  const links = [accountId, ...(person < 0 ? chain : chain.slice(0, person))];
+  const anchor = isAgentId(accountId) ? (links.at(-1) ?? accountId) : accountId;
+  const own = lowestRank([anchor], { public: false, direct: true });
+  const below = links.filter((id) => id !== anchor);
   const acts = lowestRank([accountId, ...chain], {
     public: true,
     direct: true,
@@ -888,12 +1016,21 @@ function rankedRepos(
         " AS own FROM repos r WHERE r.repo_id > ?" +
         (through === null ? "" : " AND r.repo_id <= ?") +
         (seen === null ? "" : " AND " + seen.sql + " > 0") +
+        (only === null
+          ? ""
+          : " AND r.repo_id IN (SELECT value FROM json_each(?))") +
+        (below.length === 0
+          ? ""
+          : " AND NOT EXISTS (SELECT 1 FROM shut_out so WHERE so.repo_id = r.repo_id" +
+            " AND so.account_id IN (SELECT value FROM json_each(?)))") +
         ") WHERE own > 0 ORDER BY repoId LIMIT ?",
       ...acts.args,
       ...own.args,
       after,
       ...(through === null ? [] : [through]),
       ...(seen === null ? [] : seen.args),
+      ...(only === null ? [] : [JSON.stringify(only)]),
+      ...(below.length === 0 ? [] : [JSON.stringify(below)]),
       limit,
     )
     .toArray();
@@ -1100,8 +1237,13 @@ function peopleByLogin(
 ): LoginKey[] {
   const direct =
     "EXISTS (SELECT 1 FROM access a WHERE a.repo_id = ? AND a.account_id = l.account_id)";
-  const terms: string[] = [direct];
-  const args: (string | number)[] = [repoId];
+  // An agent another agent made, through the agent above it whose grants reach it (made_agents): a
+  // superset, which the caller ranks.
+  const made =
+    "EXISTS (SELECT 1 FROM made_agents d JOIN access a ON a.account_id = d.anchor_id " +
+    "AND a.repo_id = ? WHERE d.account_id = l.account_id)";
+  const terms: string[] = [direct, made];
+  const args: (string | number)[] = [repoId, repoId];
   if (scope === "outside")
     terms[0] =
       direct +
@@ -1116,8 +1258,11 @@ function peopleByLogin(
     terms.push(
       "EXISTS (SELECT 1 FROM team_members tm JOIN team_grants g ON g.team_id = tm.team_id " +
         "AND g.repo_id = ? WHERE tm.account_id = l.account_id)",
+      "EXISTS (SELECT 1 FROM made_agents d JOIN team_members tm ON tm.account_id = d.anchor_id " +
+        "JOIN team_grants g ON g.team_id = tm.team_id AND g.repo_id = ? " +
+        "WHERE d.account_id = l.account_id)",
     );
-    args.push(repoId);
+    args.push(repoId, repoId);
   }
   const where = ["(" + terms.join(" OR ") + ")"];
   if (after !== null) {
@@ -1667,6 +1812,12 @@ export {
   setMemberLogin,
   staleMemberLogins,
   lowestRank,
+  chainRankOn,
+  inherits,
+  isShutOut,
+  isShutOutAnywhere,
+  listShutOut,
+  shutOut,
   PUBLIC_RANK,
   selectBase,
   selectCounts,

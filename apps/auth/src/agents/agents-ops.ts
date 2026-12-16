@@ -1335,7 +1335,6 @@ async function restoredLineage(
     if (agent === undefined || !agent.made) return undefined;
     // Up this owner's agents to the person (or the organization) at the root.
     for (;;) {
-      if (agent === undefined) return undefined;
       chain.push(agent.accountId);
       if (chain.length >= MAX_CLAIMS_CHAIN) return undefined;
       const up = agent.creatorId;

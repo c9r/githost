@@ -1030,7 +1030,7 @@ describe("reclaim", () => {
         ).toBe("reported");
       };
 
-      RefsSql.askExpireKept(c.sql, Date.now(), Date.now());
+      RefsSql.askExpireKept(c.sql, Date.now(), null, Date.now());
       expect(await ahead()).toEqual(["refs/expire-kept", "packs/reclaim"]);
       expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
       report(started[0], {
@@ -1064,6 +1064,158 @@ describe("reclaim", () => {
         ReclaimOps.stepPriority(c.sql),
         "settled: the next reclaim is background work",
       ).toBe(Queue.PRIORITY_BACKGROUND);
+    });
+  });
+
+  /** Report `result` for the last job started, swap it, and take reclaim's next step. */
+  const finish = async (
+    c: Repo.Context,
+    started: readonly JobRequest[],
+    result: PackJobReport["result"],
+  ): Promise<void> => {
+    const req = started.at(-1);
+    if (req === undefined) throw new Error("no job started");
+    expect(
+      JobsOps.recordReport(c, req.job_id, {
+        repo: "r" + String(c.entity.repoId),
+        job_id: req.job_id,
+        kind: req.job.kind,
+        result,
+      }),
+    ).toBe("reported");
+    JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+    await ReclaimOps.reclaim(c);
+  };
+
+  /** A scan's result: each pack's unreachable bytes, of 1000. */
+  const scanned = (
+    unreachable: Readonly<Record<string, number>>,
+  ): PackJobReport["result"] => ({
+    ok: true,
+    kind: "scan",
+    value: {
+      packs: Object.entries(unreachable).map(([key, n]) => ({
+        key,
+        bytes: 1000,
+        live: 1000 - n,
+        unreachable: n,
+        duplicates: 0,
+      })),
+      reachable: 9,
+      missing: 0,
+    },
+  });
+
+  const rewritten = (
+    started: readonly JobRequest[],
+  ): PackJobReport["result"] => ({
+    ok: true,
+    kind: "rewrite",
+    value: {
+      key: rewriteOf(started.at(-1)).key,
+      objects: 9,
+      bytes: 900,
+      deduplicated: 0,
+      extras: [],
+    },
+  });
+
+  const waiting = (c: Repo.Context): boolean =>
+    ReclaimOps.stepPriority(c.sql) === Queue.PRIORITY_FOREGROUND;
+
+  it("what someone asked for isn't settled by rewriting the pack an older scan left waiting: a scan since they asked finds it", async () => {
+    const started: JobRequest[] = [];
+    const [p0, p1] = await repository(9233, 2, started);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    await inRepo(9233, async (c) => {
+      // Yesterday's scan: p0 waits for its rewrite, and p1 was clean, the commit still kept.
+      PacksSql.replaceLive(
+        c.sql,
+        [
+          { key: p0, bytes: 1000, live: 900, unreachable: 100, duplicates: 0 },
+          { key: p1, bytes: 1000, live: 1000, unreachable: 0, duplicates: 0 },
+        ],
+        Date.now() - 60_000,
+      );
+      PacksSql.setScannedAt(c.sql, Date.now() - 60_000);
+      ReclaimOps.askReclaim(c.sql, Date.now());
+      await ReclaimOps.reclaim(c);
+      expect(rewriteOf(started[0]).pack).toBe(p0);
+
+      await finish(c, started, rewritten(started));
+      expect(started.map((r) => r.job.kind)).toEqual(["rewrite", "scan"]);
+      expect(waiting(c), "still asked for").toBe(true);
+
+      // What was removed is in p1, and only this scan says so.
+      const { key } = rewriteOf(started[0]);
+      await finish(c, started, scanned({ [key]: 0, [p1]: 100 }));
+      expect(rewriteOf(started[2]).pack).toBe(p1);
+      expect(waiting(c)).toBe(true);
+
+      await finish(c, started, rewritten(started));
+      expect(started.length, "settled").toBe(3);
+      expect(waiting(c)).toBe(false);
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBeUndefined();
+    });
+  });
+
+  it("a scan under way when someone asks, or whose roots were being copied, doesn't answer them", async () => {
+    const started: JobRequest[] = [];
+    const [p0] = await repository(9234, 1, started);
+    if (p0 === undefined) throw new Error("one pack");
+    await inRepo(9234, async (c) => {
+      ReclaimOps.markReclaim(c.sql, Date.now());
+      await ReclaimOps.reclaim(c);
+      ReclaimOps.askReclaim(c.sql, Date.now());
+      // The next scan's roots are being copied (reclaim waits between pages) as another ask comes.
+      const req = started[0];
+      if (req === undefined) throw new Error("no scan");
+      JobsOps.recordReport(c, req.job_id, {
+        repo: "r9234",
+        job_id: req.job_id,
+        kind: "scan",
+        result: scanned({ [p0]: 0 }),
+      });
+      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+      expect(waiting(c), "the first scan began before").toBe(true);
+      const copying = ReclaimOps.reclaim(c);
+      ReclaimOps.askReclaim(c.sql, Date.now());
+      await copying;
+      expect(started.map((r) => r.job.kind)).toEqual(["scan", "scan"]);
+
+      await finish(c, started, scanned({ [p0]: 0 }));
+      expect(started.length, "the second's copy began before").toBe(3);
+      expect(waiting(c)).toBe(true);
+
+      await finish(c, started, scanned({ [p0]: 0 }));
+      expect(started.length, "the third answers both").toBe(3);
+      expect(waiting(c)).toBe(false);
+    });
+  });
+
+  it("a merge since the scan leaves a pack nobody has scanned: the ask waits for another", async () => {
+    const started: JobRequest[] = [];
+    const [p0, p1] = await repository(9235, 2, started);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    await inRepo(9235, async (c) => {
+      ReclaimOps.askReclaim(c.sql, Date.now());
+      await ReclaimOps.reclaim(c);
+      await finish(c, started, scanned({ [p0]: 100, [p1]: 50 }));
+      expect(rewriteOf(started[1]).pack).toBe(p0);
+      // As swapRepack says of a merge that took p1 in.
+      ReclaimOps.noteMerged(c.sql);
+      PacksSql.replaceLive(
+        c.sql,
+        [{ key: p0, bytes: 1000, live: 900, unreachable: 100, duplicates: 0 }],
+        Date.now(),
+      );
+      await finish(c, started, rewritten(started));
+      expect(started.map((r) => r.job.kind)).toEqual([
+        "scan",
+        "rewrite",
+        "scan",
+      ]);
+      expect(waiting(c)).toBe(true);
     });
   });
 });

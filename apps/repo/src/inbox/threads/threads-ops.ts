@@ -75,9 +75,13 @@ function deliverIn(
     d.subject.type === "Session" ||
     d.subject.type === "Message"
   ) {
-    // Muted: nothing waits, nothing is told.
-    const key = SlotsOps.subjectKey(d.repo, d.subject, d.watch);
-    if (MutesSql.isMuted(sql, key, d.repo?.repoId ?? null, t)) return;
+    // Muted: nothing waits, nothing is told, but for what they asked for by name.
+    const key = SlotsOps.keyOf(d);
+    if (
+      !SlotsOps.isAnswer(d.reason) &&
+      MutesSql.isMuted(sql, key, d.repo?.repoId ?? null, t)
+    )
+      return;
     SlotsOps.deliver(context, d, d.reason, t);
     return;
   }
