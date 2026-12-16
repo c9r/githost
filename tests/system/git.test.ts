@@ -75,6 +75,22 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 /** What git says when it fails, or "" when it doesn't. */
+/** git's stderr, where its progress and "remote:" lines go. */
+async function gitStderr(cwd: string, ...args: string[]): Promise<string> {
+  const { stderr } = await run("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      HOME: tmp,
+    },
+    timeout: 120_000,
+  });
+  return stderr;
+}
+
 async function gitFails(cwd: string, ...args: string[]): Promise<string> {
   try {
     await git(cwd, ...args);
@@ -237,6 +253,27 @@ void describe("git on serve:system", () => {
       "HEAD:refs/heads/main",
     );
     ok(refused.includes("git fetch --unshallow"), refused);
+  });
+
+  void it("tells a side-band client where an engine-built pack's time went, in v2 and v0", async () => {
+    // A shallow clone is the engine's to build (planClone streams only whole ones).
+    for (const version of ["2", "0"]) {
+      const dir = join(tmp, `told-v${version}`);
+      const stderr = await gitStderr(
+        tmp,
+        "-c",
+        `protocol.version=${version}`,
+        "clone",
+        "--progress",
+        "--depth",
+        "1",
+        as(reader, repo),
+        dir,
+      );
+      ok(stderr.includes("remote: githost engine "), stderr);
+      ok(stderr.includes("first pack byte"), stderr);
+      await git(dir, "fsck", "--strict", "--connectivity-only");
+    }
   });
 
   void it("refuses a reader's push and a wrong token", async () => {
