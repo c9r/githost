@@ -214,6 +214,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "which hooks have acted on which of the source's events: delivery bookkeeping for events the target never saw",
   push_hook_spent:
     "what each hook has done about one cause lately: a limit's count, started afresh on the target",
+  push_hook_schedules:
+    "when each schedule hook runs next, and its last run: planned again from the registration on the target",
   push_hook_starts:
     "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
 

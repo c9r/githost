@@ -7,7 +7,7 @@
 // Where it runs: RepoDomain's push start hands RepoService the registration (`Start`); RepoService
 // calls the leaf between the engine's answer and commit (≤ 1 register and 1 judge call), and
 // commit applies the verdict (`Verdict`) in its one transaction, with no call.
-import type { Registration, Run } from "@githost/hooks/types";
+import type { Every, Registration, Run } from "@githost/hooks/types";
 import type * as Repo from "../repo/repo.ts";
 
 /** Matchers, and globs per matcher, at most (crates/engine pushhooks.rs MATCHERS, GLOBS). */
@@ -126,6 +126,20 @@ interface RunRow extends Run {
   readonly at: number;
 }
 
+/** What's scheduled, for GET /push-hooks: each schedule hook, when it's next due, and its last run. */
+interface Scheduled {
+  readonly hook: string;
+  readonly every: Every;
+  readonly at: string;
+  readonly next: number;
+  readonly last: {
+    readonly due: number;
+    readonly run: number;
+    readonly at: number;
+    readonly outcome: string;
+  } | null;
+}
+
 /** How the registered register.ts landed, for its readers: names, never a credential. */
 interface Landed {
   readonly by: string | null;
@@ -143,6 +157,8 @@ interface Listing {
   /** Who landed it: whom its hooks on events act as. Null: not recorded. */
   readonly landed: Landed | null;
   readonly registering: Registering;
+  /** Its schedule hooks: when each is next due, and its last run. */
+  readonly schedules: readonly Scheduled[];
   readonly runs: readonly RunRow[];
   readonly limit: number;
 }
@@ -155,6 +171,7 @@ export type {
   Registering,
   RegistrationWrite,
   RunRow,
+  Scheduled,
   Start,
   Verdict,
 };

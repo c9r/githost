@@ -46,7 +46,11 @@ export interface QueueProducer {
   readonly queue: string;
 }
 
-/** A Container application, attached to the Durable Object class `className`. */
+/**
+ * One image of a Container application, attached to the Durable Object class `className`. A class whose
+ * object chooses among images at each start (the durable_object scheduling policy's named images) is
+ * listed once per image, under the same `name`.
+ */
 export interface ContainerResource {
   /** The Container application's name, per instance. */
   readonly name: string;
@@ -54,6 +58,8 @@ export interface ContainerResource {
   /** The image's key, as the registry repository's. */
   readonly key: string;
   readonly dockerfile: string;
+  /** The Dockerfile's stage to build; absent, its last. */
+  readonly target?: string | undefined;
   readonly buildContext: string;
   /** A registry reference by digest; absent, the image is built from `dockerfile`. */
   readonly image?: string | undefined;

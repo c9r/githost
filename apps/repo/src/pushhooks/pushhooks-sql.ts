@@ -16,6 +16,7 @@ import migration0002 from "../../migrations/pushhooks/0002-pushed.sql";
 import migration0003 from "../../migrations/pushhooks/0003-landings.sql";
 import migration0004 from "../../migrations/pushhooks/0004-spent.sql";
 import migration0005 from "../../migrations/pushhooks/0005-starts.sql";
+import migration0006 from "../../migrations/pushhooks/0006-schedules.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -32,6 +33,7 @@ const pushhooksMigrations: readonly Migration[] = [
   { aspect: "pushhooks", version: 3, name: "landings", sql: migration0003 },
   { aspect: "pushhooks", version: 4, name: "spent", sql: migration0004 },
   { aspect: "pushhooks", version: 5, name: "starts", sql: migration0005 },
+  { aspect: "pushhooks", version: 6, name: "schedules", sql: migration0006 },
 ];
 
 const DAY_MS = 86_400_000;

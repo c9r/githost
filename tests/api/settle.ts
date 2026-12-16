@@ -1,35 +1,20 @@
 #!/usr/bin/env node
-// Notifications settle (apps/gateway/src/events/slots.ts), end to end through real pushes to issue
-// files on a board: a card dragged to the top of an agent's column and back within the settle
+// Notifications settle (apps/repo/src/inbox/slots/slots-ops.ts), end to end through real pushes to
+// issue files on a board: a card dragged to the top of an agent's column and back within the settle
 // window tells that agent nothing; left at the top, it tells them "you're next", once.
 //
-// The rest of test:api serves with NOTIFY_SETTLE=0 (everything fires at once), where "dragged and
-// dragged back" can't be seen. So this serves its own host with NOTIFY_SETTLE=0.1: every wait a
-// tenth of production's (the board's minute is 6 s, the ceiling 30 s). run.ts runs it as a child on
-// a free port of its own (part "settle").
-//   PORT=8792 node tests/api/settle.ts [--serve]
-import { execFile, spawn } from "node:child_process";
-import {
-  createWriteStream,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+// It serves its own serve:system, whose waits are production's (the board's is a minute), so a run
+// takes a few minutes; nothing else in test:api waits on a board. run.ts runs it as part "settle".
+//   node tests/api/settle.ts --serve
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { servePort } from "../port.ts";
-import type { ChildProcess } from "node:child_process";
+import { startSystem, type Account, type System } from "./system.ts";
 import type { ShResult } from "./types.ts";
-import { oldGateway } from "../../scripts/old-gateway.ts";
 
-/** A principal made through POST /api/principals. */
-interface Account {
-  name: string;
-  token: string;
-}
 /** A notification thread, as GET /api/v3/notifications lists it. */
 interface Thread {
   id: string;
@@ -45,21 +30,16 @@ interface Taken {
   } | null;
 }
 
-// An empty variable counts as unset.
-const env = (k: string): string | undefined =>
-  process.env[k] === "" ? undefined : process.env[k];
-const PORT = process.argv.includes("--serve")
-  ? await servePort()
-  : Number(env("PORT") ?? 8792);
-const TOKEN = env("ACCEPTANCE_TOKEN") ?? "api-test-token";
-const BASE = `http://127.0.0.1:${PORT}`;
-const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const tmp = mkdtempSync(
-  join(env("GITHOST_TEST_TMP") ?? tmpdir(), "githost-settle-"),
-);
-/** NOTIFY_SETTLE for this host, and the board's wait under it (SETTLE.ms.board × FACTOR). */
-const FACTOR = 0.1;
-const BOARD_MS = 60_000 * FACTOR;
+if (!process.argv.includes("--serve")) {
+  console.error("usage: node tests/api/settle.ts --serve");
+  process.exit(2);
+}
+const TOKEN = randomBytes(16).toString("hex");
+const tmp = mkdtempSync(join(tmpdir(), "githost-settle-"));
+/** The board's settle wait (slots-ops.ts SETTLE_MS.board). */
+const BOARD_MS = 60_000;
+let system: System;
+let BASE = "";
 let failures = 0;
 
 const expect: (c: boolean, msg: string) => asserts c = (c, msg) => {
@@ -136,60 +116,27 @@ async function until<T>(
   }
 }
 
-async function serve(): Promise<ChildProcess> {
-  const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn(process.execPath, oldGateway(), {
-    cwd: root,
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ACCEPTANCE_TOKEN: TOKEN,
-      GITHOST_NOTIFY_SETTLE: String(FACTOR),
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  child.stderr.pipe(log);
-  await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
-    createInterface({ input: child.stdout }).on("line", (l) => {
-      log.write(l + "\n");
-      if (l.includes("ready")) {
-        clearTimeout(t);
-        resolve();
-      }
-    });
-    child.on("exit", (c) =>
-      reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
-    );
-  });
-  return child;
-}
-
 async function main() {
-  const server = process.argv.includes("--serve") ? await serve() : null;
   const R = `st${Date.now().toString(36)}`;
-  const mk = (name: string) =>
-    ok<Account>("POST", "/api/principals", {
-      body: { name: `${name}-${R}`, kind: "agent" },
-    });
+  const mk = (name: string) => system.acceptanceAgent(`${name}-${R}`);
   const [pat, kit, lou] = [await mk("pat"), await mk("kit"), await mk("lou")];
+  const bare = (a: Account) => a.login.slice(a.login.indexOf("/") + 1);
   const repo = `settle-${R}`;
-  await ok("POST", "/api/repos", {
-    body: { name: repo, writers: [pat.name], readers: [kit.name, lou.name] },
+  await ok("POST", "/acceptance/repos", {
+    body: { name: repo, writers: [bare(pat)], readers: [bare(kit), bare(lou)] },
   });
-  const remote = `http://${pat.name}:${encodeURIComponent(pat.token)}@127.0.0.1:${PORT}/acceptance/${repo}.git`;
+  const remote = system.remote(`acceptance/${repo}`, pat);
   const work = join(tmp, "w");
   await git(tmp, "init", "-q", "-b", "main", work);
-  await git(work, "config", "user.email", "pat@agents.invalid");
-  await git(work, "config", "user.name", pat.name);
+  await git(work, "config", "user.email", `${pat.login}@agents.invalid`);
+  await git(work, "config", "user.name", bare(pat));
   const put = (p: string, s: string) => {
     mkdirSync(join(work, p, ".."), { recursive: true });
     writeFileSync(join(work, p), s);
   };
   // kit's card and lou's card in the todo column: lou's on top (rank 1), kit's under it (rank 2).
   const card = (who: Account, title: string, rank: number) =>
-    `---\nstate: todo\nrank: ${rank}\nassignees: [${who.name}]\n---\n# ${title}\n`;
+    `---\nstate: todo\nrank: ${rank}\nassignees: [${who.login}]\n---\n# ${title}\n`;
   const push = async (msg: string) => {
     await git(work, "add", ".");
     await git(work, "commit", "-qm", msg);
@@ -211,7 +158,7 @@ async function main() {
     await ok("PUT", "/api/v3/notifications", { auth: bearer(a), body: {} });
   };
 
-  try {
+  {
     put(
       ".githost/config",
       "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
@@ -221,12 +168,9 @@ async function main() {
     // cards come in the next.
     await push("Config");
     await until("the record's first build", async () => {
-      const r = await fetch(
-        `${BASE}/api/repos/${encodeURIComponent(`acceptance/${repo}`)}/record`,
-        {
-          headers: { authorization: `Bearer ${TOKEN}` },
-        },
-      );
+      const r = await fetch(`${BASE}/api/repos/acceptance/${repo}/record`, {
+        headers: { authorization: bearer(pat) },
+      });
       const j = (await r.json()) as {
         pending?: boolean;
         built_from?: string | null;
@@ -242,8 +186,11 @@ async function main() {
     await push("Two cards");
     // Each assignee hears of their assignment once it settles; then both start clean.
     for (const a of [kit, lou])
-      await until(`${a.name}'s assignment`, async () =>
-        (await unread(a)).some((t) => t.reason === "assign") ? true : null,
+      await until(
+        `${a.login}'s assignment`,
+        async () =>
+          (await unread(a)).some((t) => t.reason === "assign") ? true : null,
+        BOARD_MS * 6,
       );
     await clear(kit);
     await clear(lou);
@@ -258,8 +205,8 @@ async function main() {
         // Past the board's wait, with room for the record pass to read both pushes.
         await sleep(BOARD_MS * 2 + 4_000);
         for (const a of [kit, lou]) {
-          eq(await unread(a), [], `${a.name}'s unread threads`);
-          eq((await take(a)).delivery, null, `${a.name}'s take`);
+          eq(await unread(a), [], `${a.login}'s unread threads`);
+          eq((await take(a)).delivery, null, `${a.login}'s take`);
         }
       },
     );
@@ -269,22 +216,30 @@ async function main() {
       async () => {
         put("issues/kits-card.md", card(kit, "Kit's card", 0));
         await push("Kit's card to the top, to stay");
-        const d = await until("kit's delivery", async () => {
-          const t = (await take(kit)).delivery;
-          return t !== null ? t : null;
-        });
+        const d = await until(
+          "kit's delivery",
+          async () => {
+            const t = (await take(kit)).delivery;
+            return t !== null ? t : null;
+          },
+          BOARD_MS * 3,
+        );
         eq(
           d.lines.map((l) => [l.reason, l.subject.path, l.change]),
-          [["next", "issues/kits-card.md", `you're next by ${pat.name}`]],
+          [["next", "issues/kits-card.md", `you're next by ${pat.login}`]],
           "kit's one line",
         );
         await ok("POST", `/api/v3/notifications/deliveries/${d.id}/ack`, {
           auth: bearer(kit),
         });
-        const louTold = await until("lou's thread", async () => {
-          const u = await unread(lou);
-          return u.length > 0 ? u : null;
-        });
+        const louTold = await until(
+          "lou's thread",
+          async () => {
+            const u = await unread(lou);
+            return u.length > 0 ? u : null;
+          },
+          BOARD_MS * 3,
+        );
         eq(
           louTold.map((t) => [t.reason, t.subject.title]),
           [["next", "Lou's card"]],
@@ -295,18 +250,22 @@ async function main() {
         eq((await take(kit)).delivery, null, "kit's next take");
       },
     );
-  } finally {
-    if (server !== null && server.pid !== undefined) {
-      try {
-        process.kill(-server.pid, "SIGTERM");
-      } catch {
-        // Already gone.
-      }
-    }
-    rmSync(tmp, { recursive: true, force: true });
   }
-  console.log(failures === 0 ? "all passed" : `${failures} failed`);
-  process.exit(failures === 0 ? 0 : 1);
 }
 
-await main();
+try {
+  system = await startSystem({ tmp, port: await servePort(), token: TOKEN });
+  BASE = system.base;
+  try {
+    await main();
+  } finally {
+    await system.stop();
+  }
+} catch (e) {
+  failures++;
+  console.log(`FAIL settle: setup: ${(e as Error).stack ?? String(e)}`);
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}
+console.log(failures === 0 ? "all passed" : `${failures} failed`);
+process.exit(failures === 0 ? 0 : 1);
