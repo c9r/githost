@@ -2734,6 +2734,23 @@ describe("a repository's export and restore (program#364)", () => {
     expect(await sealedAsOf(third)).toEqual([]);
   });
 
+  it("leaves out a key an agent saved, which would otherwise come back as a person's", async () => {
+    const { repoId } = await ready();
+    const out = await exported(repoId);
+    expect(out.keys).toMatchObject([{ byAgent: false }]);
+    const into = await makeRepo();
+    expect(
+      await restore(into, repoId, {
+        ...out,
+        keys: out.keys.map((k) => ({ ...k, byAgent: true })),
+      }),
+    ).toMatchObject({
+      keys: { body: { restored: 0, skipped: 1 } },
+      users: { restored: 0, skipped: 1 },
+    });
+    expect(await sealedAsOf(into)).toEqual([]);
+  });
+
   it("is read and written only on Repo's export and restore claims, and a box must read as one", async () => {
     const { repoId } = await ready();
     const manage = await claim("keys");

@@ -356,6 +356,7 @@ function readExportedKey(row: Body, at: string): Keys.ExportedKey<number> {
     changedAt: timeOf(row.changedAt, at + ".changedAt"),
     sentDespite: textOrNull(row.sentDespite, MAX_DESPITE, at + ".sentDespite"),
     restored: row.restored === true,
+    byAgent: row.byAgent === true,
     workflows:
       workflows === null
         ? null

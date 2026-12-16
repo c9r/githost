@@ -8,10 +8,12 @@ ALTER TABLE keys_saved ADD COLUMN saver_home INTEGER;
 DROP TRIGGER audit_keys_saved_ai;
 CREATE TRIGGER audit_keys_saved_ai AFTER INSERT ON keys_saved BEGIN
   INSERT INTO audit_entry SELECT 'key', NULL, NULL, 'key', scope || '.' || new.number, NULL,
-    json_patch(json_patch(
+    json_patch(json_patch(json_patch(
       json_object('version', new.version, 'savedBy', new.saved_by, 'savedAt', new.saved_at,
         'where', json(new.place)),
       iif(new.sent_despite IS NULL, '{}', json_object('sentDespite', new.sent_despite))),
+      -- A restored key's entry says where from (0010-sealed-as.sql).
+      iif(new.sealed_as IS NULL, '{}', json_object('restoredFrom', new.sealed_as))),
       iif(new.saver_home IS NULL, '{}', json_object('saverHome', new.saver_home))) FROM keys_home;
   INSERT INTO audit_name SELECT 'key', scope || '.' || new.number, new.name, new.saved_at FROM keys_home;
 END;

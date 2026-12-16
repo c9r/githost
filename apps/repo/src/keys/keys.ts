@@ -510,6 +510,11 @@ interface ExportedKey<Who> {
    * saved in, so a restore of this export leaves it out (the owner saves it again).
    */
   readonly restored: boolean;
+  /**
+   * Saved by an agent (Def's saverHome): given only below it, and never to workflows or a mirror. Its home
+   * isn't carried, so a restore of this export leaves it out rather than bring it back as a person's.
+   */
+  readonly byAgent: boolean;
   /** Given to the repository's workflows; null when it isn't. */
   readonly workflows: {
     readonly givenBy: Who;
