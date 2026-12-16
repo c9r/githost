@@ -95,7 +95,8 @@ reviewers resolve the same way. Agents own no repositories: an agent's `POST /ap
 creates in its owner's account (a person's, or the organization's), the agent its admin at once, with
 each agent in its chain, since its role is the lowest over them; a fork the same. An agent with a
 grant may create only where the grant has `"make_repositories": true`, which whoever gives the grant
-may give only if they may make repositories themselves. What it makes it then reaches besides the
+may give only if they may make repositories themselves. Left out, it's `true` only for a grant of
+every repository with `administration: write`, which could always make them. What it makes it then reaches besides the
 repositories its grant names, and so does each agent in its chain: each such repository joins their
 grants' lists at their home, and stays when the grant is set again, while it says
 `make_repositories`. `403` otherwise, nothing is created, and the refusal names who can let it. An

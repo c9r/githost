@@ -31,6 +31,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as MadeOps from "./made-ops.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
+import * as MadeRepos from "./made-repos.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
   MAX_BULK_GRANTS,
@@ -274,43 +275,26 @@ function putGrant(
     stopped,
   });
   const began = wasCutOff && !isNow;
+  const ended =
+    next.grant !== null && next.grant !== "unreadable" && isNoGrant(next.grant);
+  // Revoked or retired: what it made isn't its again if it's restored, whatever it's given then.
+  if (ended) ReachSql.deleteMadeRepos(sql, accountId);
+  const given = next.grant === null ? null : JSON.stringify(next.grant);
+  const limits =
+    next.grant === null || next.grant === "unreadable"
+      ? given
+      : JSON.stringify(MadeRepos.withMade(sql, accountId, next.grant));
   ReachSql.putGrant(sql, accountId, {
     version,
     // An unreadable grant keeps its version with limits that read as no grant, so the agent is
     // refused until a readable one arrives.
-    limits:
-      next.grant === null
-        ? null
-        : JSON.stringify(
-            next.grant === "unreadable"
-              ? next.grant
-              : withMade(sql, accountId, next.grant),
-          ),
+    limits,
+    given: limits === given ? null : given,
     stopped,
     resumedAt: began ? now : (old?.resumedAt ?? null),
     // Revoked or retired: what it was given until now isn't its again if it's restored.
-    endedAt:
-      next.grant !== null &&
-      next.grant !== "unreadable" &&
-      isNoGrant(next.grant)
-        ? now
-        : null,
+    endedAt: ended ? now : null,
   });
-}
-
-/**
- * A grant auth sent, with the repositories here the agent made, or an agent it started did, added
- * to its list when it makes repositories: auth's list names only what was given.
- */
-function withMade(
-  sql: SqlStorage,
-  accountId: number,
-  grant: AgentGrant,
-): AgentGrant {
-  if (!grant.makesRepos || grant.repos === "all") return grant;
-  const made = ReachSql.selectMadeRepos(sql, accountId);
-  if (made.length === 0) return grant;
-  return { ...grant, repos: [...new Set([...grant.repos, ...made])] };
 }
 
 /**

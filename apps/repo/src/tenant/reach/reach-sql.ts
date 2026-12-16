@@ -1824,19 +1824,24 @@ function grantRowOf(row: StoredGrantRow): GrantRow {
 function putGrant(
   sql: SqlStorage,
   accountId: number,
-  grant: Omit<GrantRow, "retiredAt">,
+  grant: Omit<GrantRow, "retiredAt"> & {
+    /** The grant as auth sent it, when `limits` adds what the agent made; null: the same. */
+    readonly given: string | null;
+  },
 ): GrantRow {
-  const { version, limits, stopped, resumedAt, endedAt } = grant;
+  const { version, limits, given, stopped, stoppedBy, resumedAt, endedAt } =
+    grant;
   sql
     .exec(
-      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by, resumed_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, " +
+      "INSERT INTO agent_grants (account_id, version, limits, given, stopped_at, stopped_by, resumed_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, given = excluded.given, " +
         "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by, resumed_at = excluded.resumed_at, " +
         "ended_at = COALESCE(excluded.ended_at, agent_grants.ended_at) " +
         "WHERE excluded.version >= agent_grants.version RETURNING account_id",
       accountId,
       version,
       limits,
+      given,
       stopped?.at ?? null,
       stoppedBy,
       resumedAt,
@@ -1893,8 +1898,8 @@ function insertAgentKeys(
 /** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
 /**
  * `repoId` was made by `agentIds` (the maker and its chain's agents homed here): recorded for each,
- * and added to the list of each whose grant makes repositories and names its repositories. Two
- * statements however long the chain.
+ * and added to the list of each whose grant makes repositories and names its repositories, its
+ * grant as auth sent it kept beside (given). Two statements however long the chain.
  */
 function insertMadeRepo(
   sql: SqlStorage,
@@ -1911,13 +1916,61 @@ function insertMadeRepo(
     .toArray();
   sql
     .exec(
-      "UPDATE agent_grants SET limits = json_set(limits, '$.repos[#]', ?) " +
-        "WHERE account_id IN (SELECT value FROM json_each(?)) AND json_extract(limits, '$.makesRepos') = 1 " +
+      "UPDATE agent_grants SET given = COALESCE(given, limits), limits = json_set(limits, '$.repos[#]', CAST(?1 AS INTEGER)) " +
+        "WHERE account_id IN (SELECT value FROM json_each(?2)) AND json_extract(limits, '$.makesRepos') = 1 " +
         "AND json_type(limits, '$.repos') = 'array' " +
-        "AND NOT EXISTS (SELECT 1 FROM json_each(limits, '$.repos') r WHERE r.value = ?) RETURNING account_id",
+        "AND NOT EXISTS (SELECT 1 FROM json_each(limits, '$.repos') r WHERE r.value = ?1) RETURNING account_id",
       repoId,
       ids,
+    )
+    .toArray();
+}
+
+/** The repositories here `agentId` made, or an agent it started did, go: revoked or retired. */
+function deleteMadeRepos(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM agent_made_repos WHERE agent_id = ? RETURNING repo_id",
+      agentId,
+    )
+    .toArray();
+}
+
+/** `repoId` left this home (purged, or moved away): the agents that made it, whose rows went. */
+function deleteMadeRepo(sql: SqlStorage, repoId: number): number[] {
+  return sql
+    .exec<{ agentId: number }>(
+      "DELETE FROM agent_made_repos WHERE repo_id = ? RETURNING agent_id AS agentId",
       repoId,
+    )
+    .toArray()
+    .map((r) => r.agentId);
+}
+
+/** An agent's grant as auth sent it (`given`, else `limits`); undefined without a row. */
+function selectGiven(
+  sql: SqlStorage,
+  agentId: number,
+): string | null | undefined {
+  return sql
+    .exec<{ given: string | null }>(
+      "SELECT COALESCE(given, limits) AS given FROM agent_grants WHERE account_id = ?",
+      agentId,
+    )
+    .toArray()[0]?.given;
+}
+
+/** Set an agent's effective limits, its grant as given with what it made, keeping its version. */
+function updateLimits(
+  sql: SqlStorage,
+  agentId: number,
+  limits: string | null,
+): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET limits = ? WHERE account_id = ? RETURNING account_id",
+      limits,
+      agentId,
     )
     .toArray();
 }
@@ -2000,6 +2053,10 @@ export type {
   TeamRow,
 };
 export {
+  deleteMadeRepo,
+  deleteMadeRepos,
+  selectGiven,
+  updateLimits,
   insertMadeRepo,
   selectMadeRepos,
   limitsInForce,

@@ -266,9 +266,12 @@ function grantInputOf(v: unknown, now: number): GrantInput {
         "grant.expires_at must be an ISO 8601 time in the future",
       );
   }
-  const makesRepos = v["make_repositories"] ?? false;
-  if (typeof makesRepos !== "boolean")
+  const makes = v["make_repositories"] ?? null;
+  if (makes !== null && typeof makes !== "boolean")
     return unprocessable("grant.make_repositories must be true or false");
+  // Left out: what such a grant always could do, with every repository and administration: write.
+  const makesRepos =
+    makes ?? (repositories === "all" && scopes["administration"] === "write");
   return { scopes, repositories, refs, paths, expiresAt, makesRepos };
 }
 

@@ -2,6 +2,7 @@
 // who made whom. An owned agent has no directory row: its name is UNIQUE among the owner's live
 // agents, and its id comes from a block the owner takes from the directory (design/directory.md).
 
+import { tokenMakesRepos } from "@githost/lib/grant";
 import { utf8Length } from "@githost/lib/bytes";
 import {
   MAX_GRANT_PATHS,
@@ -42,7 +43,8 @@ interface AgentsGrant {
   readonly expiresAt: number | null;
   /**
    * May it make repositories under its owner, where its chain may, and reach each it makes besides
-   * `repos` (the home records them). Left out of a body: false.
+   * `repos` (the home records them). Left out of a body: true only with every repository and
+   * administration: write, as such a grant always could.
    */
   readonly makesRepos: boolean;
 }
@@ -430,7 +432,7 @@ function readGrant(value: unknown): AgentsGrant | string {
   const refs: unknown = Reflect.get(value, "refs");
   const paths: unknown = Reflect.get(value, "paths");
   const expiresAt: unknown = Reflect.get(value, "expiresAt");
-  const makesRepos: unknown = Reflect.get(value, "makesRepos") ?? false;
+  const makesRepos: unknown = Reflect.get(value, "makesRepos");
   const levels = readScopes(scopes, "grant.scopes", GRANT_NAMES);
   if (typeof levels === "string") return levels;
   if (levels["agents"] === "read")
@@ -461,7 +463,7 @@ function readGrant(value: unknown): AgentsGrant | string {
     (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt))
   )
     return "grant.expiresAt: null or a time in ms";
-  if (typeof makesRepos !== "boolean")
+  if (makesRepos !== undefined && typeof makesRepos !== "boolean")
     return "grant.makesRepos: true or false, or left out";
   return {
     scopes: levels,
@@ -469,7 +471,10 @@ function readGrant(value: unknown): AgentsGrant | string {
     refs: refList,
     paths: pathList,
     expiresAt,
-    makesRepos,
+    // Left out, it's what such a grant could always do: make them with every repository and
+    // administration: write (a stored grant from before it was a choice says so too).
+    makesRepos:
+      makesRepos ?? tokenMakesRepos({ repos: repositories, scopes: levels }),
   };
 }
 

@@ -62,6 +62,7 @@ describe("making an agent", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     const made = await create("builder", grant);
     expect(made.status).toBe(201);
@@ -174,6 +175,7 @@ describe("making an agent", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     for (const [first, asked, same] of [
       // The first had no grant: finished as asked, it would be unlimited and said to be read-only.
@@ -399,6 +401,7 @@ describe("a site administrator's restore of an agent from a backup (B-23)", () =
     refs: null,
     paths: null,
     expiresAt: null,
+    makesRepos: false,
   };
 
   it("makes it by its creator, its grant to come empty, and no token", async () => {

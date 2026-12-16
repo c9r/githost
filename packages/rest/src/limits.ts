@@ -6,6 +6,7 @@
 import type * as Agents from "@githost/auth/agents";
 import { MAX_AMOUNT } from "@githost/auth/budget";
 import { MAX_GRANT_REPOS } from "@githost/lib/claims";
+import { tokenMakesRepos } from "@githost/lib/grant";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Reads from "@githost/repo/reads";
 
@@ -145,8 +146,11 @@ const GRANT_FIELDS: readonly string[] = [
 interface GrantBody extends LimitsBody {
   /** Micro-dollars (auth's unit); null: no budget of its own. */
   readonly budget: number | null;
-  /** `make_repositories`: it may make repositories, and reaches those it makes. Default: false. */
-  readonly makesRepos: boolean;
+  /**
+   * `make_repositories`: it may make repositories, and reaches those it makes. Null when left out:
+   * true only with every repository and administration: write, as such a grant always could.
+   */
+  readonly makesRepos: boolean | null;
 }
 
 /** `budget_usd`: US dollars, more than 0, in micro-dollars; null when left out. */
@@ -174,8 +178,8 @@ function parseGrant(v: unknown, now: number): GrantBody | null {
   requireKnown(b, GRANT_FIELDS, "grant.");
   if (b["repositories"] === undefined)
     throw fail(422, 'grant.repositories is required: "all" or a list');
-  const make = b["make_repositories"] ?? false;
-  if (typeof make !== "boolean")
+  const make = b["make_repositories"] ?? null;
+  if (make !== null && typeof make !== "boolean")
     throw fail(422, "grant.make_repositories is true or false");
   return {
     ...parseLimits(b, now),
@@ -208,7 +212,12 @@ async function withGrant<T>(
         refs: body.refs,
         paths: body.paths,
         expiresAt: body.expiresAt ?? null,
-        makesRepos: body.makesRepos,
+        makesRepos:
+          body.makesRepos ??
+          tokenMakesRepos({
+            repos: body.repositories === "all" ? "all" : ids,
+            scopes: body.permissions,
+          }),
       },
       budget: body.budget,
     });
