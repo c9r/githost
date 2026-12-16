@@ -12,6 +12,8 @@
 //     a container's that wait together, at most 32 → the keys object of the repository their keys are of (1),
 //     on the same claim: Keys.UseAnswer, one for each. A CI job's container asks on the engine's `job-key`
 //     claim instead, with the job's id in the body (Keys.JobUseBody); the keys object judges by the job's row.
+//     A repository's mirror asks on its `mirror-key` claim, with `mirror: <its repository id>` (Keys.MirrorUseBody); the keys
+//     object answers only for its own keys given to the mirror.
 //
 // The engine has no binding to repo, so it asks here as its Containers do. api opens the claim only to
 // refuse a stranger before any call; the keys object opens it again and decides.
@@ -164,17 +166,16 @@ async function getKeys(call: KeyCall): Promise<Response> {
   );
 }
 
-/** The engine, for an agent's container (`key`) or a CI job's (`job-key`); the claim's own text. */
+/** The engine, for an agent's container (`key`), a CI job's (`job-key`) or a mirror's (`mirror-key`); the claim's own text. */
 async function useClaim({ env, request }: KeyCall): Promise<string> {
   const keys = await importIssuerKeys(
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
   const opened = await getAuthClaims(request, { keys, self: "api" });
-  const purpose =
-    opened?.claims.kind === "service" && opened.claims.purpose === "job-key"
-      ? "job-key"
-      : "key";
+  const asked =
+    opened?.claims.kind === "service" ? opened.claims.purpose : undefined;
+  const purpose = asked === "job-key" || asked === "mirror-key" ? asked : "key";
   requireService(opened, { iss: ["engine"], purpose });
   return (request.headers.get("authorization") ?? "").slice("Bearer ".length);
 }

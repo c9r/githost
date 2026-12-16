@@ -74,7 +74,7 @@ function untilOf(body: unknown): number | null {
 }
 
 /**
- * @route /api/repos/:owner/:repo/keys/:name, and /agents/:login and /workflows below it
+ * @route /api/repos/:owner/:repo/keys/:name, and /agents/:login, /workflows and /mirror below it
  */
 async function routeRepoKeys(
   call: RestCall,
@@ -136,6 +136,20 @@ async function routeRepoKeys(
       }
       case "DELETE":
         await KeysClient.takeWorkflowsNamed(deps.collab, repoId, name);
+        return new Response(null, { status: 204 });
+      default:
+        return notAllowed();
+    }
+  }
+  if (area === "mirror" && login === undefined) {
+    const repoId = await repoIdOf(deps, owner, repo);
+    switch (method) {
+      case "PUT":
+        return json(
+          await KeysClient.giveMirrorNamed(deps.collab, repoId, name),
+        );
+      case "DELETE":
+        await KeysClient.takeMirrorNamed(deps.collab, repoId, name);
         return new Response(null, { status: 204 });
       default:
         return notAllowed();

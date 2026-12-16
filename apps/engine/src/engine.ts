@@ -1476,6 +1476,12 @@ export type Job =
        * hidden: stored only when there are some. Only with `visible`.
        */
       kept?: string;
+      /**
+       * Key for a pack of what kept roots (past `visible`) that moved since the engine's record
+       * newly reach and only `pack` holds, which repo lists hidden (reclaim.rs collect): stored only
+       * then. Only with `visible`; without it such a collect fails rather than list them for clones.
+       */
+      extraKept?: string;
     } & Split)
   /**
    * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check), over
@@ -1705,8 +1711,11 @@ export interface ScanResult {
 export interface RewriteResult extends RepackResult {
   /** Reachable entries left to an older pack holding them: the copy has no cut then. */
   deduplicated: number;
-  /** Packs of what roots that moved during the job reach that only the rewritten pack held. */
-  extras: RepackResult[];
+  /**
+   * Packs of what roots that moved during the job reach that only the rewritten pack held; `hidden`
+   * for what only kept roots reach (the job's `extraKept`), which repo lists hidden.
+   */
+  extras: (RepackResult & { hidden?: boolean })[];
   /**
    * The pack of what only roots past `visible` reach, null when there was none: present only when
    * the job asked for it (`kept`) and the engine knows how. Absent, the output holds it all.

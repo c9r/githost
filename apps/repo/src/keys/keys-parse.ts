@@ -244,6 +244,14 @@ function parseJobUse(body: Body): Keys.JobUseBody {
   return { job, ...parseUse(body) };
 }
 
+/** POST /use on the engine's mirror claim: the mirror's repository's id beside the uses, as the engine sends it. */
+function parseMirrorUse(body: Body): Keys.MirrorUseBody {
+  const { mirror } = body;
+  if (!isInt(mirror) || mirror < 1)
+    return contract("mirror must be the mirror's repository's id");
+  return { mirror, ...parseUse(body) };
+}
+
 const namesOf = (v: unknown, field: string): readonly string[] =>
   Array.isArray(v) && v.length <= 1000 && v.every(isStr)
     ? v
@@ -424,6 +432,7 @@ export {
   parseGive,
   parseJob,
   parseJobUse,
+  parseMirrorUse,
   parseAnswer,
   parseAsk,
   readAnswer,
