@@ -2303,7 +2303,8 @@ describe("the issue tools", () => {
       repo: (s) => {
         const a = repoAnswer(s);
         if (s.path !== "/issues/7/page") return a;
-        const page = Object(a.body);
+        const page: object =
+          typeof a.body === "object" && a.body !== null ? a.body : {};
         const items = [xref(1, 501, 3), xref(2, 502, 4), xref(3, 999, 5)];
         return {
           ...a,
