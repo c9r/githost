@@ -251,6 +251,16 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "POST /tokens/replace":
         return await AgentsDomain.postTokensReplace(access);
+      case "PUT /tokens/end":
+        return await CredentialDomain.putTokensEnd(access, request);
+      case "GET /tokens/ending":
+        return CredentialDomain.getTokensEnding(access);
+      case "DELETE /tokens/ending/:id":
+        return CredentialDomain.deleteTokensEnding(access, params["id"] ?? "");
+      case "PUT /tokens/ending":
+        return await CredentialDomain.putTokensEnding(access, request);
+      case "POST /tokens/ending":
+        return await CredentialDomain.postTokensEnding(access, request);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
@@ -395,6 +405,22 @@ class AccountDomain extends DurableObject<Env> {
         return UsageDomain.getDays(access, url);
       case "GET /budget":
         return BudgetDomain.getBudget(access, url);
+      case "GET /budget/spare":
+        return await BudgetDomain.getSpare(access);
+      case "GET /budget/used":
+        return BudgetDomain.getUsed(access, url);
+      case "POST /budget/ask":
+        return await BudgetDomain.postAsk(access);
+      case "POST /budget/below/ask":
+        return await BudgetDomain.postBelowAsk(access, request);
+      case "POST /budget/below/spend":
+        return await BudgetDomain.postBelowSpend(access, request);
+      case "POST /budget/fundable":
+        return await BudgetDomain.postFundable(access, request);
+      case "POST /budget/give":
+        return await BudgetDomain.postGive(access, request);
+      case "POST /budget/land":
+        return await BudgetDomain.postLand(access, request);
       case "PUT /budget/children/:id":
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":

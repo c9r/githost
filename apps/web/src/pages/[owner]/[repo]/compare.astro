@@ -17,6 +17,7 @@
 // (1). A post that opens one 4: the repository (2), the body's @mentions (one directory batch, 1,
 // only when it names someone) and the opening (1), then the redirect; a refused one 10: those 4,
 // then the GET's 6 past the repository.
+import { withLeftOut } from "../../../lib/mentions";
 import Button from "../../../components/Button.astro";
 import CloneUrl from "../../../components/CloneUrl.astro";
 import CommitTable from "../../../components/CommitTable.astro";
@@ -63,7 +64,7 @@ if (Astro.request.method === "POST") {
     try {
       const draft = form.get("draft") === "1";
       const n = await openPull(s, place, { title: posted.title, body: posted.body, base, head, draft });
-      return Astro.redirect(`${pullPath(name, n)}?${new URLSearchParams({ done: `Opened ${draft ? "draft " : ""}pull request #${n}.` })}`, 303);
+      return Astro.redirect(`${pullPath(name, n)}?${new URLSearchParams({ done: withLeftOut(`Opened ${draft ? "draft " : ""}pull request #${n}.`, place.full, posted.body) })}`, 303);
     } catch (e) {
       refused = failure(e);
     }
