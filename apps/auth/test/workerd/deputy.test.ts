@@ -261,6 +261,60 @@ describe("an organization's agent with agents: write", () => {
     ).toBe(202);
   });
 
+  it("reads what it may change: a sibling's budget and its sessions; one that isn't a deputy reads neither", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const c = await ofOrg("c", C_GRANT);
+    // lead, live: it could fund an agent but not see whether a top-up was already made, and doubled one.
+    const deputy = await sealOf(a);
+    expect((await send(c.id, deputy, "GET", "/budget")).status).toBe(200);
+    expect((await send(c.id, deputy, "GET", "/session/list")).status).toBe(200);
+    // c has no agents: write, so it's no deputy of a.
+    const other = await sealOf(c);
+    expect((await send(a.id, other, "GET", "/budget")).status).toBe(403);
+    expect((await send(a.id, other, "GET", "/session/list")).status).toBe(404);
+    // Nor once its person no longer owns the organization.
+    await setMembers("org", ["stranger"], ["person"]);
+    expect((await send(c.id, deputy, "GET", "/budget")).status).toBe(403);
+  });
+
+  it("reads a sibling's grant it may set, and widens it within its own: lead's case, live", async () => {
+    // lead: every repository with agents: write and making repositories; back-word: two repositories.
+    const lead = await ofOrg("lead", {
+      ...A_GRANT,
+      scopes: { contents: "write", agents: "write", administration: "write" },
+      repos: "all",
+      makesRepos: true,
+    });
+    const word = await ofOrg("word", B_GRANT);
+    const seal = await sealOf(lead);
+    const read = await send(word.id, seal, "GET", "/grant");
+    expect([read.status, field(read.body, "version")]).toEqual([200, 0]);
+    const widened = await send(word.id, seal, "PUT", "/grant", {
+      version: 0,
+      grant: { ...B_GRANT, repos: [501, 502, 503, 504], makesRepos: true },
+    });
+    expect([widened.status, field(widened.body, "version")]).toEqual([200, 1]);
+  });
+
+  it("reads no grant it may not set, and says why", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const c = await ofOrg("c", C_GRANT);
+    // C has no agents: write: it's no deputy of A.
+    const none = await send(a.id, await sealOf(c), "GET", "/grant");
+    expect([none.status, field(none.body, "type")]).toEqual([403, "forbidden"]);
+    expect(String(field(none.body, "message"))).toContain("agents: write");
+    // A person's own agent is outside the organization: A is no deputy of it.
+    const own = await make(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "own",
+      C_GRANT,
+    );
+    expect((await send(own.id, await sealOf(a), "GET", "/grant")).status).toBe(
+      403,
+    );
+  });
+
   it("sets a sibling's grant: narrower freely, wider only within its own", async () => {
     const a = await ofOrg("a", A_GRANT);
     const b = await ofOrg("b", B_GRANT);
