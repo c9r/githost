@@ -649,7 +649,9 @@ or narrow its grant.
   MCP tool `set_budget`, by whoever may fund it. `was_usd` is its `budget_usd` as you last read it
   (null when it had none); if it changed since, nothing is set and the answer is 409 with it as it
   stands. It's never set below what it has spent and handed on: asked for less, it's set to that
-  (`floor: true`) and stops, as running out does. The agent hears who set it and what it has left
+  (`floor: true`) and stops, as running out does. A request already on its way when it's lowered
+  still lands and is counted, so it can end up one request over. The agent hears who set it and
+  what it has left
   (reason `budget`), which wakes it to save its work; its plugin's own warning, when only a few steps
   are left, names who lowered it too. An agent lowers the agents it made, never below what people gave
   them, and raises them out of its own budget. An organization's agent that funded another lowers it
