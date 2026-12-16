@@ -49,6 +49,8 @@ export interface RegisteredHook {
   content: boolean;
   /** Judges part of a push: sees what was cut instead of the push being refused for it. */
   partial: boolean;
+  /** A `push` hook's: hears `e.work`, the other work changing the paths the push changed. */
+  work: boolean;
   /** Has a `.catch` handler. */
   catches: boolean;
   /**
@@ -386,6 +388,37 @@ export interface PushedPull {
 /** The most open pull requests a `push` event lists. */
 export const PUSHED_PULLS = 20;
 
+/**
+ * Other work a `push` hook with `work: true` sees (`e.work`): a live branch here, or an open pull
+ * request's head, changing paths this push changed, as the overlap index holds it.
+ */
+export interface PushedWork {
+  /** The full ref: `refs/heads/<branch>` or `refs/pull/<n>/head`. */
+  ref: string;
+  /** The branch's name; null for refs/pull/<n>/head. */
+  branch: string | null;
+  /** Its open pull request here; null when it has none. */
+  pull: number | null;
+  /** The login of whoever last pushed it; null when no account did. */
+  by: string | null;
+  /** The paths it shares with this push, sorted, at most PUSHED_WORK_PATHS. */
+  paths: string[];
+  /** How many more shared paths there are past `paths`. */
+  more: number;
+  /** When it was last pushed, ISO 8601. */
+  pushed_at: string;
+}
+
+/** The most other work a `push` event lists, and the shared paths it names for each. */
+export const PUSHED_WORK = 20;
+export const PUSHED_WORK_PATHS = 20;
+
+/** What a `push` hook with `work: true` is handed: `e.work`, and whether there was more than fits. */
+export interface PushedWorkList {
+  work: PushedWork[];
+  truncated: boolean;
+}
+
 /** Something that happened, for the hooks that react to it. */
 export interface SandboxEventInput {
   /** The event, with its action when it has one: `issues.labeled`, `push`. */
@@ -399,6 +432,8 @@ export interface SandboxEventInput {
   /** A push's: the changes any of `hooks` covers, and which of them some were left out for. */
   changes?: EngineChange[] | undefined;
   cut?: number[] | undefined;
+  /** A push's other work on its paths, by the index of each hook with `work: true` that it's for. */
+  work?: Record<number, PushedWorkList> | undefined;
 }
 
 /** The reactions' answer. */

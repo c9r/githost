@@ -26,6 +26,7 @@ import * as CoverOps from "./cover-ops.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import type * as Mirror from "../mirror/mirror.ts";
@@ -58,6 +59,7 @@ type PacksMessage =
   | CheckOps.CheckMessage
   | CoverOps.CoverMessage
   | CoverOps.CoverSwapMessage
+  | RemovalOps.RemovalMessage
   | Mirror.MirrorMessage
   | CollectOps.CollectMessage
   | OrphansOps.OrphansMessage
@@ -174,6 +176,8 @@ async function receivePacksMessage(
     case "packs/cover-swap":
       CoverOps.swap(access.context, message);
       return;
+    case "packs/removal":
+      return RemovalOps.look(access.context, message);
     case "packs/mirror":
       return MirrorOps.start(access.context);
     case "packs/commits":
@@ -364,6 +368,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   "packs/check": {
     kind: "must-not-be-lost",
     why: "An administrator's connectivity check, recorded as the running pack job: lost, its job holds the repository's one job slot until its deadline swap refuses it. Two calls: the roots object's put, then the Container job's start; a failed start ends the job refused, never thrown.",
+    cost: 2,
+  },
+  "packs/removal": {
+    kind: "must-not-be-lost",
+    why: "A removal's look, which an administrator waits for: lost, the removal stays looking and no other can be asked. Two calls: the roots object's put, then the Container job's start; a failed start ends the removal failed, never thrown. Sent again when a pack job it waited for ends.",
     cost: 2,
   },
   "packs/commits": {

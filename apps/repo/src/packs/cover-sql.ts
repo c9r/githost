@@ -58,16 +58,25 @@ const coverOf = (r: CoverRow): CoverVal => ({
   error: r.error,
 });
 
-function one(sql: SqlStorage, where: string, ...args: unknown[]): CoverVal | undefined {
+function one(
+  sql: SqlStorage,
+  where: string,
+  ...args: unknown[]
+): CoverVal | undefined {
   const [row] = sql
-    .exec<CoverRow>(`SELECT ${COLUMNS} FROM pack_covers WHERE ${where} LIMIT 1`, ...args)
+    .exec<CoverRow>(
+      `SELECT ${COLUMNS} FROM pack_covers WHERE ${where} LIMIT 1`,
+      ...args,
+    )
     .toArray();
   return row === undefined ? undefined : coverOf(row);
 }
 
 /** The cover whose job is `jobId`. */
-const selectCoverByJob = (sql: SqlStorage, jobId: string): CoverVal | undefined =>
-  one(sql, "job_id = ?", jobId);
+const selectCoverByJob = (
+  sql: SqlStorage,
+  jobId: string,
+): CoverVal | undefined => one(sql, "job_id = ?", jobId);
 
 /** The cover being built, if one is (pack_covers_building: at most one). */
 const selectCoverBuilding = (sql: SqlStorage): CoverVal | undefined =>
@@ -132,7 +141,12 @@ function reportCover(sql: SqlStorage, jobId: string, result: string): boolean {
 }
 
 /** Cover `id` is ready: `objects` in its header, `bytes` stored. */
-function setCoverReady(sql: SqlStorage, id: number, objects: number, bytes: number): void {
+function setCoverReady(
+  sql: SqlStorage,
+  id: number,
+  objects: number,
+  bytes: number,
+): void {
   sql.exec(
     "UPDATE pack_covers SET state = 'ready', objects = ?, bytes = ?, result = NULL WHERE id = ?",
     objects,
