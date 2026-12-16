@@ -1071,7 +1071,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/claims-auth.ts:242",
       check:
         "Opening a seal refuses oversize, malformed, badly signed, expired (beyond skew), too-long-lived and misaddressed (aud) seals.",
-      system: "packages/lib/src/claims.ts:1367",
+      system: "packages/lib/src/claims.ts:1453",
       anchor: 'throw refused("claims-expired", "The seal has expired");',
       status: "same",
       how: "",
@@ -1095,7 +1095,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/claims-mint.ts:195",
       check:
         "Minting a seal refuses claims that don't validate (siteAdmin only on a user's full credential) or exceed the seal's byte bound.",
-      system: "packages/lib/src/claims-sign.ts:318",
+      system: "packages/lib/src/claims-sign.ts:326",
       anchor: "if (why !== undefined) throw badClaims(why);",
       status: "same",
       how: "",
