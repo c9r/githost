@@ -113,6 +113,12 @@ void describe("a full clone the stored packs don't cover", () => {
     for (const f of idx) await git(c.dir, "verify-pack", join(packs, f));
   }
 
+  /** The serve's lines about covers, for a failure's message. */
+  const coverLines = (): string =>
+    log
+      .filter((l) => l.includes("cover"))
+      .slice(-20)
+      .join("\n");
   const covers = (): number =>
     log.filter((l) => /packs: r\d+ cover ready/.test(l)).length;
   const livePacks = (): number =>
@@ -252,7 +258,7 @@ void describe("a full clone the stored packs don't cover", () => {
       ok(await has(c.dir, tip), "main's tip");
       ok(await has(c.dir, gone), "the branch a refused ref came beside");
     }
-    strictEqual(covers(), 1, "one cover for every clone");
+    strictEqual(covers(), 1, "one cover for every clone:\n" + coverLines());
     strictEqual(
       livePacks(),
       before,
@@ -273,7 +279,7 @@ void describe("a full clone the stored packs don't cover", () => {
       c.paths.filter((p) => p === "engine"),
       [],
     );
-    strictEqual(covers(), 1, "no new cover");
+    strictEqual(covers(), 1, "no new cover:\n" + coverLines());
   });
 
   void it("drops the cover when a branch is forced away, and the next clone has none of it", async () => {
@@ -282,7 +288,7 @@ void describe("a full clone the stored packs don't cover", () => {
     await sound(c);
     ok(!c.paths.includes("engine"), "streamed: " + c.paths.join(","));
     ok(!(await has(c.dir, gone)), "the commit forced away");
-    strictEqual(covers(), 2, "a cover built again");
+    strictEqual(covers(), 2, "a cover built again:\n" + coverLines());
   });
 
   void it("keeps every request within its route's subrequests", async () => {
