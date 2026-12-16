@@ -131,16 +131,22 @@ function text(status: number, body: string): Response {
   return new Response(`${body}\n`, { status, headers: NO_CACHE });
 }
 
+/** Seconds git is told to wait on a 429 that names none. */
+const RATE_RETRY_S = 60;
+
 /** Seconds git is told to wait on a 503 that names none. */
 const UNAVAILABLE_RETRY_S = 5;
 
 /**
- * What git answers for an error a call threw: a 503 (a seal a Worker can't open while a deploy
- * changes over, at auth or repo) stays a 503 with Retry-After, so the client can try again once
- * it's over; anything else is a 500.
+ * What git answers for an error a call threw. A refusal keeps its status and says why, so git
+ * prints the reason rather than "500": a 4xx from auth or repo (403 agent-stopped, say) as given,
+ * 429 with its Retry-After, and 401 as git's challenge with auth's words. A 503 (a seal a Worker
+ * can't open while a deploy changes over) stays a 503 with Retry-After, so the client can try again
+ * once it's over. Anything else is a 500.
  */
 export function failedResponse(e: unknown): Response {
-  if (e instanceof HttpError && e.status === 503)
+  if (!(e instanceof HttpError)) return text(500, "internal error");
+  if (e.status === 503)
     return new Response(`${e.message}\n`, {
       status: 503,
       headers: {
@@ -148,6 +154,9 @@ export function failedResponse(e: unknown): Response {
         ...NO_CACHE,
       },
     });
+  if (e.status === 401) return challenge(e.message);
+  if (e.status === 429) return tooMany(e.retryAfter ?? RATE_RETRY_S, e.message);
+  if (e.status >= 400 && e.status < 500) return text(e.status, e.message);
   return text(500, "internal error");
 }
 

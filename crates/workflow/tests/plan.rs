@@ -278,6 +278,24 @@ fn a_run_without_its_id_yet_says_where_it_goes() {
 }
 
 #[test]
+fn a_run_is_titled_by_its_run_name() {
+    let file = "run-name: ${{ inputs.title || github.event.head_commit.message }}\non:\n  push:\n  workflow_dispatch:\n    inputs:\n      title: {}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}\n";
+    let commit = json!({"commit": {"message": "Fix it\n\nbody"}});
+    let mut e = push();
+    e["event"] = json!("workflow_dispatch");
+    e["inputs"] = json!({"title": "ann: tries a thing"});
+    assert_eq!(start_with(&[(PATH, file)], e, commit.clone()).runs[0].title.as_deref(), Some("ann: tries a thing"));
+    // A push has no inputs, so it takes the commit's message.
+    let pushed = start_with(&[(PATH, file)], push(), commit.clone());
+    assert_eq!(pushed.runs[0].title.as_deref(), Some("Fix it\n\nbody"));
+    // Empty, or failing, it leaves the usual title: the commit's subject.
+    for name in ["${{ inputs.nothing }}", "${{ fromJSON('nope') }}"] {
+        let file = format!("run-name: {name}\non: push\njobs: {{j: {{runs-on: ubuntu-latest, steps: [{{run: x}}]}}}}\n");
+        assert_eq!(start_with(&[(PATH, &file)], push(), commit.clone()).runs[0].title.as_deref(), Some("Fix it"), "{name}");
+    }
+}
+
+#[test]
 fn types_a_dispatchs_inputs() {
     let file = "on:\n  workflow_dispatch:\n    inputs:\n      a: {required: true}\n      b: {type: boolean, default: true}\n      c: {type: choice, options: [x, y], default: x}\n      n: {type: number}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}\n";
     let of = |inputs: Value| {

@@ -348,6 +348,22 @@ const refused = (status: number, type: string): Outcome => ({
   type,
 });
 
+describe("can: branch rules are an admin's", () => {
+  it("refuses maintain branch protection and rulesets, as GitHub does, while it keeps the repository's settings", async () => {
+    const at = (role: "maintain" | "admin", action: Action) =>
+      decide({ action, claims: person(PERSON), reach: { role } });
+    expect([
+      await at("maintain", "rules:admin"),
+      await at("maintain", "settings:write"),
+      await at("admin", "rules:admin"),
+    ]).toEqual([
+      { ok: false, status: 403, type: "forbidden" },
+      { ok: true, role: "maintain", bypass: null },
+      { ok: true, role: "admin", bypass: null },
+    ]);
+  });
+});
+
 describe("can: which refusal it is", () => {
   it("names what's in the way: the role, the token, the grant, the branches given, protection, or a reserved ref", async () => {
     const codeOf = async (c: Parameters<typeof decide>[0]) => {
@@ -459,6 +475,14 @@ describe("can: workflows", () => {
     ".github/workflows/x.yml",
     ".githost/workflows/x.yml",
     ".githost/register.ts",
+    ".githost/config",
+  ];
+  /** What each path takes: GitHub's header value. */
+  const TAKES = [
+    "workflows=write",
+    "workflows=write",
+    "workflows=write",
+    "administration=write",
   ];
   /** What can()'s path gate answers for each path, as [ok, code, accepted]. */
   const gated = async (claims: Claims) => {
@@ -492,10 +516,10 @@ describe("can: workflows", () => {
     agentsOrg: null,
   });
 
-  it("holds a token or an agent grant with contents: write and without workflows: write off every workflow and the hooks", async () => {
+  it("holds a token or an agent grant with contents: write alone off every workflow, the hooks and the repository's config", async () => {
     const refusedAs = (code: string) => [
       true,
-      ...PATHS.map(() => [code, "workflows=write"]),
+      ...TAKES.map((accepted) => [code, accepted]),
     ];
     expect(await gated(person(PERSON, token({ contents: "write" })))).toEqual(
       refusedAs("token_limit"),
@@ -503,18 +527,27 @@ describe("can: workflows", () => {
     expect(await gated(agent(grant()))).toEqual(refusedAs("agent_grant"));
   });
 
-  it("lets them through with workflows: write, and a person's full credential or an unrestricted agent as before", async () => {
+  it("lets each through with its permission, and a person's full credential or an unrestricted agent as before", async () => {
     const free = [true, ...PATHS.map(() => "ok")];
+    const both: ClaimsToken["scopes"] = {
+      contents: "write",
+      workflows: "write",
+      administration: "write",
+    };
+    expect(await gated(person(PERSON, token(both)))).toEqual(free);
+    expect(await gated(agent(grant({ scopes: both })))).toEqual(free);
+    // Workflows without administration: the config alone is refused.
     expect(
       await gated(
         person(PERSON, token({ contents: "write", workflows: "write" })),
       ),
-    ).toEqual(free);
-    expect(
-      await gated(
-        agent(grant({ scopes: { contents: "write", workflows: "write" } })),
-      ),
-    ).toEqual(free);
+    ).toEqual([
+      true,
+      "ok",
+      "ok",
+      "ok",
+      ["token_limit", "administration=write"],
+    ]);
     expect(await gated(person(PERSON))).toEqual(free);
     expect(await gated(agent())).toEqual(free);
   });

@@ -18,7 +18,7 @@ import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
-import { deleteRepository, editAbout, setVisibility, settingsBranches } from "../../../../lib/repo/settings";
+import { deleteRepository, editAbout, setMergeSettings, setVisibility, settingsBranches } from "../../../../lib/repo/settings";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
@@ -47,6 +47,16 @@ if (Astro.request.method === "POST" && canDelete) {
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 422 && branch ? `${branch} isn't a branch of ${fullName}: push it first.` : `That didn't work: ${e.message}.` })}`, 303);
+    }
+  }
+  if (form.get("action") === "merging" && canEdit) {
+    const on = (k: string) => form.get(k) === "on";
+    try {
+      await setMergeSettings(services, found.repoId, { allowMergeCommit: on("merge_commit"), allowSquashMerge: on("squash"), allowRebaseMerge: on("rebase"), allowAutoMerge: on("auto_merge"), deleteBranchOnMerge: on("delete_branch") });
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: "Saved." })}`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 422 ? "Pull requests need at least one way to merge: nothing was changed." : `That didn't work: ${e.message}.` })}`, 303);
     }
   }
   if (form.get("action") === "visibility" && deletable) {
@@ -83,9 +93,11 @@ const branches = canEdit && !found.view.empty ? await settingsBranches(services,
 const confirm = Astro.url.searchParams.get("confirm");
 const note = flash(Astro.url);
 const url = cloneUrl(repo.url, Astro.url.origin);
+const merging = found.view.repo.settings;
+const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquashMerge && "squash", merging.allowRebaseMerge && "rebase"].filter((m): m is string => m !== false);
 ---
 <SettingsLayout title="General" repo={{ name, detail: repo, openPulls: found.openPulls }} current="general">
-  <PageHeader title="General" description="Name, visibility and default branch." />
+  <PageHeader title="General" description="Name, visibility, default branch, and how pull requests merge." />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
   <div class="stack-lg">
     <section class="set-sec" aria-labelledby="repo-h">
@@ -97,6 +109,11 @@ const url = cloneUrl(repo.url, Astro.url.origin);
           <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone can read it, signed in or not" : "only those with access can read it"}</span></dd>
           {!canEdit && <><dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd></>}
           <dt>Clone</dt><dd><CloneUrl id="gen-clone" url={url} label="Clone URL" labelHidden /></dd>
+          {!canEdit && <>
+            <dt>Merges by</dt><dd>{methods.join(", ").replace(/^./, (c) => c.toUpperCase())}</dd>
+            <dt>Auto-merge</dt><dd>{merging.allowAutoMerge ? "On" : "Off"}</dd>
+            <dt>After merging</dt><dd>{merging.deleteBranchOnMerge ? "The head branch is deleted" : "The head branch stays"}</dd>
+          </>}
         </dl>
       </div>
     </section>
@@ -119,6 +136,28 @@ const url = cloneUrl(repo.url, Astro.url.origin);
             </div>
           </div>
           <div class="set-foot"><Button type="submit" variant="primary" name="action" value="about">Save</Button></div>
+        </form>
+      </section>
+    )}
+
+    {canEdit && (
+      <section class="set-sec" aria-labelledby="pulls-h">
+        <h2 id="pulls-h">Pull requests</h2>
+        <form method="post" action={here} class="set-sheet">
+          <div class="set-body gen-pulls">
+            <fieldset>
+              <legend>Merge by</legend>
+              <label class="choice"><input type="checkbox" name="merge_commit" checked={merging.allowMergeCommit} /> Merge commit</label>
+              <label class="choice"><input type="checkbox" name="squash" checked={merging.allowSquashMerge} /> Squash</label>
+              <label class="choice"><input type="checkbox" name="rebase" checked={merging.allowRebaseMerge} /> Rebase</label>
+            </fieldset>
+            <fieldset>
+              <legend>Also</legend>
+              <label class="choice"><input type="checkbox" name="auto_merge" checked={merging.allowAutoMerge} /> Auto-merge: writers may choose Merge when ready</label>
+              <label class="choice"><input type="checkbox" name="delete_branch" checked={merging.deleteBranchOnMerge} /> Delete the head branch after merging</label>
+            </fieldset>
+          </div>
+          <div class="set-foot"><Button type="submit" variant="primary" name="action" value="merging">Save</Button></div>
         </form>
       </section>
     )}
@@ -178,4 +217,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
   .settings-flash { margin-bottom: var(--space-4); }
   .gen-facts { font-size: var(--text-sm); align-items: baseline; }
   .gen-name { font-weight: var(--fw-medium); }
+  .gen-pulls fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+  .gen-pulls legend { padding: 0; margin-bottom: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .gen-pulls .choice { font-size: var(--text-sm); }
 </style>

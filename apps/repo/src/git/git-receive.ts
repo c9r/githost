@@ -92,6 +92,11 @@ const FOR = "refs/for/";
 /** Main's words for a refs/for ref that names no branch, and for deleting one. */
 const BAD_PROPOSAL = "bad pull request ref; push to refs/for/<branch>";
 const NOTHING_TO_DELETE = "nothing to delete: refs/for/* is not stored";
+
+/** git's own receive-pack's words (denyDeleteCurrent), as GitHub answers them for the default branch. */
+function deletingDefault(ref: string): string {
+  return `refusing to delete the current branch: ${ref}`;
+}
 const NOT_A_COMMIT = "a pull request must point to a commit";
 const TOO_MANY_PROPOSALS = `this host accepts at most ${String(Pulls.MAX_PROPOSALS)} refs/for refs in one push`;
 
@@ -305,16 +310,21 @@ async function openReceive(
   const allowed: EngineCommand[] = [];
   const bypass: string[] = [];
   const seen = new Set<string>();
+  // The default branch is what HEAD names and a clone checks out: deleting it would leave HEAD
+  // naming nothing. Choose another default first (settings), then delete it.
+  const current = "refs/heads/" + access.context.entity.defaultBranch;
   for (const c of req.commands) {
     const checked = !isRefName(c.ref)
       ? { error: "funny refname" }
       : seen.has(c.ref)
         ? { error: "duplicate ref" }
-        : c.ref.startsWith(FOR) && Pulls.proposalTarget(c.ref) === null
-          ? { error: BAD_PROPOSAL }
-          : c.ref.startsWith(FOR) && c.new === ZERO_OID
-            ? { error: NOTHING_TO_DELETE }
-            : await refCheck(once, c);
+        : c.ref === current && c.new === ZERO_OID
+          ? { error: deletingDefault(c.ref) }
+          : c.ref.startsWith(FOR) && Pulls.proposalTarget(c.ref) === null
+            ? { error: BAD_PROPOSAL }
+            : c.ref.startsWith(FOR) && c.new === ZERO_OID
+              ? { error: NOTHING_TO_DELETE }
+              : await refCheck(once, c);
     seen.add(c.ref);
     if ("error" in checked) refused.push({ ref: c.ref, ...checked });
     else {
@@ -686,6 +696,29 @@ function applyReceive(
         ? []
         : RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
+    // A stopped agent's save (can.ts checkStopped: only new ended/ refs reach here) is audited by
+    // itself, beside the ref log's row: who saved what where, and whose stop it was saved under.
+    const stopped =
+      claims !== undefined &&
+      (claims.kind === "agent" || claims.kind === "user") &&
+      claims.stopped !== undefined
+        ? claims.stopped
+        : undefined;
+    if (stopped !== undefined)
+      for (const u of applied)
+        console.log(
+          JSON.stringify({
+            event: "stopped-save",
+            repoId: context.entity.repoId,
+            ref: u.name,
+            commit: u.new,
+            accountId: subject.accountId,
+            login: subject.login,
+            stoppedBy: stopped.by,
+            stoppedAt: stopped.at,
+            session,
+          }),
+        );
     // The registration this push makes, only with its default branch's update (main's applied(ref)).
     if (hooked !== null) {
       const registered = applied.find(

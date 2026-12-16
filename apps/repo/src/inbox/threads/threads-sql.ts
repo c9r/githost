@@ -155,6 +155,19 @@ function selectThreadByKey(
     .toArray()[0];
 }
 
+/** Whether a thread was read, and when it last was: for a message, what its sender may ask. */
+function selectReadByKey(
+  sql: SqlStorage,
+  key: string,
+): { readonly unread: number; readonly lastReadAt: number | null } | undefined {
+  return sql
+    .exec<{ unread: number; lastReadAt: number | null }>(
+      "SELECT unread, last_read_at AS lastReadAt FROM threads WHERE key = ?",
+      key,
+    )
+    .toArray()[0];
+}
+
 function selectThreadById(
   sql: SqlStorage,
   threadId: number,
@@ -491,6 +504,7 @@ export {
   ringThread as ring,
   seenAdd,
   seenHas,
+  selectReadByKey as selectRead,
   selectThreadById as selectById,
   selectThreadByKey as selectByKey,
   threadsMigrations as migrations,

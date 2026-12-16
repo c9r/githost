@@ -624,6 +624,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (what === "messages" && rest.length === 0)
       return await MessagesOps.postMessage(call, login);
+    if (what === "messages" && rest.length === 1 && id !== undefined)
+      return await MessagesOps.getMessage(call, login, id);
     if (what === "budget" && rest.length === 0 && login.includes("/"))
       return await SessionsOps.budgetRoute(call, login);
     if (what === "usage" && rest.length === 0 && login.includes("/"))
@@ -1557,9 +1559,15 @@ async function routeCi(
       CiOps.getBranchRules(call, owner, name, s.slice(2).join("/")),
     );
   if (s.length === 1 && a === "rulesets")
-    return await only("GET", () => CiOps.listRulesets(call, owner, name));
+    return method === "POST"
+      ? await CiOps.createRuleset(call, owner, name)
+      : await only("GET", () => CiOps.listRulesets(call, owner, name));
   if (s.length === 2 && a === "rulesets" && b !== undefined)
-    return await only("GET", () => CiOps.getRuleset(call, owner, name, b));
+    return method === "PUT"
+      ? await CiOps.updateRuleset(call, owner, name, b)
+      : method === "DELETE"
+        ? await CiOps.deleteRuleset(call, owner, name, b)
+        : await only("GET", () => CiOps.getRuleset(call, owner, name, b));
   return notFound();
 }
 
