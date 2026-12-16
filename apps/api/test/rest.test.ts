@@ -799,6 +799,29 @@ describe("a repository's events", () => {
     const asked = w.sent.find((s) => s.path.startsWith("/reads/events?"));
     expect(asked?.path).toContain("repoId=501");
   });
+
+  it("says a private repository's events aren't public", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.method === "GET" && s.path === "/"
+          ? {
+              status: 200,
+              body: {
+                ...REPO_VIEW,
+                repo: { ...REPO_VIEW.repo, visibility: "private" },
+              },
+            }
+          : undefined,
+    });
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/events", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.body).toMatchObject([
+      { type: "PushEvent", public: false },
+      { type: "CreateEvent", public: false },
+      { type: "PullRequestEvent", public: false },
+    ]);
+  });
 });
 
 describe("a pull request as text", () => {
