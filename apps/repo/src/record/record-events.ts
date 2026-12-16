@@ -248,6 +248,17 @@ function oneOf(doers: readonly Doer[], mover: Doer): Doer {
   return hook === undefined ? mover : { ...mover, act: hook.act };
 }
 
+/** Where comment `path` of `issue` was before its issue moved from `from`; itself when it didn't. */
+function movedFrom(
+  path: string,
+  issue: string,
+  from: string | undefined,
+): string {
+  if (from === undefined) return path;
+  const name = path.slice(issue.replace(/\.md$/, "").length);
+  return from.replace(/\.md$/, "") + name;
+}
+
 /** The issue files a diff brought, and the files that are new comments on each. */
 interface Subject {
   readonly path: string;
@@ -297,9 +308,10 @@ function eventsOf(
     else if (
       f.kind === "comment" &&
       f.issue !== undefined &&
-      // A moved issue's comments come with it, and an edited one is no new one.
-      !moved.has(f.issue) &&
-      priorOf(f.path) === undefined
+      // An edited one is no new one, and a moved issue's comments come with it: one is new when
+      // its issue's old folder had none of its name.
+      priorOf(f.path) === undefined &&
+      priorOf(movedFrom(f.path, f.issue, moved.get(f.issue))) === undefined
     )
       of(f.issue, f.branch).comments.add(f.path);
   }
@@ -476,7 +488,13 @@ function raisedFor(
       );
   if (s.now !== undefined) {
     open(rest, null);
-    if (!edited && t.cut && s.was !== undefined && s.was.body !== s.now.body)
+    // A title kept in front matter is no history key, so its change is told here; text that
+    // history cut short too.
+    if (
+      !edited &&
+      s.was !== undefined &&
+      (s.was.title !== s.now.title || (t.cut && s.was.body !== s.now.body))
+    )
       raise(rest, "issues.edited", null, {});
     move(rest, null, stateOf(s.now.front));
   }
