@@ -32,7 +32,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
-import { ZERO_OID } from "../refs/refs.ts";
+import { isEnded, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -80,10 +80,13 @@ function fullRef(r: string): string {
 /** Active work the index takes: a branch here other than the default and the queue's, or a pull's head ref. */
 function indexed(context: Context, ref: string): boolean {
   if (PULL_REF.test(ref)) return true;
+  // A stopped agent's saved work (ended/<login>/<time>) is a copy kept, not work going on: it's
+  // neither told nor told of. Its stop already says where it was kept (product-head, 2026-12-16).
   return (
     ref.startsWith(HEADS) &&
     ref !== HEADS + context.entity.defaultBranch &&
-    !ref.startsWith(QUEUE_REFS)
+    !ref.startsWith(QUEUE_REFS) &&
+    !isEnded(ref)
   );
 }
 
@@ -111,13 +114,15 @@ function prOf(context: Context, ref: string): number | null {
   return open.at(-1) ?? null;
 }
 
-/** Whether `ref`, last pushed at `pushedAt`, is open work at `now` (Overlap.OPEN_MS). ≤ 1 indexed read. */
+/** Whether `ref`, last pushed at `pushedAt`, is open work at `now` (Overlap.OPEN_MS); saved work (ended/) never is. ≤ 1 indexed read. */
 function openWork(
   context: Context,
   ref: string,
   pushedAt: number,
   now: number,
 ): boolean {
+  // Saved work indexed before it was left out (indexed): never open, however recent.
+  if (isEnded(ref)) return false;
   if (pushedAt >= now - Overlap.OPEN_MS) return true;
   // A pull's own ref counts while its pull request is open (prOf names any refs/pull/<n>/head's).
   const n = pullOfRef(ref);
