@@ -3,6 +3,7 @@
 import type * as Budget from "../../src/budget/budget.ts";
 import type * as Ledger from "../../src/budget/ledger.ts";
 import type * as Plan from "../../src/plan/plan.ts";
+import type * as Inbound from "@githost/lib/inbound";
 import type * as Session from "../../src/session/session.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
@@ -207,6 +208,42 @@ const wakeCheck = {
   answer: { wake: false, why: "no-session" },
   match: ["wake", "why"],
 } satisfies Fixture<Session.WakeCheckBody, Session.WakeCheck>;
+
+/** A repository's mod asks to start the agent, which has no budget: refused, in a sentence. */
+const mod = {
+  name: "a mod's start of an agent with no budget is refused, saying why",
+  method: "POST",
+  route: "/session/mod",
+  path: "/session/mod",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "mod-start", for: "agent" },
+  body: {
+    kind: "mod-start",
+    key: "r977.5",
+    agentId: ACCOUNTS.agent,
+    repo: { repoId: 977, tenantId: ACCOUNTS.person, name: "mona/site" },
+    run: 5,
+    hook: "triage",
+    lander: { id: ACCOUNTS.person, kind: "user", login: "mona" },
+    authors: [],
+    goal: 7,
+    message: "Look at #7.",
+    cause: {
+      event: "issues.labeled",
+      subject: { type: "issue", id: "7" },
+      by: { accountId: ACCOUNTS.person, login: "mona" },
+      brought: false,
+    },
+    at: 0,
+  },
+  status: 200,
+  answer: {
+    key: "r977.5",
+    session: null,
+    why: "mona/scout has no budget, and a mod starts only an agent with one",
+  },
+  match: ["key", "session", "why"],
+} satisfies Fixture<Inbound.ModStartMessage, Session.ModStart>;
 
 /** The agent tells its person owner it's asleep on r1 (fixtures.test.ts places r1 first). */
 const listed = {
@@ -623,6 +660,7 @@ const SESSION_FIXTURES = {
   liftStop,
   moved,
   wakeCheck,
+  mod,
   listed,
   sessionToken,
   usage,
