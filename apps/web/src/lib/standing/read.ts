@@ -30,6 +30,7 @@ import {
   putFirst,
   standingOf,
   type Assumption,
+  type NamedIssue,
   type Standing,
 } from "./standing";
 import type { BeliefRef } from "../repo/assumption";
@@ -71,6 +72,8 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly pulls: readonly ReadyPull[];
   readonly who: (id: number) => User;
   readonly named: (name: string) => Account | undefined;
+  /** The closed card an issue of this repository is, where the board has it: an agent can still be on one. */
+  readonly closedCard: (issue: NamedIssue) => Record_.Card | undefined;
   /** Whether the viewer may read the repository a status names. */
 }
 
@@ -138,6 +141,10 @@ export async function readStanding(
     agentsNow(s, repoId, found.view.repo.tenantId, full),
   ]);
   const open = openCards(board);
+  const openPaths = new Set(open.map((c) => c.path));
+  const closed = (board?.columns ?? [])
+    .flatMap((c) => c.cards)
+    .filter((c) => !openPaths.has(c.path));
   const firsts = firstsOf(inRankOrder(open));
   const top = firsts.length === 1 ? firsts[0] : undefined;
   const beyond = [
@@ -292,5 +299,11 @@ export async function readStanding(
     })),
     who,
     named,
+    closedCard: (issue) =>
+      issue.repoId !== repoId
+        ? undefined
+        : closed.find((c) =>
+            "path" in issue ? c.path === issue.path : c.number === issue.number,
+          ),
   };
 }

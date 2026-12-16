@@ -211,6 +211,7 @@ async function otherRows(
         name: `${a.owner}/${a.name}`,
         kind: "agent",
         createdAt: null,
+        ...(a.revoked === 1 ? { revoked: true } : {}),
         repos: u.repos.flatMap((r) => {
           const name = repoName.get(r.repoId);
           const role = verbOf(r.role);

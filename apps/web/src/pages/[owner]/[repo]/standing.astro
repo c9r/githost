@@ -30,7 +30,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? "", toldIn(Astro.url)));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead, answerTo, under } = data;
+const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead, closedCard, answerTo, under } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -54,9 +54,10 @@ const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && 
 const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   if (i === null || !mayRead(i.repoId)) return null;
   const where = i.repoId === found.repoId ? name : i.repo;
+  const done = closedCard(i);
   return "path" in i
-    ? { href: issueFilePath(where, i.path), text: title ?? i.path, where: where === name ? null : where }
-    : { href: issuePath(where, i.number), text: title ?? `#${i.number}`, where: where === name ? null : where };
+    ? { href: issueFilePath(where, i.path), text: title ?? done?.title ?? i.path.slice(i.path.lastIndexOf("/") + 1), where: where === name ? null : where, closed: done !== undefined }
+    : { href: issuePath(where, i.number), text: title ?? done?.title ?? `#${i.number}`, where: where === name ? null : where, closed: done !== undefined };
 };
 ---
 <Layout title={`Where the work stands · ${found.detail.name}`} repo={{ name, tab: "overview", detail: found.detail, openPulls: found.openPulls }}>
@@ -165,7 +166,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             {also.slice(0, ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (
               <li class="st-card">
                 <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at}>
-                  {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}</p>}
+                  {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}{to.closed && ", which is closed"}</p>}
                 </Said>
               </li>
             ); })}
@@ -178,7 +179,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             {also.slice(ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (
               <li class="st-card">
                 <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at}>
-                  {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}</p>}
+                  {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}{to.closed && ", which is closed"}</p>}
                 </Said>
               </li>
             ); })}
