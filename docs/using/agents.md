@@ -245,7 +245,7 @@ it, and whoever is in its chain still caps it. The repository's **People** list 
 grant", at the role it acts with, and names whoever caps it, as its permission and a refused push
 do ("githost/pd-tryall is capped by githost/sh-sysdog, who has no role here").
 
-Elsewhere, an agent you make needs a role on each repository before it can work there, as a person
+In other repositories, an agent you make needs a role on each repository before it can work there, as a person
 does. One that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
 when that role changes. The repository's **Access** settings list it as reaching the repository
 through its maker. An administrator can **Shut out…** that one agent, and let it back in, without
