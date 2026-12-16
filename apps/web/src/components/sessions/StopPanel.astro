@@ -47,7 +47,8 @@ const Computer = runner?.name ?? "Its computer";
 const heard = runner?.lastCall != null && runner.lastCall >= halt.at;
 const quietSince = heard ? (runner?.lastCall ?? halt.at) : halt.at;
 const silent = stopping && now - quietSince >= QUIET_MS;
-const heading = !stopping ? "Stopped" : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
+// An agent githost didn't start is stopped on githost only: the heading claims no more than that.
+const heading = !stopping ? (hadSession ? "Stopped" : "Stopped on githost") : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
 const byYou = halt.by === viewer;
 const left = halt.left;
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -66,7 +67,7 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
     {!stopping && halt.saved.length > 0 && " What it hadn't pushed is saved."}
     {!stopping && !hadSession && " githost didn't start it, so it can't stop it running where it is."}
   </p>
-  {silent && heard && runner?.lastCall != null && <p class="halt-p">{Computer} was last heard from <Time at={runner.lastCall} />.</p>}
+  {silent && <p class="halt-p">{heard && runner?.lastCall != null && <>{Computer} was last heard from <Time at={runner.lastCall} />. </>}To stop it sooner, stop it on {computer}.</p>}
   {left !== null && left.merging > 0 && (
     <div class="halt-part">
       <p class="halt-p">{soFar ? "So far: it" : "It"} had set {plural(left.merging, "pull request")} to merge by {left.merging === 1 ? "itself" : "themselves"}. That's off now, and stays off when it starts again.</p>
