@@ -161,6 +161,9 @@ interface CanFacts {
 
 type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant" | "latest">;
 
+/** A locked branch's refusal, which an admin lifts: what queued work waits out (merge-actor.ts). */
+const BRANCH_LOCKED = "protected: the branch is locked";
+
 function refuse(
   status: 401 | 403 | 404,
   type: Repo.ErrorType,
@@ -991,7 +994,7 @@ function checkRef(
     refuse(
       403,
       "forbidden",
-      "protected: the branch is locked",
+      BRANCH_LOCKED,
       "a maintainer unlocks it in its protection rule (lock_branch)",
       "branch_protected",
     );
@@ -1055,7 +1058,7 @@ function mergeBypass(
     refuse(
       403,
       "forbidden",
-      "protected: the branch is locked",
+      BRANCH_LOCKED,
       "a maintainer unlocks it in its protection rule (lock_branch)",
       "branch_protected",
     );
@@ -1377,6 +1380,7 @@ export type {
 };
 export {
   actOfMaker,
+  BRANCH_LOCKED,
   allows,
   forgetRoles,
   callerOf,

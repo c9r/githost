@@ -51,8 +51,14 @@ export interface System {
   readonly base: string;
   /** The first site administrator. */
   readonly admin: Person;
-  /** A person the administrator makes, signed in by the administrator's link. */
-  readonly person: (login: string) => Promise<Person>;
+  /**
+   * A person the administrator makes, signed in by the administrator's link; with `admin`, a site
+   * administrator too (made by POST /api/principals, as a restore makes one).
+   */
+  readonly person: (
+    login: string,
+    options?: { readonly admin?: boolean | undefined },
+  ) => Promise<Person>;
   /** An agent `owner` makes; its login is `<owner>/<name>`. */
   readonly agentOf: (owner: Account, name: string) => Promise<Account>;
   /** An agent of the acceptance interface's: its login is `acceptance-agents/<name>`. */
@@ -133,8 +139,14 @@ export async function startSystem(o: {
     return {
       base,
       admin,
-      async person(login) {
-        await send("POST", "/api/v3/admin/users", admin.token, { login });
+      async person(login, options = {}) {
+        if (options.admin === true)
+          await send("POST", "/api/principals", admin.token, {
+            name: login,
+            kind: "user",
+            admin: true,
+          });
+        else await send("POST", "/api/v3/admin/users", admin.token, { login });
         const link = await send(
           "POST",
           "/api/admin/signin/links",
