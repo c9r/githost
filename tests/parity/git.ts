@@ -26,7 +26,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:603",
     check:
       "A claims seal presented from outside is refused before anything reads the request.",
-    system: "apps/git/src/serve.ts:541",
+    system: "apps/git/src/serve.ts:589",
     anchor: "if (isSeal(credential))",
     status: "different",
     how: "[G-git-1] As strong since git-caller-auth-1 (49c9c465b) and git-job-seal-1 (364a07459): identify refuses any seal presented from outside with git's 401 challenge before the body is read, except a job's seal, which is the system's job token (main's ghs_) and goes to repo to be verified whole and held to its live job (can.ts); a Basic, Bearer or token credential past 256 characters is refused by auth (422), which git now answers with the same 401 challenge, never a 500.",
@@ -37,7 +37,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/index.ts:615",
     check: "Declared Content-Length over 100 MB gets 413.",
-    system: "apps/git/src/serve.ts:363",
+    system: "apps/git/src/serve.ts:411",
     anchor: "refsForInfo(route.repo, service, v2),",
     status: "same",
     how: "[G-git-2] Same 100 MB cap and the same text.",
@@ -48,7 +48,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/git.ts:482",
     check: "A chunked push body is counted and refused past 100 MB.",
-    system: "apps/git/src/serve.ts:368",
+    system: "apps/git/src/serve.ts:416",
     anchor: "if (isRefusedResult(r)) return refusedResponse(r, caller);",
     status: "same",
     how: "[G-git-3] Both count the raw (pre-gunzip) bytes.",
@@ -98,7 +98,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:230",
     check:
       "info/refs takes only `service=git-upload-pack` or `git-receive-pack`; anything else is 403.",
-    system: "apps/git/src/serve.ts:242",
+    system: "apps/git/src/serve.ts:289",
     anchor: "repo: { owner: first, name: second },",
     status: "same",
     how: "[G-git-7] ",
@@ -109,7 +109,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/index.ts:239",
     check: "Wrong method or path is 404.",
-    system: "apps/git/src/serve.ts:242",
+    system: "apps/git/src/serve.ts:289",
     anchor: "repo: { owner: first, name: second },",
     status: "same",
     how: "[G-git-8] Status 405 instead of 404. Harmless.",
@@ -121,7 +121,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:89",
     check:
       'Credential places: Bearer, `token`, Basic, session cookie, and the ACCEPTANCE_TOKEN admin bearer. A malformed Authorization header is "invalid", so 401.',
-    system: "apps/git/src/serve.ts:505",
+    system: "apps/git/src/serve.ts:553",
     anchor: "if (credential === MALFORMED) return challenge();",
     status: "different",
     how: "[G-git-9] As strong since git-caller-auth-1 (49c9c465b): git reads Basic, `Bearer <t>` and `token <t>`, and a header nothing reads (another scheme, bad base64, a blank token) gets the 401 challenge, never anonymous service. Differences, none adding authority: a Basic pair without `:` is taken as a token alone (main refused it 401), so it still has to verify; a session cookie is not read over git, so its caller is anonymous (public reads only, which dropping the cookie gets anyway); the acceptance admin bearer has no git path and is challenged (stricter; nothing in the battery clones with it).",
@@ -192,7 +192,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:275",
     check:
       "Anonymous git: GitLimiter per IP (IPv6 /64), 200 per 10 s, 429 with Retry-After in plain words, charged only once the request is served.",
-    system: "apps/git/src/serve.ts:518",
+    system: "apps/git/src/serve.ts:566",
     anchor: "await deps.admitAnonymous(ip, start)",
     status: "different",
     how: "[G-git-15] Anonymous git has its own limits per IP (IPv6 /64), answered 429 with Retry-After, as main; both now split them (main alike): a GET info/refs begins a conversation, 100 per 10 s (GitStartLimiter), where git prints the refusal's words, and the POSTs that follow, 300 per 10 s (GitLimiter). Stricter: the system charges every anonymous request at identify, including git's credential-less probe and requests that end in a challenge or 404, so on one address authenticated git's probes can spend the bucket; main never charged a challenged probe.",
@@ -238,7 +238,7 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:608",
     check: "Anonymous callers only read; a push needs a credential.",
-    system: "apps/git/src/serve.ts:257",
+    system: "apps/git/src/serve.ts:304",
     anchor: 'case "forbidden":',
     status: "same",
     how: "[G-git-19] ",
@@ -604,7 +604,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1382",
     check:
       "Command list at most 1 MiB, refused as report-status `unpack <reason>` so git prints it.",
-    system: "apps/git/src/serve.ts:427",
+    system: "apps/git/src/serve.ts:475",
     anchor:
       'if (e instanceof ListTooLong && e.capabilities.includes("report-status"))',
     status: "same",
@@ -728,7 +728,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:208",
     check:
       "The upload-pack request is parsed by crates/wire; malformed gives 400.",
-    system: "apps/git/src/serve.ts:331",
+    system: "apps/git/src/serve.ts:379",
     anchor: "return answer;",
     status: "same",
     how: "[G-git-61] SYSTEM is slightly stricter on `deepen`.",
@@ -2008,7 +2008,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:121",
     check: "JSON body must be an object, else 400.",
-    system: "apps/api/src/rest/rest-ops.ts:357",
+    system: "apps/api/src/rest/rest-ops.ts:371",
     anchor: "return pageResponse(deps.origin, call.url, page);",
     status: "same",
     how: "[G-release-29] ",
@@ -2163,7 +2163,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:201",
     check: "CI REST body capped at 1 MiB.",
-    system: "apps/api/src/rest/rest-ops.ts:479",
+    system: "apps/api/src/rest/rest-ops.ts:496",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "same",
     how: "",
@@ -3902,7 +3902,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:450",
     check:
       "Conditional requests (If-None-Match / If-Modified-Since) are free unless they answer 200; GET /rate_limit is free; primary refusals are 403 and secondary 429.",
-    system: "apps/api/src/rest/rate-http.ts:47",
+    system: "apps/api/src/rest/rate-http.ts:53",
     anchor:
       "return conditional ? { ...meter, cost: 0, conditional: true } : meter;",
     status: "same",
@@ -3926,7 +3926,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "Request body over 100 MB (Content-Length) -> 413 before routing, in every mode.",
-    system: "apps/api/src/rest/rest-ops.ts:479",
+    system: "apps/api/src/rest/rest-ops.ts:496",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "different",
     how: "[G-rest-50] Stricter: every REST JSON body api reads (bodyOf) is read as it streams and refused 413 past 1 MiB (rest-http.ts MAX_BODY_BYTES), a declared Content-Length unread; main's general cap was 100 MB. Asset uploads and job logs stream apart under their own bounds, and the edge's zone Maximum Upload Size still caps everything in production.",
@@ -3938,7 +3938,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
-    system: "apps/api/src/rest/rest-ops.ts:481",
+    system: "apps/api/src/rest/rest-ops.ts:498",
     anchor: 'if (text.trim() === "") return {};',
     status: "same",
     how: '[G-rest-51] bodyOf reads no body (or only whitespace) as {}, as main /api/v3 did and gh\'s POST forks needs; anything else must parse as a JSON object, else 400 "Problems parsing JSON".',
@@ -5313,7 +5313,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:448",
     check:
       "v3 meter: core cost 1 per request, conditional requests charged 0 then 1 only if 200, rate headers on every answer.",
-    system: "apps/api/src/rest/rate-http.ts:98",
+    system: "apps/api/src/rest/rate-http.ts:134",
     anchor:
       'const out: Record<string, string> = { "X-RateLimit-Limit": String(b.limit) };',
     status: "same",
