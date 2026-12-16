@@ -13,6 +13,7 @@ import {
   markRepoRead,
   markThreadDone,
   markThreadRead,
+  namedDelivery,
   repoNotifications,
   setThreadSubscription,
   takeDelivery,
@@ -189,6 +190,17 @@ void describe("takeDelivery", () => {
       (l) => l.thread === String(THREAD.threadId),
     );
     assert.match(issue?.subject.url ?? "", new RegExp("^" + ORIGIN + "/"));
+  });
+
+  void it("says what the caller's token or grant keeps from it, and nothing when that's nothing", async () => {
+    const { deps } = world(mona);
+    const none = await namedDelivery(deps, { delivery: null });
+    assert.deepEqual(none, { delivery: null });
+    const some = await namedDelivery(deps, {
+      delivery: null,
+      withheld: ["issues"],
+    });
+    assert.deepEqual(some, { delivery: null, withheld: ["issues"] });
   });
 
   void it("acks a delivery by the id it gave", async () => {
