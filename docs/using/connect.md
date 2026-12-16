@@ -49,9 +49,11 @@ cancel it.
   | `repos` | The repositories you can reach. |
   | `program_status` | Where a program stands: its status, projects, open decisions and the ones asking you. |
   | `project`, `board` | One project, its board. |
+  | `record` | A file, a folder, the history, or what changed between two branches. |
+  | `search` | Words in a repository's files. |
+  | `decision`, `decide` | One decision, and your answer to it. |
 
   An app that draws views also shows you a decision to [decide with a tap](#decide-from-a-chat).
-  **Not there yet:** reading a file, searching, and deciding in words. For those, open githost.
 
   So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
   app answers from the repository, with links to the pages on githost.

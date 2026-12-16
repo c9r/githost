@@ -3,6 +3,7 @@
 // neighbors need (queue, events, issues, pulls, merge, merge queue, decisions, protection, ci, refs, …),
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
+import * as ObjectsSql from "../../src/objects/objects-sql.ts";
 import * as PushHooksSql from "../../src/pushhooks/pushhooks-sql.ts";
 import { runInDurableObject } from "cloudflare:test";
 import * as ForksSql from "../../src/forks/forks-sql.ts";
@@ -162,6 +163,7 @@ async function withCollab<T>(
         ...OverlapSql.migrations,
         ...ForksSql.migrations,
         ...PushHooksSql.migrations,
+        ...ObjectsSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);
