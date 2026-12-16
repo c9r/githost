@@ -1526,6 +1526,20 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
     // An empty list (a lane's column with no cards yet, held open by a min-height) draws no edge
     // of its own to end on: nothing to hold the head to.
     if (cards.length === 0 && c.matches("ol, ul")) continue;
+    // Nor does a muted note standing in for the list (an empty column's "No issues here"), with no
+    // list after it or an empty one: the head ends where its neighbors' do, where cards would be
+    // (projects-ux, 2026-12-16). Over real words, a section's text, the inset still mirrors.
+    if (
+      c.matches("p.muted") &&
+      [...(c.parentElement?.children ?? [])]
+        .slice([...(c.parentElement?.children ?? [])].indexOf(c) + 1)
+        .filter(shows)
+        .every(
+          (k) =>
+            k.matches("ol, ul") && [...k.children].filter(shows).length === 0,
+        )
+    )
+      continue;
     const boxed =
       cards.length > 0 &&
       cards.every((k) => {

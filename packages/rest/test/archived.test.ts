@@ -4,6 +4,9 @@ import { HttpError } from "@githost/lib/http-error";
 import {
   BOUNDS,
   archivedRefs,
+  askRemoval,
+  confirmRemoval,
+  removalOf,
   archivedRemovals,
   keptSeq,
   removeArchived,
@@ -131,5 +134,59 @@ void describe("archived refs", () => {
     assert.notEqual(page.next, null);
     assert.ok(!/[0-9a-f]{40}/.test(JSON.stringify(page)));
     within(counts, BOUNDS.archivedRemovals, 3);
+  });
+
+  void it("removes a commit for good: asked, shown with what it lets go of, and confirmed by whom", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const asked = await askRemoval(deps, "mona", "kiosk", {
+      commit: "9".repeat(40),
+    });
+    assert.deepEqual(asked, { id: 4, state: "looking" });
+    assert.equal(collabCalls.at(-1)?.path, "/refs/kept/removals");
+    within(counts, BOUNDS.askRemoval, 2);
+    await assert.rejects(askRemoval(deps, "mona", "kiosk", {}), status(422));
+
+    const ready = await removalOf(deps, "mona", "kiosk", "4");
+    assert.deepEqual(ready, {
+      id: 4,
+      state: "ready",
+      commit: "9".repeat(40),
+      look: {
+        in_the_way: [],
+        holding_total: 0,
+        broken_total: 0,
+        files_total: 1,
+        files_checked: 1,
+        files_unread: 0,
+        copies_total: 1,
+        copies_unread: 0,
+        copies: [
+          { sha: "b".repeat(40), path: "config/.env", held_at: "a".repeat(40) },
+        ],
+      },
+      lets_go: {
+        total: 2,
+        named: [
+          {
+            kind: "archived-ref",
+            archive: NAME,
+            ref: "refs/heads/topic",
+            replaced_at: "2026-12-14T09:30:05.000Z",
+            sha: "c".repeat(40),
+          },
+          { kind: "pull", number: 7, sha: "d".repeat(40) },
+        ],
+      },
+    });
+    await assert.rejects(removalOf(deps, "mona", "kiosk", "x"), status(404));
+    await assert.rejects(removalOf(deps, "mona", "kiosk", "5"), status(404));
+
+    const confirmed = await confirmRemoval(deps, "mona", "kiosk", "4");
+    assert.equal(confirmed.state, "confirmed");
+    assert.equal(
+      "confirmed_by" in confirmed ? confirmed.confirmed_by?.login : undefined,
+      "mona",
+    );
+    assert.equal(collabCalls.at(-1)?.path, "/refs/kept/removals/4/confirm");
   });
 });
