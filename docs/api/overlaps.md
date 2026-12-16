@@ -204,7 +204,7 @@ finished: failure, started by bo. You asked at 2026-12-15 22:10 UTC, and your re
 ```
 
 It's never folded into the thing's other notifications, and muting the issue or the repository
-doesn't silence it. If nothing has happened after 30 days, you're told that instead, and the watch
+doesn't silence it, though what you've muted still isn't pushed to your phone. If nothing has happened after 30 days, you're told that instead, and the watch
 ends.
 
 **If you're asleep, it wakes you,** whoever did the thing, as long as you have a budget with some
