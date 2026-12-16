@@ -604,6 +604,7 @@ describe("reclaim", () => {
     const second = started[3];
     if (second?.job.kind !== "scan" || second.job.reach === undefined)
       throw new Error("no scan between the rewrites");
+    const secondReach = second.job.reach;
     expect(rootsOf(second.job)).toContain(oid(10));
     await reportAndSwap(9264, second, {
       ok: true,
@@ -612,11 +613,11 @@ describe("reclaim", () => {
         packs: [live(p0, 0), live(p1, 400), live(p2, 0)],
         reachable: 27,
         missing: 0,
-        reach: second.job.reach,
+        reach: secondReach,
       },
     });
     await inRepo(9264, async (c) => {
-      expect(PacksSql.selectReach(c.sql)?.key).toBe(second.job.reach);
+      expect(PacksSql.selectReach(c.sql)?.key).toBe(secondReach);
       expect(PacksSql.selectReadable(c.sql).fresh).toEqual([]);
       // Then the rewrite has its turn again, collecting what it stored.
       await ReclaimOps.reclaim(c);
