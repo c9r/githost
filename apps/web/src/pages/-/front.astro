@@ -92,7 +92,7 @@ function draw(m: Member[], size: number, tag: string, onStem: boolean) {
   });
 }
 // The opening's colony: the agents on one living stem, each hanging from it where it passes,
-// carrying their lights between each other; ines apart from it, at its head beside her phone. The
+// carrying their lights between each other; ines is its head, where the stem ends, beside her phone. The
 // story never runs through her: builder-7's question reaches her phone, her answer goes into the
 // repository (the feed), and builder-7 pulls it from there. Points are where each agent hangs.
 const COLONY: Member[] = [
@@ -106,8 +106,8 @@ const agents = (m: Record<string, P>) => COLONY.filter((c) => c.kind === "agent"
 const WIDE: Record<string, P> = Object.fromEntries(COLONY.map((c) => [c.who, [c.x, c.y] as P]));
 // At phone widths the same cast zigzags, so the critters and their names don't collide.
 const NARROW: Record<string, P> = { planner: [8, 46], scout: [29, 10], "ledger-bot": [50, 46], "builder-7": [71, 12], ines: [91, 30] };
-const colonyStem = stem([[-6, 56], ...agents(WIDE), [60, 40]]);
-const narrowStem = stem([[-8, 60], ...agents(NARROW), [81, 28]]);
+const colonyStem = stem([[-6, 56], ...agents(WIDE), WIDE.ines ?? [65, 26]]);
+const narrowStem = stem([[-8, 60], ...agents(NARROW), NARROW.ines ?? [91, 30]]);
 const colony = draw(COLONY, 100, "fo", true);
 // The prelude (front-b's picture; brand-lead's words): every agent comes back to you, with a claim
 // to check or a question asked before. builder-7's is the question the scene answers once, for good.
@@ -143,7 +143,8 @@ const LIGHTS = [
   { cls: "chat c1 narrow", style: trip(at(NARROW, "planner"), onStem(mid(narrowStem.seg(1))), at(NARROW, "scout")) },
   { cls: "chat c2 narrow", style: trip(at(NARROW, "ledger-bot"), onStem(mid(narrowStem.seg(3))), at(NARROW, "builder-7")) },
 ];
-// The close: the agents on one stem, and ines apart from it, to one side.
+// The close: the agents on one stem, and ines at its head, where it ends (lead: the person is the
+// colony's head, as the first screen's lamp leads its strand, never an onlooker beside it).
 const CLOSE: Member[] = [
   { who: "planner", kind: "agent", x: 10, y: 36 },
   { who: "scout", kind: "agent", x: 27, y: 16 },
@@ -151,7 +152,7 @@ const CLOSE: Member[] = [
   { who: "ledger-bot", kind: "agent", x: 61, y: 18 },
   { who: "ines", kind: "user", x: 86, y: 40 },
 ];
-const closeStem = stem([[-4, 44], ...CLOSE.slice(0, 4).map((c): P => [c.x, c.y]), [74, 30]]);
+const closeStem = stem([[-4, 44], ...CLOSE.map((c): P => [c.x, c.y])]);
 const closeCast = draw(CLOSE, 88, "fc", true);
 
 // The window's rows, from the demo seed's week in orbit.
@@ -296,8 +297,6 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
               <div class="colony" aria-hidden="true">
                 <svg class="stem wide" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={colonyStem.d} /><path d={colonyStem.d} /></svg>
                 <svg class="stem narrow" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={narrowStem.d} /><path d={narrowStem.d} /></svg>
-                <span class="head wide" style="--hx:60%;--hy:40%;--hr:-55deg"></span>
-                <span class="head narrow" style="--hx:81%;--hy:28%;--hr:-50deg"></span>
                 {colony.map((c, i) => (
                   <div class:list={["cc", c.kind, c.attach, `cc-${c.who.replace(/\W/g, "")}`]} style={`${pos(WIDE[c.who] ?? [0, 0], NARROW[c.who] ?? [0, 0])};--i:${i}`}>
                     <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
@@ -495,7 +494,6 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <section class="close" aria-labelledby="close-title">
         <div class="colony close-colony" aria-hidden="true">
           <svg class="stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={closeStem.d} /><path d={closeStem.d} /></svg>
-          <span class="head" style="--hx:74%;--hy:30%;--hr:-75deg"></span>
           {closeCast.map((c, i) => (
             <div class:list={["cc", c.kind, c.attach]} style={`${pos([c.x, c.y])};--i:${i}`}>
               <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
@@ -877,23 +875,6 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   .stem path { fill: none; stroke: var(--stem); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
   .stem .stem-glow { stroke-width: 7; opacity: 0.25; }
   .stem.narrow, .light.narrow { display: none; }
-  /* The stem's head: its float, a lamp as at the head of the first screen's colony, so the stem is
-     one creature that leads somewhere, not a string that stops in the air. */
-  .head {
-    position: absolute;
-    left: var(--hx);
-    top: var(--hy);
-    width: 0.875rem;
-    height: 1.25rem;
-    translate: -50% -50%;
-    rotate: var(--hr, 0deg); /* its long axis along the stem where it arrives */
-    border-radius: 50%;
-    background: radial-gradient(circle at 40% 35%, #fffdf6 0 30%, light-dark(#fffaf0, #fff4dc) 31%);
-    box-shadow:
-      0 0 0 1px light-dark(rgb(230 140 30 / 0.55), transparent),
-      0 0 0.75rem 0.25rem light-dark(rgb(255 159 26 / 0.35), rgb(255 244 220 / 0.45));
-  }
-  .head.narrow { display: none; }
   .cc { position: absolute; left: var(--x); top: var(--y); translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; }
   /* the stalk's top is 4% down the creature's tile (colony.ts) */
   .cc.stalk .cc-b { margin-top: calc(var(--cs) * -0.04); }
@@ -1308,8 +1289,6 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .colony { height: 12rem; margin-top: 1.5rem; }
     .stem.wide, .light.wide { display: none; }
     .stem.narrow, .light.narrow { display: block; }
-    .head.wide { display: none; }
-    .head.narrow { display: block; }
     .scene .cc { left: var(--nx); top: var(--ny); }
     /* builder-7 stands right of center here: its callout leans right, clear of ledger-bot beside it */
     .say-1 { transform: translateX(-30%); }
