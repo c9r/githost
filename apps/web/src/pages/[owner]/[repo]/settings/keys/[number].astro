@@ -17,7 +17,7 @@ import { viewerCan } from "../../../../../lib/can";
 import { accountPath, iso, longDate, repoParam, repoSettingsPath, runPath } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { PASTE_AGAIN, callText, firstProblem, headerText, readKey, readTyped, readUntil, readWhere, refusal, samePlace, typedOf, type KeyProblems } from "../../../../../lib/keys-form";
-import { changeKey, giveKey, giveWorkflows, keyAgents, keyPage, keyUses, removeKey, takeKey, takeWorkflows, type KeyAct, type KeyTaken, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
+import { changeKey, giveKey, giveWorkflows, keyAgents, keyPage, keyPushers, keyUses, removeKey, takeKey, takeWorkflows, type KeyAct, type KeyTaken, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
 import Icon from "../../../../../components/Icon.astro";
 import Time from "../../../../../components/Time.astro";
 import { repoPage } from "../../../../../lib/repo/page";
@@ -160,12 +160,17 @@ const agentTaken = key.taken !== null && key.taken.agent !== null && !users.some
   : undefined;
 const wfConfirm = q.get("confirm") === "workflows" && key.workflows === null && posted === undefined ? "give" : q.get("confirm") === "take-workflows" && key.workflows !== null ? "take" : undefined;
 /** Exactly as broad as Repo's rule (keys-store): runs it trusts with secrets, any branch, not a fork's pull request. */
+// Who can push here, for the confirmation: exact, or left out (design-head, keys-lead).
+const pushers = wfConfirm === "give" ? await keyPushers(services, found) : null;
+const counted = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`;
+const pushersText = (p: { people: number; agents: number }) =>
+  p.agents === 0 ? counted(p.people, "person", "people") : `${counted(p.people, "person", "people")} and ${counted(p.agents, "agent", "agents")}`;
 const wfReach = `Any workflow in ${repo} can use it, on any branch pushed here, but not a fork’s pull request.`;
 const may = open === "give" ? await keyAgents(services, found) : { logins: [], more: false };
 const has = new Set(users.map((u) => u.login));
 const choices = may.logins.filter((l) => !has.has(l));
 const who = (a: KeyAct) => (a.byViewer ? "You" : (a.by ?? "Someone who’s gone"));
-const from = (u: KeyUser) => `From ${u.fromViewer ? "you" : (u.from ?? "someone who’s gone")}`;
+const from = (u: KeyUser) => `Given by ${u.fromViewer ? "you" : (u.from ?? "someone who’s gone")}`;
 const now = Date.now();
 // Who used it: loaded on press (`?uses=1`), never with a form open, so the page stays at its ceiling (+2:
 // the record and its agents' names). A key nothing has used has no record to load.
@@ -246,7 +251,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                   <p class="set-row-h">Workflows in this repository</p>
                   <p class="set-row-d">{wfReach}</p>
                   {key.workflows === null && key.taken !== null && key.taken.agent === null && <p class="set-row-d">{key.taken.transferred ? <>Their use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it away <Time at={key.taken.at} />.</>}</p>}
-                  {key.workflows !== null && <p class="set-row-d">From {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <>, {key.workflows.until <= now ? "ended" : "until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>}. {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
+                  {key.workflows !== null && <p class="set-row-d">Given by {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <> · {key.workflows.until <= now ? "Ended" : "Until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>} · {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
                   <KeyWhy id="key-wf-why" why={wfRefused} />
                 </div>
               </div>
@@ -256,7 +261,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
             </div>
             {wfConfirm === "give" && (
               <Confirm id="wf" title={`Let workflows in ${repo} use ${key.name}?`} action={here} value="workflows" confirm="Let them use it" cancel={`${here}#who`} neutral>
-                {wfReach}{" "}{where.calls === null ? "Any request is allowed, so a workflow may be able to get the key itself." : "Its jobs never get the key."}
+                Anyone who can push to {repo} can write a workflow that uses it{pushers === null ? "." : <>: <a href={repoSettingsPath(repo, "access")}>{pushersText(pushers)}</a> today.</>}{" "}{where.calls === null ? "Any request there is allowed, so a workflow may be able to get the key itself. A fork’s pull request can’t use it." : "Its jobs use it without ever holding it, and a fork’s pull request can’t use it."}
                 <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
               </Confirm>
             )}
@@ -277,7 +282,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                     <IdentityMark name={u.login ?? "?"} kind={u.login === undefined ? "unknown" : "Bot"} size={32} />
                     <div class="set-row-main">
                       <p class="set-row-h">{u.login === undefined ? "An agent that’s gone" : <a class="set-name" href={accountPath(u.login, "Bot")}>{u.login}</a>}</p>
-                      <p class="set-row-d">{from(u)}{u.until !== null && <>, {u.until <= now ? "ended" : "until"} <time datetime={iso(u.until)}>{longDate(u.until)}</time></>}{u.mayPassOn && ", and may pass it on"}. {u.lastUsedAt === null ? "Not used yet" : <>Used <Time at={u.lastUsedAt} /></>}</p>
+                      <p class="set-row-d">{from(u)}{u.until !== null && <> · {u.until <= now ? "Ended" : "Until"} <time datetime={iso(u.until)}>{longDate(u.until)}</time></>}{u.mayPassOn && " · May pass it on"} · {u.lastUsedAt === null ? "Not used yet" : <>Used <Time at={u.lastUsedAt} /></>}</p>
                     </div>
                   </div>
                   {taking !== u && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take&agent=${String(u.agentId)}#take`} aria-label={`Take away from ${shown(u)}`}>Take away…</Button></div>}
@@ -320,7 +325,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
             </div>
             <div class="set-foot"><Button href={`${here}#who`}>Cancel</Button><Button type="submit" variant="primary" name="action" value="give">Let it use the key</Button></div>
           </form>
-        )) : <div class="set-foot key-foot"><Button href={`${here}?give=1#give`}>Let an agent use it</Button></div>}
+        )) : <div class="set-foot key-foot"><Button size="sm" href={`${here}?give=1#give`}>Let an agent use it</Button></div>}
       </div>
       <p class="key-meta">Agents can use keys only while they run on githost.</p>
     </section>
@@ -328,9 +333,9 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
     <section class="set-sec" aria-labelledby="uses-h" id="uses">
       <h2 id="uses-h">Who used it</h2>
       {key.lastUsedAt === null ? (
-        <p class="set-sub key-never">Nothing has used it yet. A key nothing uses is one to think about removing.</p>
+        <div class="set-sheet"><p class="set-empty key-never">Nothing has used it yet. A key nothing uses is one to think about removing.</p></div>
       ) : uses === null ? (
-        <p class="set-sub">Last used <Time at={key.lastUsedAt} />. <a href={usesPath(null)}>Show who used it</a></p>
+        <div class="set-sheet"><p class="set-empty">Last used <Time at={key.lastUsedAt} />. <a href={usesPath(null)}>Show who used it</a></p></div>
       ) : (
         <>
           <p class="set-sub">{refusedToday > 0 ? <>Refused {times(refusedToday)} in the last day{refusedWhy !== null ? <>: {refusedWhy}</> : ", for the reasons below"}. Nothing was sent those times.</> : <>Last used <Time at={key.lastUsedAt} />. An hour to a row, latest first.</>}</p>

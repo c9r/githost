@@ -4,6 +4,7 @@
 //
 // Bounds, in subrequests: keysList 4 (the keys, whether there are workflow secrets, the asks, the names);
 // keyPage 2 (the key, the names), and with the agents it can be given to 1 more (the Tenant's people);
+// keyPushers 2 (the Tenant's people, the agents' names);
 // saveKey, changeKey, removeKey, takeKey, giveWorkflows and takeWorkflows 1; giveKey 2 (the directory's agent, then Repo); keyUses 2
 // (the record, then the agents' names); keyAsks 2 (the asks, then the agents' names); answerAsk and
 // declineAsk 1.
@@ -313,6 +314,47 @@ export async function keyUses(
     })),
     after: a.after,
   };
+}
+
+const PUSH_ROLES: ReadonlySet<string> = new Set(["write", "maintain", "admin"]);
+
+/**
+ * How many people and agents can push here, by any route (role, team, grant), so whoever lets workflows
+ * use a key knows who that reaches; null when the Tenant's one page doesn't hold them all, rather than a
+ * guess (2: the Tenant's people, then the agents' names, to leave out retired and revoked ones).
+ */
+export async function keyPushers(
+  s: Services,
+  r: FoundRepo,
+): Promise<{ readonly people: number; readonly agents: number } | null> {
+  const e = await s.env();
+  const a = await s.withSeal((on) => {
+    s.budget.spend("tenant people");
+    return Tenant.people(
+      { TenantDomain: e.TenantDomain, token: on ?? undefined },
+      { tenantId: r.view.repo.tenantId },
+      { repoId: r.repoId, affiliation: "all", after: null, limit: 100 },
+    );
+  });
+  if (a.next !== null) return null;
+  const shut = new Set(a.shutOut.map((x) => x.accountId));
+  // An agent acts with at most its maker's role here: limitedBy is that cap, or null for none.
+  const pushes = a.people.filter(
+    (p) =>
+      !shut.has(p.accountId) &&
+      PUSH_ROLES.has(p.role) &&
+      (p.limitedBy === null ||
+        (p.limitedBy.role !== null && PUSH_ROLES.has(p.limitedBy.role))),
+  );
+  const agentIds = pushes.map((p) => p.accountId).filter((id) => isAgentId(id));
+  const n = await names(s, agentIds);
+  const agents = agentIds.filter((id) => {
+    const agent = n.agents.get(id);
+    return (
+      agent !== undefined && agent.retiredAt === undefined && !agent.revoked
+    );
+  }).length;
+  return { people: pushes.length - agentIds.length, agents };
 }
 
 /** The agents with a role here, by login, and whether the Tenant's one page left some out. */

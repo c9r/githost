@@ -8742,7 +8742,7 @@ jobs:
       );
       const one = await get(gave.location!);
       expect(
-        text(one.html).includes("From you") &&
+        text(one.html).includes("Given by you") &&
           one.html.includes(">ada/ada-bot<"),
         "the key's page doesn't say who may use it",
       );
@@ -8785,7 +8785,12 @@ jobs:
         wfAsking.status === 200 &&
           text(wfAsking.html).includes(
             "Let workflows in ada/e2e-new use TIDEWATER_KEY?",
-          ),
+          ) &&
+          // What it means for people, counted exactly and linked to who they are.
+          /Anyone who can push to ada\/e2e-new can write a workflow that uses it: \d+ (person|people)( and \d+ agents?)? today\./.test(
+            text(wfAsking.html),
+          ) &&
+          wfAsking.html.includes('href="/ada/e2e-new/settings/access"'),
         `confirming workflows: ${wfAsking.status}`,
       );
       await audited(wfAsk, wfAsking.html);
