@@ -1081,12 +1081,18 @@ const HAPPENINGS: readonly (readonly [
     ["repo.forked", "repo", {}],
     ["statuses.created", "status", { oid: NEW }],
     ...each("issues", "issue", conversation),
-    ...each("issues", "issue", [
-      "sub_issue_added",
-      "sub_issue_removed",
-      "parent_issue_added",
-      "parent_issue_removed",
-    ]),
+    // The other end's number: a body names both issues whole, and none without it.
+    ...each(
+      "issues",
+      "issue",
+      [
+        "sub_issue_added",
+        "sub_issue_removed",
+        "parent_issue_added",
+        "parent_issue_removed",
+      ],
+      { issue: 1 },
+    ),
     ...each("issues", "issue-comment", [
       "comment_created",
       "comment_edited",
