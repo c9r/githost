@@ -122,6 +122,7 @@ export function repoIssueWrites(
               assignees: logins.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
             }),
         ...(u.milestone === undefined ? {} : { milestone: u.milestone }),
+        ...(u.type === undefined ? {} : { type: u.type }),
       };
       await onRepo(s, "repo issue edit", (a) =>
         IssuesClient.edit(a, repo.repoId, number, patch),
