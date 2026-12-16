@@ -157,6 +157,21 @@ export interface KeyWorkflows {
   readonly lastUsedAt: number | null;
 }
 
+/** The last use of a key that ended: whose, who ended it, and when. */
+export interface KeyTaken {
+  /** The agent's `owner/name` and id; null for the repository's workflows. */
+  readonly agent: {
+    readonly id: number;
+    readonly login: string | undefined;
+  } | null;
+  /** Who took it away; undefined for someone the directory has no more, or a transfer. */
+  readonly by: string | undefined;
+  readonly byViewer: boolean;
+  readonly at: number;
+  /** It ended when the repository changed hands, not because someone took it away. */
+  readonly transferred: boolean;
+}
+
 export interface KeyPage {
   readonly number: number;
   /** What a change names, so one made from an older version isn't saved. */
@@ -169,6 +184,8 @@ export interface KeyPage {
   readonly users: readonly KeyUser[];
   /** Given to the repository's workflows; null: no CI job may use it. */
   readonly workflows: KeyWorkflows | null;
+  /** The last use that ended; null: none has. */
+  readonly taken: KeyTaken | null;
   /** When anyone last sent a request with it; null: never. */
   readonly lastUsedAt: number | null;
 }
@@ -197,6 +214,12 @@ export async function keyPage(
     k.changedBy,
     ...k.users.flatMap(userIds),
     ...(k.workflows === null ? [] : [k.workflows.givenBy]),
+    ...(k.taken === null
+      ? []
+      : [
+          ...(k.taken.by === null ? [] : [k.taken.by]),
+          ...(k.taken.who.kind === "agent" ? [k.taken.who.id] : []),
+        ]),
   ]);
   return {
     number: k.number,
@@ -216,6 +239,19 @@ export async function keyPage(
             givenAt: k.workflows.givenAt,
             until: k.workflows.until,
             lastUsedAt: k.workflows.lastUsedAt,
+          },
+    taken:
+      k.taken === null
+        ? null
+        : {
+            agent:
+              k.taken.who.kind === "agent"
+                ? { id: k.taken.who.id, login: loginOf(n, k.taken.who.id) }
+                : null,
+            by: k.taken.by === null ? undefined : loginOf(n, k.taken.by),
+            byViewer: k.taken.by === s.viewerId,
+            at: k.taken.at,
+            transferred: k.taken.why === "repository-transferred",
           },
     lastUsedAt: k.lastUsedAt,
   };

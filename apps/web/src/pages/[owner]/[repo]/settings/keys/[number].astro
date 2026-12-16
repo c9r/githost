@@ -17,7 +17,7 @@ import { viewerCan } from "../../../../../lib/can";
 import { accountPath, iso, longDate, repoParam, repoSettingsPath, runPath } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { PASTE_AGAIN, callText, firstProblem, headerText, readKey, readTyped, readUntil, readWhere, refusal, samePlace, typedOf, type KeyProblems } from "../../../../../lib/keys-form";
-import { changeKey, giveKey, giveWorkflows, keyAgents, keyPage, keyUses, removeKey, takeKey, takeWorkflows, type KeyAct, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
+import { changeKey, giveKey, giveWorkflows, keyAgents, keyPage, keyUses, removeKey, takeKey, takeWorkflows, type KeyAct, type KeyTaken, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
 import Icon from "../../../../../components/Icon.astro";
 import Time from "../../../../../components/Time.astro";
 import { repoPage } from "../../../../../lib/repo/page";
@@ -153,6 +153,11 @@ const did: { title: string; text: string } | undefined =
   : undefined;
 const taking = q.get("confirm") === "take" ? users.find((u) => String(u.agentId) === q.get("agent")) : undefined;
 const removing = q.get("confirm") === "remove";
+// The last use that ended, said where it was (keys-door: not "yet" after a take-away).
+const tookBy = (t: KeyTaken) => (t.byViewer ? "You" : (t.by ?? "Someone who’s gone"));
+const agentTaken = key.taken !== null && key.taken.agent !== null && !users.some((u) => u.agentId === key.taken?.agent?.id)
+  ? { name: key.taken.agent.login ?? "an agent that’s gone", by: tookBy(key.taken), at: key.taken.at, transferred: key.taken.transferred }
+  : undefined;
 const wfConfirm = q.get("confirm") === "workflows" && key.workflows === null && posted === undefined ? "give" : q.get("confirm") === "take-workflows" && key.workflows !== null ? "take" : undefined;
 /** Exactly as broad as Repo's rule (keys-store): runs it trusts with secrets, any branch, not a fork's pull request. */
 const wfReach = `Any workflow in ${repo} can use it, on any branch pushed here, but not a fork’s pull request.`;
@@ -240,6 +245,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                 <div class="set-row-main">
                   <p class="set-row-h">Workflows in this repository</p>
                   <p class="set-row-d">{wfReach}</p>
+                  {key.workflows === null && key.taken !== null && key.taken.agent === null && <p class="set-row-d">{key.taken.transferred ? <>Their use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it away <Time at={key.taken.at} />.</>}</p>}
                   {key.workflows !== null && <p class="set-row-d">From {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <>, {key.workflows.until <= now ? "ended" : "until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>}. {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
                   <KeyWhy id="key-wf-why" why={wfRefused} />
                 </div>
@@ -261,7 +267,9 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
               </Confirm>
             )}
           </li>
-          {users.length === 0 && <li><p class="set-empty">{key.lastUsedAt === null ? "No agent may use it yet." : "No agent may use it now."}</p></li>}
+          {users.length === 0 && <li><p class="set-empty">{agentTaken === undefined ? (key.lastUsedAt === null ? "No agent may use it yet." : "No agent may use it now.") : agentTaken.transferred
+            ? <>No agent may use it now. {agentTaken.name}’s use ended when the repository changed hands, <Time at={agentTaken.at} />.</>
+            : <>No agent may use it now. {agentTaken.by} took it away from {agentTaken.name} <Time at={agentTaken.at} />.</>}</p></li>}
             {users.map((u) => (
               <li>
                 <div class="set-row">
