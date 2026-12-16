@@ -1013,7 +1013,8 @@ describe("an agent revoked or retired while its session runs", () => {
       );
     });
     expect(await newest()).toMatchObject({ id, state: "ended" });
-    await runDurableObjectAlarm(stubOf("agent"));
+    // The retire's own session/stop comes first, then the delivery.
+    for (let i = 0; i < 2; i++) await runDurableObjectAlarm(stubOf("agent"));
     expect(await grantTold()).toMatchObject({ grant: { repos: [] } });
   });
 
