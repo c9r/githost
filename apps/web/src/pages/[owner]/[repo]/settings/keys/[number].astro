@@ -154,8 +154,8 @@ const did: { title: string; text: string } | undefined =
 const taking = q.get("confirm") === "take" ? users.find((u) => String(u.agentId) === q.get("agent")) : undefined;
 const removing = q.get("confirm") === "remove";
 const wfConfirm = q.get("confirm") === "workflows" && key.workflows === null && posted === undefined ? "give" : q.get("confirm") === "take-workflows" && key.workflows !== null ? "take" : undefined;
-/** Exactly as broad as Repo's rule (keys-store): runs it trusts with secrets, any branch, not a fork's pull request. */
-const wfReach = `Any workflow in ${repo} can use it, on any branch pushed here, but not a fork’s pull request.`;
+/** Exactly as broad as Repo's rule (keys-store): runs it trusts with secrets, any branch, not a fork's pull request but for pull_request_target's. */
+const wfReach = `Any workflow in ${repo} can use it, on any branch pushed here, but not a fork’s pull request’s, except the default branch’s pull_request_target workflows, which run for anyone’s pull request.`;
 const may = open === "give" ? await keyAgents(services, found) : { logins: [], more: false };
 const has = new Set(users.map((u) => u.login));
 const choices = may.logins.filter((l) => !has.has(l));

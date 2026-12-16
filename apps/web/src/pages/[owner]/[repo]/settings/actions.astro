@@ -1,5 +1,5 @@
 ---
-// Repository settings, secrets and variables: what its workflows read as `secrets` and `vars`. For
+// Repository settings, Actions: secrets and variables, what its workflows read as `secrets` and `vars`. For
 // everyone who can write, as the API has it (so a writer who sees no other settings sees these). A
 // secret's value goes in and never comes back, a refused one included; a variable's is shown.
 // For an admin, whether pull_request_target runs here, and the workflow files that ask for it.
@@ -95,8 +95,8 @@ const last = Math.max(1, Math.ceil(variables.totalCount / VARIABLES_LISTED));
 const note = flash(Astro.url);
 const count = (n: number, one: string) => (n === 0 ? "None" : `${n} ${n === 1 ? one : `${one}s`}`);
 ---
-<SettingsLayout title="Secrets and variables" repo={{ name, detail: repo, openPulls: found.openPulls }} current="actions">
-  <PageHeader title="Secrets and variables" description="What this repository's workflows can read besides its files: passwords and keys as secrets, plain settings as variables." />
+<SettingsLayout title="Actions" repo={{ name, detail: repo, openPulls: found.openPulls }} current="actions">
+  <PageHeader title="Actions" description="What this repository's workflows can read besides its files, passwords and keys as secrets and plain settings as variables, and, for an admin, whether anyone's pull request may start pull_request_target." />
   <div class="stack-lg">
     {note && form === undefined && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 

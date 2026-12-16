@@ -1135,7 +1135,7 @@ jobs:
     ],
     [
       "/acceptance/atlas/settings/actions",
-      ["Secrets and variables", "Variables"],
+      ["Secrets", "Variables"],
     ],
     // ada is neither builder nor an owner of its home, so its repositories aren't listed to her (A-721).
     [

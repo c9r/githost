@@ -96,7 +96,7 @@ that agent. Branch protection can require it by name, unless the name is one git
 
 ## Secrets and forks
 
-Set secrets under **Settings › Secrets and variables**, with `gh secret set`, or with
+Set secrets under **Settings › Actions**, with `gh secret set`, or with
 `PUT …/actions/secrets/<NAME>` `{"value": "…"}`. Nobody can read a value back, and logs mask it.
 Settings that aren't secret go beside them as variables. It takes write access; the **Actions** tab
 links there too.
@@ -114,14 +114,22 @@ is refused and nothing waits. The run's page says why.
 
 `pull_request_target` is the exception, as on GitHub: it runs the **default branch's** workflow at
 its last commit for anyone's pull request, as the repository's own run, with its secrets and no
-approval. So a public repository holds it until an admin allows it under **Settings › Secrets and
-variables**, and each run it would have started fails, saying how. A private repository runs it,
-since only people who can read the repository can fork it. Whatever is allowed:
+approval. So a public repository holds it until an admin allows it under **Settings › Actions**,
+where the workflow files that ask for it are listed, and each run it would have started fails,
+saying how. A private repository runs it, since only people who can read the repository can fork
+it. Whatever is allowed:
 
-- its token is **read-only** unless the workflow's `permissions:` asks for more;
-- its jobs can't check out a fork's commits: githost lends them none, so `actions/checkout` of the
-  pull's head fails. GitHub's `allow-unsafe-pr-checkout` isn't supported yet;
-- it reads the default branch's cache but writes only a scope of its own, `refs/pull/<n>/target`.
+- its token is **read-only** unless the workflow's `permissions:` asks for more. Its secrets, and
+  the keys given to **Workflows in this repository**, reach it as they reach a push's run;
+- githost lends its jobs none of a fork's commits, so the pull's head can't be checked out from this
+  repository (GitHub's `allow-unsafe-pr-checkout` isn't supported). A workflow that fetches the fork
+  itself, with `actions/checkout`'s `repository:` or a plain `git fetch`, runs a stranger's code
+  with your secrets;
+- the pull's title, body and branch name (`github.event.pull_request.title`, `.body`, `.head.ref`,
+  `github.head_ref`) are the opener's words. Inside `${{ }}` in a `run:` they're shell commands
+  with your secrets: pass them through `env:` instead;
+- it reads its own cache scope, `refs/pull/<n>/target`, then its base branch's and the default
+  branch's, and writes only its own.
 
 ## Related
 
