@@ -50,7 +50,7 @@ import { noEngine } from "./engine-fake.ts";
 import { NO_JOBS } from "./jobs-fake.ts";
 import { NO_PLANNER } from "./planner-fake.ts";
 import { NO_BEACON } from "./beacon-fake.ts";
-import { NO_CROSS_REFS } from "./cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./webhooks-fake.ts";
 import { recorded } from "../../src/repo/acting.ts";
 
@@ -91,6 +91,7 @@ const onBranches = (
 const ports: Repo.Ports = {
   beacon: NO_BEACON,
   crossRefs: NO_CROSS_REFS,
+  projectFacts: NO_PROJECTS,
   webhooks: NO_WEBHOOKS,
   forks: unusedForks,
   jobs: NO_JOBS,

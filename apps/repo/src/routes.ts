@@ -15,6 +15,7 @@ import {
   IMPORTS_SERVICE_ROUTES,
 } from "./imports/imports-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
+import { PROJECT_ITEMS_ROUTES } from "./project-items/project-items-routes.ts";
 import { ANSWERS_ROUTES } from "./answers/answers-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { SAID_ROUTES } from "./said/said-routes.ts";
@@ -54,6 +55,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
   RepoDomain: [
     ...REPO_ROUTES,
     ...ISSUES_ROUTES,
+    ...PROJECT_ITEMS_ROUTES,
     ...PULLS_ROUTES,
     ...GIT_OBJECT_ROUTES,
     ...IMPORTS_OBJECT_ROUTES,
