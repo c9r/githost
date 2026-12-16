@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `pnpm selfhost:system`: provision and deploy the split system (config/workers.ts: eight Workers)
+// `pnpm selfhost`: provision and deploy the split system (config/workers.ts: eight Workers)
 // on the operator's Cloudflare account, as one instance under one hostname. The switch's deploy:
 // no compatibility with what an instance ran before (no version record, stops, contract check or
 // rollback floor). A new prefix is a new instance; what an older prefix holds is left for the
@@ -28,7 +28,9 @@
 // claims), one step per run, refusing a step whose wait isn't over. The key set keeps where it stands.
 //
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
-// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
+// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing. An
+// image the registry doesn't hold yet gets a placeholder too, and the plan fails, after building,
+// if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -59,7 +61,7 @@ import {
 } from "../config/resources.ts";
 import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
 import { buildWasm, lock } from "./build.ts";
-import { buildAndPush } from "./selfhost/build-image.ts";
+import { buildAndPush, buildProblem } from "./selfhost/build-image.ts";
 import {
   authProfile,
   isNotFound,
@@ -470,6 +472,8 @@ const reg = registry(`https://${REG}`, {
   auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
 });
 const images: Record<string, string> = {};
+/** What would stop the deploy this plan stands for, said once the plan has built everything. */
+const planStops: string[] = [];
 for (const w of WORKERS)
   for (const c of prod[w.role].containers) {
     const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
@@ -481,6 +485,8 @@ for (const w of WORKERS)
       say(
         `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
       );
+      const problem = buildProblem(dockerfile);
+      if (problem !== null) planStops.push(`${c.key}'s image: ${problem}`);
       continue;
     }
     if (m === null) {
@@ -817,6 +823,10 @@ for (const role of order) {
   say(`  ${workerName(role)}: built`);
 }
 if (plan) {
+  if (planStops.length > 0)
+    fail(
+      `nothing was created or uploaded, but the deploy would stop:\n  ${planStops.join("\n  ")}`,
+    );
   step("Plan complete");
   say("  nothing was created or uploaded");
   process.exit(0);

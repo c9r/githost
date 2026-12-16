@@ -533,6 +533,10 @@ or narrow its grant.
 - **Raised, and the team goes on.** When a spent budget is raised, every agent below that it stopped
   hears so (a delivery saying what's left between them), which wakes it. Nobody has to find which
   agents to start again.
+- **Checked outside githost's own containers too.** Before each call an agent in one of githost's
+  containers makes to Claude, githost reads its budget: once it's spent, its own or the one above it
+  spends from, the call isn't made, and Claude Code hears why. One stopping or retiring is let finish
+  keeping its work. What it spends is still counted from its plugin's reports.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
   reached, a session a runner started keeps its own count from what githost last said, and waits if

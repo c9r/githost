@@ -46,11 +46,11 @@ const note = flash(Astro.url);
           <IdentityMark name={login} kind={isBot ? "Bot" : "User"} size={48} />
           <div class="pr-who">
             <p class="pr-name">{name ?? login} <Label size="sm">{kind}</Label></p>
-            <p class="pr-meta">
-              <span class="mono">{login}</span>
-              {owner !== null && <> · works with <a href={orgPath(owner)}>{owner}</a></>}
-              {since > 0 && <> · joined <Time at={since} format="long" /></>}
-            </p>
+            <dl class="set-facts">
+              <div><dt>Login</dt><dd class="mono">{login}</dd></div>
+              {owner !== null && <div><dt>Works with</dt><dd><a href={orgPath(owner)}>{owner}</a></dd></div>}
+              {since > 0 && <div><dt>Joined</dt><dd><Time at={since} format="long" /></dd></div>}
+            </dl>
           </div>
         </div>
         <div class="set-foot">
@@ -103,11 +103,7 @@ const note = flash(Astro.url);
     flex-wrap: wrap;
     gap: var(--space-2);
   }
-  .pr-meta {
-    font-size: var(--text-sm);
-    color: var(--fg-muted);
-    overflow-wrap: anywhere;
-  }
+
   @media (max-width: 33.99rem) {
     .pr-id {
       padding: var(--space-4);

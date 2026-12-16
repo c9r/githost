@@ -1,6 +1,6 @@
 // The pack aspect's tables (migrations/packs): packs, pack_garbage, receives, pack_work, pack_jobs,
-// and reclaim's pack_live and pack_job_roots. Every write here runs inside the caller's transactionSync (a commit, an expiry, a
-// swap), never on its own.
+// reclaim's pack_live and pack_job_roots. Every write here runs inside the caller's transactionSync (a
+// commit, an expiry, a swap), never on its own.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
@@ -14,6 +14,7 @@ import migration0004 from "../../migrations/packs/0004-reclaim.sql";
 import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import migration0006 from "../../migrations/packs/0006-receive-listed.sql";
 import migration0007 from "../../migrations/packs/0007-stray.sql";
+import type * as Repo from "../repo/repo.ts";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -1174,6 +1175,7 @@ export {
   copyRootsPage,
   countJobRoots,
   selectRootMoved,
+  REMOVAL_ROOTS,
   selectRootsPage,
   nameStray,
   reachStray,

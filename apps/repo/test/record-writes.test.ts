@@ -245,6 +245,7 @@ function owner(): CanAnswer {
     pushes: true,
     withheld: [],
     bypass: null,
+    skipped: [],
     act: actOf(OWNER, null, { login: "octo", role: "admin" }),
     on: () => null,
     refs: [],
