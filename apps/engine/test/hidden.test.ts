@@ -35,6 +35,37 @@ function inChunks(bytes: Uint8Array, size: number): ReadableStream {
 }
 
 void describe("an answer with words taken out", () => {
+  void it("passes a slow stream's first bytes straight through when no encoding is declared", async () => {
+    // An event stream or long poll sends its headers, then its first bytes a long time later. With no
+    // encoding to decide, hidden() must not gather any bytes first: the first chunk has to reach the
+    // program as soon as the service sends it, even when it's shorter than a compression mark.
+    let release = (): void => {};
+    const rest = new Promise<void>((r) => {
+      release = r;
+    });
+    let sentFirst = false;
+    const body = new ReadableStream({
+      async pull(c) {
+        if (!sentFirst) {
+          sentFirst = true;
+          c.enqueue(new TextEncoder().encode("hi\n")); // three bytes, under any mark
+          return;
+        }
+        await rest; // the remainder comes only once the test allows it
+        c.close();
+      },
+    });
+    const answer = await hidden(new Response(body), WORDS);
+    const reader = answer.body?.getReader();
+    assert.ok(reader !== undefined);
+    const first = await reader.read(); // must resolve before `release` is called
+    const chunk = first.value as Uint8Array | undefined;
+    assert.ok(chunk !== undefined);
+    assert.equal(new TextDecoder().decode(chunk), "hi\n");
+    release();
+    await reader.cancel();
+  });
+
   void it("has none of them and is as long, wherever the chunks break", async () => {
     const text = `${WORDS[0]}.${WORDS[1]}${WORDS[0]} AAAAAAAAAAAAAB made-up-key-01 ${WORDS[2]}made-up-ke`;
     const want = WORDS.reduce(

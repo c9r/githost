@@ -142,12 +142,17 @@ function isZlib(head: Uint8Array): boolean {
  *   unknown token), and a chain of more than one encoding, of which we'd undo only the outer and search the
  *   rest while they're still compressed. Refusing is a 502 the caller sees, never a key searched blind.
  */
-function readOf(head: Uint8Array, encoding: string): HiddenRead {
-  const named = encoding
+/** The encodings a content-encoding header names, lowercased, with the no-op `identity` dropped. */
+function encodingsOf(encoding: string): string[] {
+  return encoding
     .toLowerCase()
     .split(",")
     .map((token) => token.trim())
     .filter((token) => token !== "" && token !== "identity");
+}
+
+function readOf(head: Uint8Array, encoding: string): HiddenRead {
+  const named = encodingsOf(encoding);
   if (named.length === 0) return { how: "as-is" };
   if (named.length > 1) return { how: "refuse" };
   const one = named[0];
@@ -189,33 +194,39 @@ async function hidden(
         value,
       ),
     );
+  // The body starred, kept to its length when one is true of it (a resumed download, a range read it, and
+  // starring leaves the length untouched). The runtime drops a streamed answer's length without this.
+  const starred = (body: ReadableStream<Uint8Array>): Response => {
+    const stars = body.pipeThrough(starring(words));
+    const length = headers.get("content-length");
+    return new Response(
+      length === null ? stars : stars.pipeThrough(sized(Number(length))),
+      { status: response.status, statusText: response.statusText, headers },
+    );
+  };
   if (response.body === null)
     return new Response(null, {
       status: response.status,
       statusText: response.statusText,
       headers,
     });
+  // No encoding declared: the bytes are the payload, so they're starred as they stream, without first
+  // gathering any. A service that sends its headers and then its events slowly (an event stream, a long
+  // poll) must not be held waiting for bytes that decide nothing here.
+  const encoding = headers.get("content-encoding") ?? "";
+  if (encodingsOf(encoding).length === 0) return starred(response.body);
+  // An encoding is declared: look at the first bytes to decide whether we can undo it or must refuse.
   const [head, body] = await peek(response.body);
-  const read = readOf(head, headers.get("content-encoding") ?? "");
+  const read = readOf(head, encoding);
   if (read.how === "refuse") {
     await body.cancel();
     return undefined;
   }
-  // What we decode here is no longer the encoding the header names, and no longer that length; both go. A
-  // body passed as it is keeps its length, for the programs that read it (a resumed download, a range) —
-  // starring leaves the length untouched, so it stays true.
-  let text = body;
-  if (read.how === "decompress") {
-    text = body.pipeThrough(new DecompressionStream(read.format));
-    headers.delete("content-encoding");
-    headers.delete("content-length");
-  }
-  const stars = text.pipeThrough(starring(words));
-  const length = headers.get("content-length");
-  return new Response(
-    length === null ? stars : stars.pipeThrough(sized(Number(length))),
-    { status: response.status, statusText: response.statusText, headers },
-  );
+  // What we decode is no longer the encoding the header names, nor that length; both go.
+  if (read.how !== "decompress") return starred(body);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  return starred(body.pipeThrough(new DecompressionStream(read.format)));
 }
 
 /**
