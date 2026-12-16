@@ -5,7 +5,13 @@
 // The types and grouping lib/repo/people.ts reads the Tenant into.
 
 export type ExactRole = "admin" | "maintain" | "write" | "triage" | "read";
-export type SourceKind = "owner" | "org" | "team" | "direct" | "maker";
+export type SourceKind =
+  | "owner"
+  | "org"
+  | "team"
+  | "direct"
+  | "maker"
+  | "grant";
 export interface PersonSource {
   kind: SourceKind;
   /** A team's slug (kind "team"). */
@@ -20,7 +26,10 @@ export interface Person {
   type: "User" | "Bot";
   /** An agent's owner: "builder-7 for ines"; undefined for a person or an ownerless agent. */
   owner: string | undefined;
-  role: ExactRole;
+  /** What it may do here: for an agent, at most what `cappedBy` leaves it (null: nothing). */
+  role: ExactRole | null;
+  /** For an agent: who above it holds less here, and so caps its role. */
+  cappedBy?: string | undefined;
   /** Highest role first. */
   sources: PersonSource[];
   /** A direct grant's ref patterns; undefined for every ref. */
@@ -28,7 +37,7 @@ export interface Person {
   /** A direct grant's folders and files; undefined for every path. */
   paths?: string[] | undefined;
 }
-export type GroupKey = "admin" | "write" | "read";
+export type GroupKey = "admin" | "write" | "read" | "none";
 export interface PeopleGroup {
   key: GroupKey;
   title: string;
@@ -50,11 +59,13 @@ export interface PeoplePage {
 const GROUPS: readonly {
   key: GroupKey;
   title: string;
-  roles: readonly ExactRole[];
+  roles: readonly (ExactRole | null)[];
 }[] = [
   { key: "admin", title: "Admin", roles: ["admin"] },
   { key: "write", title: "Write", roles: ["maintain", "write"] },
   { key: "read", title: "Read", roles: ["triage", "read"] },
+  // An agent granted here whom someone above caps to nothing: listed, so the cap is said.
+  { key: "none", title: "No access", roles: [null] },
 ];
 
 /** People in their groups, each by login; empty groups left out. */
