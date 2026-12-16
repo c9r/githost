@@ -22,6 +22,8 @@ import {
   type EngineSecrets,
   engineInbound,
   engineProxyKey,
+  containerKey,
+  type ContainerKey,
   kidOf,
   secretsFrom,
   mintEgress,
@@ -1433,21 +1435,19 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c === undefined) return this.standIn(path, size, headers, body);
     // Past the running class's limits (its disk, by bytes): stop it once no call is using it, and
     // this call starts the class that holds the repository.
-    // A Container started before EngineDomain kept its kid: on the ring's first, since no rotation
-    // switches before the release that keeps it is deployed.
-    if (c.running && this.ctx.storage.kv.get("container-kid") === undefined) {
-      const first = kidOf(engineSecrets(this.env.SERVICE_KEYS)[0]);
-      if (first !== undefined) this.ctx.storage.kv.put("container-kid", first);
-    }
+    const key = this.containerKey();
+    // A Container started before EngineDomain kept its kid: the ring's first (containerKey).
+    if (c.running && key.keep && key.kid !== undefined)
+      this.ctx.storage.kv.put("container-kid", key.kid);
     if (c.running && outgrown(this.running(), size)) this.stop(c);
     // Started on a key a rotation has since switched from: start it again on the ring's first at the
     // first moment no call is open, which cuts nothing, long before retire (6 h on). One still on the
     // retired key never had such a moment: it's stopped as an outgrown one is, its calls drained
     // first (STOP_WAIT_MS), since nothing can call it otherwise.
-    else if (c.running && this.containerKeyRetired()) this.stop(c);
+    else if (c.running && key.retired) this.stop(c);
     else if (
       c.running &&
-      this.containerKeyOld() &&
+      key.old &&
       this.quiesce.idle() &&
       // A polled job (check, reaches, index) runs between calls: wait for it, as the memory
       // restart does, rather than drop it and its disk.
@@ -1541,31 +1541,20 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return this.stopping !== null;
   }
 
-  /** Whether the running Container was started on a key no longer in the engine's ring. */
-  private containerKeyRetired(): boolean {
-    const kid: unknown = this.ctx.storage.kv.get("container-kid");
-    return (
-      typeof kid === "string" &&
-      !engineSecrets(this.env.SERVICE_KEYS).some((s) => kidOf(s) === kid)
-    );
-  }
-
-  /** Whether the running Container was started on a key that no longer signs (a rotation's switch). */
-  private containerKeyOld(): boolean {
-    const kid: unknown = this.ctx.storage.kv.get("container-kid");
-    return (
-      typeof kid === "string" &&
-      kid !== kidOf(engineSecrets(this.env.SERVICE_KEYS)[0])
+  /** The running Container's key against the ring now (egress-auth.ts containerKey). */
+  private containerKey(): ContainerKey {
+    return containerKey(
+      this.ctx.storage.kv.get("container-kid"),
+      engineSecrets(this.env.SERVICE_KEYS),
     );
   }
 
   /** GITHOST_ENGINE_SECRET as the running Container holds it: from the key it was started on. */
   private async inbound(): Promise<string> {
-    const kid: unknown = this.ctx.storage.kv.get("container-kid");
     return await engineInbound(
       secretsFrom(
         engineSecrets(this.env.SERVICE_KEYS),
-        typeof kid === "string" ? kid : undefined,
+        this.containerKey().kid,
       ),
     );
   }

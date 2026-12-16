@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  containerKey,
   engineInbound,
   type EngineSecrets,
   kidOf,
@@ -56,5 +57,42 @@ void describe("restarting onto a new key", () => {
     assert.ok(!q.idle());
     q.end();
     assert.ok(q.idle());
+  });
+});
+
+void describe("containerKey", () => {
+  void it("reads a Container from before the kid was kept as on the ring's first, and keeps it", () => {
+    // The first call after the deploy: no switch can have happened yet.
+    assert.deepEqual(containerKey(undefined, before), {
+      kid: "k1",
+      keep: true,
+      old: false,
+      retired: false,
+    });
+    // Kept then, it's read as k1 after the switch, and restarted onto k2 at its first idle moment.
+    assert.deepEqual(containerKey("k1", switched), {
+      kid: "k1",
+      keep: false,
+      old: true,
+      retired: false,
+    });
+  });
+
+  void it("says when a retire has removed its key", () => {
+    assert.deepEqual(containerKey("k1", ["k2:new"]), {
+      kid: "k1",
+      keep: false,
+      old: true,
+      retired: true,
+    });
+    assert.deepEqual(containerKey("k2", switched), {
+      kid: "k2",
+      keep: false,
+      old: false,
+      retired: false,
+    });
+    // Anything but a string kept is none.
+    assert.equal(containerKey(7, before).keep, true);
+    assert.equal(containerKey(undefined, []).kid, undefined);
   });
 });
