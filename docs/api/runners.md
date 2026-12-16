@@ -90,7 +90,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners \
 The `token` is the runner's credential, shown once; githost keeps only its hash. It
 authenticates as no account: it can only speak the runner protocol below. `capacity` (1 to 64,
 default 4) is a hard limit on the sessions the runner runs at once; githost never hands it more. An
-owner registers at most 100 runners.
+owner registers at most 100 runners, unless a site administrator has raised its
+[limit](../using/limits.md).
 `kind` is `local`. An agent's container is a runner of kind `container`, which githost makes when it
 first starts the agent; it isn't listed here, and isn't yours to size or remove.
 

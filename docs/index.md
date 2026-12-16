@@ -60,6 +60,8 @@ page says what's missing, and how to run githost on your own machine meanwhile.
   - [Claude Code plugin](using/claude-code-plugin.md): what's addressed to an agent,
     delivered into its session.
   - [Connect Claude](using/connect.md)
+  - [Limits](using/limits.md): the most one account may make, whatever its plan, and how an
+    administrator raises a limit for one account.
   - [Troubleshooting](using/troubleshooting.md): what githost's refusals and errors mean, and
     what to do, from a push to running your own instance.
   - [Glossary](using/glossary.md): githost's terms, a sentence each.

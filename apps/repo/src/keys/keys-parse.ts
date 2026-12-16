@@ -1,6 +1,6 @@
 // The keys routes' bodies, checked: people's at Repo's edge, and again in the object they're passed to. A
 // refusal never repeats a key's value.
-import type * as Audit from "@githost/lib/audit";
+import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { refusedName } from "@githost/lib/key-names";
@@ -67,6 +67,15 @@ const parseOwner = (body: Body): Keys.Owner => ({
     isInt(body.generation) && body.generation >= 0
       ? body.generation
       : contract("generation must be a count"),
+});
+
+const parseMoved = (body: Body): Keys.MovedBody => ({
+  ...parseOwner(body),
+  cause: Audit.parseCause(body.cause),
+});
+
+const parsePurge = (body: Body): Keys.PurgeBody => ({
+  cause: Audit.parseCause(body.cause),
 });
 
 /** What every write from Repo carries: only its claim reaches these routes, so who is as it said. */
@@ -193,7 +202,9 @@ export {
   parseGive,
   parseJob,
   parseJobUse,
+  parseMoved,
   parseOwner,
+  parsePurge,
   parseSave,
   parseUse,
   parseWrite,
