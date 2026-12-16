@@ -114,8 +114,9 @@ action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest",
 the actor is left out).
 
 **Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
-the repository is the organization's and the writer is its member (so a CI job's own token tells none). It counts in an issue's or a pull
-request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
+the repository is the organization's and the writer is its member (so a CI job's own token tells
+none). Where the owner has an agent of that name, `@owner/name` is the agent, as its link shows. It
+counts in an issue's or a pull request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
 submitted. An edited body tells only the teams it adds, and an edited comment tells no one. Everyone
 on a team is told: the first 100 people with the write, the rest within moments.
 
