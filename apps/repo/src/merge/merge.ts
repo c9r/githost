@@ -157,6 +157,8 @@ interface CheckState {
    * of it exists (a status, or a check run posted through the API): shown, and it doesn't count.
    */
   readonly state: "pending" | "success" | "failure" | "reported";
+  /** A reported context's reporter, by login as they posted it; null when not known. */
+  readonly reportedBy?: string | null | undefined;
 }
 
 /** PUT /pulls/:n/auto-merge. */
