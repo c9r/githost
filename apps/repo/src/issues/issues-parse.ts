@@ -313,6 +313,9 @@ function parsePromotion(body: unknown): {
 }
 
 /** POST /issues/:n/cross-references: the source as another Repo sends it (issues-xref.ts). */
+/** The longest sentence a cross-reference carries (issues-xref.ts MAX_SENTENCE). */
+const MAX_SENTENCE = 300;
+
 function parseCrossReference(body: unknown): CrossRefsPort.Source {
   const b = record(body);
   const title = str(b["title"], "title");
@@ -323,6 +326,7 @@ function parseCrossReference(body: unknown): CrossRefsPort.Source {
     number: id(b["number"], "number"),
     title,
     isPull: bool(b["isPull"], "isPull"),
+    sentence: str(b["sentence"], "sentence").slice(0, MAX_SENTENCE),
   };
 }
 

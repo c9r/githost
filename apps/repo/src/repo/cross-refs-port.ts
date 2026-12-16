@@ -8,6 +8,8 @@ interface CrossRefSource {
   readonly number: number;
   readonly title: string;
   readonly isPull: boolean;
+  /** The sentence that names the target, as written (issues-xref.ts sentenceAt): its subscribers hear it. */
+  readonly sentence: string;
 }
 
 interface CrossRefsPort {

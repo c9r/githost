@@ -21,6 +21,7 @@ import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RecordClient from "@githost/repo/record-client";
+import { MAX_READABLE, readable } from "@githost/repo/reads";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
@@ -134,19 +135,62 @@ function commentView(
   };
 }
 
+/** Where a cross-reference came from: this repository, or one the caller reads, by name. */
+interface Sources {
+  readonly here: { readonly id: number; readonly name: string };
+  /** Of the others, those the caller reads: owner/name by id. */
+  readonly read: ReadonlyMap<number, string>;
+}
+
 function itemView(
   item: Issues.TimelineItem,
   named: Named,
+  sources: Sources,
 ): Record<string, unknown> {
   if (item.kind === "comment")
     return { kind: "comment", ...commentView(item.comment, named) };
-  const { data } = item.event;
+  const { data, source } = item.event;
+  const from =
+    source === null
+      ? undefined
+      : source.repoId === sources.here.id
+        ? sources.here.name
+        : sources.read.get(source.repoId);
   return {
     kind: "event",
     event: data.event,
     actor: loginOf(named, item.event.actor?.accountId ?? null),
     at: iso(item.event.at),
+    // A cross-reference's source, only where the caller reads it; otherwise only that it's hidden.
+    ...(source === null
+      ? {}
+      : from === undefined
+        ? { source: "in a repository you can't read" }
+        : {
+            source: {
+              repo: from,
+              number: source.number,
+              title: source.title,
+              pull_request: source.isPull,
+            },
+          }),
   };
+}
+
+/** The other repositories the window's cross-references come from, at most MAX_READABLE. */
+function sourceRepos(
+  items: readonly Issues.TimelineItem[],
+  here: number,
+): number[] {
+  const ids = new Set<number>();
+  for (const i of items)
+    if (
+      i.kind === "event" &&
+      i.event.source !== null &&
+      i.event.source.repoId !== here
+    )
+      ids.add(i.event.source.repoId);
+  return [...ids].slice(0, MAX_READABLE);
 }
 
 function itemIds(item: Issues.TimelineItem): number[] {
@@ -156,6 +200,9 @@ function itemIds(item: Issues.TimelineItem): number[] {
       ? []
       : [item.event.actor.accountId];
 }
+
+/** The purpose of the readable read that names a cross-reference's source. */
+const READS_PURPOSE = "reads";
 
 const issues: Tool = {
   name: "issues",
@@ -314,9 +361,10 @@ const issue: Tool = {
   ),
   annotations: { title: "Read an issue", ...READ },
   purpose: COLLAB_PURPOSE,
-  otherPurposes: [INBOX_PURPOSE],
-  // The directory batch, the page, and on a first read what agents said and the Inbox's mark; the names.
-  bound: 5,
+  otherPurposes: [INBOX_PURPOSE, READS_PURPOSE],
+  // The directory batch, the page, and on a first read what agents said and the Inbox's mark; the names;
+  // which other repositories its cross-references come from the caller reads (only when there are any).
+  bound: 6,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -343,6 +391,30 @@ const issue: Tool = {
       ...items.flatMap(itemIds),
       ...(said ?? []).map((s) => s.agentId),
     ]);
+    const others = sourceRepos(items, repoId);
+    const read =
+      others.length === 0
+        ? new Map<number, string>()
+        : new Map(
+            (
+              await ctx.call(
+                "repo",
+                (token) =>
+                  readable(
+                    { RepoService: ctx.bindings.RepoService, token },
+                    { names: [], ids: others },
+                  ),
+                READS_PURPOSE,
+              )
+            ).found.map((f) => [
+              f.repo.repoId,
+              f.repo.ownerLogin + "/" + f.repo.name,
+            ]),
+          );
+    const sources: Sources = {
+      here: { id: repoId, name: r.owner + "/" + r.name },
+      read,
+    };
     if (from === undefined)
       await ctx.call(
         "repo",
@@ -396,7 +468,7 @@ const issue: Tool = {
       timeline: {
         total: t.total,
         from: from ?? 0,
-        items: items.map((i) => itemView(i, named)),
+        items: items.map((i) => itemView(i, named, sources)),
         ...gap,
       },
     });

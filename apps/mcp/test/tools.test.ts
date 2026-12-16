@@ -2327,6 +2327,91 @@ describe("the issue tools", () => {
     });
   });
 
+  it("issue names a cross-reference's source where the caller reads it, and only says so where it doesn't", async () => {
+    const xref = (eventId: number, repoId: number, number: number) => ({
+      kind: "event",
+      event: {
+        eventId,
+        issue: 7,
+        actor: null,
+        at: Date.UTC(2026, 11, 2),
+        data: { event: "cross-referenced" },
+        source: {
+          repoId,
+          number,
+          title: "From " + String(repoId),
+          isPull: false,
+          state: null,
+          draft: null,
+          mergedAt: null,
+        },
+      },
+    });
+    const w = fakeWorld({
+      repo: (s) => {
+        const a = repoAnswer(s);
+        if (s.path !== "/issues/7/page") return a;
+        const page = Object(a.body);
+        const items = [xref(1, 501, 3), xref(2, 502, 4), xref(3, 999, 5)];
+        return {
+          ...a,
+          body: {
+            ...page,
+            timeline: {
+              total: items.length,
+              head: items,
+              headNext: null,
+              middle: null,
+              tailFrom: items.length,
+              tail: [],
+            },
+          },
+        };
+      },
+      reads: (s) =>
+        s.path === "/reads/readable"
+          ? {
+              status: 200,
+              body: {
+                found: [
+                  {
+                    asked: 502,
+                    repo: { repoId: 502, ownerLogin: "hubot", name: "kiosk" },
+                  },
+                ],
+              },
+            }
+          : answerFor(s),
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const sent = w.repoCalls().filter((c) => c.path === "/reads/readable");
+    // One read, for the other repositories only.
+    expect(sent.map((c) => at(c.body, "ids"))).toEqual([[502, 999]]);
+    expect(
+      (
+        at(
+          r.body,
+          "result",
+          "structuredContent",
+          "timeline",
+          "items",
+        ) as unknown[]
+      ).map((i) => at(i, "source")),
+    ).toEqual([
+      { repo: "mona/kiosk", number: 3, title: "From 501", pull_request: false },
+      {
+        repo: "hubot/kiosk",
+        number: 4,
+        title: "From 502",
+        pull_request: false,
+      },
+      "in a repository you can't read",
+    ]);
+  });
+
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
     const file = {
       path: "issues/flaky.md",

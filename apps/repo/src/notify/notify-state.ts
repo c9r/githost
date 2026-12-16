@@ -84,6 +84,16 @@ function subjectChange(
       const n = commentsOf(sql, row);
       return facet("comments", String(n - 1), String(n));
     }
+    // Named from another issue: the line quotes the sentence (slots-ops.ts "referenced").
+    case "issues.cross_referenced": {
+      const ref: Inbox.Referenced = {
+        here: p.here === true,
+        number: typeof p.sourceNumber === "number" ? p.sourceNumber : 0,
+        title: typeof p.sourceTitle === "string" ? p.sourceTitle : "",
+        words: typeof p.sentence === "string" ? p.sentence : "",
+      };
+      return facet("referenced", "", JSON.stringify(ref));
+    }
     case "issues.comment_deleted":
     case "pulls.review_comment_deleted": {
       const n = commentsOf(sql, row);

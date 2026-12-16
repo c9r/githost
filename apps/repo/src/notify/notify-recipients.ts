@@ -44,6 +44,8 @@ const AUTHOR_REASON: Partial<Readonly<Record<Events.Type, Inbox.Reason>>> = {
   "issues.opened": "author",
   "pulls.opened": "author",
   "issues.comment_created": "comment",
+  // Named from another issue: its author, assignees and subscribers hear the sentence.
+  "issues.cross_referenced": "subscribed",
   "pulls.review_submitted": "comment",
   "pulls.review_comment_created": "comment",
   "issues.closed": "state_change",
@@ -115,7 +117,11 @@ function notifies(type: Events.Type, told: number): boolean {
 /** Who took part hears what's said and done next: not an edit, an assignment or a push. */
 function heardByParticipants(type: Events.Type): boolean {
   const reason = AUTHOR_REASON[type];
-  return reason === "comment" || reason === "state_change";
+  return (
+    reason === "comment" ||
+    reason === "state_change" ||
+    type === "issues.cross_referenced"
+  );
 }
 
 /** Subscribed by taking part: heard as a commenter, as before subscriptions. */
@@ -149,12 +155,9 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
             TOOK_PART.has(p.reason) ? "comment" : "subscribed",
           );
   }
-  // One who unsubscribed hears only what names them.
-  for (const id of input.unsubscribed) {
-    const r = out.get(id);
-    if (r === "author" || r === "comment" || r === "state_change")
-      out.delete(id);
-  }
+  // One who unsubscribed hears only what names them: a mention here, or (below) the event naming them.
+  for (const id of input.unsubscribed)
+    if (out.get(id) !== "mention") out.delete(id);
   if (input.named !== null && namedReason !== undefined)
     out.set(input.named, namedReason);
   for (const m of input.teamMentions)

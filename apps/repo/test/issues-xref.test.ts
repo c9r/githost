@@ -85,9 +85,36 @@ describe("cross-references: what a body names", () => {
           "Not https://example.com/acme/api#4, not a/b/c#5, not xacme/api#6x, not acme/api#0.",
       ),
     ).toEqual([
-      { owner: "acme", name: "api", number: 12 },
-      { owner: "octo-org", name: "web.site", number: 3 },
+      {
+        owner: "acme",
+        name: "api",
+        number: 12,
+        sentence: "See acme/api#12 and Acme/API#12, also octo-org/web.site#3.",
+      },
+      {
+        owner: "octo-org",
+        name: "web.site",
+        number: 3,
+        sentence: "See acme/api#12 and Acme/API#12, also octo-org/web.site#3.",
+      },
     ]);
+  });
+
+  it("keeps the sentence that names each, on one line, cut around the reference when it's long", () => {
+    expect(
+      IssuesXref.ownRefsOf(
+        "Intro line.\nThe cron runs twice, so #3 is wrong about one server. Another sentence.",
+      ),
+    ).toEqual([
+      {
+        number: 3,
+        sentence: "The cron runs twice, so #3 is wrong about one server.",
+      },
+    ]);
+    const long = "x ".repeat(400) + "see #5 " + "y ".repeat(400);
+    const [ref] = IssuesXref.ownRefsOf(long);
+    expect(ref?.sentence.length).toBeLessThanOrEqual(300);
+    expect(ref?.sentence).toContain("see #5");
   });
 
   it("doesn't read references in code spans or fenced blocks", () => {
@@ -95,7 +122,7 @@ describe("cross-references: what a body names", () => {
       IssuesXref.crossRefsOf(
         "In `acme/api#1`, and\n```\nacme/api#2\n```\nbut acme/api#3.",
       ),
-    ).toEqual([{ owner: "acme", name: "api", number: 3 }]);
+    ).toMatchObject([{ owner: "acme", name: "api", number: 3 }]);
   });
 
   it("seeks a target's cross-references by source, not by reading every event", async () => {
@@ -144,11 +171,13 @@ describe("cross-references: out of a public repository", () => {
       const out: IssuesXref.OutMessage = {
         type: "issues/xref-out",
         by: owner.actor,
-        refs: [
-          { owner: "acme", name: "api", number: 7 },
-          { owner: "acme", name: "missing", number: 2 },
-          { owner: "acme", name: "self", number: 1 },
-        ],
+        act: ActsSql.put(access.context.sql, owner.act),
+        refs: [7, 2, 1].map((number, i) => ({
+          owner: "acme",
+          name: ["api", "missing", "self"][i] ?? "",
+          number,
+          sentence: "Needs acme/api#7, acme/missing#2 and acme/self#1.",
+        })),
         source: { number: issue.number, title: "Wire it up", isPull: false },
       };
       expect(payloads(access, "issues/xref-out")).toEqual([out]);
@@ -165,6 +194,7 @@ describe("cross-references: out of a public repository", () => {
           title: "Wire it up",
           isPull: false,
           repoId: 1001,
+          sentence: "Needs acme/api#7, acme/missing#2 and acme/self#1.",
         },
       };
       expect(payloads(access, "issues/xref-send")).toEqual([send]);
@@ -223,7 +253,10 @@ describe("cross-references: within the repository", () => {
       IssuesXref.ownRefsOf(
         "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.\n```\n#10\n",
       ),
-    ).toEqual([3, 4]);
+    ).toEqual([
+      { number: 3, sentence: "Fixes #3, then (#4) and #3." },
+      { number: 4, sentence: "Fixes #3, then (#4) and #3." },
+    ]);
     const many = Array.from({ length: 30 }, (_, i) => "#" + String(i + 1));
     expect(IssuesXref.ownRefsOf(many.join(" "))).toHaveLength(20);
   });

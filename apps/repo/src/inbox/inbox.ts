@@ -133,7 +133,19 @@ interface DoneFacet {
   readonly why: string;
 }
 
+/**
+ * Another issue or pull request named this one (issues-xref.ts): this repository's own (`here`) or a
+ * public one's, by its number and title then, with the sentence that named it.
+ */
+interface Referenced {
+  readonly here: boolean;
+  readonly number: number;
+  readonly title: string;
+  readonly words: string;
+}
+
 type Change =
+  | ({ readonly kind: "referenced" } & Referenced)
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
   | { readonly kind: "comments"; readonly count: number }
@@ -717,6 +729,7 @@ interface RetiredBody {
 }
 
 export type {
+  Referenced,
   Quiet,
   Subscription,
   MarkBody,

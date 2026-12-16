@@ -9,6 +9,13 @@ import type { Account } from "./users.ts";
 
 /** One change to a subject since its reader last saw it (Inbox.Change). */
 export type ChangeFacts =
+  | {
+      readonly kind: "referenced";
+      readonly here: boolean;
+      readonly number: number;
+      readonly title: string;
+      readonly words: string;
+    }
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
   | { readonly kind: "comments"; readonly count: number }
@@ -817,6 +824,8 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
         : String(c.count) + " new comments";
     case "mentioned":
       return reason === "mention" ? undefined : "you were mentioned";
+    case "referenced":
+      return "mentioned in #" + String(c.number) + ": " + c.words;
     case "edited":
       return EDITED[c.field];
     case "state":

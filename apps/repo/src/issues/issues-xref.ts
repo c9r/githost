@@ -2,8 +2,9 @@
 // pull request puts a `cross-referenced` event on it, once per source.
 //
 // `#n` is this repository's: the event is written with the body, in its transaction, at most
-// MAX_OWN_REFS of them (a text naming more is a list, not a reference). It notifies no one, as on
-// GitHub: a body that means someone to look names them.
+// MAX_OWN_REFS of them (a text naming more is a list, not a reference). The issue's subscribers hear
+// it, with the sentence that named it (sentenceAt), so whoever's work it bears on meets it there
+// (docs/api/issues.md "Subscriptions").
 //
 // `owner/name#n` written in a public repository (cross-repo-titles) tells that repository, which
 // records the event with the source's title as it was then. Only public sources tell, as the
@@ -20,6 +21,7 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as RecordEvent from "../events/record.ts";
 import type * as CrossRefsPort from "../repo/cross-refs-port.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesSql from "./issues-sql.ts";
@@ -44,6 +46,45 @@ interface CrossRef {
   readonly owner: string;
   readonly name: string;
   readonly number: number;
+  /** The sentence that names it. */
+  readonly sentence: string;
+}
+
+/** The most characters of the sentence a cross-reference carries. */
+const MAX_SENTENCE = 300;
+
+/**
+ * The sentence of `text` around the reference at `at` (to `end`): from the last sentence end or line
+ * break before it to the next after it, on one line, cut around the reference to MAX_SENTENCE.
+ */
+function sentenceAt(text: string, at: number, end: number): string {
+  const before = text.slice(0, at);
+  const start =
+    Math.max(
+      before.lastIndexOf("\n"),
+      ...[". ", "! ", "? "].map((p) => {
+        const i = before.lastIndexOf(p);
+        return i === -1 ? -1 : i + 1;
+      }),
+    ) + 1;
+  const after = text.slice(end);
+  const stops = ["\n", ". ", "! ", "? "]
+    .map((p) => after.indexOf(p))
+    .filter((i) => i !== -1);
+  const stop = stops.length === 0 ? text.length : end + Math.min(...stops) + 1;
+  const whole = text.slice(start, stop).replace(/\s+/g, " ").trim();
+  if (whole.length <= MAX_SENTENCE) return whole;
+  // Too long: the reference, with as much on each side as fits.
+  const ref = at - start;
+  const from = Math.max(
+    0,
+    Math.min(ref - MAX_SENTENCE / 2, whole.length - MAX_SENTENCE),
+  );
+  return (
+    (from > 0 ? "…" : "") +
+    whole.slice(from, from + MAX_SENTENCE - 2).trim() +
+    "…"
+  );
 }
 
 /** The source as a write knows it, before its repository's id is added. */
@@ -51,6 +92,12 @@ interface WrittenSource {
   readonly number: number;
   readonly title: string;
   readonly isPull: boolean;
+}
+
+/** One of this repository's issues a body names, with the sentence that names it. */
+interface OwnRef {
+  readonly number: number;
+  readonly sentence: string;
 }
 
 interface XrefOutMessage {
@@ -77,13 +124,16 @@ function prose(text: string): string {
 }
 
 /** The issues of this repository `text` names as `#n`, once each, in order, at most MAX_OWN_REFS. */
-function ownRefsOf(text: string): number[] {
-  const out = new Set<number>();
-  for (const m of prose(text).matchAll(OWN_REF)) {
-    out.add(Number(m[1]));
+function ownRefsOf(text: string): OwnRef[] {
+  const plain = prose(text);
+  const out = new Map<number, string>();
+  for (const m of plain.matchAll(OWN_REF)) {
+    const n = Number(m[1]);
+    if (!out.has(n))
+      out.set(n, sentenceAt(plain, m.index, m.index + m[0].length));
     if (out.size === MAX_OWN_REFS) break;
   }
-  return [...out];
+  return [...out].map(([number, sentence]) => ({ number, sentence }));
 }
 
 /**
@@ -91,14 +141,20 @@ function ownRefsOf(text: string): number[] {
 function crossRefsOf(text: string): CrossRef[] {
   const seen = new Set<string>();
   const out: CrossRef[] = [];
-  for (const m of prose(text).matchAll(CROSS_REF)) {
+  const plain = prose(text);
+  for (const m of plain.matchAll(CROSS_REF)) {
     const [, owner = "", name = "", n = ""] = m;
     const number = Number(n);
     if (!Number.isSafeInteger(number)) continue;
     const key = (owner + "/" + name).toLowerCase() + "#" + n;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ owner, name, number });
+    out.push({
+      owner,
+      name,
+      number,
+      sentence: sentenceAt(plain, m.index, m.index + m[0].length),
+    });
     if (out.length === MAX_CROSS_REFS) break;
   }
   return out;
@@ -117,7 +173,8 @@ function outgoing(
   now: number,
 ): void {
   const own = { ...source, repoId: context.entity.repoId };
-  for (const n of ownRefsOf(text)) received(context, n, own, now, by);
+  for (const r of ownRefsOf(text))
+    received(context, r.number, { ...own, sentence: r.sentence }, now, by);
   // Not public: only a name that may be this repository's own is looked up, and nothing is sent.
   const self = context.entity.name.toLowerCase();
   const refs = crossRefsOf(text).filter(
@@ -157,7 +214,11 @@ async function outStep(
       const target = ids.get((r.owner + "/" + r.name).toLowerCase());
       if (target === undefined) continue;
       if (target === own) {
-        const source = { ...message.source, repoId: own };
+        const source = {
+          ...message.source,
+          repoId: own,
+          sentence: r.sentence,
+        };
         received(context, r.number, source, now, {
           actor: message.by,
           act: message.act,
@@ -170,7 +231,7 @@ async function outStep(
         type: "issues/xref-send",
         target,
         number: r.number,
-        source: { ...message.source, repoId: own },
+        source: { ...message.source, repoId: own, sentence: r.sentence },
       };
       QueueSql.enqueue(context.sql, send, {
         priority: Queue.PRIORITY_BACKGROUND,
@@ -209,7 +270,8 @@ function received(
   },
 ): boolean {
   return context.storage.transactionSync(() => {
-    if (IssuesSql.selectRow(context.sql, number) === undefined) return false;
+    const row = IssuesSql.selectRow(context.sql, number);
+    if (row === undefined) return false;
     const here = source.repoId === context.entity.repoId;
     if (
       !(here && source.number === number) &&
@@ -219,7 +281,29 @@ function received(
         source.repoId,
         source.number,
       )
-    )
+    ) {
+      // Its subscribers hear it, with the sentence: the source is this repository or a public one,
+      // since nothing else tells (outgoing), so whoever reads this issue may read the words.
+      RecordEvent.event(
+        context,
+        {
+          type: "issues.cross_referenced",
+          actor: by.actor,
+          subject: {
+            kind: row.isPull !== 0 ? "pull" : "issue",
+            id: String(number),
+          },
+          payload: {
+            sourceRepoId: source.repoId,
+            sourceNumber: source.number,
+            sourceTitle: source.title,
+            here,
+            sentence: source.sentence,
+          },
+        },
+        now,
+        by === null ? "stranger" : "writer",
+      );
       IssuesSql.insertEvent(
         context.sql,
         number,
@@ -235,6 +319,7 @@ function received(
         },
         now,
       );
+    }
     return true;
   });
 }

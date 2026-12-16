@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import type * as Notify from "../src/notify/notify.ts";
 import * as NotifyRecipients from "../src/notify/notify-recipients.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
@@ -257,6 +258,78 @@ describe("notify at ingest: the recorder", () => {
       ...other,
       ["inbox:" + String(AGENT)]: "send",
     });
+  });
+
+  it("tells an issue's subscribers, a status's agent too, of a reference from another, with its sentence, until it closes", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const b = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "One server runs it" }, mentions: [] },
+        T0,
+      ).number;
+      // The agent named B in a status (said-ops.ts keep), and the owner unsubscribed from it.
+      IssuesSql.subscribe(sql, b, [AGENT], "status", T0);
+      IssuesSql.watchIssue(sql, b, OTHER, true, T0);
+      IssuesSql.watchIssue(sql, b, OTHER, false, T0);
+      const a = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Billing" }, mentions: [] },
+        T0,
+      ).number;
+      const after = EventsSql.lastSeq(sql);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        {
+          number: a,
+          body:
+            "Checked the cron.\nIt runs on two servers, so #" +
+            String(b) +
+            " is wrong. More later.",
+          mentions: [],
+        },
+        T0 + 1,
+      );
+      const referenced = recordAll(access, after);
+      // Closed, its subscribers hear the close and nothing after.
+      IssuesOps.editIssue(
+        access,
+        person,
+        { number: b, patch: { state: "closed" }, mentions: [] },
+        T0 + 2,
+      );
+      const closedAt = EventsSql.lastSeq(sql);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: b, body: "Late word.", mentions: [] },
+        T0 + 3,
+      );
+      return { referenced, late: recordAll(access, closedAt) };
+    });
+    const x = out.referenced.find((e) => e.type === "issues.cross_referenced");
+    // B's author and the agent subscribed by its status; not the owner, who wrote it and unsubscribed.
+    expect(told(x?.puts ?? [])).toEqual({
+      ["inbox:" + String(PERSON)]: "subscribed",
+      ["inbox:" + String(AGENT)]: "subscribed",
+      ["inbox:" + String(OWNER)]: "look",
+    });
+    const toAgent = x?.puts.find((p) => p.dest === "inbox:" + String(AGENT));
+    const facet =
+      toAgent?.item.type === "inbox/delivery"
+        ? toAgent.item.delivery.state?.now["referenced"]
+        : undefined;
+    expect(JSON.parse(facet ?? "{}")).toEqual({
+      here: true,
+      number: 2,
+      title: "Billing",
+      words: "It runs on two servers, so #1 is wrong.",
+    });
+    const late = out.late.find((e) => e.type === "issues.comment_created");
+    expect(told(late?.puts ?? [])["inbox:" + String(AGENT)]).toBeUndefined();
   });
 
   it("tells the author of a close as a state change", async () => {
