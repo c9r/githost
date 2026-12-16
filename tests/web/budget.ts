@@ -114,7 +114,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/similar.ts": 5, // the shell's 2, the repository (2), the similar issues
   "[owner]/[repo]/settings/actions.astro": 7, // the branches page's calls, plus the secrets' names and a page of variables, and the variable being changed or a write
   "[owner]/[repo]/settings/branches/index.astro": 4,
-  "[owner]/[repo]/settings/branches/[...pattern].astro": 7, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
+  "[owner]/[repo]/settings/branches/[...pattern].astro": 8, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design); a save, its one PUT of the rule
   "[owner]/[repo]/settings/index.astro": 6,
   "[owner]/[repo]/settings/keys/index.astro": 7, // the keys, whether workflows have secrets and the names, plus the shell's and page's fixed calls
   "[owner]/[repo]/settings/keys/new.astro": 6, // a save, and the list once more when its name is taken
