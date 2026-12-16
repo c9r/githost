@@ -378,6 +378,21 @@ function mcpResource(env: { readonly MCP_ORIGIN: string }): string {
   return env.MCP_ORIGIN.trim().replace(/\/+$/, "") + "/mcp";
 }
 
+/**
+ * Whether `named` (a client's `resource`) is mcp: its URL, or the one at mcp.<host>, mcp's first
+ * address, which still answers and whose metadata names itself. Either way the grant is for
+ * mcpResource, so one token works at both.
+ */
+function namesMcp(
+  env: { readonly MCP_ORIGIN: string },
+  named: string,
+): boolean {
+  const resource = mcpResource(env);
+  if (named === resource) return true;
+  const own = new URL(resource);
+  return named === own.protocol + "//mcp." + own.host + "/mcp";
+}
+
 /** What a live access token stands on: its grant, and when the token itself ends. */
 interface Standing {
   readonly grant: ConnectorSql.GrantRow;
@@ -451,6 +466,7 @@ export {
   grants,
   issueCode,
   mcpResource,
+  namesMcp,
   parseCodeBody,
   parseTokenBody,
   revoke,
