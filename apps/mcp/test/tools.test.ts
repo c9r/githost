@@ -4585,6 +4585,51 @@ describe("the decision tools", () => {
     ]);
   });
 
+  it("decide waits for the record to read the answer, so reading it back straight after finds it", async () => {
+    const BLOB = "e".repeat(40);
+    let reads = 0;
+    const w = fakeWorld({
+      repo: (q) => {
+        if (q.path === "/commits")
+          return {
+            status: 201,
+            body: {
+              commit: "f".repeat(40),
+              tree: "a".repeat(40),
+              old: HEAD,
+              blobs: { "decisions/ship.md": BLOB },
+            },
+          };
+        if (q.path.startsWith("/record/file?path=decisions")) {
+          reads += 1;
+          const c = decisionConversation("decisions/ship.md") as {
+            file: object;
+          };
+          // Before the commit, and on the first read after it, the record hasn't caught up.
+          return reads < 3
+            ? { status: 200, body: c }
+            : {
+                status: 200,
+                body: {
+                  ...c,
+                  file: { ...c.file, oid: BLOB },
+                  after: { told: [], replies: [] },
+                },
+              };
+        }
+        return repoAnswer(q);
+      },
+      reads: answerFor,
+    });
+    const r = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      option: "yes",
+    });
+    expect(at(r.body, "result", "structuredContent", "recorded")).toBe(true);
+    expect(reads).toBe(3);
+  }, 15_000);
+
   it("decide refuses whom the file doesn't ask, and an answer that isn't an option, before writing", async () => {
     const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
     const notAsked = await callTool(w, w.accounts.person.token, "decide", {
