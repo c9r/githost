@@ -957,6 +957,7 @@ describe("a job and the agent that set its run going", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       },
       retiredAt: Date.now() + 60_000,
     });
