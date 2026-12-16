@@ -1468,7 +1468,7 @@ const FORKS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/forks/routes.ts:316",
     check: "Main checks no path grants or linear history on merge-upstream.",
-    system: "apps/repo/src/forks/forks-upstream.ts:159",
+    system: "apps/repo/src/forks/forks-upstream.ts:164",
     anchor:
       "// A path-limited writer: the change's paths, checked as a push's would be",
     status: "different",
@@ -1482,7 +1482,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:316",
     check:
       "Push hooks judge a merge-upstream's sync as they judge a push of it.",
-    system: "apps/repo/src/forks/forks-upstream.ts:222",
+    system: "apps/repo/src/forks/forks-upstream.ts:227",
     anchor: "const judged = await PushHooksWrite.judgeWrite",
     status: "same",
     how: "[G-fork-25] Same since rev-git's hooks-wire: merge-upstream judges the sync that moves the branch as a push of it by the caller (PushHooksWrite.judgeWrite over the engine's push-hooks of the merge's own pack), a refusal a 422 with the hooks' lines and the branch unmoved; the runs land with the ref (commitWrite). Who may change .githost/ is the next row.",
@@ -1505,7 +1505,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:310",
     check: 'CAS on the branch: "moved meanwhile" gets 409.',
-    system: "apps/repo/src/forks/forks-upstream.ts:339",
+    system: "apps/repo/src/forks/forks-upstream.ts:343",
     anchor: "if (RefsSql.select(sql, ref)?.oid !== ours)",
     status: "same",
     how: "[G-fork-26] The system also reserves storage (hold, :205-243), which main doesn't.",
@@ -1648,7 +1648,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:7578",
     check:
       'A deleted head fork: base pulls are marked "unknown repository", at most 5 links per event, plus a check by storage key on read. No packs move.',
-    system: "apps/repo/src/forks/forks-adopt.ts:51",
+    system: "apps/repo/src/forks/forks-adopt.ts:57",
     anchor: "async function adoptStep(",
     status: "different",
     how: "[G-fork-38] As strong (F2 fixed in 1c6979000 and b17a5fa76): a deleted head's pulls are marked in steps of HEAD_GONE_STEP 100; only a public head's packs are listed in the base, and a private head's pulls are adopted one by one, the engine storing only what each pull's head reaches beyond the base (main's forks/adopt.ts). Main linked at most 5 per event.",
@@ -3093,7 +3093,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:64",
     check: "an agent can't fund itself.",
-    system: "apps/auth/src/budget/budget-ops.ts:480",
+    system: "apps/auth/src/budget/budget-ops.ts:510",
     anchor: "if (AccountOps.isSelf(access))",
     status: "same",
     how: "[G-ci-91] ",
@@ -3105,7 +3105,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/budget-routes.ts:68",
     check:
       "an agent funds only agents it made, out of its own headroom (allot first)",
-    system: "apps/auth/src/budget/budget-ops.ts:469",
+    system: "apps/auth/src/budget/budget-ops.ts:499",
     anchor: 'caller.opened.claims.acting.kind === "for"',
     status: "same",
     how: "[G-ci-92] SYSTEM also needs a full credential to fund (351).",
@@ -3116,7 +3116,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:85",
     check: "an owner of the org that owns the agent may fund it.",
-    system: "apps/auth/src/budget/budget-ops.ts:461",
+    system: "apps/auth/src/budget/budget-ops.ts:491",
     anchor:
       "async function requireFunder(access: Account.ContextAccess): Promise<number> {",
     status: "different",
@@ -3128,7 +3128,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:5098",
     check: "a retired agent isn't funded (422)",
-    system: "apps/auth/src/budget/budget-ops.ts:506",
+    system: "apps/auth/src/budget/budget-ops.ts:536",
     anchor:
       'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
     status: "same",
@@ -3212,7 +3212,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:31",
     check:
       'the charge unit is each job\'s run time rounded up to a whole minute (at least 1), excluding carried jobs and the "(runner)" job.',
-    system: "apps/repo/src/ci/ci-runs-sql.ts:689",
+    system: "apps/repo/src/ci/ci-runs-sql.ts:716",
     anchor: "SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000))",
     status: "same",
     how: "[G-ci-101] Same since ci-attempts-1 (a2d5a83ad in f8f82df5c): each job's run time rounded up to a whole minute (at least 1) on its own, jobs carried from an earlier attempt (started before it) and the fork-approval stand-in excluded.",

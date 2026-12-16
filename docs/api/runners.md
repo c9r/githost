@@ -468,10 +468,16 @@ agent's session waits, and messages don't wake it until it's funded. Its tokens 
 holds one can still push and call the API. To end its access, revoke the token or the agent,
 or narrow its grant.
 
-- **Given with the grant.** `POST /api/v3/user/agents` takes `grant.budget_usd`. A person's agents
-  may have one or not; an agent with a budget gives every agent it makes one, out of its own
-  headroom, as a grant only narrows. Headroom is `budget − spent − allotted`, where `allotted` is
-  what it handed down.
+- **Given with the grant, or not.** `POST /api/v3/user/agents` takes `grant.budget_usd`, and an agent
+  may be made without one. An agent that gives another a budget of its own sets it aside out of the one
+  it spends from. Headroom is `budget − spent − allotted`, where `allotted` is what it handed on.
+- **One budget for the agents below.** An agent made by an agent, with no budget of its own, spends
+  from its maker's. So a budget set on a lead holds everyone below it, agents made before it included,
+  and what each spends is in that budget's ledger under its name (`spends_from` in
+  `GET /api/v3/users/<agent>/budget` says whose an agent spends from). Given a budget of its own, it
+  spends from that from then on, and so do the agents under it. When a budget's agent retires, those
+  under it spend from its maker's.
+- **No number, no limit.** Where nobody has set a number, spending is recorded and nothing stops it.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
   request asks first, subagents' and workflows' too. Near the end, subagents stop and the session is
   told to save its work with what's left. Then nothing more is sent: the session and its files stay,
@@ -488,8 +494,9 @@ or narrow its grant.
   back, githost never hears of it.
 - **No plugin, no run.** A runner says in its report whether it can keep a budget (`budgets`): githostd
   can when `plugin_dir` in its `config.json` is an absolute path to githost's `plugins/githost`. An
-  agent with a budget isn't started, renewed or resumed on one that can't: 422 `no-plugin`, and a
-  session being renewed goes on. An agent without a budget runs either way.
+  agent with a budget, or made by another agent (so it may spend from a budget above it), isn't
+  started, renewed or resumed on one that can't: 422 `no-plugin`, and a session being renewed goes on.
+  A person's agent without a budget runs either way.
 - **A session keeps the plugin it started with, or without.** One started before the runner had the
   plugin doesn't get it by being woken. So once its agent has a budget it isn't woken: renew it.
   While it's still running it isn't held to the budget, until it next sleeps.

@@ -18,7 +18,8 @@ export function sealHolder(
   initial: string | null,
   /** A fresh seal from auth for the request's session cookie; null when auth refuses it now. */
   reverify: () => Promise<string | null>,
-  spend: (what: string) => void,
+  /** The page's retries, counted apart from its own calls (lib/budget.ts Budget.retry). */
+  retry: (why: string, calls: number) => boolean,
 ): SealHolder {
   let seal = initial;
   return {
@@ -30,11 +31,10 @@ export function sealHolder(
       const r = await withGrant(
         {
           seal,
-          reverify: () => {
-            spend("auth verify (fresh seal)");
-            return reverify();
-          },
+          // Its call is counted by the retry that asked for it (2: this verify, then the call).
+          reverify,
           sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+          retry,
         },
         call,
       );
