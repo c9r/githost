@@ -224,7 +224,22 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             .map(|m| m.iter().filter_map(|(b, v)| Some((b.clone(), ObjectId::from_hex(v.as_str()?.as_bytes()).ok()?))).collect())
             .unwrap_or_default();
         r.limits(TREE_BUDGET, ENTRY_BUDGET);
-        r.issues(head, &index, &detected, &sources, from, ask.get("sig").and_then(Value::as_str), &prev_sources, ask.get("cursor").and_then(Value::as_str))?
+        let mut v = r.issues(head, &index, &detected, &sources, from, ask.get("sig").and_then(Value::as_str), &prev_sources, ask.get("cursor").and_then(Value::as_str))?;
+        // Files the record has no adding commit for: sought in all of history, a few a pass.
+        let seek: Vec<(String, Option<ObjectId>)> = ask
+            .get("seek")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| Some((x.get("path")?.as_str()?.to_string(), x.get("oid").and_then(Value::as_str).and_then(|h| ObjectId::from_hex(h.as_bytes()).ok()))))
+                    .take(issues::SEEK_FILES)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !seek.is_empty() && v.is_object() {
+            v["found"] = r.found(head, &seek)?;
+        }
+        v
     };
     if o.get("summary") == Some(&Value::Bool(false)) {
         return Ok(json!({"githost": true, "places": places_memo, "built_from": head.to_string(), "issues": issues}));
@@ -1578,6 +1593,28 @@ mod tests {
         rec.limits(1_000, 40);
         let (found, truncated) = rec.detect(head, &markers, &none).unwrap();
         assert!(truncated && found.len() < 31, "{} found", found.len());
+    }
+
+    #[test]
+    fn seek_finds_who_added_a_file_and_made_its_version_in_all_of_history() {
+        let r = Repo::new("record-seek");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");
+        r.write("STATUS.md", "# Root\n");
+        r.commit("issues/a.md", "---\nstate: todo\n---\n# A\n", "add a");
+        r.commit("issues/a.md", "---\nstate: doing\n---\n# A\n", "start a");
+        r.commit("notes.md", "later\n", "later");
+        let blob = r.git(&["rev-parse", "HEAD:issues/a.md"]);
+        let g = open(&r);
+        let tips = json!([["refs/heads/main", r.head().to_string()]]);
+        let seek = json!([{"path": "issues/a.md", "oid": blob}, {"path": "issues/gone.md"}]);
+        let v = record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": {"seek": seek}, "summary": false})).unwrap();
+        let found = &v["issues"]["found"];
+        assert_eq!(found["issues/a.md"]["added_by"]["subject"], "add a", "{found}");
+        assert_eq!(found["issues/a.md"]["changed_by"]["subject"], "start a", "{found}");
+        assert_eq!(found["issues/gone.md"]["added_by"], Value::Null, "{found}");
+        // Without seek, no found.
+        let plain = record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": {}, "summary": false})).unwrap();
+        assert_eq!(plain["issues"].get("found"), None);
     }
 
     #[test]

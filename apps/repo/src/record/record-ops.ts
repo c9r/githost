@@ -164,6 +164,39 @@ function placesKept(sql: SqlStorage): CodeRecordPlaces | null {
 }
 
 /** A rebuild's next page while it runs at this tip, else a diff from the index's tip, else a rebuild. */
+/** Files a pass asks the engine to find the commits of, at most (issues.rs SEEK_FILES). */
+const SEEK_FILES = 50;
+
+/**
+ * What the engine found of the files sought (`found`): each one's adding commit and its version's,
+ * where the row has none. The next pass seeks the ones after the last sought, from the start again
+ * past the end, so every file the record can't name an author for is sought in turn.
+ */
+function applyFound(
+  sql: SqlStorage,
+  ask: CodeRecordIssuesAsk,
+  found: NonNullable<CodeRecordIssues["found"]>,
+  who: Who,
+): void {
+  const sought = "seek" in ask ? (ask.seek ?? []) : [];
+  if (sought.length === 0) return;
+  for (const [path, f] of Object.entries(found)) {
+    if (f.added_by !== null) {
+      const a = signed(f.added_by, who);
+      RecordSql.fillAdded(sql, path, a.sha, a.at, a.by);
+    }
+    if (f.changed_by !== null) {
+      const c = signed(f.changed_by, who);
+      RecordSql.fillChanged(sql, path, c.sha, c.at, c.by);
+    }
+  }
+  RecordSql.metaSet(
+    sql,
+    "seek_after",
+    sought.length < SEEK_FILES ? undefined : sought.at(-1)?.path,
+  );
+}
+
 function issuesAsk(
   sql: SqlStorage,
   tips: Tips,
@@ -180,16 +213,27 @@ function issuesAsk(
   const from = RecordSql.metaGet(sql, "issues_from");
   const sig = RecordSql.metaGet(sql, "issues_sig");
   const sources = RecordSql.metaGet(sql, "issues_sources");
-  return from !== undefined && sig !== undefined
-    ? {
-        from,
-        sig,
-        sources:
-          sources === undefined
-            ? {}
-            : (JSON.parse(sources) as Record<string, string>),
-      }
-    : {};
+  if (from === undefined || sig === undefined) return {};
+  const seek = RecordSql.selectUnfound(
+    sql,
+    RecordSql.metaGet(sql, "seek_after") ?? "",
+    SEEK_FILES,
+  );
+  return {
+    from,
+    sig,
+    sources:
+      sources === undefined
+        ? {}
+        : (JSON.parse(sources) as Record<string, string>),
+    ...(seek.length === 0
+      ? {}
+      : {
+          seek: seek.map((r) =>
+            r.oid === null ? { path: r.path } : { path: r.path, oid: r.oid },
+          ),
+        }),
+  };
 }
 
 function clearIndexMeta(sql: SqlStorage): void {
@@ -240,6 +284,10 @@ function emailsOf(raw: CodeRecordAnswer): string[] {
   }
   if (raw.issues?.mode === "diff")
     for (const e of raw.issues.history?.entries ?? []) out.push(e.author.email);
+  for (const f of Object.values(raw.issues?.found ?? {})) {
+    c(f.added_by);
+    c(f.changed_by);
+  }
   return out;
 }
 
@@ -1554,6 +1602,8 @@ function applyIssues(
       sql,
       i.files.map((f) => f.path),
     );
+    // After the files: one the diff just read has its own commits, and found leaves it alone.
+    applyFound(sql, ask, i.found ?? {}, who);
     finishIndex(sql, i);
     return;
   }

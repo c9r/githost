@@ -17,6 +17,7 @@ import migration0009 from "../../migrations/record/0009-assigned-by.sql";
 import migration0010 from "../../migrations/record/0010-parent-from-top.sql";
 import migration0011 from "../../migrations/record/0011-changed-keys.sql";
 import migration0012 from "../../migrations/record/0012-workers.sql";
+import migration0013 from "../../migrations/record/0013-unfound.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -37,6 +38,7 @@ const migrations: readonly Migration[] = [
   },
   { aspect: "record", version: 11, name: "changed-keys", sql: migration0011 },
   { aspect: "record", version: 12, name: "workers", sql: migration0012 },
+  { aspect: "record", version: 13, name: "unfound", sql: migration0013 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -104,7 +106,9 @@ type MetaKey =
   /** The decision feed's last version (record-feed.ts): each step's is past it. */
   | "feed_v"
   /** When the feed's step was queued: one at a time, replaced when it's older than a minute. */
-  | "feed_armed";
+  | "feed_armed"
+  /** The last file a pass sought the adding commit of (record-ops applyFound); absent: from the start. */
+  | "seek_after";
 
 function metaGet(sql: SqlStorage, k: MetaKey): string | undefined {
   return sql
@@ -424,6 +428,59 @@ function selectFileRow(
       path,
     )
     .toArray()[0];
+}
+
+/**
+ * Up to `limit` issue and comment files on the default branch with no adding commit, after `after`
+ * in path order (migration 13's index), each with its blob where its version's commit is missing too.
+ */
+function selectUnfound(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+): { path: string; oid: string | null }[] {
+  return sql
+    .exec<{ path: string; oid: string | null }>(
+      "SELECT path, CASE WHEN changed_at IS NULL THEN oid END AS oid FROM record_files INDEXED BY record_files_unfound " +
+        "WHERE added_at IS NULL AND kind IN ('issue', 'comment') AND branch IS NULL AND path > ? ORDER BY path LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray();
+}
+
+/** A file's adding commit, found later (applyFound): only where the row has none. */
+function fillAdded(
+  sql: SqlStorage,
+  path: string,
+  sha: string | null,
+  at: number | null,
+  by: string | null,
+): void {
+  sql.exec(
+    "UPDATE record_files SET added_sha = ?, added_at = ?, added_by = ? WHERE path = ? AND added_at IS NULL",
+    sha,
+    at,
+    by,
+    path,
+  );
+}
+
+/** The commit that made a file's version, found later: only where the row has none. */
+function fillChanged(
+  sql: SqlStorage,
+  path: string,
+  sha: string | null,
+  at: number | null,
+  by: string | null,
+): void {
+  sql.exec(
+    "UPDATE record_files SET changed_sha = ?, changed_at = ?, changed_by = ? WHERE path = ? AND changed_at IS NULL",
+    sha,
+    at,
+    by,
+    path,
+  );
 }
 
 function clearNext(sql: SqlStorage): void {
@@ -1488,6 +1545,9 @@ export {
   selectCommentReach,
   noteWas,
   selectNotedWas,
+  selectUnfound,
+  fillAdded,
+  fillChanged,
   clearNoted,
   insertHistory,
   selectHistory,

@@ -474,6 +474,70 @@ describe("record: keeping the index", () => {
     expect(out.after).toEqual(["issues/a.md", "issues/b.md"]);
   });
 
+  it("seeks the adding commit of files a rebuild couldn't name one for, a few a pass, and fills them in", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            // A rebuild of a long history: its walk named nobody for a.md, and c.md's version too.
+            full(
+              A,
+              index(A, [
+                issue("issues/a.md", { changed_by: commit(A, SECOND) }),
+                issue("issues/b.md", {
+                  added_by: commit(A, SECOND),
+                  changed_by: commit(A, SECOND),
+                }),
+                issue("issues/c.md", { oid: "c".repeat(40) }),
+              ]),
+            ),
+            {
+              ...full(B, index(B, [], "diff")),
+              issues: {
+                ...index(B, [], "diff"),
+                found: {
+                  "issues/a.md": {
+                    added_by: commit("1".repeat(40), SECOND - 5_000),
+                    changed_by: null,
+                  },
+                  "issues/c.md": { added_by: null, changed_by: null },
+                },
+              },
+            },
+            full(C, index(C, [], "diff")),
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      push(access, A, B, T0 + 2_000);
+      await RecordOps.compute(access, T0 + 3_500);
+      const created = (path: string) =>
+        RecordSql.selectFileRow(access.context.sql, "record_files", path)
+          ?.added_at ?? null;
+      const after = ["issues/a.md", "issues/c.md"].map(created);
+      push(access, B, C, T0 + 4_000);
+      await RecordOps.compute(access, T0 + 5_500);
+      return { after };
+    });
+    // The rebuild seeks nothing; the diff after it seeks both, c.md with its blob for its version.
+    expect("seek" in (calls[0]?.issues ?? {})).toBe(false);
+    expect(calls[1]?.issues).toMatchObject({
+      seek: [
+        { path: "issues/a.md" },
+        { path: "issues/c.md", oid: "c".repeat(40) },
+      ],
+    });
+    expect(out.after).toEqual([SECOND - 5_000, null]);
+    // Fewer than a batch: the next pass starts over, and seeks only what's still unfound.
+    expect(calls[2]?.issues).toMatchObject({
+      seek: [{ path: "issues/c.md", oid: "c".repeat(40) }],
+    });
+  });
+
   it("keeps what githost wrote during a rebuild across its swap, where it's newer than what the rebuild read", async () => {
     const all = (access: Repo.ContextAccess) =>
       RecordOps.files(access, {

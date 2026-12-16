@@ -701,6 +701,11 @@ export type CodeRecordIssues = {
   sources: Record<string, string>;
   at: number;
   files: CodeRecordFile[];
+  /** The ask's `seek`, found in all of history: each file's adding commit and its version's, or null. */
+  found?: Record<
+    string,
+    { added_by: CodeRecordCommit | null; changed_by: CodeRecordCommit | null }
+  >;
 } & (
   | {
       mode: "diff";
@@ -774,7 +779,16 @@ export type CodeRecordAnswer =
 export type CodeRecordIssuesAsk =
   | Record<string, never>
   | { cursor: string }
-  | { from: string; sig: string; sources: Record<string, string> };
+  | {
+      from: string;
+      sig: string;
+      sources: Record<string, string>;
+      /**
+       * Files the record has no adding commit for (a rebuild's bounded walk missed them), at most
+       * 50: sought in all of history, with the blob when its version's commit is missing too.
+       */
+      seek?: { path: string; oid?: string }[];
+    };
 
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {

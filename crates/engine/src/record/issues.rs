@@ -56,6 +56,12 @@ const SETTER_RANGE: usize = 500;
 const SETTER_HISTORY: usize = 2000;
 const SETTER_TREES: usize = 20_000;
 const SETTER_ENTRIES: usize = 400_000;
+/// `found`'s walk: every commit to this many, for at most SEEK_FILES files the passes' walks missed.
+const DEEP_HISTORY: usize = 100_000;
+const DEEP_TREES: usize = 200_000;
+const DEEP_ENTRIES: usize = 4_000_000;
+/// Files `found` seeks at once.
+pub(super) const SEEK_FILES: usize = 50;
 /// A subject's history: the front-matter keys whose changes it records, and the entries one pass
 /// reports for one subject at most (the gateway keeps the last 50 across passes).
 const HISTORY_KEYS: [&str; 4] = ["state", "assignees", "labels", "rank"];
@@ -297,7 +303,7 @@ impl Rec<'_> {
             // From every tip read, past the last pass's: a branch's file was changed on the branch.
             let tips: Vec<ObjectId> = [head].into_iter().chain(sources.values().map(|(_, t)| *t)).collect();
             let hidden: Vec<ObjectId> = [old].into_iter().chain(prev_sources.values().copied()).collect();
-            self.setters(&tips, &hidden, &mut out, &Seek { added, grew, changed, ids })?;
+            self.setters(&tips, &hidden, &mut out, &Seek { added, grew, changed, ids, deep: false })?;
             let history = self.history(head, old, sources, prev_sources, &out)?;
             // Last, with what's left of the budget: the index's own reads come first.
             let notes = self.notes(head, old, places, projects)?;
@@ -373,6 +379,24 @@ impl Rec<'_> {
         let tips: Vec<ObjectId> = [head].into_iter().chain(sources.values().map(|(_, t)| *t)).collect();
         self.setters(&tips, &[], &mut out, &Seek { added, changed, ids, ..Seek::default() })?;
         Ok(json!({"mode": "page", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "next": next, "truncated": truncated}))
+    }
+
+    /// Who added each of `seek`'s files and the commit that made the version it has (its blob,
+    /// when given), from all of history from `head` and with budgets of its own: files a pass's
+    /// bounded walk missed (a rebuild of a long history), sought a few at a time so the record
+    /// fills them in over its passes. `{path: {added_by, changed_by}}`, each null when not found.
+    pub(super) fn found(&mut self, head: ObjectId, seek: &[(String, Option<ObjectId>)]) -> Res<Value> {
+        let mut out: Vec<Value> = seek.iter().take(SEEK_FILES).map(|(p, _)| json!({"path": p, "kind": "issue"})).collect();
+        let added: HashSet<String> = seek.iter().take(SEEK_FILES).map(|(p, _)| p.clone()).collect();
+        let ids: HashMap<String, ObjectId> = seek.iter().take(SEEK_FILES).filter_map(|(p, id)| Some((p.clone(), (*id)?))).collect();
+        let changed: HashSet<String> = ids.keys().cloned().collect();
+        self.setters(&[head], &[], &mut out, &Seek { added, changed, ids, deep: true, ..Seek::default() })?;
+        let mut m = Map::new();
+        for f in out {
+            let Some(p) = f["path"].as_str() else { continue };
+            m.insert(p.to_string(), json!({"added_by": f.get("added_by").cloned().unwrap_or(Value::Null), "changed_by": f.get("changed_by").cloned().unwrap_or(Value::Null)}));
+        }
+        Ok(Value::Object(m))
     }
 
     /// The issue files that differ between the last pass and this one, folder by folder, each
@@ -697,12 +721,17 @@ impl Rec<'_> {
         }
         let mut found: HashMap<(String, &str), Value> = HashMap::new();
         let range = (!hidden.is_empty()).then_some((hidden, SETTER_RANGE));
-        let passes = range.into_iter().chain([(&[][..], SETTER_HISTORY)]);
+        let history = if seek.deep { DEEP_HISTORY } else { SETTER_HISTORY };
+        let passes = range.into_iter().chain([(&[][..], history)]);
         for (hidden, limit) in passes {
             if want.is_empty() {
                 break;
             }
-            self.limits(SETTER_TREES, SETTER_ENTRIES);
+            if seek.deep {
+                self.limits(DEEP_TREES, DEEP_ENTRIES);
+            } else {
+                self.limits(SETTER_TREES, SETTER_ENTRIES);
+            }
             let walk = self.g.rev_walk(tips.iter().copied()).with_hidden(hidden.iter().copied()).all()?;
             for info in walk.take(limit) {
                 let info = info?;
@@ -1004,6 +1033,8 @@ struct Seek {
     changed: HashSet<String>,
     /// The version of each file read, which `changed_by` must have made.
     ids: HashMap<String, ObjectId>,
+    /// All of history, with budgets of its own (`found`): files whose commits a pass's walk missed.
+    deep: bool,
 }
 
 /// The text under a decision's "## Feedback" heading (to the next heading of that level or above),
