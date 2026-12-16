@@ -184,15 +184,20 @@ function insertKey(
 
 /**
  * `key` as it's now to be, at its next version. A new box was sealed here, under this repository's own
- * id, so a restored key's `sealed_as` goes with the box it named.
+ * id, so a restored key's `sealed_as` goes with the box it named. `sentDespite`: the service the new value looked like the key of,
+ * when its writer sent it elsewhere anyway (in this change's audit entry); null for any other change.
  */
-function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
+function updateKey(
+  sql: SqlStorage,
+  key: Keys.Val,
+  sentDespite: string | null = null,
+): Keys.Val {
   return fromKeyRow(
     sql
       .exec<KeyRow>(
         "UPDATE keys_saved SET sealed_as = iif(box IS ?, sealed_as, NULL), about = ?, box = ?, place = ?, " +
           "shape = ?, version = version + 1, saved_by = ?, saved_at = ?, saver_home = ?, changed_by = ?, " +
-          "changed_at = ? WHERE number = ? RETURNING " +
+          "changed_at = ?, sent_despite = ? WHERE number = ? RETURNING " +
           KEY_COLUMNS,
         key.box,
         key.about,
@@ -204,6 +209,7 @@ function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
         key.saverHome,
         key.changedBy,
         key.changedAt,
+        sentDespite,
         key.number,
       )
       .one(),

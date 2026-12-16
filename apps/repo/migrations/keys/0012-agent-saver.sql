@@ -25,10 +25,12 @@ WHEN old.box IS NOT new.box OR old.place IS NOT new.place OR old.saved_by IS NOT
       json_object('version', old.version, 'savedBy', old.saved_by, 'savedAt', old.saved_at,
         'where', json(old.place)),
       iif(old.saver_home IS NULL, '{}', json_object('saverHome', old.saver_home))),
-    json_patch(
+    json_patch(json_patch(
       json_object('version', new.version, 'savedBy', new.saved_by, 'savedAt', new.saved_at,
         'where', json(new.place)),
-      iif(new.saver_home IS NULL, '{}', json_object('saverHome', new.saver_home))) FROM keys_home;
+      iif(new.saver_home IS NULL, '{}', json_object('saverHome', new.saver_home))),
+      -- A change's own override of the known-service check: every one is said, a save's or a change's.
+      iif(new.sent_despite IS NULL, '{}', json_object('sentDespite', new.sent_despite))) FROM keys_home;
 END;
 
 DROP TRIGGER audit_keys_saved_ad;

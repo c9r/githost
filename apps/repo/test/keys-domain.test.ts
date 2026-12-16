@@ -3287,8 +3287,95 @@ describe("a key an agent saved", () => {
       status: 403,
       body: { type: "not-saver" },
     });
-    expect(await use(key, moved)).toMatchObject({ may: true });
-    expect((await ok(give(repoId, key, child))).savedByKind).toBe("person");
+    await retire(saver);
+    expect(await giveAs(repoId, key, agent, person(OWNER))).toMatchObject({
+      status: 200,
+    });
+    expect(await use(key, agent)).toMatchObject({ may: true });
+    // Not by someone who only writes here, and isn't above the saver; and not to one who may not act here.
+    const asWriter = async (admin: boolean) =>
+      call<{ type?: string }>(
+        keysOf(repoId),
+        await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose: "keys", for: WRITER },
+        }),
+        "PUT",
+        userPath(key, agent),
+        {
+          tenantId: OWNER,
+          generation: 0,
+          actor: actorFor(WRITER),
+          ownerId: agent.ownerId,
+          until: null,
+          admin,
+        },
+      );
+    expect(await asWriter(false)).toMatchObject({
+      status: 403,
+      body: { type: "not-saver" },
+    });
+    expect(await asWriter(true)).toMatchObject({ status: 200 });
+    const narrow = await makeAgent(repoId, {
+      grant: grantOn([repoId + 1_000_000]),
+    });
+    expect(await giveAs(repoId, key, narrow, person(OWNER))).toMatchObject({
+      status: 422,
+      body: { type: "agent-no-access" },
+    });
+    for (const to of ["/workflows", "/mirror"])
+      expect(
+        (await asPerson<{ type: string }>(repoId, "PUT", keyPath(key) + to, {}))
+          .body.type,
+      ).toBe("agent-saved");
+  });
+
+  it("says in the audit every override of the known-service check, a change's as a save's (keys-lead)", async () => {
+    const { repoId, saver, key } = await family();
+    const npm = "npm_" + "c".repeat(36);
+    const look = await ok(asPerson<Keys.View>(repoId, "GET", keyPath(key)));
+    expect(
+      (
+        await asPerson(
+          repoId,
+          "PUT",
+          keyPath(key),
+          { value: npm, version: look.version },
+          asAgent(saver),
+        )
+      ).body,
+    ).toMatchObject({ type: "looks-elsewhere" });
+    await ok(
+      asPerson(
+        repoId,
+        "PUT",
+        keyPath(key),
+        { value: npm, version: look.version, sure: true },
+        asAgent(saver),
+      ),
+    );
+    const changed = (await keysLog(repoId)).filter(
+      (e) => e.what === "key" && e.before !== null,
+    );
+    expect(changed.at(-1)?.after?.["sentDespite"]).toBe("npm");
+    // A later change without one says nothing of it.
+    await ok(
+      asPerson(
+        repoId,
+        "PUT",
+        keyPath(key),
+        {
+          value: "made-up-plain-" + "p".repeat(24),
+          version: look.version + 1,
+        },
+        asAgent(saver),
+      ),
+    );
+    const after = (await keysLog(repoId)).filter(
+      (e) => e.what === "key" && e.before !== null,
+    );
+    expect(after.at(-1)?.after?.["sentDespite"]).toBeUndefined();
   });
 
   it("has its value given again by its saver or those above it, and a person who administers the repository; never a sibling or one below", async () => {
