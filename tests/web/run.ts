@@ -158,6 +158,18 @@ function must<T>(v: T | undefined, what: string): T {
   return v;
 }
 
+/**
+ * This process's environment without the git config passed on the command line
+ * (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT and its pairs). Git reads that config last, so a caller
+ * that sets `credential.helper=` there (githostd's runner does, to put its own helper first) empties
+ * every helper a test configures in its clone, and git, answered 401, has nobody to ask. Every git
+ * call here is to the loopback host, which needs nothing from the caller's config.
+ */
+const SH_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([k]) => !/^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)$/.test(k),
+  ),
+);
 function sh(
   cmd: string,
   args: string[],
@@ -169,7 +181,7 @@ function sh(
       execFile(
         cmd,
         args,
-        { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env } },
+        { cwd, env: { ...SH_ENV, GIT_TERMINAL_PROMPT: "0", ...env } },
         (err, stdout, stderr) =>
           resolve({ code: err !== null ? (err.code ?? 1) : 0, stdout, stderr }),
       ),
@@ -9037,6 +9049,22 @@ jobs:
       expect(
         (await browser().get(page)).location?.startsWith("/signin") === true,
         "a stranger isn't asked to sign in",
+      );
+
+      // Its mirror, with none yet: the form to set one up, offering its saved keys by name; an
+      // outsider is told it isn't theirs.
+      const mirrorAt = "/ada/e2e-new/settings/mirror";
+      const noMirror = await get(mirrorAt);
+      expect(
+        noMirror.status === 200 &&
+          noMirror.html.includes('name="remote"') &&
+          noMirror.html.includes('<option value="TIDEWATER_KEY"'),
+        `${mirrorAt}: ${noMirror.status}`,
+      );
+      await audited(mirrorAt, noMirror.html);
+      expect(
+        (await out.get(mirrorAt)).status === 403,
+        "an outsider at the mirror",
       );
 
       const version = (html: string) =>
