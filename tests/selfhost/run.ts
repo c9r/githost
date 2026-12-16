@@ -17,7 +17,7 @@
 // What it doesn't prove: `--plan` and the deploy themselves. They read a real account from their
 // first step, and the API stand-in (scripts/selfhost/dry-api.ts) has none of KV, API tokens, DNS
 // records or image listings, which they read; a plan also builds all eight Workers, minutes each.
-// The suite used to drive the one-Worker script (scripts/selfhost.ts --dry-run) against that
+// The suite used to drive the old one-Worker deploy script (removed with the gateway) against that
 // stand-in. `pnpm selfhost` no longer runs it, and it can't deploy this tree (the web UI's config
 // needs the split system's instance), so testing it proved nothing about what operators run.
 //
