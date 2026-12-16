@@ -4146,8 +4146,8 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:273",
       check:
         "An agent's role is capped by the lowest role along its chain (chainCap), on every repository route, the collaborators list's limited_by included.",
-      system: "apps/repo/src/tenant/tenant-auth.ts:290",
-      anchor: "let rank = Number.POSITIVE_INFINITY;",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:228",
+      anchor: 'return { sql: "MIN(" + links',
       status: "same",
       how: "",
       owner: "plat-git",
