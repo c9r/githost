@@ -7690,6 +7690,63 @@ jobs:
     },
   );
 
+  // gh's device flow (apps/auth's /login/device/code; tests/gh-device drives gh itself): the page a
+  // person approves on, each way it answers, audited, and at its worst case for the subrequest audit:
+  // an approve refused for a repository the viewer can't read, which reads it and shows the request again.
+  await check(
+    "login/device: a code shows who asks; a wrong code is said so; a refused approve shows the request again; axe-clean",
+    async () => {
+      const empty = await b.get("/login/device");
+      expect(empty.status === 200, `/login/device: ${empty.status}`);
+      const v = await audit("/login/device", empty.html);
+      expect(v.length === 0, `/login/device: ${v.join("\n    ")}`);
+      const wrong = await b.post("/login/device", {
+        action: "look",
+        code: "BCDF-GHJK",
+      });
+      expect(
+        wrong.status === 404 && wrong.html.includes("No such code"),
+        `/login/device, a wrong code: ${wrong.status}`,
+      );
+      const made = await fetch(BASE + "/login/device/code", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json",
+        },
+        body: new URLSearchParams({ client_id: "web-suite", scope: "repo" }),
+      });
+      const grant: unknown = await made.json();
+      const code =
+        typeof grant === "object" &&
+        grant !== null &&
+        "user_code" in grant &&
+        typeof grant.user_code === "string"
+          ? grant.user_code
+          : "";
+      expect(code !== "", `/login/device/code: ${made.status}`);
+      const look = await b.post("/login/device", { action: "look", code });
+      expect(
+        look.status === 200 && look.html.includes("web-suite"),
+        `/login/device, a code: ${look.status}`,
+      );
+      const w = await audit("/login/device", look.html);
+      expect(w.length === 0, `/login/device with a code: ${w.join("\n    ")}`);
+      const refused = await b.post("/login/device", {
+        action: "approve",
+        code,
+        repositories: "selected",
+        repos: "nobody/nothing",
+      });
+      expect(
+        refused.html.includes("nobody/nothing") &&
+          refused.html.includes("web-suite"),
+        `/login/device, an approve for a repository not read: ${refused.status}`,
+      );
+      await b.post("/login/device", { action: "deny", code });
+    },
+  );
+
   await check(
     "settings: create a token, see it once, use it, revoke it; profile and tokens axe-clean",
     async () => {
