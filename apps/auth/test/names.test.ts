@@ -43,6 +43,18 @@ void describe("logins", () => {
       assert.ok(!validAgentName(bad), bad);
   });
 
+  void it("an agent's name is never one of the paths below a person in /users/<login>/", () => {
+    // api's UNDER_USER and its other /users/<login>/<what> routes: `/users/ana/<what>` must stay
+    // the person's route, never read as an agent `ana/<what>`.
+    for (const what of [
+      "sessions statuses timeline tokens retire repository_invitations adopt stop budget usage",
+      "messages reach repos site_admin reassign followers starred",
+    ]
+      .join(" ")
+      .split(" "))
+      assert.ok(!validAgentName(what), what);
+  });
+
   void it("a login made under the old rule is still one a request may name", () => {
     for (const old of ["foo_bar", "foo.bar", "acme/review_bot"])
       assert.ok(loginShaped(old), old);
