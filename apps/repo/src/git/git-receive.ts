@@ -66,6 +66,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
   pathRefusal,
+  skippedRules,
   updateRefusal,
   type PushFacts,
 } from "./git-push-checks.ts";
@@ -626,6 +627,13 @@ function applyReceive(
           peeled: facts.tips.get(c.new)?.peeled ?? null,
           forced: facts.protect.get(c.ref)?.forced,
           ...(bypass.has(c.ref) ? { reason: "bypass" as const } : {}),
+          skipped: skippedRules(
+            c,
+            facts,
+            rules,
+            bypass.has(c.ref),
+            req.admin,
+          ),
           changed: changed.get(c.ref) ?? null,
         });
     }

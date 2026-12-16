@@ -136,6 +136,8 @@ type AuditWhat =
   | "key-use"
   | "computer-use"
   | "rule"
+  /** A rule skipped: a push or merge the branch's rule would refuse, let through because whoever made it may bypass the rule. */
+  | "bypass"
   | "webhook"
   | "visibility"
   | "owner";
