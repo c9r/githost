@@ -527,8 +527,9 @@ void describe("a kept tip removed for good", () => {
         "what landed is read by id",
       );
       const refused = await answers(credential, there);
+      // Not served (GitHub's own 404, or its 422 for a commit), and in the very words an id never pushed gets.
       for (const [name, a] of Object.entries(refused))
-        ok(a.startsWith("404"), `${name}: ${a}`);
+        ok(a.startsWith("404") || a.startsWith("422"), `${name}: ${a}`);
       deepStrictEqual(refused, await answers(credential, nowhere));
     }
     ok(!(await fetches(null, there.commit)), "git fetch by its id");
