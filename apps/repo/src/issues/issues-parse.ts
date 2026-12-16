@@ -350,6 +350,19 @@ function parseSaid(v: unknown): CrossRefsPort.Said {
   };
 }
 
+/** POST /issues/import: `{path}`, an issue file's path in the repository. */
+function parseImportPath(body: unknown): string {
+  const path = str(record(body)["path"], "path");
+  if (
+    path === "" ||
+    path.length > MAX_PATH ||
+    path.startsWith("/") ||
+    path.split("/").includes("..")
+  )
+    contract("path must be an issue file's path in the repository");
+  return path;
+}
+
 /** PUT /issues/:n/lock (an empty body locks without a reason). */
 function parseLock(body: unknown): Issues.Lock {
   const b = body === null ? {} : record(body);
@@ -526,6 +539,7 @@ function parseSubscribed(body: unknown): boolean {
 }
 
 export {
+  parseImportPath,
   parseSubscribed,
   MAX_TEXT,
   MAX_PATH,

@@ -4187,6 +4187,16 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/import",
+    accepts: [raw],
+    // The directory's repository 1, the Repo's import 1, the issue's people named 1.
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{path} (githost's): the issue file made a numbered issue by a repository admin, keeping its number (201; 200 when imported already): rest importIssue (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/issues/:number/lock",
     accepts: [raw],
