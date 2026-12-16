@@ -19,7 +19,7 @@ import type { EngineEnv } from "./cloudflare.ts";
 import { BACKUP_OBJECT } from "./backup-domain.ts";
 import { backupEgress } from "./backup-egress.ts";
 import { githostOf } from "./container-domain.ts";
-import { egress } from "./egress.ts";
+import { egress, type EgressProps } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
 import {
   logDeleteRoute,
@@ -35,16 +35,12 @@ import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
+export { EngineReader } from "./engine-reader.ts";
 export { ContainerDomain } from "./container-domain.ts";
 export { JobDomain } from "./job-domain.ts";
 export { BackupDomain } from "./backup-domain.ts";
 // Retired, exported for one more release (runner-domain.ts).
 export { RunnerDomain } from "./runner-domain.ts";
-
-/** What EngineDomain gives each Container start: the repository it serves. */
-interface EgressProps {
-  readonly repo?: string | undefined;
-}
 
 /** The Container's egress (egress.ts): one R2 call per request, under the call's egress token. */
 export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
@@ -53,6 +49,7 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
       packs: this.env.packs,
       secrets: engineSecrets(this.env.SERVICE_KEYS),
       repo: this.ctx.props.repo,
+      readOnly: this.ctx.props.reader === true,
       uploads: {
         own: (repo, key, uploadId, until) =>
           this.env.EngineDomain.getByName(repo).ownUpload(key, uploadId, until),

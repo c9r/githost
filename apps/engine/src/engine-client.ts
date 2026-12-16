@@ -12,8 +12,10 @@ import type {
 import { unb64url } from "@githost/lib/bytes";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
+import { LAST_CHOICE } from "./engine.ts";
 import type {
   CodeRequest,
+  EngineReaderClient,
   SearchCodeItem,
   SearchCodeRequest,
   SearchCodeResult,
@@ -275,6 +277,56 @@ const isSearchItem = (v: unknown): v is SearchCodeItem =>
 const isImportedRef = (v: unknown): v is ImportedRef =>
   isRecord(v) && typeof v.ref === "string" && typeof v.oid === "string";
 
+/** An upload-pack's answer, from EngineDomain or a reader: whole, or its lines and then its pack. */
+async function uploadPackAnswer(
+  res: Response,
+): Promise<UploadPackResult & Forgotten> {
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  const forgotten = forgottenOf(res);
+  const streamed = res.headers.get("x-githost-pack-stream");
+  if (streamed === null)
+    return {
+      kind: "whole",
+      body: await streamOf(res),
+      forgotten,
+    } satisfies UploadPackResult & Forgotten;
+  // The engine names the side-band by its payload size (git's 65515 or 995), not as 0/1/2.
+  const max = Number(res.headers.get("x-githost-sideband") ?? 0);
+  const band = max === 65515 ? 2 : max === 995 ? 1 : 0;
+  const bytes = Number(streamed);
+  if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_PACK_HEAD)
+    throw new HttpError({
+      status: 502,
+      message: "The engine's pack stream names no head",
+    });
+  const { first, rest } = await splitAt(await streamOf(res), bytes);
+  return {
+    kind: "stream",
+    lines: first,
+    pack: rest,
+    sideband: band,
+    forgotten,
+  };
+}
+
+/** The readers' client (engine-reader.ts): each addressed by its name. */
+export const engineReader: EngineReaderClient = {
+  async uploadPack(access, reader, head, request, lastChoice) {
+    const res = await access.EngineReader.getByName(reader).fetch(
+      "https://engine/upload-pack",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/octet-stream",
+          ...(lastChoice ? { [LAST_CHOICE]: "1" } : {}),
+        },
+        body: framed(head, request),
+      },
+    );
+    return await uploadPackAnswer(res);
+  },
+};
+
 /** EngineDomain's client. */
 export const engineDomain: Pick<
   EngineDomainClient,
@@ -316,32 +368,7 @@ export const engineDomain: Pick<
       "/upload-pack",
       framed(head, request),
     );
-    if (!res.ok) throw await fromHttpErrorResponse(res);
-    const forgotten = forgottenOf(res);
-    const streamed = res.headers.get("x-githost-pack-stream");
-    if (streamed === null)
-      return {
-        kind: "whole",
-        body: await streamOf(res),
-        forgotten,
-      } satisfies UploadPackResult & Forgotten;
-    // The engine names the side-band by its payload size (git's 65515 or 995), not as 0/1/2.
-    const max = Number(res.headers.get("x-githost-sideband") ?? 0);
-    const band = max === 65515 ? 2 : max === 995 ? 1 : 0;
-    const bytes = Number(streamed);
-    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_PACK_HEAD)
-      throw new HttpError({
-        status: 502,
-        message: "The engine's pack stream names no head",
-      });
-    const { first, rest } = await splitAt(await streamOf(res), bytes);
-    return {
-      kind: "stream",
-      lines: first,
-      pack: rest,
-      sideband: band,
-      forgotten,
-    };
+    return await uploadPackAnswer(res);
   },
 
   async code(access, req: CodeRequest): Promise<CodeResult> {
