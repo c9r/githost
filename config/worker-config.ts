@@ -182,12 +182,12 @@ export function workerConfig(
       name,
       entrypoint,
       compatibilityDate: COMPATIBILITY_DATE,
-      compatibilityFlags: [
-        "nodejs_compat",
-        ...(spec.fetchesOwnHost === true
-          ? ["global_fetch_strictly_public" as const]
-          : []),
-      ],
+      // Every Worker's `fetch` goes out as the internet's does. Without this flag, Cloudflare sends a
+      // request for the instance's own zone straight to the origin server, past its security settings,
+      // and several Workers fetch addresses other people choose (a webhook's, an image's in Markdown,
+      // an OAuth client's, a browser's push service): on a zone with other sites, those would be
+      // reachable from inside. engine also needs it for a CI runner's calls to the instance's host.
+      compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
       exports: {
         // Its cache-enabled entrypoints (edge-cache.md); the default stays uncached.
         ...Object.fromEntries(

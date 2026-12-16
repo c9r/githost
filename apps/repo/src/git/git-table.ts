@@ -11,6 +11,7 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/refs",
+    whileStopped: true,
     accepts: GIT_ANY,
     subrequests: 2,
     summary:
@@ -20,6 +21,7 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/fetch",
+    whileStopped: true,
     accepts: [service(["git"], "fetch")],
     subrequests: 4,
     summary:
@@ -29,6 +31,7 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/receive",
+    whileStopped: true,
     accepts: [service(["git"], "push")],
     subrequests: 4,
     summary:
@@ -42,6 +45,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/refs",
+    whileStopped: true,
     accepts: GIT_ANY,
     subrequests: 1,
     summary:
@@ -51,6 +55,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/fetch",
+    whileStopped: true,
     accepts: [service(["git"], "fetch")],
     subrequests: 1,
     summary:
@@ -60,6 +65,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/receive/start",
+    whileStopped: true,
     accepts: [service(["git"], "push")],
     subrequests: 2,
     summary:
@@ -69,6 +75,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/receive/commit",
+    whileStopped: true,
     accepts: [service(["git"], "push")],
     subrequests: 0,
     summary:

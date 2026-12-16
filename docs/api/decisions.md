@@ -11,9 +11,9 @@ handing a decision you hold to someone else.
 
 ## Decision files (ours; GitHub has none)
 
-### Decisions: `GET /api/repos/:repo/decisions/<path>`
-Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most). A decision is a Markdown file in a project's `decisions/` folder, or the folder
+### Decisions in files
+A project's decisions come with its page (`GET /api/repos/:owner/:repo/record`), and one is read whole
+with MCP's `decision` tool or on its page. A decision is a Markdown file in a project's `decisions/` folder, or the folder
 `.githost/config` names instead:
 
 ```yaml
@@ -57,7 +57,7 @@ feedback is set, the decision is in the asker's `for_you` too, as well as the de
 leaves `for:` alone: `for:` says who may decide.
 
 ```ts
-type DecidedBy = { sha: string; at: string; author: Who; pusher: { login: string; kind: string; at: string } | null };
+type DecidedBy = { sha: string; at: string; author: Who; pusher: { login: string } | null };   // null here for now: the decision's page shows who pushed it
 type Decision = {
   path: string; project: string; title: string;          // title: `title:`, else the first heading
   options: string[]; recommend: string | null; for: string[];
@@ -75,7 +75,7 @@ type Decisions = {   // on a project's page
   decided_more: boolean;                   // more were decided than `decided` lists
   description: Description | null;         // the page's decision folder's README (see the board)
 };
-// GET /api/repos/:repo/decisions/<path>: 404 when the index has no decision at <path>.
+// One decision, read whole.
 type DecisionPage = Decision & {
   oid: string;                    // the file's blob: `base` for the /files commit that decides
   body: string; body_truncated: boolean;   // after the front matter, ≤ 16 KiB
@@ -135,6 +135,7 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 - **An agent's owner may approve the agent's work, and it counts** toward required approvals: a user's review of their agent's change is the review that matters most. Agents with the same owner may review each other; they are different principals. Whether a repository wants more than that (two approvals, a code owner, a merger who approved) is its protection's to say.
 - **No role is raised:** a merge or run approval needs the decider's own write access; a review approval without write is recorded with `counts: false`.
 - A decision is delegated at most 3 times, never back to someone already in the chain; anyone who delegated it can **take it back** while it is open.
+- **Approving or answering a review decision gives the review**, so it takes what a review takes: a token with pull requests write (issues write alone is refused), and for an approval, a base branch inside the caller's ref scope.
 - An approved merge decision is for the head it approved, on the base it was approved for: a new commit, or a push by someone without write access, turns its auto-merge off and opens the decision again; auto-merge checks the approval again at the merge itself, so a retarget in between refuses it.
 - **Run approval:** a fork's run held for approval asks a `run_approval` decision of the repository's owner when that's a user, else its first admin or writer; it can be delegated like any other. Approve the run itself (`POST …/actions/runs/{id}/approve`, which sends it to the runner); that settles the decision as the approver, with its chain. Approving it through `/decisions` answers 409. The pull request's author and the author's own Bots can't approve its run (403), delegated or not.
 - **Code owners' reviews can't be delegated yet:** under `require_code_owner_reviews`, an approval satisfies an owner set only when the approver is in it, so a code owner's review delegated to someone outside the set doesn't satisfy it. The delegate's approval still counts toward the review count.
@@ -163,4 +164,4 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 
 Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.
 
-**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain` and `note`. They reach the index feed (`/api/repos/:r/events?types=decision`), webhooks (event `decision`), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).
+**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain` and `note`. They reach the event feed ([`/api/events`](events.md), as `decisions.asked` and the like), webhooks (event `decision`), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).

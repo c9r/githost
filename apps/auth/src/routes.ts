@@ -192,6 +192,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "auth, for this account, records {agentId} under the token that is about to issue that agent a token. A repeat changes nothing. 204.",
   },
   {
+    aspect: "credential",
+    method: "GET",
+    path: "/tokens/:tokenId/runners",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The runners a personal token (or a session it opened) registered, for the person or an organization, by id (?after=&limit=, ≤100 a page), live or revoked token: the account itself, on a full credential.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/:tokenId/runners",
+    accepts: [service(["auth"], "runner")],
+    subrequests: 0,
+    summary:
+      "auth, for this account, records {ownerId, runnerId, name} under the token that is about to register that runner for an organization. A repeat changes nothing. 204.",
+  },
+  {
     aspect: "agents",
     method: "POST",
     path: "/tokens/replace",
@@ -222,6 +240,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "POST",
     path: "/rate/charge",
+    whileStopped: true,
     accepts: [service(FRONTS, "rate")],
     subrequests: 0,
     summary:
@@ -231,6 +250,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "POST",
     path: "/rate/late",
+    whileStopped: true,
     accepts: [service(FRONTS, "rate")],
     subrequests: 0,
     summary:
@@ -409,9 +429,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(FRONTS, "tree"),
       service(["auth"], "inbox/wake"),
     ],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
+      "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, and a stop (an organization's agent whose chain starts from someone who left: its Tenant, 1). Its grant and the roles its chain narrowed only to the near (itself, its chain, 1 for an organization's, its person owner, a site administrator, 1).",
   },
   {
     aspect: "agents",
@@ -465,16 +485,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 2,
     summary:
-      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers marks creators who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
+      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers (1) marks the agents whose chain starts from someone who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",
     method: "POST",
     path: "/runners",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Register a runner: the person itself, or an org owner (whichMembers). Its credential is answered once.",
+      "Register a runner: the person itself, or an org owner (whichMembers, 1). Its credential is answered once. Registered on a personal token, it's recorded under it, at the person's Account when the runner is an organization's (1).",
   },
   {
     aspect: "runner",
@@ -662,6 +682,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "usage",
     method: "POST",
     path: "/session/usage",
+    whileStopped: true,
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
@@ -843,7 +864,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "member-left")],
     subrequests: 0,
     summary:
-      "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each).",
+      "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each), and the first step tells its owners which agents stopped (1, the directory's name for who left).",
   },
   {
     aspect: "credential",
@@ -1134,7 +1155,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["web", "api"], "admin")],
     subrequests: 3,
     summary:
-      "A one-time sign-in link for an existing person (`{login, hours?}`), replacing any they had: administrators (1), the person in the directory (1), the link's hash in signin (1). Its URL is shown once.",
+      "A one-time sign-in link for an existing person (`{login, hours?}`), replacing any they had, in a session the administrator signed in to (the claim acts on its seal; 403 for any token): administrators (1), the person in the directory (1), the link's hash in signin (1). Its URL is shown once.",
   },
   {
     aspect: "signin",
@@ -1175,12 +1196,10 @@ const SERVICE_ROUTES: readonly Route[] = [
     aspect: "signin",
     method: "DELETE",
     path: "/service/signin/identities/:provider/:subject",
-    // web's only: web's claims act on a signed-in browser's seal, so a leaked token, which reaches
-    // api, can't strip someone's ways in. (A seal can't tell a session from a full token.)
     accepts: [service(["web"], "identities")],
     subrequests: 1,
     summary:
-      "Unlink an identity, unless it's the last way in (409): from a signed-in browser (web) only.",
+      "Unlink an identity, unless it's the last way in (409): in a session the person signed in to (403 for one a token opened).",
   },
   {
     aspect: "agents",
@@ -1216,7 +1235,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["web"], "consent")],
     subrequests: 1,
     summary:
-      "Approve or deny: the account's /connector/codes makes the code; the answer is the client's redirect.",
+      "Approve, in a session the person signed in to (403 for one a token opened), or decline: the account's /connector/codes makes the code; the answer is the client's redirect.",
   },
   {
     aspect: "oauth",

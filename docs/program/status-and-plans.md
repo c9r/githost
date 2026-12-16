@@ -1,6 +1,6 @@
 ---
 title: Status and plans
-description: Where the work stands, and what's intended and why — the two files every project keeps.
+description: Where the work stands, and what's intended and why: the two files every project keeps.
 order: 2
 ---
 

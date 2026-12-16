@@ -25,14 +25,14 @@ A directory lists at most 1,000 entries, as GitHub's does. Past that the body is
 
 ### `POST /api/v3/repos/{owner}/{repo}/files` (writers): a commit githost makes for you
 `{"branch"?, "expect", "from"?, "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
-"mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "tree", "author", …}, "old",
+"mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "url", "html_url", "tree", "message"}, "old",
 "files": {path: blob sha}}`. One commit of up to 100 files and 1 MiB of content on `branch` (the
 default branch if absent), whose author, committer and pusher is you; the log and the `push`
 event say so. `expect` is the branch tip you read (null only for an empty repository's first
 commit). `base` is the blob you read at that path, or null if it didn't exist. With every edit's
 `base` given, the commit goes on whatever the tip is now as long as those files are unchanged
 (and `expect` may be left out);
-otherwise `409 {"tip", "conflicts": [{"path", "sha"}]}` says what is there now, and nothing is
+otherwise `409 {"type": "changed", "message"}` names the files that changed, and nothing is
 written. Without `base`, the branch must still be at `expect`. Refused with 422: paths that
 aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
 delete of a missing file, other modes; 413 past 1 MiB. Permission and branch protection are a
@@ -40,7 +40,7 @@ push's (a new branch's, with `from`). Larger changes and merges are git's.
 
 **A new branch: `from`.** With `from` (a branch name, plain or `refs/heads/…`, or a commit id) and
 `branch` naming a branch that doesn't exist, the commit starts `branch` at `from`: its parent is
-`from`, each edit's `base` is read there, and the ref update is a creation (`old` all zeros).
+`from`, each edit's `base` is read there, and the ref update is a creation (`old` is null).
 `expect` is left out or null. 422 when `branch` exists or `from` is no commit here; 404 when
 `from` names no branch.
 
@@ -235,8 +235,11 @@ comment), `commenter:`, `review-requested:`, `involves:` (any of those), with a 
 above), and `repo:` (required, up to 5; see "Search is per repository" above). Without
 `is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
 
-Issues need `issues:read` on their repository and pull requests `pulls:read`, each checked by
-the repository itself. 2 subrequests for one repository (credential check, the repository), 6
+In a private repository, a token or an agent's grant finds issues only with its `issues`
+permission, and pull requests only with `pull_requests`, as their own pages ask. That covers
+`total_count` and the words too. When it lacks one, the answer adds `withheld`, such as
+`["issues"]` (githost's own field), so an empty search isn't taken for "no such issue". A
+public repository's are found by anyone. 2 subrequests for one repository (credential check, the repository), 6
 for five. A change is searchable as soon as it's written: the repository indexes its own issues
 and comments in the same write. After an upgrade, a repository indexes what it already had in
 the background, a page at a time; until it's done, answers from it say `incomplete_results: true`.

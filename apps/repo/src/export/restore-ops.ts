@@ -306,6 +306,12 @@ async function commit(
       storageKey(repo.repoId),
       MIGRATIONS,
     );
+    const dangling = RestoreSql.selectDangling(context.sql);
+    if (dangling !== undefined)
+      return invalid(
+        409,
+        `a row of ${dangling} references one the export doesn't have`,
+      );
     if (held !== undefined)
       PacksActor.enqueueSettleOf(context.sql, id, held.reservationId, bytes);
     const after = RepoSql.select(context.sql) ?? noSuchRestore();
@@ -325,6 +331,8 @@ async function commit(
           defaultBranch: after.defaultBranch,
           renamedFrom: null,
           visibilityFrom: null,
+          // The log it brought replaced this repository's own, its creation included: this says who.
+          restore: true,
         },
       },
       now,

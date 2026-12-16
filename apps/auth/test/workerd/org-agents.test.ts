@@ -671,6 +671,78 @@ describe("the agents a token made or issued a token for", () => {
   });
 });
 
+describe("the runners a token registered", () => {
+  const register = async (owner: number, seal: string, name: string) => {
+    const made = await call(owner, seal, "POST", "/runners", {
+      name,
+      kind: "local",
+      capacity: null,
+    });
+    expect(made.status).toBe(201);
+    return {
+      id: text(made.body, "runner", "id"),
+      credential: text(made.body, "token"),
+    };
+  };
+
+  it("are recorded for the person and an organization, a session's too, and outlive it", async () => {
+    const person = ACCOUNTS.person;
+    const { token, tokenId } = await fullToken();
+    const opened = await call(person, token, "POST", "/sessions");
+    const byToken = await sealFor(person, token);
+    const bySession = await sealFor(person, text(opened.body, "session"));
+    const mine = await register(person, byToken, "laptop");
+    const orgs = await register(ACCOUNTS.org, bySession, "ci");
+    // Signed in: no token's.
+    await register(person, await signedIn("person"), "desk");
+    await register(ACCOUNTS.org, await signedIn("person"), "rack");
+
+    const list = (seal: string, query = "") =>
+      call(person, seal, "GET", "/tokens/" + tokenId + "/runners" + query);
+    expect(
+      (await call(person, byToken, "DELETE", "/tokens/" + tokenId)).status,
+    ).toBe(204);
+    const seal = await signedIn("person");
+    const want = [
+      { ownerId: person, runnerId: mine.id, name: "laptop" },
+      { ownerId: ACCOUNTS.org, runnerId: orgs.id, name: "ci" },
+    ].sort((a, b) => (a.runnerId < b.runnerId ? -1 : 1));
+    expect((await list(seal)).body).toEqual({
+      runners: want.map((r) => ({ ...r, at: expect.any(Number) })),
+      next: null,
+    });
+    const first = await list(seal, "?limit=1");
+    const next = text(first.body, "next");
+    expect(next).toBe(want[0]?.runnerId);
+    expect((await list(seal, "?limit=1&after=" + next)).body).toEqual({
+      runners: [{ ...want[1], at: expect.any(Number) }],
+      next: null,
+    });
+    // The token is over and its runners aren't: that's what the list is for.
+    for (const [owner, runner] of [
+      [person, mine],
+      [ACCOUNTS.org, orgs],
+    ] as const)
+      expect(
+        (await call(owner, runner.credential, "POST", "/runner/verify")).status,
+      ).toBe(200);
+  });
+
+  it("are shown to their person's full credential only, and recorded by auth only", async () => {
+    const { seal, tokenId } = await makeToken("person");
+    const path = "/tokens/" + tokenId + "/runners";
+    const person = ACCOUNTS.person;
+    for (const other of [seal, await signedIn("stranger")])
+      expect((await call(person, other, "GET", path)).status).toBe(403);
+    const body = { ownerId: ACCOUNTS.org, runnerId: "r", name: "ci" };
+    for (const bearer of [
+      await serviceSeal("auth", "runner", { for: ACCOUNTS.stranger }),
+      await signedIn("person"),
+    ])
+      expect((await call(person, bearer, "POST", path, body)).status).toBe(403);
+  });
+});
+
 describe("setting an organization's agent's grant", () => {
   const WIDER = { ...GRANT, scopes: { contents: "write", issues: "write" } };
   const READS = { ...GRANT, scopes: { contents: "read" } };
