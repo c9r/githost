@@ -859,6 +859,12 @@ if (notServing.length > 0)
     ].join("\n"),
   );
 say(`  ${order.length} Workers, each wholly on ${commit}`);
+// That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
+// Durable Objects still on the earlier code answer beside the new. Only versions that read each
+// other's seals and wire keep that window from failing requests.
+say(
+  "  (for some minutes, the earlier code may still answer some requests beside it)",
+);
 
 step("Done");
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
