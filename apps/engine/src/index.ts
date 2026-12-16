@@ -1,15 +1,16 @@
 // The engine Worker (config/workers.ts; program design/repo-packs.md): EngineDomain, which fronts
 // each repository's Container; RunnerDomain, each CI dispatch's runner Container; ContainerDomain,
-// each agent's; EngineEgress, RunnerEgress and ContainerEgress, what those Containers' calls out reach; and the default entry,
+// each agent's; EngineEgress, RunnerEgress, ContainerEgress and KeyDoor, what those Containers' calls out reach; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { agentEgress } from "./agent-egress.ts";
+import * as AgentKeys from "./agent-keys.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
-import { githostOf } from "./container-domain.ts";
+import { type KeyDoorProps, githostOf } from "./container-domain.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
 import {
@@ -18,6 +19,7 @@ import {
   logPartsRoute,
   logRangeRoute,
 } from "./logs.ts";
+import { egressSend, keyEgress } from "./key-egress.ts";
 import { runnerEgress } from "./runner-egress.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 
@@ -96,6 +98,41 @@ export class ContainerEgress extends WorkerEntrypoint<
     } catch (e) {
       return toHttpErrorResponse(e);
     }
+  }
+}
+
+/**
+ * An agent's Container's HTTPS calls to one host its saved keys go to (key-egress.ts): a stand-in becomes
+ * the key if githost says so now, and the key is starred out of the answer. Registered by ContainerDomain
+ * for each such host as the Container starts; the props are its, never anything the Container says.
+ */
+export class KeyDoor extends WorkerEntrypoint<
+  EngineEnv,
+  Partial<KeyDoorProps>
+> {
+  override async fetch(req: Request): Promise<Response> {
+    const { of, who, host, standIns } = this.ctx.props;
+    const opens = this.env.KEYS_PRIVATE_KEYS;
+    if (
+      of === undefined ||
+      who === undefined ||
+      host === undefined ||
+      standIns === undefined ||
+      opens === undefined
+    ) {
+      await req.body?.cancel();
+      return new Response("githost: no container calls this", { status: 403 });
+    }
+    const githost = githostOf(this.env);
+    return await keyEgress(req, {
+      who,
+      host,
+      standIns,
+      opens,
+      ask: (question) => AgentKeys.askUse(githost, of, question),
+      send: egressSend,
+      sized: (bytes) => new FixedLengthStream(bytes),
+    });
   }
 }
 

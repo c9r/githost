@@ -4,7 +4,7 @@
 // - everyone and every fork the body names, in one directory batch. The body is shaped twice: first
 //   with a lookup that records each id asked for, then with their names, so no id is ever missed.
 // - the commits, for the events whose payload carries them, from the engine: at most PUSH_READS for
-//   a push, one for a run, a suite or a status.
+//   a push, one for a run, a suite or a status (and a fork head's loan of its packs before it).
 //
 // The rows are read when the delivery is prepared, usually within a second of the event and up to
 // hours after it for a retry. What the event itself decides is the event's (asOf): an `opened`
@@ -54,6 +54,7 @@ import {
   type EventFacts,
   type WebhookEvent,
 } from "@githost/github-shapes/webhooks";
+import { HttpError } from "@githost/lib/http-error";
 import { CONCLUSIONS } from "../ci/ci-jobs-ops.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import * as CiSql from "../ci/ci-sql.ts";
@@ -179,9 +180,10 @@ async function read<T>(
   context: Repo.Context,
   action: "commits" | "commit" | "compare" | "log",
   params: Readonly<Record<string, unknown>>,
+  pull: number | null = null,
 ): Promise<T | null> {
   const answer = await context.ports.engine.code<T>(
-    await codeGrant(context, null),
+    await codeGrant(context, null, "code", pull),
     action,
     params,
   );
@@ -190,16 +192,33 @@ async function read<T>(
 
 type WithFiles = CommitFacts & { readonly files: readonly ChangeFacts[] };
 
-/** A commit, or null when the engine doesn't have it. 1 subrequest. */
+/**
+ * A commit, or null when the engine doesn't have it. 1 subrequest, and 1 more when an open pull from
+ * a fork is at it: the loan of the fork's packs, where alone it may be. A fork that lends nothing
+ * now (its author can't read it any longer) leaves what this repository holds itself.
+ */
 async function commitOf(
   context: Repo.Context,
   oid: Repo.Oid,
 ): Promise<CommitFacts | null> {
-  const found = await read<readonly (CommitFacts | null)[]>(
-    context,
-    "commits",
-    { oids: [oid] },
+  const { sql, entity } = context;
+  const fork = PullsSql.selectOpenAtHead(sql, oid, AT_COMMIT).find(
+    (n) => PullsSql.selectRow(sql, n)?.headRepoId !== entity.repoId,
   );
+  const ask = (pull: number | null) =>
+    read<readonly (CommitFacts | null)[]>(
+      context,
+      "commits",
+      { oids: [oid] },
+      pull,
+    );
+  let found: readonly (CommitFacts | null)[] | null;
+  try {
+    found = await ask(fork ?? null);
+  } catch (error) {
+    if (!(error instanceof HttpError && error.status === 422)) throw error;
+    found = await ask(null);
+  }
   return found?.[0] ?? null;
 }
 
