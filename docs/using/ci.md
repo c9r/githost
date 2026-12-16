@@ -638,6 +638,9 @@ within 6 hours fails, saying why.
   the rest keep their results and logs.
 - **Cancel** ends at once the jobs that haven't started. One that's running has 5 minutes for its
   `always()` steps, as on GitHub, and then its container is stopped.
+- **Stopping or revoking an agent** ends, as `cancelled`, the jobs of the runs it set going that haven't
+  started, and each says who stopped it. A job that's already running goes on, and can change nothing
+  here. Starting the agent again doesn't bring them back: someone who may write here re-runs them.
 - **Concurrency groups** ([above](#concurrency)) are kept by the repository. A run or a job that waits
   for its group starts when whoever holds it finishes; it has no container while it waits.
 - A job that nothing is heard from for 15 minutes fails with "The runner stopped answering". The

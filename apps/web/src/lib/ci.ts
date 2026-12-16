@@ -61,6 +61,6 @@ export function waitWhy(w: Wait): string {
     case "start":
       return w.error === null
         ? "Its machine, which is starting."
-        : `A machine. githost tried ${w.tries === 1 ? "once" : `${String(w.tries)} times`} to start one and keeps trying. The last answer: ${w.error}`;
+        : `Its start. githost tried ${w.tries === 1 ? "once" : `${String(w.tries)} times`} and keeps trying. The last answer: ${w.error}`;
   }
 }

@@ -7,7 +7,8 @@
 //   3. says which jobs hold a place and which want one, in one call to the payer's Tenant, which
 //      answers who may start. A job keeps its place until its container is stopped;
 //   4. starts the jobs that have a place, each handed what it's given as it's sent: its secrets are
-//      opened here and nowhere else, and never queued or stored.
+//      opened here and nowhere else, and never queued or stored. One an agent set going is asked
+//      about first, so stopping an agent keeps secrets from every job of its that hasn't started.
 //
 // Two promises the engine's JobDomain relies on (apps/engine/src/job-domain.ts): a job that's over is
 // always stopped, whoever said it was over; and it's never sent again. Pumps run one at a time, so a
@@ -30,8 +31,8 @@ import * as CiStopOps from "./ci-stop-ops.ts";
 /** Most starts a pump makes, and most stops and cancels together. */
 const STARTS = 4;
 const STOPS = 4;
-/** A pump's most calls: those, and the Tenant's. */
-const PUMP_COST = 1 + STARTS + STOPS;
+/** A pump's most calls: the Tenant's, a start's two (the agent's home, its container), and a stop's. */
+const PUMP_COST = 1 + STARTS * 2 + STOPS;
 /** The most jobs past a limit one pump ends. */
 const TROUBLES = 16;
 /** Most jobs of one repository that hold or ask for a place: what one ask may name (places-ops). */
@@ -59,10 +60,16 @@ const LOST: CiJobsOps.Failure = {
   title: "The runner stopped answering",
   why: "Nothing was heard from this job for 15 minutes, so it ended failed. Re-run it to try again.",
 };
-const never = (error: string | null): CiJobsOps.Failure => ({
+/** Nothing was asked for a machine yet when `sentAt` is null: it was never ready to have one. */
+const never = (
+  sentAt: number | null,
+  error: string | null,
+): CiJobsOps.Failure => ({
   title: "Not started",
   why:
-    "No machine could be started for this job in 6 hours" +
+    (sentAt === null
+      ? "githost couldn't get this job ready to start in 6 hours"
+      : "No machine could be started for this job in 6 hours") +
     (error === null ? "." : " (last: " + error + ")."),
 });
 const MUTE: CiJobsOps.Failure = {
@@ -136,14 +143,10 @@ function endTroubled(context: Repo.Context, now: number): void {
   };
   for (const { jobId, what } of CiPlansSql.selectTrouble(sql, at, TROUBLES)) {
     if (what === "silent") fail(context, jobId, LOST, now);
-    else if (what === "never")
-      fail(
-        context,
-        jobId,
-        never(CiPlansSql.selectJob(sql, jobId)?.error ?? null),
-        now,
-      );
-    else {
+    else if (what === "never") {
+      const job = CiPlansSql.selectJob(sql, jobId);
+      fail(context, jobId, never(job?.sentAt ?? null, job?.error ?? null), now);
+    } else {
       const found = CiStopOps.liveJob(context, jobId);
       if (found !== undefined)
         CiJobsOps.writeJob(
@@ -228,6 +231,27 @@ async function start(
   const { sql, storage, ports } = context;
   let sent: Jobs.Started;
   try {
+    // Throws when the agent's home can't say, and is asked again, so the job neither starts nor ends.
+    const why = await CiStopOps.cutOff(accessOf(context), job.jobId);
+    // Looked at again after that: what's over is never sent, nor ended twice.
+    if (CiPlansSql.selectJob(sql, job.jobId)?.phase !== "starting") return;
+    if (why !== undefined) {
+      storage.transactionSync(() => {
+        fail(
+          context,
+          job.jobId,
+          {
+            title: "Not started",
+            why:
+              why +
+              ", so this job was cancelled before it was given any secrets. Someone who may write here can re-run it.",
+            cancelled: true,
+          },
+          now,
+        );
+      });
+      return;
+    }
     const req = await jobFor(context, job);
     // Ended while its secrets were opened: what's over is never sent.
     if (CiPlansSql.selectJob(sql, job.jobId)?.phase !== "starting") return;
@@ -272,6 +296,30 @@ async function start(
         now + retryDelay(job.tries + 1),
         sent.error,
       );
+  }
+}
+
+/**
+ * Why a job isn't to start: the agent that set its run going was stopped since. Throws when the
+ * agent's home can't say, and then it's asked again, so the job neither starts nor ends.
+ */
+async function cutOff(
+  context: Repo.Context,
+  job: Plans.Job,
+): Promise<string | undefined> {
+  const run = liveJob(context, job.jobId)?.run;
+  const live =
+    run === undefined
+      ? undefined
+      : CiRunsSql.jobLive(context.sql, run.runId, job.jobId, run.attempt);
+  if (live === undefined) return undefined;
+  try {
+    return await cutOffAgent(accessOf(context), live);
+  } catch (error) {
+    throw new Error(
+      "whether the agent that started this run may go on: " + messageOf(error),
+      { cause: error },
+    );
   }
 }
 

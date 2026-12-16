@@ -314,38 +314,55 @@ async function factsOf(
 }
 
 /**
- * A job writes for whoever set its run going. An agent's does only while the agent itself may act:
- * 403 `agent-stopped` once it's stopped or revoked, and still when it has begun again since it set
- * the run going, because starting an agent again doesn't bring back what it had going. The run goes
- * on and reads as before. Retiring an agent says its work is finished, so what it set going before
- * then finishes too, such as the release its last merge started; nothing it does while it saves its
- * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1).
+ * A job writes for whoever set its run going. An agent's does only while the agent itself may act
+ * (cutOffAgent): 403 `agent-stopped` otherwise. The run goes on and reads as before.
  */
 async function requireSetGoing(
   access: Repo.ContextAccess,
   live: CiRunsSql.LiveJob,
 ): Promise<void> {
+  const why = await cutOffAgent(access, live);
+  if (why === undefined) return;
+  throw new HttpError({
+    status: 403,
+    type: "agent-stopped",
+    message:
+      why +
+      ". The run can read, and change nothing on githost: to let it write, someone who may write here re-runs it",
+  });
+}
+
+/**
+ * Why a job no longer works for the agent that set its run going, a sentence for a person with no
+ * full stop; undefined while it does. It doesn't once the agent is stopped or revoked, and still not
+ * when it has begun again since it set the run going, because starting an agent again doesn't bring
+ * back what it had going. Retiring an agent says its work is finished, so what it set going before
+ * then finishes too, such as the release its last merge started; nothing it does while it saves its
+ * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1), and
+ * this throws when it can't say.
+ */
+async function cutOffAgent(
+  access: Repo.ContextAccess,
+  live: CiRunsSql.LiveJob,
+): Promise<string | undefined> {
   const { accountId, ownerId } = live.triggeringActor;
-  if (!isAgentId(accountId)) return;
+  if (!isAgentId(accountId)) return undefined;
   if (ownerId === null) return noGrant();
   const held = await readHomeGrant(access, ownerId, accountId, null);
   const { resumedAt, retiredAt, stopped } = held;
   const now =
     retiredAt === null ? isCutOff(held) : live.setGoingAt >= retiredAt;
-  if (!now && (resumedAt === null || live.setGoingAt > resumedAt)) return;
-  throw new HttpError({
-    status: 403,
-    type: "agent-stopped",
-    message:
-      (stopped === null
-        ? now
-          ? "The agent that started this run was revoked or retired"
-          : "The agent that started this run was stopped after it began"
-        : stopped.by +
-          " stopped the agent that started this run at " +
-          new Date(stopped.at).toISOString()) +
-      ". The run can read, and change nothing on githost: to let it write, someone who may write here re-runs it",
-  });
+  if (!now && (resumedAt === null || live.setGoingAt > resumedAt))
+    return undefined;
+  if (stopped !== null)
+    return (
+      stopped.by +
+      " stopped the agent that started this run at " +
+      new Date(stopped.at).toISOString()
+    );
+  return now
+    ? "The agent that started this run was revoked or retired"
+    : "The agent that started this run was stopped after it began";
 }
 
 /**
@@ -1166,6 +1183,7 @@ export {
   callerOf,
   can,
   canAsCaller,
+  cutOffAgent,
   canNow,
   canStill,
   arrangementEnded,
