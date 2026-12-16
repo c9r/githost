@@ -681,7 +681,8 @@ void describe("server rendering", () => {
     const asked = page.indexOf("Is the index still slow to load?");
     const answered = page.indexOf("The index loads in 4 s now.");
     assert.ok(asked > 0 && answered > asked, "the messages aren't oldest first");
-    assert.match(page, /\*\*Next\*\*: the reload retries\./);
+    // Emphasis marks are left out: messages show as text (lib/account/talk.ts unmarked).
+    assert.match(page, /now\. Next: the reload retries\./);
     assert.match(page, /id="latest"[\s\S]*?The index loads in 4 s now\./);
     assert.match(page, /href="\/agents\/ada\/builder-1\/talk\?before=c2"[^>]*>Earlier messages</);
     // The box, and who else may read it.

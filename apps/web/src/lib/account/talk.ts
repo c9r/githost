@@ -83,11 +83,30 @@ export async function talkRead(
         id: e.id,
         at: e.at,
         mine: e.fromId === viewer,
-        text: e.text,
+        text: unmarked(e.text),
       }))
       .reverse(),
     older: answer.next,
   };
+}
+
+/**
+ * A message without Markdown's emphasis marks (`**Next**:` reads "Next:"): the page shows messages
+ * as text, since githost's one Markdown renderer works in a repository and a message is in none.
+ * Code spans keep theirs. A renderer for text outside a repository would show it as comments do.
+ */
+export function unmarked(text: string): string {
+  return text
+    .split(/(`[^`\n]*`)/)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part
+            .replace(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, "$2")
+            .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1$2")
+            .replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?![\w_])/g, "$1$2"),
+    )
+    .join("");
 }
 
 /**
