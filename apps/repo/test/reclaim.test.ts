@@ -421,9 +421,18 @@ describe("reclaim", () => {
           0,
         );
       const pull = [6, 7, 8, 14].map(oid);
+      // Made through the API and not yet reached: a removal may let go of it. A kept tip being
+      // removed is in neither list, nor in what stays.
+      c.sql.exec(
+        "INSERT INTO made_objects (oid, kind, at, objects, bytes) VALUES (?, 'commit', 1, 1, 1)",
+        oid(15),
+      );
+      c.sql.exec(
+        oid(16),
+      );
       // No issue says they're open, so these count as done.
       expect(among(Holders.LETS_GO).sort()).toEqual(
-        [oid(4), oid(5), ...pull].sort(),
+        [oid(4), oid(5), oid(15), ...pull].sort(),
       );
       expect(among(Holders.IN_THE_WAY)).not.toContain(oid(6));
       c.sql.exec(
@@ -442,13 +451,14 @@ describe("reclaim", () => {
         expect(
           rows(side) + rows(other),
           "every root on one side, and only one",
-        ).toBe(rows(ReclaimOps.ROOT_QUERIES));
+        ).toBe(rows(ReclaimOps.STAYING_QUERIES));
         expect([...new Set([...among(side), ...among(other)])].sort()).toEqual(
-          among(ReclaimOps.ROOT_QUERIES).sort(),
+          among(ReclaimOps.STAYING_QUERIES).sort(),
         );
       }
       c.sql.exec("DELETE FROM issues");
       c.sql.exec("DELETE FROM issue_numbers");
+      c.sql.exec("DELETE FROM made_objects");
     });
     await step(9202);
     const first = rewriteOf(started[0]);
