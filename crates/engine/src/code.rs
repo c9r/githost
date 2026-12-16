@@ -53,7 +53,9 @@ pub fn valid_repo(name: &str) -> bool {
 }
 
 pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) -> Out {
-    match (|| -> Res<Out> {
+    // Whether the view was the visible packs alone, with hidden ones left out (`lazy`).
+    let narrowed = std::cell::Cell::new(false);
+    let run = |whole: bool| -> Res<Out> {
         let o: Value = serde_json::from_slice(body)?;
         let repo = o.get("repo").and_then(Value::as_str).unwrap_or("");
         if !valid_repo(repo) {
@@ -63,13 +65,18 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             None | Some(Value::Null) => vec![],
             Some(v) => serde_json::from_value(v.clone())?,
         };
+        let lazy: Vec<String> = match o.get("lazy") {
+            None | Some(Value::Null) => vec![],
+            Some(v) => serde_json::from_value(v.clone())?,
+        };
+        let view_of = || view_for(cfg, repo, action, &o, &packs, &lazy, whole, &narrowed);
         // Markdown text → sanitized HTML (release notes). The repository is read only to resolve
         // `shas` (commit id prefixes the caller found in the text, for autolinks).
         if action == "markdown" {
             let shas: Vec<&str> = o.get("shas").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(MAX_SHAS).collect();
             let mut commits = serde_json::Map::new();
             if !shas.is_empty() {
-                let view = View::of(cfg, repo, &packs)?;
+                let view = view_of()?;
                 let g = api::open(view.dir())?;
                 // A commit no read by id may be given links nowhere, as one that isn't stored.
                 let judge = match Readable::of(&o)? {
@@ -104,14 +111,16 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             return Ok(Out::Json(200, out));
         }
         // A file at a commit on a cold cache: its few objects read by range, nothing filled
-        // (by_range.rs). Every other read, and what that one leaves, fills.
+        // (by_range.rs). Every other read, and what that one leaves, fills. Cold is the visible
+        // packs not all here (the lazy ones are never filled for a read that doesn't need them);
+        // by range it reads every pack, lazy ones too, since a hidden one costs a few gets there.
         if by_range::ACTIONS.contains(&action)
-            && !packs.iter().all(|k| super::cached(cfg, repo, k))
+            && !packs.iter().filter(|k| !lazy.contains(k)).all(|k| super::cached(cfg, repo, k))
             && let Some(out) = by_range::read(cfg, repo, action, &o, &packs)?
         {
             return Ok(out);
         }
-        let view = View::of(cfg, repo, &packs)?;
+        let view = view_of()?;
         // An id the caller named that nothing here reaches is answered as one never pushed
         // (readable.rs), before any action reads it.
         if let Some(r) = Readable::of(&o)?
@@ -182,9 +191,68 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             "reach" => super::make::reach(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
-    })() {
+    };
+    let out = match run(false) {
+        // The backstop: by the hidden packs' rule (nothing visible depends on one) this never runs.
+        // If it does, it's a bug to hear about, and the reader still gets an answer.
+        Err(e) if narrowed.get() => {
+            eprintln!("code {action}: failed on the visible packs alone ({e}); BUG: run again with the hidden ones");
+            run(true)
+        }
+        r => r,
+    };
+    match out {
         Ok(o) => o,
         Err(e) => Out::Json(500, json!({"error": e.to_string()})),
+    }
+}
+
+/// The view a code read runs on. `lazy` are the listed packs set apart as hidden (repo's
+/// `packsFor`): they hold only what no visible root reaches, and nothing visible ever comes to
+/// depend on one unmarked. So a read whose named objects are all in the other packs reads only
+/// those, and a cold engine never fills a hidden pack for it. A read that names an object they
+/// lack, or names objects by prefix (markdown's commit links: a prefix unique among the visible
+/// packs may not be among all), gets every pack, as do `whole` (the backstop) and every read when
+/// nothing is lazy. `narrowed` says the view left the lazy packs out.
+#[allow(clippy::too_many_arguments)]
+fn view_for(cfg: &Cfg, repo: &str, action: &str, o: &Value, packs: &[String], lazy: &[String], whole: bool, narrowed: &std::cell::Cell<bool>) -> Res<View> {
+    narrowed.set(false);
+    if lazy.is_empty() {
+        return View::of(cfg, repo, packs);
+    }
+    let all = || View::of(cfg, repo, &[packs, lazy].concat());
+    let prefixes = action == "markdown" && o.get("shas").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    if whole || prefixes {
+        return all();
+    }
+    let visible: Vec<String> = packs.iter().filter(|k| !lazy.contains(k)).cloned().collect();
+    let view = View::of(cfg, repo, &visible)?;
+    let g = api::open(view.dir())?;
+    let mut ids = Vec::new();
+    named_ids(o, &mut ids);
+    if let Some(id) = ids.iter().find(|id| !g.has_object(**id)) {
+        eprintln!("code {repo} {action}: named {id}, not in the visible packs: {} hidden filled", lazy.len());
+        drop(g);
+        drop(view);
+        return all();
+    }
+    narrowed.set(true);
+    Ok(view)
+}
+
+/// Every full object id a code body names, outside the fields that aren't the read's (its packs,
+/// grants and write key). Actions take ids whole (`ObjectId::from_hex`), never by prefix.
+fn named_ids(o: &Value, out: &mut Vec<ObjectId>) {
+    const NOT_READ: [&str; 6] = ["packs", "lazy", "egress_grants", "write", "key", "repo"];
+    match o {
+        Value::String(s) if s.len() == 40 => {
+            if let Ok(id) = ObjectId::from_hex(s.as_bytes()) {
+                out.push(id);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|v| named_ids(v, out)),
+        Value::Object(m) => m.iter().filter(|(k, _)| !NOT_READ.contains(&k.as_str())).for_each(|(_, v)| named_ids(v, out)),
+        _ => {}
     }
 }
 

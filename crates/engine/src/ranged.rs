@@ -1105,6 +1105,65 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// A code read fills no hidden pack (repo's `lazy`) unless it names an object the visible
+    /// packs lack: a read at a visible tip never pulls a rewrite's old history onto a cold engine.
+    /// A web commit on a kept-only commit is in a visible pack, but its diff reads the hidden
+    /// parent: repo marks that write `moved`, so it lists nothing lazy, and if it ever didn't, the
+    /// backstop reads again with every pack and still answers.
+    #[test]
+    fn a_code_read_fills_hidden_packs_only_when_it_needs_them() {
+        use serde_json::{Value, json};
+        let root = scratch("lazy");
+        let (src, vis, tip) = repository(&root, 5, &[]);
+        let file = |p: &Path| std::fs::read(p).unwrap();
+        // A kept-only commit on the tip, and a web commit on it: each in a pack of its own.
+        let tree = |c: &str| line(&src, &["rev-parse", &format!("{c}^{{tree}}")], b"");
+        let blob = line(&src, &["hash-object", "-w", "--stdin"], b"kept only\n");
+        let kept_tree = line(&src, &["mktree"], format!("100644 blob {blob}\tkept.txt\n").as_bytes());
+        let kept = line(&src, &["commit-tree", &kept_tree, "-p", &tip, "-m", "kept"], b"");
+        let web = line(&src, &["commit-tree", &tree(&tip), "-p", &kept, "-m", "web"], b"");
+        let packed = |want: &str, not: &str, name: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let base = dir.join("p");
+            let id = line(&src, &["pack-objects", "--revs", "-q", base.to_str().unwrap()], format!("{want}\n^{not}\n").as_bytes());
+            let pack = dir.join(format!("p-{id}.pack"));
+            (file(&pack), file(&pack.with_extension("idx")))
+        };
+        let (hid, hid_idx) = packed(&kept, &tip, "hidden");
+        let (webp, web_idx) = packed(&web, &kept, "web");
+        let stored = HashMap::from([
+            ("r/vis.pack".to_owned(), file(&vis)),
+            ("r/vis.idx".to_owned(), file(&vis.with_extension("idx"))),
+            ("r/hid.pack".to_owned(), hid),
+            ("r/hid.idx".to_owned(), hid_idx),
+            ("r/web.pack".to_owned(), webp),
+            ("r/web.idx".to_owned(), web_idx),
+        ]);
+        let (url, log, _) = gateway(stored);
+        let read = |data: &str, commit: &str| {
+            let cfg = Cfg { data: root.join(data), ..crate::upload_tests::cfg(&url) };
+            let body = json!({"repo": "r", "packs": ["r/vis.pack", "r/hid.pack", "r/web.pack"], "lazy": ["r/hid.pack"], "oid": commit});
+            lock(&log).clear();
+            let status = match crate::code::handle(&cfg, "commit", &serde_json::to_vec(&body).unwrap(), None) {
+                crate::api::Out::Json(s, v) => (s, v),
+                _ => (0, Value::Null),
+            };
+            let hidden = lock(&log).iter().any(|l| l.contains("r/hid."));
+            (status, hidden)
+        };
+        let ((s, v), hidden) = read("visible", &tip);
+        assert_eq!(s, 200, "{v}");
+        assert!(!hidden, "a read at a visible tip filled the hidden pack");
+        let ((s, v), hidden) = read("named", &kept);
+        assert_eq!((s, v["oid"].as_str()), (200, Some(kept.as_str())));
+        assert!(hidden, "a read of a kept-only commit got the hidden pack");
+        let ((s, v), hidden) = read("web", &web);
+        assert_eq!((s, v["oid"].as_str()), (200, Some(web.as_str())));
+        assert!(hidden, "the backstop read again with the hidden pack");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// A pack stored before indexes were is filled whole once, and its index stored then, so the
     /// next cold start reads it by range.
     #[test]

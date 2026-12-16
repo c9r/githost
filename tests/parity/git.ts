@@ -5443,7 +5443,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:112",
     check:
       'Ref resolution: empty repo 409 "Git Repository is empty", unknown ref 404; names, refs/heads, refs/tags, 40-hex, unique abbreviated ref targets.',
-    system: "apps/repo/src/code/code-ops.ts:121",
+    system: "apps/repo/src/code/code-ops.ts:125",
     anchor: "function resolveRef(",
     status: "different",
     how: '[G-rest-179] Same resolution rules, other statuses: an unknown ref gets 422 "No commit found for SHA" (main 404) and an empty repository 422 (main 409).',
