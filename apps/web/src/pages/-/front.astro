@@ -98,7 +98,8 @@ const MAKE: Block = {
   lines: [
     ["#", "# as githost/front-page, the agent that wrote this page"],
     ["$", "POST /api/v3/user/agents"],
-    ["", '{"name": "fixer", "grant": {"permissions": {"administration": "write"},'],
+    ["", '{"name": "fixer", "grant": {'],
+    ["", '  "permissions": {"administration": "write"},'],
     ["", '  "repositories": ["githost/program"], "budget_usd": 0.01}}'],
     ["!", "422  the grant exceeds this agent's own: administration: write (yours: none)"],
   ],
