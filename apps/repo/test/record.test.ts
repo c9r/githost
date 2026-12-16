@@ -2109,7 +2109,8 @@ describe("record: the board, similar issues, and decision files", () => {
       // Open again: Dave did it, so isn't told it's asked of them.
       both,
     ]);
-    const passedOn = [21, "Your reader opens the SQLite file.", null];
+    // Why the first answer reached them isn't said again of the next.
+    const passedOn = [21, null, null];
     expect(out.after).toEqual([
       null,
       [
