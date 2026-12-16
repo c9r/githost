@@ -905,7 +905,9 @@ async function startAs(
   let renewed: Session.Val | undefined;
   let resumes: Session.Val | undefined;
   if (body.fresh) {
-    if (live === undefined || live.state === "starting") throw noSession();
+    // Any live session, one still starting too: one whose runner never answered is renewed, not
+    // left stuck (a plain start over it is busy). Its queue ends its start in the fresh job's place.
+    if (live === undefined) throw noSession();
     if (body.runner !== null && body.runner !== live.runner)
       throw new HttpError({
         status: 422,
@@ -1526,7 +1528,8 @@ type RunnerAccess = Pick<Account.ContextAccess, "context" | "rid">;
 
 /**
  * Queue the stop of `open` on its runner (1), which keeps one waiting; nothing there to stop ends it.
- * `by`: the login of who stopped it, undefined when githost did.
+ * A retired agent's is a retire: the runner ends it the same way, then reclaims the agent's folder
+ * once its work is kept. `by`: the login of who stopped it, undefined when githost did.
  */
 async function queueStop(
   access: RunnerAccess,
@@ -1542,7 +1545,7 @@ async function queueStop(
       { runnerId: open.runner },
       {
         spec: {
-          kind: "stop",
+          kind: agent.retiredAt === null ? "stop" : "retire",
           agent: jobAgentOf(context, agent),
           session: open.id,
           by,
@@ -1658,6 +1661,91 @@ async function tellStop(
       scheduled: Date.now() + Session.listedRetryMs(attempt),
     },
   );
+}
+
+/**
+ * Retired with no session open (stopEnded found none): its newest session's runner still holds its
+ * folder, so that runner is told from the agent's queue (session/retire). Call it in the retire's
+ * transaction.
+ */
+function reclaimFolder(
+  context: Account.Context,
+  by: { readonly login: string | undefined },
+): void {
+  const last = SessionSql.selectNewest(context.sql, context.entity.accountId);
+  if (last === undefined) return;
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/retire", session: last.id, by: by.login },
+    { priority: Queue.PRIORITY_FOREGROUND },
+  );
+}
+
+/**
+ * The session/retire message, at a retired agent with no open session: queue a retire job for its
+ * newest session on that session's runner (1), which reclaims the agent's folder there once its work
+ * is kept, and notes the session again if it has forgotten it. Tried again with backoff until the job
+ * is in or refused for good. Never throws.
+ */
+async function tellRetire(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly by?: string | undefined;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const agent = refreshAgent(context);
+  const session = SessionSql.select(context.sql, {
+    accountId: agent.accountId,
+    id: message.session,
+  });
+  if (session === undefined || agent.retiredAt === null) return;
+  let done: boolean;
+  try {
+    const queue = await runnerQueueAccess(
+      { context, rid: crypto.randomUUID() },
+      "session",
+    );
+    await RunnerQueueClient.enqueue(
+      queue,
+      { runnerId: session.runner },
+      {
+        spec: {
+          kind: "retire",
+          agent: jobAgentOf(context, agent),
+          session: session.id,
+          by: message.by,
+        },
+        agentId: agent.accountId,
+        ownerId: agent.ownerId,
+      },
+    );
+    done = true;
+  } catch (error) {
+    done = isFinalRefusal(error);
+    console.error(
+      done ? "session/retire: refused" : "session/retire: failed",
+      error,
+    );
+  }
+  if (done) return;
+  const attempt = message.attempt ?? 0;
+  context.storage.transactionSync(() => {
+    QueueSql.enqueue(
+      context.sql,
+      {
+        type: "session/retire",
+        session: message.session,
+        by: message.by,
+        attempt: attempt + 1,
+      },
+      {
+        priority: Queue.PRIORITY_FOREGROUND,
+        scheduled: Date.now() + Session.listedRetryMs(attempt),
+      },
+    );
+  });
 }
 
 /**
@@ -1844,7 +1932,8 @@ async function wakeSession(access: Account.ContextAccess): Promise<void> {
 /**
  * POST /session/undo: undo a start whose enqueue failed (auth `session`, for this agent). Only a
  * session still starting; the one it renewed goes back to asleep, which its runner's next report
- * corrects if it's running. Done twice, the second changes nothing.
+ * corrects if it's running, or to starting if its runner never answered its start (no native id).
+ * Done twice, the second changes nothing.
  */
 function undoStart(
   access: Account.ContextAccess,
@@ -1870,7 +1959,11 @@ function undoStart(
     body.why,
     renewed === undefined
       ? null
-      : { ref: renewed, state: "asleep", since: now },
+      : {
+          ref: renewed,
+          state: renewed.nativeId === null ? "starting" : "asleep",
+          since: now,
+        },
     now,
   );
 }
@@ -2566,7 +2659,9 @@ export {
   startSession,
   liftStop,
   stopAgent,
+  reclaimFolder,
   stopEnded,
+  tellRetire,
   tellLine,
   tellStop,
   tellListed,
