@@ -95,9 +95,11 @@ function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
     for (const k of collect.older ?? []) out.add(k);
     for (const p of packs.slice(0, at + 1)) out.add(p.key);
   }
+  // A ready base needs none of its packs: what it holds is its own, and its ref keeps it.
   for (const cover of [
-    CoverSql.selectCoverReady(sql),
-    CoverSql.selectCoverBuilding(sql),
+    CoverSql.selectCoverReady(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "base"),
   ])
     for (const k of cover?.packs ?? []) out.add(k);
   return out;

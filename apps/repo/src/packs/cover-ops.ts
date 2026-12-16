@@ -1,21 +1,33 @@
-// A clone's cover (program design/clone-cover.md): when a full clone can't stream the live packs as
-// they are (planClone: too many, a duplicate, a stray tip), the engine builds one pack of everything
-// the advertised refs reach, once, as a Container job into R2, and every full clone streams it with
-// the packs listed since (planStream from its heads) through concat. No clone builds a pack of its
-// own, and a clone that waits for one is told so every few seconds (git-routes.ts, the line stream).
+// A clone's cover (program design/clone-cover.md, design/cover-base.md): when a full clone can't
+// stream the live packs as they are (planClone: too many, a duplicate, a stray tip), it streams stored
+// packs the engine built as Container jobs into R2, through concat: a base, a rest, and the packs
+// listed since (planStream from the rest's heads). No clone builds a pack of its own.
 //
-// 1. ask: a full clone finds no cover it can use. One is recorded, running, of the advertised oids
-//    as they are now (its heads), with the live keys and ref_log's seq, and packs/cover is sent. One
-//    is built at a time: a second clone waits on the first's.
-// 2. packs/cover: its roots (the heads) stored and its job started on EngineDomain, 2 calls. Its own
-//    slot, not the pack jobs' one: a clone mustn't wait behind a reclaim's rewrite.
+// - The base: what the default branch reached as it was built (its ref and tip), with its pack index
+//   beside it. Nothing another ref does touches it, since that ref still reaches all it holds: it's
+//   dropped only when that ref moves away (selectLastReplaced, one index probe), on a removal
+//   (dropAll), or when a newer base is ready. Building it is the whole history's work, so no clone
+//   waits for one: a clone with no base has the engine build its pack, as before.
+// - The rest: what the advertised refs reach beyond the base's tip, less what the base holds, so the
+//   two are one pack with nothing twice. It's served under the rules a whole cover had: while every
+//   pack it was built from is still live (the packs listed since were counted against them) and no
+//   ref has moved away since its roots were read (it holds nothing no ref reaches: clone-carries.md).
+//   A busy repository moves a ref away every few minutes; a rest is a fetch's work, so the clone after
+//   one waits for the next, told so every few seconds (git-routes.ts, the line stream). A rest with no
+//   base, where the default branch doesn't exist, is a whole cover, and no clone waits for it either.
+//
+// 1. ask: a full clone finds nothing it can stream. A base is asked for if none serves, else a rest
+//    beyond it: recorded running, of its roots (the base: its tip; a rest: the advertised oids as
+//    they are now), with the live keys and ref_log's seq, and packs/cover is sent. One of each kind
+//    is built at a time, so a rest never waits behind a base, and a second clone waits on the first's.
+// 2. packs/cover: its roots stored and its job started on EngineDomain, 2 calls. Its own slot, not
+//    the pack jobs' one: a clone mustn't wait behind a reclaim's rewrite.
 // 3. The report comes back on githost-pack-jobs as every job's does (jobs-ops recordReport finds
-//    no pack job of its id and hands it here), and packs/cover-swap makes it the ready cover, the
-//    one before it garbage. Whoever waits on it is woken (wait).
-// 4. covered: a full clone streams [cover, ...since] while every pack it was built from is still
-//    live (so the packs listed since were counted against them: no object twice) and no ref has
-//    moved away since its roots were read (so it holds nothing no ref reaches: clone-carries.md).
-//    Otherwise it's dropped, its key garbage, and the next clone asks for another.
+//    no pack job of its id and hands it here), and packs/cover-swap makes it the ready one of its
+//    kind, the one before it garbage. Whoever waits on it is woken (wait). A rest grown past
+//    REBASE_SHARE of its base asks for a new base, built beside the one serving.
+// 4. covered: a full clone streams [base, rest, ...since], or it's dropped, its key garbage, and the
+//    next clone asks for another.
 import {
   concatBytes,
   type Job,
@@ -51,22 +63,51 @@ interface PacksCoverSwapMessage {
 /** Ended covers whose rows stay, for what the last ones say. */
 const COVERS_KEPT = 8;
 
+/** A rest this share of its base's bytes asks for a new base: the default branch has moved on. */
+const REBASE_SHARE = 0.1;
+
 /** A roots line: an oid and a newline (reclaim's ROOT_LINE). */
 const ROOT_LINE = 41;
 
-/** What a full clone streams instead of the live packs: the cover, then the packs listed since. */
+/** A cover that's ready: its count and length known. */
+type Ready = CoverSql.Cover & {
+  readonly objects: number;
+  readonly bytes: number;
+};
+
+/** What a full clone streams instead of the live packs: the base, the rest, the packs listed since. */
 interface Covered {
-  readonly cover: CoverSql.Cover & {
-    readonly objects: number;
-    readonly bytes: number;
-  };
+  /** None: the rest is a whole cover. */
+  readonly base: Ready | undefined;
+  readonly rest: Ready;
   readonly since: readonly PacksSql.Val[];
 }
 
+const readyOf = (c: CoverSql.Cover | undefined): Ready | undefined =>
+  c === undefined || c.objects === null || c.bytes === null
+    ? undefined
+    : { ...c, objects: c.objects, bytes: c.bytes };
+
 /**
- * The ready cover and the live packs listed since that together hold everything `wants` reach, or
- * undefined. A cover that a pack it was built from has left, or that a ref has moved away from
- * since, is dropped here. Reads, and that one write, in the caller's transaction.
+ * The ready base, unless its ref has moved away since it was built: then it's dropped, with the rest
+ * built on it. In the caller's transaction.
+ */
+function baseServing(sql: SqlStorage, now: number): Ready | undefined {
+  const base = readyOf(CoverSql.selectCoverReady(sql, "base"));
+  if (base === undefined) return undefined;
+  const ref = base.ref ?? "";
+  if (RefsSql.selectLastReplaced(sql, ref) <= base.logSeq) return base;
+  drop(sql, base, `its ref moved away: ${ref}`, now);
+  const rest = CoverSql.selectCoverReady(sql, "rest");
+  if (rest?.baseId === base.id) drop(sql, rest, "its base was dropped", now);
+  return undefined;
+}
+
+/**
+ * The ready base and rest, and the live packs listed since, that together hold everything `wants`
+ * reach, or undefined. A base whose ref has moved away is dropped here, as is a rest that a pack it
+ * was built from has left, that a ref has moved away from since, or that isn't beside the base that
+ * serves. Reads, and those writes, in the caller's transaction.
  */
 function covered(
   sql: SqlStorage,
@@ -74,9 +115,19 @@ function covered(
   wants: readonly string[],
   now: number,
 ): Covered | undefined {
-  const cover = CoverSql.selectCoverReady(sql);
-  if (cover === undefined || cover.objects === null || cover.bytes === null)
+  const base = baseServing(sql, now);
+  const cover = readyOf(CoverSql.selectCoverReady(sql, "rest"));
+  if (cover === undefined) return undefined;
+  if (cover.baseId !== (base?.id ?? null)) {
+    // Built on a base that's gone, or a whole cover now a base serves: a rest beside it is seconds.
+    drop(
+      sql,
+      cover,
+      base === undefined ? "its base was dropped" : "a newer base serves",
+      now,
+    );
     return undefined;
+  }
   const live = new Set(packs.map((p) => p.key));
   const gone = cover.packs.find((k) => !live.has(k));
   const moved =
@@ -92,17 +143,17 @@ function covered(
     );
     return undefined;
   }
-  const ready = { ...cover, objects: cover.objects, bytes: cover.bytes };
   const heads = CoverSql.selectCoverHeads(sql, cover.id);
   const held = new Set(heads);
-  if (wants.every((w) => held.has(w))) return { cover: ready, since: [] };
+  if (wants.every((w) => held.has(w))) return { base, rest: cover, since: [] };
   const built = new Set(cover.packs);
   const stream = planStream(
     packs.filter((p) => !built.has(p.key)),
     wants,
     heads,
   );
-  if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS) {
+  const stored = base === undefined ? 1 : 2;
+  if (stream === undefined || stream.packs.length + stored > MAX_STREAM_PACKS) {
     // Kept, and another built beside it: say why, since a busy repository that does this on every
     // clone builds a whole-history pack each time.
     console.info(
@@ -110,7 +161,7 @@ function covered(
     );
     return undefined;
   }
-  return { cover: ready, since: stream.packs };
+  return { base, rest: cover, since: stream.packs };
 }
 
 /** A cover's concat plan: the grant, the keys, the summed count and the length. */
@@ -126,35 +177,53 @@ async function concatOf(
   };
   readonly bytes: number;
 }> {
-  // The cover isn't a live pack: lent to this grant beside them, as a fork head's keys are.
-  const granted = await grantFor(context, "fetch", forId, packs, [c.cover.key]);
+  // Covers aren't live packs: lent to this grant beside them, as a fork head's keys are.
+  const stored = c.base === undefined ? [c.rest] : [c.base, c.rest];
+  const keys = stored.map((s) => s.key);
+  const granted = await grantFor(context, "fetch", forId, packs, keys);
   return {
     concat: {
       ...granted,
-      packs: [c.cover.key, ...c.since.map((p) => p.key)],
-      objects: c.cover.objects + objectsOf(c.since),
+      packs: [...keys, ...c.since.map((p) => p.key)],
+      objects: stored.reduce((n, s) => n + s.objects, 0) + objectsOf(c.since),
     },
-    bytes: concatBytes([c.cover.bytes, ...c.since.map((p) => p.bytes)]),
+    bytes: concatBytes([
+      ...stored.map((s) => s.bytes),
+      ...c.since.map((p) => p.bytes),
+    ]),
   };
 }
 
+/** A cover asked for: its job, and whether a clone may wait for it (a rest beside a base). */
+interface Asked {
+  readonly jobId: string;
+  readonly waits: boolean;
+}
+
 /**
- * A cover asked for: the one being built, or a new one of the advertised oids as they are now.
- * → its job's id, or undefined when there's nothing to cover (no packs, no refs) or the repository
- * is being deleted. One transaction, no call.
+ * What a full clone that found nothing to stream asks for: a base when none serves and the default
+ * branch exists, else a rest beside the base that serves (or a whole cover, with no default branch).
+ * The one of that kind being built, or a new one of the refs as they are now. → its job, or undefined
+ * when there's nothing to cover (no packs, no refs) or the repository is being deleted. One
+ * transaction, no call.
  */
-function ask(context: Repo.Context, now: number): string | undefined {
+function ask(context: Repo.Context, now: number): Asked | undefined {
   const { sql, entity } = context;
   return context.storage.transactionSync(() => {
     if (entity.state !== "live") return undefined;
-    const building = CoverSql.selectCoverBuilding(sql);
-    if (building !== undefined && now < building.deadline)
-      return building.jobId;
-    // Past its deadline with no swap (its packs/cover-swap lost): failed, and another asked for.
-    if (building !== undefined)
-      fail(sql, building, "no report by its deadline", now);
     const packs = PacksSql.select(sql);
     if (packs.length === 0) return undefined;
+    const base = baseServing(sql, now);
+    if (base === undefined) {
+      const jobId = askBase(context, packs, now);
+      if (jobId !== undefined) return { jobId, waits: false };
+    }
+    const building = live(sql, "rest", now);
+    if (building !== undefined && building.baseId === (base?.id ?? null))
+      return { jobId: building.jobId, waits: base !== undefined };
+    // Being built beside a base that no longer serves: its slot is the new one's.
+    if (building !== undefined)
+      fail(sql, building, "its base was dropped", now);
     const heads = [
       ...new Set(
         GitSql.selectAdvertised(sql, entity.repoId, undefined, false).map(
@@ -163,31 +232,89 @@ function ask(context: Repo.Context, now: number): string | undefined {
       ),
     ];
     if (heads.length === 0) return undefined;
-    const jobId = crypto.randomUUID();
-    CoverSql.insertCover(
-      sql,
-      {
-        jobId,
-        key: `${storageKey(entity.repoId)}/cover-${String(now)}-${crypto.randomUUID()}.pack`,
-        packs: packs.map((p) => p.key),
-        logSeq: RefsSql.selectLogSeq(sql),
-        startedAt: now,
-        deadline: now + JOB_DEADLINE_MS,
-      },
-      heads,
-    );
-    QueueSql.enqueue<PacksCoverMessage>(
-      sql,
-      { type: "packs/cover", jobId },
-      { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
-    );
-    QueueSql.enqueue<PacksCoverSwapMessage>(
-      sql,
-      { type: "packs/cover-swap", jobId },
-      { priority: Queue.PRIORITY_FOREGROUND, scheduled: now + JOB_DEADLINE_MS },
-    );
-    return jobId;
+    const jobId = insert(context, packs, now, heads, {
+      kind: "rest",
+      ref: null,
+      tip: null,
+      baseId: base?.id ?? null,
+    });
+    return { jobId, waits: base !== undefined };
   });
+}
+
+/**
+ * A base of the default branch as it is now: the one being built, or a new one. → its job, or
+ * undefined when the default branch doesn't exist. In the caller's transaction.
+ */
+function askBase(
+  context: Repo.Context,
+  packs: readonly PacksSql.Val[],
+  now: number,
+): string | undefined {
+  const building = live(context.sql, "base", now);
+  if (building !== undefined) return building.jobId;
+  const ref = "refs/heads/" + context.entity.defaultBranch;
+  const tip = RefsSql.select(context.sql, ref)?.oid;
+  if (tip === undefined) return undefined;
+  return insert(context, packs, now, [tip], {
+    kind: "base",
+    ref,
+    tip,
+    baseId: null,
+  });
+}
+
+/** The `kind` being built, unless it's past its deadline with no swap (its packs/cover-swap lost): failed then. */
+function live(
+  sql: SqlStorage,
+  kind: CoverSql.CoverKind,
+  now: number,
+): CoverSql.Cover | undefined {
+  const building = CoverSql.selectCoverBuilding(sql, kind);
+  if (building === undefined || now < building.deadline) return building;
+  fail(sql, building, "no report by its deadline", now);
+  return undefined;
+}
+
+/** A cover recorded running, of `heads`, and its start and deadline queued. → its job. */
+function insert(
+  context: Repo.Context,
+  packs: readonly PacksSql.Val[],
+  now: number,
+  heads: readonly string[],
+  part: {
+    readonly kind: CoverSql.CoverKind;
+    readonly ref: string | null;
+    readonly tip: string | null;
+    readonly baseId: number | null;
+  },
+): string {
+  const { sql, entity } = context;
+  const jobId = crypto.randomUUID();
+  CoverSql.insertCover(
+    sql,
+    {
+      jobId,
+      ...part,
+      key: `${storageKey(entity.repoId)}/cover-${String(now)}-${crypto.randomUUID()}.pack`,
+      packs: packs.map((p) => p.key),
+      logSeq: RefsSql.selectLogSeq(sql),
+      startedAt: now,
+      deadline: now + JOB_DEADLINE_MS,
+    },
+    heads,
+  );
+  QueueSql.enqueue<PacksCoverMessage>(
+    sql,
+    { type: "packs/cover", jobId },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
+  );
+  QueueSql.enqueue<PacksCoverSwapMessage>(
+    sql,
+    { type: "packs/cover-swap", jobId },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled: now + JOB_DEADLINE_MS },
+  );
+  return jobId;
 }
 
 /**
@@ -213,6 +340,15 @@ async function start(
       );
       return undefined;
     }
+    // A rest is built beyond its base, which must still be the one ready.
+    const base =
+      cover.baseId === null
+        ? undefined
+        : CoverSql.selectCoverReady(sql, "base");
+    if (cover.baseId !== null && base?.id !== cover.baseId) {
+      fail(sql, cover, "its base was dropped before it started", now);
+      return undefined;
+    }
     const rootsKey = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.roots`;
     PacksSql.insertGarbage(
       sql,
@@ -220,11 +356,22 @@ async function start(
       "a job's roots",
       now + JOB_DEADLINE_MS,
     );
-    const job: Job = { kind: "cover", rootsKey, key: cover.key };
+    const job: Job = {
+      kind: "cover",
+      rootsKey,
+      key: cover.key,
+      ...(cover.kind === "base" ? { index: true as const } : {}),
+      ...(base?.tip == null
+        ? {}
+        : { beyond: { key: base.key, tip: base.tip } }),
+    };
     // Not the hidden packs, unless a head may reach into one (readable-ops.ts packsFor).
     return { cover, heads, job, packs: packsFor(context, heads) };
   });
-  if (started === undefined) return;
+  if (started === undefined) {
+    wake(message.jobId);
+    return;
+  }
   const { cover, heads, job, packs } = started;
   try {
     const granted = await grantFor(context, "job", null, packs);
@@ -328,13 +475,33 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
       fail(sql, cover, "the repository is being deleted", now);
       return true;
     }
-    const before = CoverSql.selectCoverReady(sql);
-    if (before !== undefined) drop(sql, before, "a newer cover is ready", now);
+    const base = baseServing(sql, now);
+    if (cover.baseId !== null && base?.id !== cover.baseId) {
+      fail(sql, cover, "its base was dropped while it was built", now);
+      return true;
+    }
+    if (cover.kind === "base" && cover.ref !== null) {
+      // Its ref moved away while it was built: it may hold what no ref reaches.
+      if (RefsSql.selectLastReplaced(sql, cover.ref) > cover.logSeq) {
+        fail(sql, cover, `its ref moved away: ${cover.ref}`, now);
+        return true;
+      }
+    }
+    const before = CoverSql.selectCoverReady(sql, cover.kind);
+    if (before !== undefined)
+      drop(sql, before, `a newer ${cover.kind} is ready`, now);
     CoverSql.setCoverReady(sql, cover.id, result.objects, result.bytes);
     CoverSql.pruneCovers(sql, COVERS_KEPT);
     console.info(
-      `packs: r${String(context.entity.repoId)} cover ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms`,
+      `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms`,
     );
+    // The default branch has moved on past the base by this much: a new base, beside the one serving.
+    if (
+      cover.kind === "rest" &&
+      base !== undefined &&
+      result.bytes > base.bytes * REBASE_SHARE
+    )
+      askBase(context, PacksSql.select(sql), now);
     return true;
   });
   if (ended) wake(message.jobId);
@@ -406,10 +573,10 @@ function drop(
  * transaction has committed, to ask for a cover built after it. In the caller's transaction.
  */
 function dropAll(sql: SqlStorage, why: string, now: number): void {
-  const covers = [
-    CoverSql.selectCoverReady(sql),
-    CoverSql.selectCoverBuilding(sql),
-  ];
+  const covers = (["base", "rest"] as const).flatMap((kind) => [
+    CoverSql.selectCoverReady(sql, kind),
+    CoverSql.selectCoverBuilding(sql, kind),
+  ]);
   for (const cover of covers) {
     if (cover === undefined) continue;
     drop(sql, cover, why, now);
@@ -459,6 +626,7 @@ function wake(jobId: string): void {
 }
 
 export type {
+  Asked,
   Covered,
   PacksCoverMessage as CoverMessage,
   PacksCoverSwapMessage as CoverSwapMessage,
