@@ -24,6 +24,7 @@ import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
 import { objectsOf } from "./plan.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 
 /** packs/check: start the check `jobId` recorded (POST /packs/check). */
@@ -155,6 +156,7 @@ function end(context: Repo.Context, jobId: string, reason: string): void {
   PacksSql.endJob(context.sql, jobId, "refused", reason);
   ReclaimOps.afterJob(context.sql, now);
   SearchOps.afterJob(context.sql, now);
+  RemovalOps.afterJob(context.sql, now);
 }
 
 /**

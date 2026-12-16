@@ -62,7 +62,15 @@ export interface WorkerSpec {
    * the default entrypoint stays uncached. Each is exported by name from the Worker's entry.
    */
   readonly cached?: readonly string[] | undefined;
+  /**
+   * It binds its version's metadata as VERSION (id and tag, the commit a deploy uploaded from), and
+   * answers it: the deploy's last check asks which code its busiest objects run (serving.ts).
+   */
+  readonly version?: boolean | undefined;
 }
+
+/** The binding a Worker with `version` reads its version's metadata from. */
+export const VERSION_BINDING = "VERSION";
 
 /** repo's Domains, as the Workers that call them directly bind them. */
 const REPO_DOMAINS = [
@@ -93,6 +101,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     www: true,
     // Strangers' pages of public repositories (apps/web/src/lib/stranger-pages.ts).
     cached: ["Pages"],
+    // `/healthz/version`: its own tag, and a Tenant's and a Repo's.
+    version: true,
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", REPO_DOMAINS),
@@ -114,6 +124,8 @@ export const WORKERS: readonly WorkerSpec[] = [
       edge("auth", ["AccountDomain"]),
       edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
     ],
+    // /api/instance answers `version`: the commit the instance was deployed from.
+    version: true,
   },
   {
     role: "mcp",
@@ -148,6 +160,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     defines: [...REPO_DOMAINS, "NetworkDomain", "KeysDomain"],
     // The visibility beacon (src/repo/beacon.ts).
     cached: ["Beacon"],
+    // Its Tenants and Repos answer `GET /version`.
+    version: true,
     binds: [
       edge("hooks"),
       edge("engine", ["EngineDomain", "JobDomain", "ContainerDomain"]),
