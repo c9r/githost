@@ -9,6 +9,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/session/0001-initial.sql";
 import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
+import migration0004 from "../../migrations/session/0004-mod-start.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -17,12 +18,13 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 1, name: "initial", sql: migration0001 },
   { aspect: "session", version: 2, name: "renewed-by", sql: migration0002 },
   { aspect: "session", version: 3, name: "wake-refused", sql: migration0003 },
+  { aspect: "session", version: 4, name: "mod-start", sql: migration0004 },
 ];
 
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused";
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -139,7 +141,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -154,11 +156,58 @@ function insertSession(
       def.resumes,
       now,
       def.startedBy,
+      def.cause === null ? null : JSON.stringify(def.cause),
+      def.metered ? 1 : 0,
     )
     .toArray();
   const session = selectSession(sql, def);
   if (session === undefined) throw new Error("session: the row just written");
   return session;
+}
+
+/** How long a mod's start is answered as before: its message's retries are long over by then. */
+const MOD_START_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** What this agent answered mod start `key`, if it was asked before (and not 30 days ago). */
+function selectModStart(
+  sql: SqlStorage,
+  accountId: number,
+  key: string,
+): Session.ModStart | undefined {
+  return sql
+    .exec<{ key: string; session: string | null; why: string | null }>(
+      "SELECT key, session, why FROM ModStart WHERE accountId = ? AND key = ?",
+      accountId,
+      key,
+    )
+    .toArray()[0];
+}
+
+/**
+ * Keep what mod start `answer.key` was answered, unless it was answered already (a repeat racing it):
+ * then that first answer stands, and is returned. Those past 30 days go.
+ */
+function insertModStart(
+  sql: SqlStorage,
+  accountId: number,
+  answer: Session.ModStart,
+  now: number,
+): Session.ModStart {
+  sql.exec(
+    "DELETE FROM ModStart WHERE accountId = ? AND at < ?",
+    accountId,
+    now - MOD_START_KEPT_MS,
+  );
+  sql.exec(
+    "INSERT INTO ModStart (accountId, key, session, why, at) VALUES (?, ?, ?, ?, ?) " +
+      "ON CONFLICT (accountId, key) DO NOTHING",
+    accountId,
+    answer.key,
+    answer.session,
+    answer.why,
+    now,
+  );
+  return selectModStart(sql, accountId, answer.key) ?? answer;
 }
 
 /** What a move may carry beside its state. */
@@ -725,6 +774,8 @@ export {
   clearListed,
   ensureState,
   insertSession as insert,
+  selectModStart,
+  insertModStart,
   listSessions as list,
   markHeard,
   markListed,

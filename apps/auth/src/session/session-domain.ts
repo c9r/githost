@@ -136,6 +136,21 @@ async function postMoved(
   return new Response(null, { status: 204 });
 }
 
+/** POST /session/mod: a mod's start, answered as {key, session, why}. */
+async function postMod(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isModStartMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A mod-start message",
+    });
+  return Response.json(await SessionOps.startByMod(access, body, Date.now()));
+}
+
 /** POST /session/wake-check. */
 async function postWakeCheck(
   access: Account.ContextAccess,
@@ -176,6 +191,7 @@ export {
   getSession,
   getToken,
   postHeard,
+  postMod,
   postMoved,
   postSession,
   postUndo,

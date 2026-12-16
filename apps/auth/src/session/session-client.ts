@@ -2,6 +2,7 @@
 // One function per route in routes.ts, each one subrequest. The caller passes the credential the
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
+import type * as Inbound from "@githost/lib/inbound";
 import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
 import type * as Account from "../account/account.ts";
@@ -184,6 +185,24 @@ async function sessionMoved(
   });
 }
 
+/** `POST /session/mod`: a repository's mod asked to start the agent (auth `mod-start`). */
+async function startByMod(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.ModStartMessage,
+): Promise<Session.ModStart> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/mod",
+    {
+      json: body,
+    },
+  );
+  return response.json<Session.ModStart>();
+}
+
 /** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
 async function wakeCheck(
   access: Client.AccountAccess,
@@ -341,6 +360,7 @@ export {
   listSessions,
   getSessionToken,
   sessionMoved,
+  startByMod,
   wakeCheck,
   sessionHeard,
   putSessionListed,
