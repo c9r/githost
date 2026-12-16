@@ -30,7 +30,11 @@ async function check(name: string, fn: () => Promise<void>) {
     console.log(`PASS ${name} (${String(Date.now() - t)} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${(e as Error).message}`);
+    const why = `${name}: ${(e as Error).message}`;
+    console.log(`FAIL ${why}`);
+    // On GitHub's machines, where the run's page lists it without opening the log.
+    if (process.env["GITHUB_ACTIONS"] === "true")
+      console.log(`::error::${why.replaceAll("\n", "%0A")}`);
   }
 }
 const sh = (args: readonly string[], cwd: string) =>
