@@ -2568,7 +2568,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "Runner door: dispatch token covers only its repository and its dispatchId (221)",
-    system: "packages/lib/src/claims.ts:1669",
+    system: "packages/lib/src/claims.ts:1692",
     anchor: "if (sealed.repoId !== repoId || sealed.dispatch !== dispatch)",
     status: "same",
     how: "[G-ci-46] ",
@@ -3410,7 +3410,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:179",
     check: "A connector (`ghu_`) token verifies only inside /mcp.",
-    system: "apps/auth/src/credential/credential-ops.ts:461",
+    system: "apps/auth/src/credential/credential-ops.ts:480",
     anchor: 'params.via !== "mcp" ||',
     status: "same",
     how: "[G-rest-6] It must come via mcp with mcp in aud, else 401.",
@@ -3457,7 +3457,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1284",
+    system: "apps/auth/src/credential/credential-ops.ts:1304",
     anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
