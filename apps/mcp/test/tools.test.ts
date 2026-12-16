@@ -166,6 +166,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     },
     renew_agent: { agent: "scout" },
     retire_agent: { agent: "scout" },
+    reassign: { agent: "scout", to: "mona/lookout" },
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
@@ -602,6 +603,8 @@ const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
 
 function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
+  if (s.path.endsWith("/reassign"))
+    return { status: 202, body: { agent: SCOUT, to: SCOUT + 1 } };
   if (s.path.startsWith("/agents?"))
     return {
       status: 200,
@@ -4687,6 +4690,39 @@ describe("the supervisor tools", () => {
     const none = fakeWorld({ account: accountAnswer });
     const missing = await callTool(none, token, "retire_agent", {
       agent: "mona/nobody",
+    });
+    expect(at(missing.body, "result", "isError")).toBe(true);
+    expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
+  });
+
+  it("reassign hands the report on at the caller's own Account, and names nobody it can't find", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "reassign", {
+      agent: "mona/scout",
+      to: "mona/lookout",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: "mona/scout",
+      to: "mona/lookout",
+    });
+    const calls = w.repoCalls();
+    expect(calls.filter((c) => c.to === "directory")).toHaveLength(1);
+    expect(
+      calls
+        .filter((c) => c.to === "account")
+        .map((c) => [c.name, c.method, c.path, c.body]),
+    ).toEqual([
+      [
+        "a" + String(AGENT.id),
+        "POST",
+        "/tree/children/" + String(SCOUT) + "/reassign",
+        { to: SCOUT + 1 },
+      ],
+    ]);
+    const none = fakeWorld({ account: accountAnswer });
+    const missing = await callTool(none, w.accounts.agent.token, "reassign", {
+      agent: "mona/scout",
+      to: "mona/nobody",
     });
     expect(at(missing.body, "result", "isError")).toBe(true);
     expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
