@@ -104,6 +104,11 @@ type Script = {
    * wakes only an agent whose deliveries have been taken from (notify's wake rule).
    */
   takesDeliveries?: boolean;
+  /**
+   * With `--plugin-dir`, what githost's plugin notes it hasn't reported, written where the settings'
+   * `GITHOST_UNCOUNTED` says as the turn starts, as the plugin notes after each model request.
+   */
+  uncounted?: unknown;
 };
 
 // Never the person's real ~/.claude: the fake runs only with a config dir of the test's own.
@@ -491,6 +496,17 @@ async function session(id: string): Promise<void> {
     });
   };
   await plugin();
+  const uncounted = process.env.GITHOST_UNCOUNTED ?? "";
+  if (
+    script.uncounted !== undefined &&
+    row.flags.pluginDir !== undefined &&
+    uncounted !== ""
+  ) {
+    mkdirSync(dirname(uncounted), { recursive: true });
+    writeFileSync(uncounted + ".part", JSON.stringify(script.uncounted));
+    renameSync(uncounted + ".part", uncounted);
+    line({ type: "plugin_uncounted", path: uncounted });
+  }
   for (const [f, content] of Object.entries(script.write ?? {})) {
     writeFileSync(join(row.cwd, f), content);
   }
