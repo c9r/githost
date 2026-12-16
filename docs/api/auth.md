@@ -163,12 +163,14 @@ which end in a `githost_session` cookie, good for 7 days. A person sees and unli
 sign-ins under **Settings → Sign-in**. The API around them:
 
 - `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
-  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans"}`: what the
+  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans", "version"}`: what the
   instance calls itself, who may join (never the domain list), the enabled providers, whether the
   first-admin claim is still open, and its plans as the public front page shows them: `null` unless
   the operator configured `PLANS`, else `[{"id", "label", "price", "description", "limits":
   {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
-  unlimited; Stripe ids never appear). Limited per address like any anonymous call.
+  unlimited; Stripe ids never appear). Then `"version"`: the commit the instance was deployed from,
+  its first 12 hex digits as the deploy tagged the upload, or `null` where no deploy tagged it.
+  Limited per address like any anonymous call.
 - `GET /api/admin/signin` (admin) → `{"name", "join", "domains", "verifiedEmail", "claimed",
   "invites": [{"email", "invitedBy", "createdAt", "usedBy", "usedAt"}], "providers"}`.
 - `PUT /api/admin/signin` (admin) `{"join", "domains"?: [...], "verifiedEmail"?: bool}`: the

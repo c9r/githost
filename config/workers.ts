@@ -124,6 +124,8 @@ export const WORKERS: readonly WorkerSpec[] = [
       edge("auth", ["AccountDomain"]),
       edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
     ],
+    // /api/instance answers `version`: the commit the instance was deployed from.
+    version: true,
   },
   {
     role: "mcp",
