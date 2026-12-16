@@ -772,8 +772,11 @@ describe("the Inbox's edge", () => {
     )) as Inbox.MessageState;
     expect(read.readAt).not.toBe(null);
     expect(read.readAt ?? 0).toBeGreaterThanOrEqual(before.sentAt);
-    // The recipient may ask too; a stranger, and an id that isn't here, are told nothing.
+    // The recipient may ask too, and whoever answers for it, as its credential says.
     expect(await ok(name, "GET", path, as("agent"))).toEqual(read);
+    await chainOf(name, { owner: A.person, chain: [A.member], version: 1 });
+    expect(await ok(name, "GET", path, as("member"))).toEqual(read);
+    // A stranger, and an id that isn't here, are told nothing.
     for (const [who, p] of [
       ["stranger", path],
       ["person", "/messages/0123456789abcdef"],
@@ -783,6 +786,65 @@ describe("the Inbox's edge", () => {
       expect(res.status).toBe(404);
       await res.text();
     }
+  });
+
+  it("lets who answered for an agent that sent a message ask, and keeps when a person read it to their own", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    const inbox = await fresh("person");
+    // An agent of person's that member answers for: [A.member, A.person] above it, as its seal says.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), chain: [A.member, A.person] },
+    });
+    const res = await stubOf(inbox).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "The parser landed.", repoId: null }),
+    });
+    expect(res.status).toBe(201);
+    const { messageId } = await res.json<Inbox.MessageAnswer>();
+    const path = "/messages/" + messageId;
+    const ask = async (token: string): Promise<Inbox.MessageState> => {
+      const r = await stubOf(inbox).fetch("https://inbox.local" + path, {
+        headers: { Authorization: "Bearer " + token },
+      });
+      expect(r.status).toBe(200);
+      return await r.json<Inbox.MessageState>();
+    };
+    await settle(inbox);
+    const threadId = (await threadsOf(inbox, "person")).threads.find(
+      (t) => t.subject.type === "Message",
+    )?.threadId;
+    await ok(
+      inbox,
+      "POST",
+      "/threads/" + String(threadId) + "/read",
+      as("person"),
+    );
+    // The person's own agent hears when they read it; so do they.
+    expect((await ask(seal)).readAt).toEqual(expect.any(Number));
+    expect(
+      ((await ok(inbox, "GET", path, as("person"))) as Inbox.MessageState)
+        .readAt,
+    ).toEqual(expect.any(Number));
+    // member answers for the sender, so it may ask; it isn't the person's, so it's told when it was
+    // sent and nothing of when they read it.
+    const above = (await ok(
+      inbox,
+      "GET",
+      path,
+      as("member"),
+    )) as Inbox.MessageState;
+    expect(Object.keys(above).toSorted()).toEqual(["messageId", "sentAt"]);
+    expect(above.messageId).toBe(messageId);
+    expect(typeof above.sentAt).toBe("number");
+    const stranger = await call(inbox, "GET", path, as("stranger"));
+    expect(stranger.status).toBe(404);
+    await stranger.text();
   });
 
   it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {

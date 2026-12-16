@@ -26,6 +26,7 @@ const runnerVal: RunnerQueue.Val = {
   seenAt: null,
   diskFree: null,
   budgets: null,
+  size: null,
 };
 
 const agent: RunnerQueue.JobAgent = {
