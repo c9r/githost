@@ -292,6 +292,25 @@ function isShutOut(
   );
 }
 
+/** A page of who is shut out of a repository, by account id. */
+function listShutOut(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT account_id AS accountId FROM shut_out WHERE repo_id = ? AND account_id > ? " +
+        "ORDER BY account_id LIMIT ?",
+      repoId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 /** Whether an agent is shut out of any repository here. */
 function isShutOutAnywhere(sql: SqlStorage, accountId: number): boolean {
   return (
@@ -1885,6 +1904,7 @@ export {
   inherits,
   isShutOut,
   isShutOutAnywhere,
+  listShutOut,
   shutOut,
   PUBLIC_RANK,
   selectBase,

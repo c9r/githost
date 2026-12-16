@@ -1799,6 +1799,15 @@ async function fakeTenant(
       };
     return { status: 204, body: null };
   }
+  // The agents shut out of a repository, for its export: scout and one the directory doesn't name.
+  if (
+    s.method === "GET" &&
+    /^\/reach\/repos\/\d+\/shut-out(\?.*)?$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: { accountIds: [SCOUT_ID, 2 ** 40 + 999_999], next: null },
+    };
   // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
   const direct = /^\/reach\/repos\/\d+\/grants(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && direct !== null)
@@ -2048,6 +2057,7 @@ const REPO_VIEW: Repo.View = {
   openPulls: 0,
   inside: false,
   record: false,
+  issueFiles: false,
   usage: null,
 };
 
@@ -2099,6 +2109,7 @@ const RECORD_SUMMARY = {
   projectsTotal: 0,
   projectActivity: [],
   activityMore: false,
+  workers: [],
   decisions: null,
   issues: null,
 };
@@ -2165,6 +2176,7 @@ const RECORD_PROJECTS = {
   ],
   next: "web",
   truncated: false,
+  workers: [],
   pending: false,
 };
 

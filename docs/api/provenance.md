@@ -93,11 +93,9 @@ file.
   `commits[oid]` has `provenance`, joined in one Repo DO call over the distinct commits shown, at
   most 2000 (past that, `provenance_truncated: true` and the rest have no `provenance`; use
   `ranges` to ask for the lines you need).
-- A pull request (`GET …/pulls/{n}`; not the list): `provenance: {sessions: [{url, via, pushed_by:
-  {login, id}}], agents: [{login, id, on_behalf_of}], truncated, agents_truncated}`: the sessions of pushes to its
-  head branch since it opened (≤20; then `truncated`) and of API attachments to its head commit,
-  and the agents that pushed the branch (≤20, from the push that made its first head on; at most
-  the 200 updates after it are read; past either, `agents_truncated`).
+- A pull request (`GET …/pulls/{n}`; not the list): `provenance: {sessions: [{id, pushed_by:
+  {login, id}, attached_at}], total, truncated}`: the newest 20 sessions its commits were given, each
+  `id` a session's URL, and `total` how many there are.
 - `GET /api/v3/repos/{owner}/{repo}/provenance/{ref}`: one commit's provenance without the
   commit, `{sha, commit_url, pushed_by, on_behalf_of, sessions, origin?}` (≤5 subrequests). Reading
   provenance follows reading the commit (`contents: read`): readers see it; outsiders get 404.
