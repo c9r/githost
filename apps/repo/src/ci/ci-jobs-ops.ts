@@ -7,6 +7,7 @@
 import type { JobPerms } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordEvent from "../events/record.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -283,6 +284,63 @@ function recordQueued(
   );
 }
 
+/** What a run that failed adds to its `runs.completed` payload: whom it tells, and its title. */
+type FailedTell =
+  | {
+      readonly tell: readonly {
+        readonly accountId: number;
+        readonly reason: "ci_activity";
+        readonly mine?: true;
+      }[];
+      readonly title: string;
+    }
+  | Readonly<Record<string, never>>;
+
+/** The most pulls of one run whose authors hear that it failed: a run is for one pull, rarely more. */
+const FAILED_PULLS = 5;
+
+/**
+ * Whom a finished run tells that it failed or timed out (notifications' ci_activity, as GitHub's
+ * Actions notifications): whoever started it, though they're its actor, and the authors of the pulls
+ * it ran for. With its title, which the notification names. Nothing for any other conclusion.
+ */
+function failedTell(
+  context: Repo.Context,
+  run: Ci.RunVal,
+  conclusion: Ci.Conclusion | null,
+): FailedTell {
+  if (conclusion !== "failure" && conclusion !== "timed_out") return {};
+  const starter = run.triggeringActor.accountId;
+  const authors = run.pulls
+    .slice(0, FAILED_PULLS)
+    .map((n) => IssuesSql.selectRow(context.sql, n)?.authorId)
+    .filter((id): id is number => id !== undefined && id !== starter);
+  const on =
+    run.pulls[0] !== undefined
+      ? "#" + String(run.pulls[0])
+      : (run.headBranch ?? run.headOid.slice(0, 7));
+  return {
+    tell: [
+      {
+        accountId: starter,
+        reason: "ci_activity" as const,
+        mine: true as const,
+      },
+      ...[...new Set(authors)].map((accountId) => ({
+        accountId,
+        reason: "ci_activity" as const,
+      })),
+    ],
+    title:
+      run.workflowName +
+      " #" +
+      String(run.runNumber) +
+      (conclusion === "timed_out" ? " timed out" : " failed") +
+      " on " +
+      on,
+  };
+}
+
 /**
  * A job's new state, in its caller's transaction: the job, its events, its rank at its head (the
  * merge aspects told when what counts there moved), and its run's rollup and the run's events. The
@@ -390,7 +448,10 @@ function writeJob(
           type: ("runs." + state.status) as "runs.in_progress",
           actor,
           subject: { kind: "run", id: String(runId) },
-          payload,
+          payload:
+            state.status === "completed"
+              ? { ...payload, ...failedTell(context, run, state.conclusion) }
+              : payload,
         },
         now,
         by,
