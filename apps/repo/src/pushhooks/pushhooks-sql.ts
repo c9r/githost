@@ -5,12 +5,18 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
-import type { Registration, Run, RunCause } from "@githost/hooks/types";
+import type {
+  RegisteredHook,
+  Registration,
+  Run,
+  RunCause,
+} from "@githost/hooks/types";
 import migration0001 from "../../migrations/pushhooks/0001-pushhooks.sql";
 import migration0002 from "../../migrations/pushhooks/0002-pushed.sql";
 import migration0003 from "../../migrations/pushhooks/0003-landings.sql";
 import migration0004 from "../../migrations/pushhooks/0004-spent.sql";
 import migration0005 from "../../migrations/pushhooks/0005-starts.sql";
+import migration0006 from "../../migrations/pushhooks/0006-schedules.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -27,6 +33,7 @@ const pushhooksMigrations: readonly Migration[] = [
   { aspect: "pushhooks", version: 3, name: "landings", sql: migration0003 },
   { aspect: "pushhooks", version: 4, name: "spent", sql: migration0004 },
   { aspect: "pushhooks", version: 5, name: "starts", sql: migration0005 },
+  { aspect: "pushhooks", version: 6, name: "schedules", sql: migration0006 },
 ];
 
 const DAY_MS = 86_400_000;
@@ -56,8 +63,16 @@ function selectRegistration(sql: SqlStorage): {
     registration: {
       tree: row.tree,
       bundle: row.bundle,
-      // Written only by writeRegistration from a checked Registration.
-      hooks: JSON.parse(row.hooks) as Registration["hooks"],
+      // Written only by writeRegistration from a checked Registration; one written before hooks
+      // could hear other work has no `work`, which is false.
+      hooks: (
+        JSON.parse(row.hooks) as (Omit<RegisteredHook, "work"> & {
+          readonly work?: boolean;
+        })[]
+      ).map((h) => ({
+        ...h,
+        work: h.work === true,
+      })),
       builtins: JSON.parse(row.builtins) as Registration["builtins"],
     },
     code: row.code,

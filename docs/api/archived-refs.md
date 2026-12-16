@@ -132,11 +132,10 @@ prints that page's address, and until when the old commits are kept.
   (each force push keeps its own), or a pull request. The name of each kept tip is in the list
   above, so check it for others.
 - **A commit made through the API on top of it** keeps it too, for up to 7 days, when no branch was
-  ever moved there. The removal then answers
-  fewer commits than the tip held. There's no way yet to list them once it's gone.
+  ever moved there. [Removing the commit](#removing-a-commit) lets go of it.
 - **A pull request keeps its commits for good:** its head, its base and its merge, closed and merged
-  ones too. Forcing an open one's branch moves its head. There's no way yet to make a closed or merged
-  one let go, so a secret in its history stays fetchable by SHA and can be in new clones.
+  ones too. Forcing an open one's branch moves its head. To make a closed or merged one let go,
+  [remove the commit](#removing-a-commit) itself.
 - **Some pages still show the old SHA:** a pull request's earlier revisions, and the CI runs of the
   commit. It opens nothing once the commit is gone. The ref log and Activity leave it out for anyone
   who can't write.
@@ -162,6 +161,79 @@ prints that page's address, and until when the old commits are kept.
 It never says what the SHA was. `ref` and `archived_at` are null when `?all=1` removed them, and
 `removed` says how many went. `removed_by` is null when a site administrator did it. This record is
 kept for as long as the repository is.
+
+## Removing a commit
+
+When you know the commit that holds a secret, an administrator of the repository can remove that
+commit, and githost lets go of everything that keeps it: every kept tip, closed or merged pull
+request, and object made through the API that reaches it. What only a person can decide about (a
+branch, a tag, an open pull request, the merge queue, an open decision, a draft release) is never
+let go of: it's named, for you to clear first. **Change the secret first,** as above.
+
+On the web, it's **Remove a commit…** on the repository's ref log (`/<owner>/<repo>/log`), which
+walks through the same steps. Through the API:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -d '{"commit": "4d6c1b0e2f…"}' \
+  "https://githost.example/api/v3/repos/acme/web/archived-refs/removals"
+```
+
+The commit is named by its full id. The answer is 202 with the removal, `{"id": 7, "state":
+"looking"}`. Read it with `GET …/archived-refs/removals/7` while githost looks at the repository's
+history, a few seconds to a few minutes on a large one. One removal is under way at a time in a
+repository: another is 409 until it's shown, ready or over.
+
+- **`shown`: something is in the way.** `look.in_the_way` names each branch or tag (`ref`), open
+  pull request (`number`), or merge queue entry, open decision or draft release (`kind`) whose
+  history holds it. Nothing has changed. Force the commit off those, close the pull request, and
+  ask again. A history githost can't read all of says so (`look.broken_total`), rather than guess.
+- **`ready`: nothing is in the way.** `lets_go` says what confirming lets go of: `total`, and each one
+  named (the kept tip's `archive` name, the pull request's `number`, the made object's `type`).
+  `look.copies` names files it brought in that are also elsewhere under another commit, by path:
+  removing this commit doesn't remove those copies.
+
+```json
+{
+  "id": 7,
+  "state": "ready",
+  "commit": "4d6c1b0e2f…",
+  "look": { "in_the_way": [], "files_total": 3, "copies_total": 0, "copies": [], "…": "…" },
+  "lets_go": {
+    "total": 2,
+    "named": [
+      { "kind": "archived-ref", "archive": "refs/archive/heads/main/20261214T120000Z-41", "…": "…" },
+      { "kind": "pull", "number": 12, "sha": "…" }
+    ]
+  }
+}
+```
+
+Then confirm it, `POST …/archived-refs/removals/7/confirm`. It can't be undone, and it's recorded
+with who confirmed it. githost lets go of what holds the commit, in rounds, looking at the whole
+repository again each time:
+
+- **A kept tip** is removed for good, as above, and recorded in `GET …/archived-refs/removed`.
+- **A closed or merged pull request** keeps none of its commits. Its conversation stays, but its
+  files, commits and diff answer 410 Gone, its review comments lose their diff excerpts, and it
+  can't be reopened.
+- **A review comment** anywhere made on a commit that descends from the removed one loses its diff
+  excerpt too (`comments_cleared`). One whose commit can't be read is left as it is and counted
+  (`comments_unchecked`), and so, on a repository with more commented commits than one removal
+  clears (100,000), is each commit past those, as one comment, so the count is then the least
+  there may be. A comment made on a commit that doesn't descend
+  from it keeps its excerpt, even where that excerpt shows lines the removed commit brought in (a
+  diff against a base that has them): edit or delete such a comment yourself.
+- If a round finds something in the way after all (a branch pushed meanwhile, say), it stops,
+  `stopped`, with the `reason`. What it let go of before stays let go of.
+
+The removal then reads `clearing`, then `removing` while storage is rewritten without it, and finally
+`gone`: githost found it in none of the repository's stored packs. From then on nothing serves it
+by its SHA: not git, the API or the web.
+
+Not wiped everywhere, though: clones made before keep it, and so does a fork that still shares the
+storage it was in. A commit a fork got from the repository it was forked from is in that
+repository's storage: remove it there.
 
 ## After 90 days
 

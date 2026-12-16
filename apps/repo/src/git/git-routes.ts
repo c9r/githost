@@ -3,8 +3,9 @@
 //
 // - `POST /git/refs` (RefsRequest → RefsResult | Refused): S(git, fetch) for upload-pack, S(git,
 //   push) for receive-pack, whose advertisement needs write. ≤ 1 subrequest (can()'s reach).
-// - `POST /git/fetch` (FetchHead → FetchPlan): S(git, fetch) and read; the plan and its pack grant
-//   (git-fetch.ts). ≤ 1 subrequest (can()'s reach), or for a fork pull's own run, which needs none,
+// - `POST /git/fetch` (FetchHead → FetchPlan, or NDJSON lines to a caller that accepts them, which
+//   a full clone waiting for its cover is told it waits by: packs/cover-ops.ts): S(git, fetch) and
+//   read; the plan and its pack grant (git-fetch.ts). The wait makes no call, however long. ≤ 1 subrequest (can()'s reach), or for a fork pull's own run, which needs none,
 //   ≤ 3 (ci-checkout.ts): whether this repository holds the wants no ref is at, the head's loan of
 //   its packs, and when that's refused, whether this repository holds the run's commit.
 // - `POST /git/receive/start` (ReceiveStart → ReceiveStarted) and `POST /git/receive/commit`
@@ -24,8 +25,10 @@ import type {
 import { allows, subjectOf } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as CoverOps from "../packs/cover-ops.ts";
 import {
   type FetchPlan,
+  type FetchWait,
   type ReceiveStarted,
   type Report,
   GIT_FETCH,
@@ -75,13 +78,13 @@ async function routeGit(
       return json(
         await refs(access, parseRefsRequest(await readJson(routing.request))),
       );
-    case "fetch":
-      return json(
-        await fetchPlan(
-          access,
-          parseFetchHead(await readJson(routing.request)),
-        ),
-      );
+    case "fetch": {
+      const head = parseFetchHead(await readJson(routing.request));
+      const lines = takesLines(routing.request);
+      const planned = await fetchPlan(access, head, lines);
+      if ("wait" in planned) return waitLines(access, head, planned);
+      return lines ? linesOf(planned) : json(planned);
+    }
     case "receive/start":
       return json(
         await startReceive(
@@ -105,7 +108,8 @@ async function routeGit(
 async function fetchPlan(
   access: Repo.ContextAccess,
   head: FetchHead,
-): Promise<FetchPlan> {
+  canWait: boolean,
+): Promise<FetchPlan | FetchWait> {
   try {
     requireService(opened(access), GIT_FETCH);
     await allows(access, "contents:read");
@@ -128,7 +132,120 @@ async function fetchPlan(
     head,
     subjectOf(access).accountId,
     borrowed,
+    canWait,
   );
+}
+
+/**
+ * The fetch answer as NDJSON lines (`accept: application/x-githost-lines`): RepoService's, which
+ * relays them. Without a wait, one line, the plan. With one (a full clone waiting for its cover):
+ * `{wait: {stream}}` at once, whose negotiation and packfile section git can send now; then a
+ * `{progress}` line at once and every PROGRESS_MS after; then the plan, whose stream is the wait's, or `{error}`.
+ */
+const LINES = "application/x-githost-lines";
+
+/** How often a waiting clone is told it still waits. */
+const PROGRESS_MS = 5_000;
+
+/** Covers one clone waits for at most: past it the repository moves faster than one is built. */
+const MAX_BUILDS = 2;
+
+const takesLines = (request: Request): boolean =>
+  request.headers.get("accept")?.includes(LINES) === true;
+
+const encoder = new TextEncoder();
+
+function linesOf(plan: FetchPlan): Response {
+  return new Response(JSON.stringify(plan) + "\n", {
+    headers: { "Content-Type": LINES },
+  });
+}
+
+/**
+ * A full clone that waits for its cover: the negotiation at once, progress while the cover job
+ * runs, then the plan that streams it. The wait makes no call: the cover's swap wakes it
+ * (CoverOps.wait), and its plan is the cover's, read here. A client that goes stops it.
+ */
+function waitLines(
+  access: Repo.ContextAccess,
+  head: FetchHead,
+  first: FetchWait,
+): Response {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const gone = new AbortController();
+  const put = async (line: unknown): Promise<void> => {
+    try {
+      await writer.write(encoder.encode(JSON.stringify(line) + "\n"));
+    } catch {
+      gone.abort();
+    }
+  };
+  const { sql } = access.context;
+  const forId = subjectOf(access).accountId;
+  const started = Date.now();
+  // Read through a call: the loop's own test would narrow it for the TypeScript checker.
+  const isGone = (): boolean => gone.signal.aborted;
+  const run = async (): Promise<void> => {
+    await put({ wait: { stream: first.wait.stream } });
+    await put({
+      progress: "githost: building one pack for this repository's clones",
+    });
+    let jobId = first.wait.jobId;
+    for (let builds = 1; !isGone(); builds++) {
+      if (!CoverOps.ended(sql, jobId)) {
+        const tick = setInterval(() => {
+          const s = Math.round((Date.now() - started) / 1000);
+          void put({
+            progress: `githost: building one pack for this repository's clones, ${String(s)} s so far`,
+          });
+        }, PROGRESS_MS);
+        try {
+          await CoverOps.wait(jobId, gone.signal);
+        } finally {
+          clearInterval(tick);
+        }
+      }
+      if (isGone()) return;
+      const failed = CoverOps.failure(sql, jobId);
+      if (failed !== undefined) {
+        await put({
+          error: `githost: the pack for this clone couldn't be built (${failed}); try again`,
+        });
+        return;
+      }
+      const plan = await planFetch(
+        access.context,
+        head,
+        forId,
+        [],
+        builds < MAX_BUILDS,
+      );
+      if ("wait" in plan) {
+        jobId = plan.wait.jobId;
+        continue;
+      }
+      await put(
+        "stream" in plan && plan.concat !== null
+          ? plan
+          : {
+              error:
+                "githost: this repository changed faster than a pack for its clones was built; try again",
+            },
+      );
+      return;
+    }
+  };
+  void run()
+    .catch((error: unknown) =>
+      put({
+        error: `githost: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+    )
+    .finally(() => {
+      void writer.close().catch(() => undefined);
+    });
+  return new Response(readable, { headers: { "Content-Type": LINES } });
 }
 
 /** The advertisement: the refs a client sees, HEAD, and what repo adds to git's capabilities. */

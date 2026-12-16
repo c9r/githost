@@ -1,7 +1,8 @@
 // The key material each Worker's secrets hold, made fresh (program design/secrets.md, "Formats"):
-// what acceptance:serve makes at each start, and what `pnpm selfhost` can make once per instance.
+// what serve:system makes for its state directory, and what `pnpm selfhost` can make once per instance.
 // Node's own crypto, synchronous, so a caller needs no await to fill a map.
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ISSUER_NAMES, type IssuerName } from "../packages/lib/src/claims.ts";
 import { vapidKeysSync } from "../scripts/vapid-keys.ts";
 import type { Role } from "./workers.ts";
@@ -126,6 +127,28 @@ export function makeKeys(): KeySet {
       VAPID_PUBLIC_KEY: vapid.publicKey,
     },
   };
+}
+
+/**
+ * The keys kept in `file`, made there the first time (readable by its owner alone). Refuses a file
+ * from before a key was added: what it's missing can't be told from what was lost.
+ */
+export function keysIn(file: string): KeySet {
+  const fresh = makeKeys();
+  if (!existsSync(file)) {
+    writeFileSync(file, JSON.stringify(fresh), { mode: 0o600 });
+    return fresh;
+  }
+  const kept = JSON.parse(readFileSync(file, "utf8")) as KeySet;
+  const missing = [
+    ...Object.keys(fresh.service).filter((k) => !(k in kept.service)),
+    ...Object.keys(fresh.shared).filter((k) => !(k in kept.shared)),
+  ];
+  if (missing.length > 0)
+    throw new Error(
+      `${file} has no ${missing.join(", ")}: this state is from an older githost. Start with an empty state directory.`,
+    );
+  return kept;
 }
 
 /**

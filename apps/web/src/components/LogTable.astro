@@ -6,7 +6,7 @@
  *
  * A row whose update kept its old tip (a force push or deletion; docs/api/archived-refs.md) says
  * until when it's kept, links that tip, and, where `restore` and `remove` give links, offers
- * Restore… and Remove…. The Kept
+ * Restore… and Remove tip…. The Kept
  * column shows only when a row on the page has a kept tip. A ref links to its own history
  * (`refHref`), except a pull request's head, which links to the pull request.
  *
@@ -77,7 +77,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
                 <span class="kept-in">
                   <span class="muted"><time datetime={new Date(kept.until).toISOString()}>{longDate(kept.until)}</time></span>
                   {again && <Button size="sm" href={again} aria-label={`Restore ${refName(l.ref)} to ${l.old?.slice(0, 8) ?? ""}`}>Restore…</Button>}
-                  {off && <Button size="sm" href={off} aria-label={`Remove ${l.old?.slice(0, 8) ?? ""}, once ${refName(l.ref)}, for good`}>Remove…</Button>}
+                  {off && <Button size="sm" href={off} aria-label={`Remove the kept tip ${l.old?.slice(0, 8) ?? ""}, once ${refName(l.ref)}, for good`}>Remove tip…</Button>}
                 </span>
               ) : <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">nothing kept</span></span>}
             </td>
