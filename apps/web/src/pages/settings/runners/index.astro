@@ -49,10 +49,6 @@ const note = flash(Astro.url);
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <ClaudeKey claude={claude} here={here} whose="your" me={me?.name ?? null} refused={refused} />
-    {claude.containers && <h2 class="ro-sub">On your computers</h2>}
     <RunnerList runners={runners} here={here} showForm={showForm} formError={formError} created={created} host={Astro.url.origin} whose="you" />
   </div>
 </SettingsLayout>
-<style>
-  .ro-sub { margin: 0; font-size: var(--text-md); }
-</style>

@@ -54,7 +54,6 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <ClaudeKey claude={claude} here={here} whose={`${o.login}’s`} me={me?.name ?? null} refused={refused} />
-    {claude.containers && <h3 class="ro-sub">On {o.login}’s computers</h3>}
     <RunnerList runners={runners} here={here} showForm={showForm} formError={formError} created={created} host={Astro.url.origin} whose={o.login} />
   </div>
 </ProfileLayout>
@@ -64,6 +63,5 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   .ro-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .ro-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
   .ro-h { margin: 0; font-size: var(--text-lg); }
-  .ro-sub { margin: 0; font-size: var(--text-md); padding-inline: var(--head-inset); }
   .ro-d { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
 </style>

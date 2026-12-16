@@ -44,16 +44,15 @@ const anthropic = "https://console.anthropic.com/settings/keys";
           {claude.key === null
             ? <p class="ck-plain">With a Claude API key, {whose === "your" ? "your" : whose} agents run on githost, and no computer has to stay on. Anthropic bills {whose === "your" ? "you" : "it"} for what they use.</p>
             : <p class="ck-plain">The new key takes the old one’s place at agents’ next request to Claude.</p>}
-          <KeyPaste id="claude-key" label="Claude API key" why={refused?.away === true ? undefined : refused?.why} focus={refused !== undefined && !refused.away}
-            hint="Make one at Anthropic, with a spending limit of its own if you like." />
-          <p class="ck-meta"><a href={anthropic} target="_blank" rel="noopener noreferrer">Make a key at Anthropic</a></p>
+          <KeyPaste id="claude-key" label="Claude API key" why={refused?.away === true ? undefined : refused?.why} focus={refused !== undefined && !refused.away}>
+            <Fragment slot="hint"><a href={anthropic} target="_blank" rel="noopener noreferrer">Make one at Anthropic</a>, with a spending limit of its own if you like. It goes to api.anthropic.com and nowhere else, and agents use it without ever having it.</Fragment>
+          </KeyPaste>
           {refused?.away === true && <p class="ck-away" role="status">{refused.why}</p>}
         </div>
         <div class="set-foot">
           {replacing && <Button href={`${here}#claude`}>Cancel</Button>}
           <Button type="submit" variant="primary" name="action" value="claude-key">Save</Button>
         </div>
-        <p class="ck-meta ck-under">It goes to api.anthropic.com and nowhere else. Agents use it without ever having it.</p>
       </form>
     ) : (
       <div class="set-sheet"><div class="set-body stack">
@@ -79,7 +78,6 @@ const anthropic = "https://console.anthropic.com/settings/keys";
 <style>
   .ck-plain { margin: 0; line-height: 1.55; max-width: 40rem; text-wrap: pretty; }
   .ck-meta { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); line-height: 1.5; text-wrap: pretty; }
-  .ck-under { padding: var(--space-2) var(--space-4) 0; }
   .ck-host { margin: 0; font-family: var(--font-mono); font-size: var(--text-md); }
   .ck-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .ck-away { margin: 0; line-height: 1.5; }

@@ -72,7 +72,7 @@ const now = Date.now();
 
 <section aria-labelledby="runners-h" class="set-sec">
   <div class="set-head">
-    <h2 id="runners-h">{whose === "you" ? "Your runners" : `${whose}'s runners`}</h2>
+    <h2 id="runners-h">{whose === "you" ? "On your computers" : `On ${whose}'s computers`}</h2>
     {runners.length > 0 && <p class="set-count">{runners.filter((r) => online(r, now)).length} online</p>}
   </div>
   <div class="set-sheet">
