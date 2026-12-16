@@ -8372,7 +8372,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2909",
       check:
         "MCP `issues / issue` acts as the caller through GET /api/repos/:repo/conversations (and one conversation, tools.ts:2858), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:150",
+      system: "apps/mcp/src/tools/issue-tools.ts:155",
       anchor: 'name: "issues",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8384,7 +8384,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2957",
       check:
         "MCP `open_issue` acts as the caller through POST /api/repos/:repo/conversations, so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:335",
+      system: "apps/mcp/src/tools/issue-tools.ts:340",
       anchor: 'name: "open_issue",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8396,7 +8396,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3057",
       check:
         "MCP `comment / edit_comment / delete_comment` acts as the caller through POST/PATCH/DELETE …/conversations/:subject/entries (tools.ts:3110, :3153), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:480",
+      system: "apps/mcp/src/tools/issue-tools.ts:560",
       anchor: 'name: "comment",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8408,7 +8408,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:752",
       check:
         "MCP `pull_request` acts as the caller through GET /api/repos/:repo/pulls/:n, so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/pull-tools.ts:230",
+      system: "apps/mcp/src/tools/pull-tools.ts:272",
       anchor: 'name: "pull_request",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8420,7 +8420,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:853",
       check:
         "MCP `open_pull_request / update_pull_request` acts as the caller through POST /api/repos/:repo/pulls and PATCH …/pulls/:n (tools.ts:911), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/pull-tools.ts:335",
+      system: "apps/mcp/src/tools/pull-tools.ts:377",
       anchor: 'name: "open_pull_request",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8432,7 +8432,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1024",
       check:
         "MCP `review_pull_request` acts as the caller through POST …/pulls/:n/reviews(/:id/events), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/pull-tools.ts:504",
+      system: "apps/mcp/src/tools/pull-tools.ts:546",
       anchor: 'name: "review_pull_request",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
