@@ -69,7 +69,7 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
-import { restartAt } from "./restart.ts";
+import { BUSY_WAITS_MS, drained, restartAt } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
 import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
 import {
@@ -585,8 +585,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   /** Requests in flight, and a stop waiting for them (engine-size.ts). */
   private readonly quiesce = new Quiesce();
   private stopping: Promise<void> | null = null;
-  /** The stop in progress, when one waits for calls in flight. */
-  private go: (() => void) | null = null;
+  /**
+   * The stop in progress, when one waits for calls in flight: `drain`, whether to wait first for
+   * the engine's own count of requests (restart.ts `drained`), which a stop that has already waited
+   * STOP_WAIT_MS doesn't.
+   */
+  private go: ((drain: boolean) => void) | null = null;
   /** A memory restart held for the jobs running (restart), and its deadline's timer. */
   private restartHeld: ReturnType<typeof setTimeout> | null = null;
   /** Push bytes since the Container started: memory while a body streams, storage only at a call's start (ingest.ts). */
@@ -1955,26 +1959,44 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     let timer: ReturnType<typeof setTimeout> | null = null;
     let gone = false;
-    this.go = () => {
+    this.go = (drain) => {
       if (gone) return;
       gone = true;
       if (timer !== null) clearTimeout(timer);
       this.go = null;
       this.quiesce.reset();
       this.starts.forget();
-      void c
-        .destroy()
+      // This instance's calls have ended, but a deploy's reset may have left the old instance's
+      // pushes and clones streaming through this Container: the engine's own count waits for them.
+      void (
+        drain
+          ? drained(() => this.busy(c), BUSY_WAITS_MS)
+          : Promise.resolve(false)
+      )
+        .then(() => c.destroy())
         .catch(() => {})
         .finally(() => {
           this.stopping = null;
           release();
         });
     };
-    if (this.quiesce.want()) this.go();
-    else timer = setTimeout(() => this.go?.(), STOP_WAIT_MS);
+    if (this.quiesce.want()) this.go(true);
+    else timer = setTimeout(() => this.go?.(false), STOP_WAIT_MS);
   }
 
   private ended(): void {
-    if (this.quiesce.end()) this.go?.();
+    if (this.quiesce.end()) this.go?.(true);
+  }
+
+  /**
+   * How many requests the engine process is serving, by its own count (`/busy`), or undefined where
+   * it can't say: not running, or an engine from before `/busy`.
+   */
+  private async busy(c: Container): Promise<number | undefined> {
+    if (!c.running) return undefined;
+    const res = await c.getTcpPort(PORT).fetch("http://engine/busy");
+    const text = await res.text();
+    if (!res.ok || !/^\d+$/.test(text)) return undefined;
+    return Number(text);
   }
 }

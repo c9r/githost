@@ -4,7 +4,9 @@
 //! disk cache of each repository's packs (fetched from the gateway's internal endpoint and
 //! indexed on arrival), checks pushed packs, and generates packs for fetches.
 //!
-//! HTTP endpoints (all but `/health` need `x-githost-secret`):
+//! HTTP endpoints (all but `/health` and `/busy` need `x-githost-secret`):
+//! - `GET /busy` -> how many other requests this process is serving, as decimal text: what the
+//!   Engine DO asks before it stops the Container (`Serving`)
 //! - `POST /repos/<repo>/receive`  JSON [`ReceiveReq`] -> JSON [`ReceiveRes`]
 //! - `POST /repos/<repo>/upload-pack` (header `x-githost-packs: key,key,...`), body: the client's
 //!   upload-pack request -> the upload-pack response (negotiation lines and side-band pack).
@@ -438,12 +440,47 @@ fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
     sent.len() == secret.len() && sent.iter().zip(secret).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
+/// The requests this process is serving, `/health` and `/busy` aside: counted from when `handle`
+/// takes one until it returns, its answer written.
+static SERVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One request counted in `SERVING` while it lives.
+///
+/// Why the process counts, and not only the Engine DO: a deploy resets the DO while a push or a
+/// clone still streams through the old instance to this same process, and the new instance starts
+/// with no calls of its own in flight. It asks `/busy` before a stop, so a stop it decides (a stale
+/// image, a rotated key, an outgrown class) waits for those streams instead of destroying the
+/// Container under them.
+struct Serving;
+
+impl Serving {
+    fn begin() -> Self {
+        SERVING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Serving
+    }
+
+    fn now() -> usize {
+        SERVING.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        SERVING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     let url = req.url().to_string();
     if url == "/health" {
         answer(req, tiny_http::Response::from_string("ok"));
         return;
     }
+    if url == "/busy" {
+        answer(req, tiny_http::Response::from_string(Serving::now().to_string()));
+        return;
+    }
+    let _serving = Serving::begin();
     // An empty key opens nothing.
     if cfg.inbound.is_empty() || !header(&req, "x-githost-secret").is_some_and(|s| secret_eq(s.as_bytes(), cfg.inbound.as_bytes())) {
         respond_json(req, 403, &serde_json::json!({"error": "forbidden"}));
@@ -4621,6 +4658,40 @@ mod keepalive_tests {
     /// the handler left (the whole body, or only the last, empty chunk after a pack read to its
     /// trailer) stayed in the connection, and the next request on it, of any kind, parsed as
     /// garbage. Every answer now reads its request's body to the end first.
+    /// `/busy` counts a request until its answer is written, and never itself or `/health`.
+    #[test]
+    fn busy_counts_the_requests_being_served_until_they_are_answered() {
+        let data = std::env::temp_dir().join(format!("busy-{}", std::process::id()));
+        let cfg = Cfg { data, gateway: String::new(), inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let addr = serve(cfg);
+        let busy = || {
+            let mut c = TcpStream::connect(addr).unwrap();
+            c.write_all(b"GET /busy HTTP/1.1\r\nHost: e\r\nConnection: close\r\n\r\n").unwrap();
+            let mut out = String::new();
+            c.read_to_string(&mut out).unwrap();
+            out.rsplit("\r\n\r\n").next().unwrap().parse::<usize>().unwrap()
+        };
+        let before = busy();
+        // A request whose body is still arriving (a push streaming in): served, so counted.
+        let mut push = TcpStream::connect(addr).unwrap();
+        push.write_all(b"POST /nowhere HTTP/1.1\r\nHost: e\r\nx-githost-secret: s\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while busy() == before {
+            assert!(std::time::Instant::now() < deadline, "the streaming request was never counted");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(busy(), before + 1);
+        // Its body ends and it's answered: no longer counted.
+        push.write_all(b"0\r\n\r\n").unwrap();
+        let mut r = BufReader::new(push);
+        assert_eq!(response(&mut r), 404);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while busy() != before {
+            assert!(std::time::Instant::now() < deadline, "the answered request is still counted");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn a_chunked_body_answered_early_leaves_the_connection_clean_for_the_next_request() {
         let data = std::env::temp_dir().join(format!("keepalive-{}", std::process::id()));
