@@ -96,7 +96,8 @@ void describe("a session's start on serve:system", () => {
     });
     ok(ready, "serve exited before ready:\n" + log.slice(-4000));
     person = await claimFirstAdmin(base, CLAIM, "ines");
-    const r = await made("/api/v3/user/runners", { name: "box", capacity: 4 });
+    // Room for every test's session: none of them ends, and a full runner is given no job.
+    const r = await made("/api/v3/user/runners", { name: "box", capacity: 20 });
     runner = { id: String(field(r, "id")), token: String(field(r, "token")) };
   });
 
@@ -161,6 +162,36 @@ void describe("a session's start on serve:system", () => {
     return { id, job: field(taken.body, "job") };
   }
 
+  /** The session's guide, as the plugin reads it with the agent's own token. */
+  async function guideText(token: string): Promise<string> {
+    const res = await fetch(base + "/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "session", arguments: {} },
+      }),
+    });
+    const body: unknown = await res.json();
+    const text = field(
+      body,
+      "result",
+      "structuredContent",
+      "session",
+      "guide",
+      "text",
+    );
+    ok(typeof text === "string", JSON.stringify(body));
+    return text;
+  }
+
   async function upload(
     id: string,
   ): Promise<{ status: number; body: unknown }> {
@@ -175,6 +206,84 @@ void describe("a session's start on serve:system", () => {
     return { status: res.status, body: await res.json() };
   }
 
+  void it("starts an agent in a role with its instructions, and refuses a role that isn't there", async () => {
+    await repository("program", {
+      ".githost/config": "status: MARK.md\nroles: team\n",
+      "team/lead.md": "You lead the survey.\n",
+      "CLAUDE.md": "# House rules\n\n@docs/style.md\n",
+      "docs/style.md": "Write plainly.\n",
+    });
+    const { id } = await started("g1", {
+      role: "lead",
+      program: "ines/program",
+    });
+    // The text is the session's own to read, as the plugin does with the agent's token.
+    const token = await call(
+      "POST",
+      `/api/runner/sessions/${id}/token`,
+      undefined,
+      runner.token,
+    );
+    strictEqual(token.status, 200, JSON.stringify(token.body));
+    const agent = String(field(token.body, "token"));
+    const guide = await guideText(agent);
+    for (const part of [
+      "You lead the survey.",
+      "House rules",
+      "Write plainly.",
+    ])
+      ok(guide.includes(part), part + " in: " + guide.slice(0, 2000));
+    // The same role set anew is read again, as its program has it now.
+    const tip = await call("GET", "/api/v3/repos/ines/program/commits/main");
+    const edited = await call("POST", "/api/v3/repos/ines/program/files", {
+      message: "lead: say more",
+      branch: "main",
+      expect: field(tip.body, "sha"),
+      edits: [{ path: "team/lead.md", content: "You lead both surveys.\n" }],
+    });
+    ok(edited.status < 300, JSON.stringify(edited.body));
+    const recast = await call(
+      "PATCH",
+      `/api/v3/users/ines%2Fg1/sessions/${id}`,
+      {
+        role: "lead",
+      },
+    );
+    strictEqual(recast.status, 200, JSON.stringify(recast.body));
+    ok((await guideText(agent)).includes("You lead both surveys."));
+    await made("/api/v3/user/agents", { name: "g2" });
+    for (const [role, program, says] of [
+      ["ghost", "ines/program", "team/ghost.md"],
+      ["lead", "ines/nowhere", "ines/nowhere"],
+    ] as const) {
+      const refused = await call("POST", "/api/v3/users/ines%2Fg2/sessions", {
+        runner: runner.id,
+        role,
+        program,
+      });
+      strictEqual(refused.status, 422, JSON.stringify(refused.body));
+      ok(JSON.stringify(refused.body).includes(says));
+    }
+  });
+
+  void it("tells its runner to clone the repositories named, and refuses two of one folder", async () => {
+    const { job } = await started("c1", {
+      repos: ["ines/one", "ines/two"],
+    });
+    const repos = field(job, "repos");
+    ok(Array.isArray(repos), JSON.stringify(job));
+    strictEqual(
+      repos.map((r) => String(field(r, "url"))).join(" "),
+      `${base}/ines/one.git ${base}/ines/two.git`,
+    );
+    await made("/api/v3/user/agents", { name: "c2" });
+    const refused = await call("POST", "/api/v3/users/ines%2Fc2/sessions", {
+      runner: runner.id,
+      repos: ["ines/one", "hubot/one"],
+    });
+    strictEqual(refused.status, 422, JSON.stringify(refused.body));
+  });
+
   void it("keeps no transcript when the goal's repository says transcripts: off", async () => {
     await repository("quiet", {
       ".githost/config": "status: MARK.md\ntranscripts: off\n",
@@ -188,9 +297,9 @@ void describe("a session's start on serve:system", () => {
     strictEqual(field(refused.body, "final"), true);
   });
 
-  void it("refuses the start when the goal's repository has a config that doesn't parse", async () => {
-    // A push that breaks the default branch's config is refused, so it arrives as another branch
-    // that then becomes the default (an import or a restore can bring one too).
+  // What a start says of one that's there anyway (an import or a restore can bring one) is auth's
+  // session.test.ts.
+  void it("a config that doesn't parse can't become a goal's repository's, by a switch of its default branch", async () => {
     await repository("broken", {
       ".githost/config": "status: MARK.md\ntranscripts: off\n",
     });
@@ -212,20 +321,11 @@ void describe("a session's start on serve:system", () => {
     const moved = await call("PATCH", "/api/v3/repos/ines/broken", {
       default_branch: "next",
     });
-    strictEqual(moved.status, 200);
-    let error: unknown = null;
-    for (let i = 0; i < 100 && typeof error !== "string"; i++) {
-      await new Promise((r) => setTimeout(r, 300));
-      const record = await call("GET", "/api/repos/ines/broken/record");
-      error = field(record.body, "config_error");
-    }
-    await made("/api/v3/user/agents", { name: "b1" });
-    const refused = await call("POST", "/api/v3/users/ines%2Fb1/sessions", {
-      runner: runner.id,
-      goal: { repo: "ines/broken", path: "issues/a.md" },
-    });
-    strictEqual(refused.status, 422);
-    ok(JSON.stringify(refused.body).includes("line 3"));
+    strictEqual(moved.status, 422, JSON.stringify(moved.body));
+    ok(
+      JSON.stringify(moved.body).includes("line 3"),
+      JSON.stringify(moved.body),
+    );
   });
 
   void it("keeps one for the days it says, as the config is really parsed", async () => {

@@ -22,7 +22,7 @@ const RESOURCE = ORIGIN + "/mcp";
 const VERIFIER =
   "a-pkce-verifier-of-at-least-forty-three-characters-0123456789";
 
-/** A call to one of web's service routes, as the person. */
+/** A call to one of web's service routes, on the person's signed-in session. */
 function asPerson(
   method: "GET" | "POST" | "DELETE",
   path: string,
@@ -35,7 +35,13 @@ function asPerson(
     route: path,
     path,
     account: null,
-    caller: { kind: "service", iss: "web", purpose, for: "person" },
+    caller: {
+      kind: "service",
+      iss: "web",
+      purpose,
+      for: null,
+      on: "person",
+    },
     body,
     status: 200,
     answer: null,
@@ -288,7 +294,15 @@ describe("connecting an OAuth client to mcp", () => {
       purpose: "collab",
       acting: {
         kind: "on",
-        claims: { kind: "connector", id: ACCOUNTS.person },
+        claims: {
+          kind: "connector",
+          id: ACCOUNTS.person,
+          // The app as they approved it: its cleaned name, and the host its document is from.
+          credential: {
+            kind: "connector",
+            app: `Example Client (${new URL(CLIENT_ID).hostname})`,
+          },
+        },
       },
     });
 

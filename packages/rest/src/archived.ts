@@ -10,10 +10,12 @@ import {
   deleteRef,
   listDeleted,
   listKept,
+  listKeptRemovals,
   removeKept,
   restoreKept,
 } from "@githost/repo/refs-client";
 import type * as Refs from "@githost/repo/refs";
+import type * as Repo from "@githost/repo/repo";
 import { keptName } from "@githost/repo/refs";
 import { invalid, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
@@ -30,6 +32,7 @@ import {
 export const BOUNDS = {
   archivedRefs: 3,
   removeArchived: 2,
+  archivedRemovals: 3,
   restoreArchived: 2,
   deleteGitRef: 2,
 } as const;
@@ -87,6 +90,59 @@ async function repoNamed(
   return d;
 }
 
+/** Who the rows name, an agent's owner too, by id; "ghost" for an account that's gone. One query. */
+async function peopleOf(
+  deps: Deps,
+  rows: readonly { readonly by: Repo.Actor | null }[],
+): Promise<(id: number) => Account> {
+  const names = await namesOf(
+    deps,
+    [],
+    rows.flatMap((k) =>
+      k.by === null
+        ? []
+        : k.by.ownerId === null
+          ? [k.by.accountId]
+          : [k.by.accountId, k.by.ownerId],
+    ),
+  );
+  return (id) => names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
+}
+
+/**
+ * `GET /repos/:owner/:repo/archived-refs/removed`: who removed kept tips before they expired, newest
+ * first: the ref and when its tip was replaced (both null when every one was removed), how many, by
+ * whom (null: a site administrator) and when. Never a SHA. Calls: as archivedRefs' (3).
+ */
+export async function archivedRemovals(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: PageQuery,
+) {
+  const limit = limitOf(q);
+  const after = idKeyOf(q);
+  const d = await repoNamed(deps, owner, name);
+  const page = await listKeptRemovals(deps.collab, d.id, {
+    before: after === 0 ? undefined : after,
+    limit,
+  });
+  const people = await peopleOf(deps, page.items);
+  return {
+    items: page.items.map((r) => ({
+      id: r.id,
+      ref: r.ref,
+      archived_at:
+        r.replacedAt === null ? null : new Date(r.replacedAt).toISOString(),
+      removed: r.removed,
+      removed_at: new Date(r.at).toISOString(),
+      removed_by:
+        r.by === null ? null : simpleUser(deps.origin, people(r.by.accountId)),
+    })),
+    next: page.next === null ? null : cursorOf("id", page.next),
+  };
+}
+
 /**
  * `GET /repos/:owner/:repo/archived-refs?ref=` (one ref's kept tips) or `?deleted=1` (each deleted
  * ref's latest, where it hasn't been made again), newest first. Calls: directory repoByName (1),
@@ -111,19 +167,7 @@ export async function archivedRefs(
     f.deleted === true
       ? await listDeleted(deps.collab, d.id, { before, limit })
       : await listKept(deps.collab, d.id, { ref: f.ref, before, limit });
-  const names = await namesOf(
-    deps,
-    [],
-    page.items.flatMap((k) =>
-      k.by === null
-        ? []
-        : k.by.ownerId === null
-          ? [k.by.accountId]
-          : [k.by.accountId, k.by.ownerId],
-    ),
-  );
-  const people = (id: number): Account =>
-    names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
+  const people = await peopleOf(deps, page.items);
   return {
     items: page.items.map((k) => keptShape(deps.origin, people, k)),
     next: page.next === null ? null : cursorOf("id", page.next),
@@ -187,7 +231,7 @@ export async function removeArchived(
 }
 
 /**
- * GitHub's `DELETE /repos/:owner/:repo/git/refs/:ref` (`heads/<branch>` or `tags/<tag>`, as gh's
+ * GitHub's `DELETE /repos/:owner/:repo/git/refs/*ref` (`heads/<branch>` or `tags/<tag>`, as gh's
  * `pr merge --delete-branch` sends it): the Repo deletes it as a push of its deletion would be
  * (contents:write on the ref, protection's allow_deletions), and keeps its tip, so
  * archived-refs/restore undoes it. 422 "Reference does not exist" as GitHub answers, and for the

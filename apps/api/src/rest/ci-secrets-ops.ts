@@ -1,10 +1,11 @@
 // REST v3's Actions secrets and variables (GitHub's actions/secrets and actions/variables), each the
 // Repo object's /ci/secrets or /ci/variables on the caller's seal: the Repo decides who may
-// (secrets:write for every secret route; actions:read to read a variable, actions:write to change
-// one), checks GitHub's names and caps, and keeps a secret sealed. api adds GitHub's shapes, paging
+// (secrets:write for every secret route; variables:read and a role here to read a variable,
+// variables:write to change one), checks GitHub's names and caps, and keeps a secret sealed. api adds GitHub's shapes, paging
 // and status codes. A secret's value is never answered.
 //
 // Subrequests: the caller (CALLER_CALLS), the directory's row (1), the Repo (1).
+import { signedIn } from "@githost/rest/names";
 import { iso } from "@githost/github-shapes/time";
 import { paging, linkHeader, PagingError } from "@githost/github-shapes/paging";
 import { HttpError } from "@githost/lib/http-error";
@@ -60,15 +61,16 @@ function pageOf(call: RestCall): { page: number; perPage: number } {
   }
 }
 
-/** A write's deps: 401 for a stranger. */
-async function writer(call: RestCall): Promise<Deps> {
-  const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+/**
+ * The deps of a route for signed-in callers: 401 for a stranger, before the repository is looked up,
+ * so it says nothing of a private one; 403 for a job's token, which carries neither permission.
+ */
+async function askerOf(
+  call: RestCall,
+  meter: Parameters<typeof depsOf>[1] = WRITE_METER,
+): Promise<Deps> {
+  const deps = await depsOf(call, meter);
+  signedIn(deps);
   return deps;
 }
 
@@ -103,7 +105,7 @@ async function getSecrets(
   owner: string,
   name: string,
 ): Promise<Response> {
-  const deps = await writer(call);
+  const deps = await askerOf(call);
   const p = pageOf(call);
   const id = await repoIdOf(deps, owner, name);
   const r = await listSecrets(
@@ -124,7 +126,7 @@ async function getSecretsKey(
   owner: string,
   name: string,
 ): Promise<Response> {
-  const deps = await writer(call);
+  const deps = await askerOf(call);
   const k = await secretsKey(deps.collab, await repoIdOf(deps, owner, name));
   return json({ key_id: k.keyId, key: k.key });
 }
@@ -136,7 +138,7 @@ async function getOneSecret(
   name: string,
   secret: string,
 ): Promise<Response> {
-  const deps = await writer(call);
+  const deps = await askerOf(call);
   return json(
     secretShape(
       await getSecret(deps.collab, await repoIdOf(deps, owner, name), secret),
@@ -151,7 +153,7 @@ async function putOneSecret(
   name: string,
   secret: string,
 ): Promise<Response> {
-  const deps = await writer(call);
+  const deps = await askerOf(call);
   const body = await bodyOf(call.request);
   const made = await putSecret(
     deps.collab,
@@ -169,7 +171,7 @@ async function deleteOneSecret(
   name: string,
   secret: string,
 ): Promise<Response> {
-  const deps = await writer(call);
+  const deps = await askerOf(call);
   await deleteSecret(deps.collab, await repoIdOf(deps, owner, name), secret);
   return new Response(null, { status: 204 });
 }
@@ -180,7 +182,7 @@ async function getVariables(
   owner: string,
   name: string,
 ): Promise<Response> {
-  const deps = await depsOf(call, READ_METER);
+  const deps = await askerOf(call, READ_METER);
   const p = pageOf(call);
   const id = await repoIdOf(deps, owner, name);
   const r = await listVariables(
@@ -201,7 +203,7 @@ async function postVariable(
   owner: string,
   name: string,
 ): Promise<Response> {
-  const deps = await writer(call);
+  const deps = await askerOf(call);
   const body = await bodyOf(call.request);
   await writeVariable(
     deps.collab,
@@ -219,7 +221,7 @@ async function getOneVariable(
   name: string,
   variable: string,
 ): Promise<Response> {
-  const deps = await depsOf(call, READ_METER);
+  const deps = await askerOf(call, READ_METER);
   return json(
     variableShape(
       await getVariable(
@@ -238,7 +240,7 @@ async function patchVariable(
   name: string,
   variable: string,
 ): Promise<Response> {
-  const deps = await writer(call);
+  const deps = await askerOf(call);
   const body = await bodyOf(call.request);
   await writeVariable(
     deps.collab,
@@ -256,7 +258,7 @@ async function deleteOneVariable(
   name: string,
   variable: string,
 ): Promise<Response> {
-  const deps = await writer(call);
+  const deps = await askerOf(call);
   await deleteVariable(
     deps.collab,
     await repoIdOf(deps, owner, name),

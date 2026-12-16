@@ -61,8 +61,8 @@ interface AgentEgress {
   readonly folders: R2Bucket;
 }
 
-/** Where an agent's saved folder is kept. */
-const diskPrefix = (of: AgentGithost.Of): string => of.runnerId + "/";
+/** Where the saved folder of the agent whose container is `runnerId` is kept. */
+const prefixOf = (runnerId: string): string => runnerId + "/";
 
 const notServed = (): HttpError =>
   new HttpError({
@@ -99,7 +99,11 @@ async function runner(
   );
 }
 
-/** An error as Claude's API words one, so Claude Code shows its message. */
+/**
+ * An error as Claude's API words one, so Claude Code shows its message. It tries again for about an
+ * hour after a 401, 403, 429 or 5xx, with the container up, and ends its turn at a 400: so what trying
+ * again can't change is a 400, and what it might is a 503.
+ */
 function claudeError(status: number, type: string, message: string): Response {
   return Response.json({ type: "error", error: { type, message } }, { status });
 }
@@ -139,9 +143,9 @@ async function claude(
   }
   if (!spend.may) {
     await request.body?.cancel();
-    return claudeError(403, "permission_error", spend.message);
+    return claudeError(400, "invalid_request_error", spend.message);
   }
-  return await Door.passOn(
+  const answer = await Door.passOn(
     place,
     request,
     {
@@ -157,6 +161,11 @@ async function claude(
     },
     egress.githost.send,
   );
+  // Anthropic refused the key itself, which stays refused until someone gives another: its own words,
+  // as a 400 (claudeError).
+  return answer.status === 401 || answer.status === 403
+    ? new Response(answer.body, { status: 400, headers: answer.headers })
+    : answer;
 }
 
 /** One object of the agent's saved folder: read, written whole, or deleted. One R2 call. */
@@ -167,7 +176,7 @@ async function disk(
 ): Promise<Response> {
   const name = DISK_NAME.exec(url.pathname)?.[1];
   if (name === undefined) throw notServed();
-  const key = diskPrefix(egress.of) + name;
+  const key = prefixOf(egress.of.runnerId) + name;
   switch (request.method) {
     case "GET": {
       const found = await egress.folders.get(key);
@@ -232,4 +241,4 @@ async function agentEgress(
 }
 
 export type { AgentEgress as Egress };
-export { agentEgress, diskPrefix };
+export { agentEgress, prefixOf };

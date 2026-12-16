@@ -36,6 +36,23 @@ describe("GET|PUT|DELETE /repos/:owner/:repo/watches[/:id]", () => {
     ).toEqual([]);
   });
 
+  it("answers 422 for two things at once, or a short sha, before the Repo", async () => {
+    const w = fakeWorld();
+    for (const body of [
+      { issue: 1, run: 2, why: "x" },
+      { commit: "abc1234", why: "x" },
+    ]) {
+      const r = await call(w, "PUT", BASE + "/fix", {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+      expect(r.status).toBe(422);
+    }
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.path.includes("watches")),
+    ).toEqual([]);
+  });
+
   it("answers 405 for a write to the list", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", BASE, {
@@ -109,9 +126,9 @@ describe("GET /repos/:owner/:repo/overlaps", () => {
       on_behalf_of: { login: "mona" },
       pushed_at: "2026-12-12T10:04:00Z",
     });
-    expect(String((rows[0]?.["pull_request"] as { url: string }).url)).toMatch(
-      /\/api\/v3\/repos\/acceptance\/pin\/pulls\/11$/,
-    );
+    expect(
+      String(Reflect.get(Object(rows[0]?.["pull_request"]), "url")),
+    ).toMatch(/\/api\/v3\/repos\/acceptance\/pin\/pulls\/11$/);
     expect(w.sent.length).toBeLessThanOrEqual(
       API_ROUTES.find(
         (x) =>

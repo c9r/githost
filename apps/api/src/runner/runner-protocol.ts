@@ -6,7 +6,7 @@
 //   GET  /api/runner                         → the runner, as githost has it
 //   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
-//   POST /api/runner/sessions/:id/state {state: running|asleep}
+//   POST /api/runner/sessions/:id/state {state: running|asleep, why?}   why: its last turn failed
 //   POST /api/runner/report {sessions, folders, disk_free} → {stop, unknown}
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
@@ -29,7 +29,7 @@
 // which checks the session is on this runner.
 //
 // Subrequests, each bounded by construction: verify 1 (and the limiter 1 on a failure); view 1 + the
-// directory's names 1; ack, state and report 1; token and transcript 1 + the agent's Account 1. A
+// directory's names 1, and for a container its agent's Account 1; ack, state and report 1; token and transcript 1 + the agent's Account 1. A
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
@@ -301,6 +301,8 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
       return { agent, bytes };
     }),
     disk_free: typeof diskFree === "number" ? diskFree : undefined,
+    // The engine's, of a container that ended (its container-life.ts).
+    cut: str(b["cut"], 500),
   };
 }
 
@@ -322,12 +324,21 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     ...v.sessions.map((s) => s.agentId),
   ]);
   const owner = named.accounts.get(v.runner.ownerId);
+  const { agentId } = v.runner;
+  const ends =
+    agentId === null
+      ? undefined
+      : await SessionClient.getEnds(
+          { AccountDomain: call.env.AccountDomain, token: who.seal },
+          { accountId: agentId },
+        );
   return answer({
     id: v.runner.runnerId,
     name: v.runner.name,
     kind: v.runner.kind,
     capacity: v.runner.capacity,
     owner: { login: owner?.login ?? "", type: v.runner.ownerType },
+    mcp_url: `${call.env.MCP_ORIGIN.trim().replace(/\/+$/, "")}/mcp`,
     sessions: v.sessions.map((s) => ({
       session: s.id,
       agent: named.agents.get(s.agentId)?.login ?? "",
@@ -335,6 +346,17 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
       native_id: s.nativeId,
     })),
     open_jobs: v.openJobs,
+    // A container's one agent, for the engine, which ends the container (its container-life.ts).
+    ...(ends === undefined
+      ? {}
+      : {
+          ends: {
+            revoked_at: ends.revokedAt,
+            retired_at: ends.retiredAt,
+            stopped_at: ends.stoppedAt,
+            spent_at: ends.spentAt,
+          },
+        }),
   });
 }
 
@@ -431,7 +453,7 @@ async function ack(
   }
 }
 
-/** POST /api/runner/sessions/:id/state {state}. */
+/** POST /api/runner/sessions/:id/state {state, why?}. */
 async function state(
   call: ProtocolCall,
   who: Verified,
@@ -446,7 +468,7 @@ async function state(
       queueAccess(call, who),
       { runnerId: who.runnerId },
       session,
-      { state: to },
+      { state: to, why: to === "asleep" ? str(b["why"], 500) : undefined },
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 404)

@@ -27,6 +27,23 @@ async function stopSession(
   await Client.callAccount(access, ref, "DELETE", "/session", null);
 }
 
+/** `PUT /stop`: stop the agent, with a session or without; answers once its home Tenant has it. */
+async function stopAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Stopped> {
+  const response = await Client.callAccount(access, ref, "PUT", "/stop", null);
+  return response.json<Session.Stopped>();
+}
+
+/** `DELETE /stop`: lift its stop, starting no session; answers once its home Tenant has it. */
+async function liftStop(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "DELETE", "/stop", null);
+}
+
 /** `PUT /session/goal`: set or clear its goal. */
 async function setSessionGoal(
   access: Client.AccountAccess,
@@ -156,6 +173,21 @@ async function getSessionToken(
   return response.json<Session.Token>();
 }
 
+/** `GET /session/ends`: since when the agent shouldn't be running, for its owner's runner. */
+async function getEnds(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Ends> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/ends",
+    null,
+  );
+  return response.json<Session.Ends>();
+}
+
 /** `POST /session/moved`: a runner moved the session (auth `runner-queue/moved`). */
 async function sessionMoved(
   access: Client.AccountAccess,
@@ -235,6 +267,22 @@ async function claudeUsed(
   });
 }
 
+/** `GET /usage/days`: what the agent used and spent by day. */
+async function getUsageDays(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: { readonly days: number | null },
+): Promise<Session.Days> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/usage/days" + query(q),
+    null,
+  );
+  return response.json<Session.Days>();
+}
+
 /** `GET /transcripts/:session`: a page of a session's transcript. */
 async function getTranscript(
   access: Client.AccountAccess,
@@ -296,6 +344,8 @@ async function appendTranscript(
 export {
   getSessionById,
   startSession,
+  liftStop,
+  stopAgent,
   stopSession,
   setSessionGoal,
   setSessionRole,
@@ -305,11 +355,13 @@ export {
   getReach,
   listSessions,
   getSessionToken,
+  getEnds,
   sessionMoved,
   wakeCheck,
   sessionHeard,
   putSessionListed,
   reportUsage,
+  getUsageDays,
   getTranscript,
   checkTranscript,
   appendTranscript,

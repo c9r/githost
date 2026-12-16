@@ -23,6 +23,7 @@ import {
   type JobSpec,
   type KeptWork,
   type Report,
+  type StateBody,
 } from "./runner-queue.ts";
 
 const isJobKind = (v: unknown): v is JobKind =>
@@ -152,6 +153,7 @@ function specOf(v: unknown): JobSpec {
     repos: reposOf(v.repos),
     by: optStr(v, "by"),
     transcripts: v.transcripts === false ? false : undefined,
+    cut: optStr(v, "cut"),
   };
 }
 
@@ -267,9 +269,9 @@ function parseResult(body: Json): JobResult {
   };
 }
 
-function parseState(body: Json): "running" | "asleep" {
+function parseState(body: Json): StateBody {
   return body.state === "running" || body.state === "asleep"
-    ? body.state
+    ? { state: body.state, why: cutStr(body, "why", MAX_WHY) }
     : contract("state must be running or asleep");
 }
 
@@ -318,6 +320,7 @@ function parseReport(body: Json): Report {
       return { agent: f.agent, bytes: f.bytes };
     }),
     disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
+    cut: cutStr(body, "cut", MAX_WHY),
   };
 }
 

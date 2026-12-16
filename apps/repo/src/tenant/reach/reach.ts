@@ -37,6 +37,12 @@ interface GrantScope {
   readonly patterns: readonly string[];
 }
 
+/** An agent a required review counts another as, with its login for a refusal's words. */
+interface CountsAs {
+  readonly accountId: number;
+  readonly login: string;
+}
+
 interface RoleAnswer {
   readonly role: Role | null;
   /**
@@ -55,6 +61,12 @@ interface RoleAnswer {
    * grant is only where nothing else gives write.
    */
   readonly hooks: boolean;
+  /**
+   * Whom a required review counts the principal as, where that isn't itself: an agent an agent made,
+   * holding no role here that somebody gave it, counts as the nearest agent above it that was given
+   * one, and as the topmost agent if none was. An agent a person made counts as itself.
+   */
+  readonly countsAs: CountsAs | null;
   /**
    * For an agent, its grant's version at its home Tenant: read from this Tenant's own rows when
    * it's the agent's home, else from the home's `GET /reach/grants/:accountId` inside this route
@@ -89,19 +101,49 @@ interface AgentGrant {
   readonly expiresAt: number | null;
 }
 
+/**
+ * An agent's stop, while one stands: when, and the login of who stopped it. Delivered with its grant,
+ * for whatever acts for the agent on its home's word and not on a seal, which carries its own.
+ */
+interface AgentStop {
+  readonly at: number;
+  readonly by: string;
+}
+
 /** A grant as /reach/role answers it: with its version. */
 type RoleGrant = AgentGrant & { readonly version: number };
 
 /**
- * `GET /reach/grants/:accountId`: an agent homed here, its grant's version and the grant (null:
- * unrestricted). 404 for any other account, and for an agent whose grant hasn't been delivered:
+ * `GET /reach/grants/:accountId`: an agent homed here, its grant's version, the grant (null:
+ * unrestricted) and its stop (null: none). 404 for any other account, and for an agent whose grant hasn't been delivered:
  * the caller refuses it (fail closed).
  */
 interface GrantAnswer {
   readonly accountId: number;
   readonly version: number;
   readonly grant: AgentGrant | null;
+  readonly stopped: AgentStop | null;
 }
+
+/** `GET /reach/key-standing`: may an agent use a repository's keys now (reach-keys-ops.ts). */
+interface KeyQuery {
+  readonly repoId: number;
+  readonly accountId: number;
+  /** The agent's owner, whose Tenant is its home. */
+  readonly homeId: number;
+}
+
+/** Cut off, itself or an agent above it; or without access to the repository. */
+type KeyRefusal = "agent" | "repository";
+
+type KeyStanding =
+  | { readonly may: true }
+  | { readonly may: false; readonly why: KeyRefusal };
+
+/** `GET /reach/key-grant`, at the agent's home: its half of that, with who is above it. */
+type KeyGrant =
+  | { readonly may: true; readonly chain: readonly number[] }
+  | { readonly may: false; readonly why: KeyRefusal };
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
 interface WhichBody {
@@ -136,9 +178,25 @@ interface RolesBody {
    * a collaborator, as GitHub's `GET /repos/:o/:r/collaborators/:username` asks.
    */
   readonly granted?: boolean | undefined;
+  /**
+   * The chains of agents among `accounts`, where the caller knows them: an agent another agent made
+   * acts with its maker's role, and its home may be elsewhere. This Tenant's own record of one wins.
+   */
+  readonly chains?:
+    | readonly {
+        readonly accountId: number;
+        readonly chain: readonly number[];
+      }[]
+    | undefined;
 }
 
 const MAX_ROLES_REPOS = 20;
+
+/** The `chains` of an agent and each account above it, of `line`: the agent, then its chain in order. */
+const chainsOf = (line: readonly number[]): NonNullable<RolesBody["chains"]> =>
+  line
+    .slice(0, -1)
+    .map((accountId, i) => ({ accountId, chain: line.slice(i + 1) }));
 
 /**
  * `POST /reach/access/:repoId` (api `acceptance`): direct grants for accounts whose home is
@@ -293,9 +351,12 @@ interface Invitation extends InvitationCreate {
  * (one of the org's teams granted it, by slug), `direct` (a grant to the account).
  */
 interface Source {
-  readonly kind: "owner" | "org" | "team" | "direct";
+  /** `maker`: an agent another agent made, acting with that agent's role (docs/using/agents.md). */
+  readonly kind: "owner" | "org" | "team" | "direct" | "maker";
   /** The team's slug, for `team` only. */
   readonly team?: string;
+  /** The agent that made it, for `maker` only. */
+  readonly maker?: number;
   readonly role: Role;
 }
 
@@ -308,10 +369,10 @@ interface Person {
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
   /**
-   * For an agent: what its owner takes away (main's `limited_by`). An agent acts with at most its
-   * owner's role here (GET /reach/role's chain), so when the owner ranks below the agent's role,
-   * the owner and the owner's role (null: no role at all). Null when nothing is taken away, for a
-   * person, and on a trimmed page, which hides the org's roles and so the owner's.
+   * For an agent: what its owner, or an agent above it, takes away (main's `limited_by`). An agent
+   * acts with at most their roles here (GET /reach/role's chain), so when one ranks below the
+   * agent's role, who it is and their role (null: no role at all). Null when nothing is taken away,
+   * for a person, and on a trimmed page, which hides the org's roles and so the owner's.
    */
   readonly limitedBy: LimitedBy | null;
 }
@@ -339,6 +400,14 @@ interface AssignableAnswer {
 /** `GET /reach/people`: a page by login, case-insensitive. */
 interface PeopleAnswer {
   readonly people: readonly Person[];
+  /**
+   * For the repository's administrators, the agents of this page that would act with their maker's
+   * role here but are shut out (DELETE /reach/access), with who made each: PUT lets one back in.
+   */
+  readonly shutOut: readonly {
+    readonly accountId: number;
+    readonly maker: number;
+  }[];
   /** The cursor after this page; null at the end. A page may be short, or empty, with more to come. */
   readonly next: string | null;
   /**
@@ -495,6 +564,23 @@ interface TeamNamedAnswer {
   readonly onTeam: boolean | null;
 }
 
+/** `GET /reach/repos/:repoId/grants`: a repository's direct grants as written, for its export. */
+interface GrantsAnswer {
+  readonly grants: readonly (GrantPut & { readonly accountId: number })[];
+  /** The last account's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
+/** `GET /reach/repos/:repoId/shut-out`: the agents kept out of a repository, for its export. */
+interface ShutOutAnswer {
+  readonly accountIds: readonly number[];
+  /** The last account's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
+/** `PUT /reach/restore/:repoId/:accountId`: a grant as it was, or a null role for an agent shut out. */
+type RestorePut = GrantPut | { readonly role: null };
+
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
   readonly teams: readonly (Team & { readonly role: Role })[];
@@ -522,7 +608,29 @@ interface TeamReposAnswer {
   readonly next: number | null;
 }
 
+/** A CountsAs as kept or sent (JSON, parsed); null where it isn't one: the account itself. */
+function countsAsOf(v: unknown): CountsAs | null {
+  return typeof v === "object" &&
+    v !== null &&
+    "accountId" in v &&
+    typeof v.accountId === "number" &&
+    "login" in v &&
+    typeof v.login === "string"
+    ? { accountId: v.accountId, login: v.login }
+    : null;
+}
+
+/** The account a required review counts `accountId` as. */
+const countedAs = (
+  accountId: number,
+  countsAs: CountsAs | null | undefined,
+): number => countsAs?.accountId ?? accountId;
+
 export type {
+  KeyGrant,
+  KeyQuery,
+  KeyRefusal,
+  KeyStanding,
   TeamRepo,
   TeamReposAnswer,
   MembersQuery,
@@ -544,9 +652,11 @@ export type {
   Role,
   MemberRole,
   RoleQuery,
+  CountsAs,
   RoleAnswer,
   GrantScope,
   AgentGrant,
+  AgentStop,
   GrantAnswer,
   RoleGrant,
   WhichBody,
@@ -564,6 +674,9 @@ export type {
   TeamPut,
   Team,
   GrantPut,
+  GrantsAnswer,
+  RestorePut,
+  ShutOutAnswer,
   GrantChange,
   InvitationKind,
   InvitationAsk,
@@ -578,12 +691,15 @@ export type {
   Refusal,
 };
 export {
+  countedAs,
+  countsAsOf,
   MAX_MENTION_TEAMS,
   MAX_TEAM_MENTION_MEMBERS,
   MAX_BULK_GRANTS,
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,
   MAX_ROLES_REPOS,
+  chainsOf,
   MAX_WHICH,
   MAX_OWNING_ORGS_ASKED,
   ROLES,

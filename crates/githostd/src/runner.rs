@@ -118,6 +118,20 @@ fn running_in(st: &State) -> usize {
         .count()
 }
 
+/// Whether a session may take its token to the MCP address its githost names: never in the clear,
+/// unless githost itself is spoken to that way (a local one).
+fn mcp_allowed(host: &str, url: &str) -> Res<()> {
+    if url.is_empty() {
+        return Err("githost didn't say where it serves MCP (GET /api/runner's mcp_url)".into());
+    }
+    if url.starts_with("https://") || (url.starts_with("http://") && host.starts_with("http://")) {
+        return Ok(());
+    }
+    Err(format!(
+        "githost says it serves MCP at {url}, which isn't https: the session's token isn't sent there"
+    ))
+}
+
 fn at_capacity(capacity: usize) -> String {
     format!("this runner is at its capacity of {capacity} sessions")
 }
@@ -173,6 +187,8 @@ pub struct Runner {
     untold: Mutex<BTreeSet<String>>,
     /// The helpers' address once bound.
     helper: Mutex<String>,
+    /// Where githost serves MCP, once it has said (`mcp_url`).
+    mcp: Mutex<Option<String>>,
     /// Sessions githost has live that can't be resumed here, to report as ended (with why).
     unresumable: Mutex<Vec<serde_json::Value>>,
     /// Per session: when its transcript was last sent, and the file's size at the last tick.
@@ -456,6 +472,7 @@ impl Runner {
             warnings: Mutex::default(),
             untold: Mutex::default(),
             helper: Mutex::default(),
+            mcp: Mutex::default(),
             unresumable: Mutex::default(),
             transcript_at: Mutex::default(),
             transcript_refused: Mutex::default(),
@@ -802,7 +819,7 @@ impl Runner {
             "mcpServers": {
                 "githost": {
                     "type": "http",
-                    "url": format!("{host}/mcp"),
+                    "url": self.mcp_url()?,
                     "headersHelper": format!("{exe} token --socket {sock} --session {}", s.nonce)
                 }
             }
@@ -813,6 +830,19 @@ impl Runner {
         crate::util::write_private(&mp, &serde_json::to_vec_pretty(&mcp).unwrap())
             .map_err(|e| e.to_string())?;
         Ok((sp, mp))
+    }
+
+    /// Where githost serves MCP: asked once, when a session first needs it. A session with no
+    /// tools of githost's can't work, so it isn't launched without this.
+    fn mcp_url(&self) -> Res<String> {
+        let mut known = self.mcp.lock().unwrap();
+        if let Some(url) = &*known {
+            return Ok(url.clone());
+        }
+        let url = self.api.me()?.mcp_url;
+        mcp_allowed(self.cfg.host(), &url)?;
+        *known = Some(url.clone());
+        Ok(url)
     }
 
     /// The session's temporary folder (writable in its sandbox), made if missing.
@@ -2163,6 +2193,15 @@ mod tests {
         let mut slept = session("asleep");
         lay_down(&mut slept);
         assert!(!slept.cut);
+    }
+
+    #[test]
+    fn a_sessions_token_goes_to_mcp_only_over_https_unless_githost_is_local() {
+        assert!(mcp_allowed("https://githost.ai", "https://mcp.githost.ai/mcp").is_ok());
+        assert!(mcp_allowed("http://127.0.0.1:7800", "http://127.0.0.1:7800/mcp").is_ok());
+        for url in ["", "http://mcp.githost.ai/mcp", "ftp://x", "/mcp"] {
+            assert!(mcp_allowed("https://githost.ai", url).is_err(), "{url}");
+        }
     }
 
     #[test]

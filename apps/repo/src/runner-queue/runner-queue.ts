@@ -95,6 +95,8 @@ interface Job {
   /** Whose act queued it; none for a wake a delivery asked for. */
   readonly by?: string | undefined;
   readonly transcripts?: false | undefined;
+  /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
+  readonly cut?: string | undefined;
   readonly lease_until: number;
 }
 
@@ -198,6 +200,8 @@ interface AckAnswer {
 /** `PUT /sessions/:id/state`. */
 interface StateBody {
   readonly state: "running" | "asleep";
+  /** Asleep because its last turn failed for good, and how. Absent: it finished what it was doing. */
+  readonly why?: string | undefined;
 }
 
 /** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */
@@ -219,6 +223,8 @@ interface Report {
     readonly bytes: number;
   }[];
   readonly disk_free?: number | undefined;
+  /** The container ended and nobody asked it to: how. What was running was cut off. */
+  readonly cut?: string | undefined;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
@@ -252,23 +258,6 @@ interface CapacityBody {
 
 /** A frame on `GET /channel`'s WebSocket: there's something to take. */
 type ChannelFrame = { readonly kind: "ready"; readonly queued: number };
-
-/**
- * The outbox's message on `githost-session-moved`, consumed in auth: a session moved. `seq`
- * increases per session; Account applies a move only past the last seq it applied.
- */
-interface SessionMovedMessage {
-  readonly kind: "session/moved";
-  readonly agentId: number;
-  readonly session: string;
-  readonly runner: string;
-  readonly seq: number;
-  readonly state: SessionState;
-  readonly why: string | null;
-  readonly nativeId: string | null;
-  readonly workdir: string | null;
-  readonly kept: readonly KeptWork[] | null;
-}
 
 /** What a client needs to call a RunnerQueue (backend-client): the namespace, and the caller's seal (the owner's, the runner's, or a service's for this call). */
 interface RunnerQueueDomainAccess {
@@ -306,7 +295,6 @@ export type {
   ViewAnswer,
   CapacityBody,
   ChannelFrame,
-  SessionMovedMessage,
 };
 export {
   JOB_KINDS,

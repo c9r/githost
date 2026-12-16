@@ -1,5 +1,6 @@
 // The RunnerQueue Domain's state for one invocation (backend-types), and its ports: what it reaches
 // outside its own storage. Kept apart from the contract (runner-queue.ts), which callers import.
+import type * as Inbound from "@githost/lib/inbound";
 import type {
   DurableObjectState,
   DurableObjectStorage,
@@ -33,10 +34,10 @@ type RunnerQueueBooted =
 interface RunnerQueuePorts {
   /** Have this `container` runner's container up. It answers, and never throws. */
   boot(runner: RunnerQueueBoot): Promise<RunnerQueueBooted>;
+  /** End its container for good and delete its saved folder; whether the engine took it. Never throws. */
+  forget(runner: RunnerQueueBoot): Promise<boolean>;
   /** One sendBatch to githost-session-moved (at most 100 messages). */
-  sendMoves(
-    messages: readonly RunnerQueue.SessionMovedMessage[],
-  ): Promise<void>;
+  sendMoves(messages: readonly Inbound.SessionMovedMessage[]): Promise<void>;
   /** Which of `ids` are owners of the organization `orgId` (its Tenant's members/which). */
   orgOwners(orgId: number, ids: readonly number[]): Promise<readonly number[]>;
 }

@@ -247,7 +247,7 @@ void test("an untitled goal: its reference, or its file's name, is the link", ()
   );
 });
 
-test("reachByIds: the mentions and the reach line's choices as the account ids repo's comment write takes", () => {
+void test("reachByIds: the mentions and the reach line's choices as the account ids repo's comment write takes", () => {
   const found = new Map([
     ["Builder-7", 41],
     ["scout", 42],

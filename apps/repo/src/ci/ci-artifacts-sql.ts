@@ -200,7 +200,9 @@ function selectDue(sql: SqlStorage, now: number, limit: number): ArtifactRow[] {
 function selectNextExpiry(sql: SqlStorage): number | null {
   return sql
     .exec<{ t: number | null }>(
-      "SELECT MIN(expires_at) AS t FROM ci_artifacts WHERE state IN ('uploading', 'ready')",
+      // A state at a time: each is the index's first row, where MIN over both reads every live one.
+      "SELECT MIN(t) AS t FROM (SELECT MIN(expires_at) AS t FROM ci_artifacts WHERE state = 'uploading' " +
+        "UNION ALL SELECT MIN(expires_at) FROM ci_artifacts WHERE state = 'ready')",
     )
     .one().t;
 }
@@ -251,6 +253,16 @@ function upsertSummary(
   );
 }
 
+/** How long job `jobId`'s step summary is; undefined when it stored none. */
+function selectSummary(sql: SqlStorage, jobId: number): number | undefined {
+  return sql
+    .exec<{ readonly bytes: number }>(
+      "SELECT bytes FROM ci_summaries WHERE job_id = ?",
+      jobId,
+    )
+    .toArray()[0]?.bytes;
+}
+
 /** Run `runId`'s newest ready artifact of each name, of any attempt, newest first (download-artifact's). */
 function selectRunNewest(
   sql: SqlStorage,
@@ -289,5 +301,6 @@ export {
   selectReadyNamed,
   setState,
   setUploadId,
+  selectSummary,
   valOf,
 };

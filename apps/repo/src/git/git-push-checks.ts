@@ -46,19 +46,39 @@ function protectedPush(
 }
 
 /**
- * A branch update's refusal under path grants, or null. `check` missing means the engine didn't
- * answer for the ref: refused, as unknown is (fail closed).
+ * A branch's, tag's or proposal's refusal under path grants, or null. `check` missing means the
+ * engine didn't answer for the ref: refused, as unknown is (fail closed). What the engine excused
+ * because an older commit of the default branch has it stands, for someone held to some folders, only
+ * when that commit was a tip here: one in the middle of a push was never checked, and may hold what
+ * its pusher couldn't change. For someone who only may not change workflows or githost's own files it
+ * always stands: a run whose workflow file isn't the default branch's gets no secrets.
  */
 function pathRefusal(
   scopes: readonly PathScope[],
   check: PathsOutside | undefined,
+  wasTip: (oid: string) => { readonly ok: boolean },
 ): string | null {
   if (check === undefined || check.unknown === true) {
     const r = pathsAllowed(scopes, [], false);
     return r.ok ? null : r.reason;
   }
   const first = check.outside?.[0];
-  if (first === undefined) return null;
+  if (first === undefined) {
+    const { excused } = check;
+    if (
+      excused === undefined ||
+      wasTip(excused.base).ok ||
+      scopes.every((s) => s.needs !== undefined)
+    )
+      return null;
+    return (
+      "this starts from " +
+      excused.base.slice(0, 7) +
+      ", a commit in the default branch's history that was never a branch's tip here, and takes " +
+      excused.path +
+      " from it, which is outside the paths you may change: rebase onto the default branch's latest commit and push again"
+    );
+  }
   const r = pathsAllowed(scopes, [first], true);
   if (r.ok) return null;
   const more = (check.count ?? 1) - 1;
@@ -78,8 +98,10 @@ interface PushFacts {
 
 /**
  * Why `c` may not apply, given the engine's answer, or null: a branch must point to a commit, a
- * protected ref's force and merge rules hold, and a path-limited writer's branch stays in its
- * scopes. `rules`: the repository's protection rules, most specific wins. `admin`: the writer is
+ * protected ref's force and merge rules hold, and a path-limited writer's branch or tag stays in
+ * its scopes (a tag's commit runs CI too, and needn't be on any branch). A new branch or tag at a
+ * commit that was a tip here brings nothing in, so it needs no such check; moving one there may
+ * undo someone's changes, so it does. `rules`: the repository's protection rules, most specific wins. `admin`: the writer is
  * an admin (protectedPush). `hooksRule`: the writer may not change the hooks here (git-receive.ts hooksRuled),
  * so a push that changes `.githost/` on it may not change `.githost/register.ts`, and fails closed
  * when its paths couldn't be read whole (main's pushhooks judge(), from the engine's same answer).
@@ -89,6 +111,7 @@ function updateRefusal(
   facts: PushFacts,
   rules: readonly Protection.Summary[],
   scopes: readonly PathScope[],
+  wasTip: (oid: string) => { readonly ok: boolean },
   admin = false,
   hooksRule = false,
 ): string | null {
@@ -100,8 +123,18 @@ function updateRefusal(
     const refused = protectedPush(c, rule, facts.protect.get(c.ref), admin);
     if (refused !== null) return refused;
   }
-  if (scopes.length > 0 && branch && c.new !== ZERO_OID)
-    return pathRefusal(scopes, facts.outside.get(c.ref));
+  if (
+    scopes.length > 0 &&
+    (branch || c.ref.startsWith("refs/tags/")) &&
+    c.new !== ZERO_OID
+  ) {
+    const there =
+      c.old === ZERO_OID && wasTip(facts.tips.get(c.new)?.peeled ?? c.new).ok;
+    const refused = there
+      ? null
+      : pathRefusal(scopes, facts.outside.get(c.ref), wasTip);
+    if (refused !== null) return refused;
+  }
   if (hooksRule && c.new !== ZERO_OID && facts.githost === c.ref) {
     const ch = facts.changed.get(c.ref) ?? null;
     const r = hooksAllowed(ch?.paths ?? [], ch !== null && !ch.truncated);

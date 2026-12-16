@@ -1,10 +1,17 @@
 // The refs aspect's types: a repository's refs, the commands a push, merge or commit runs against
 // them, and their results. The compare-and-swap runs inside the caller's transactionSync, with the
 // pack row (plat-pack's receive) or the merge's commit, so refs never point at objects not listed.
+import type { Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** The all-zero id: a ref that doesn't exist (as `old`, a create; as `new`, a delete). */
 const ZERO_OID = "0".repeat(40);
+
+/** Where an agent's unpushed work is saved when its session ends: `ended/<login>/<time>`. */
+const ENDED = "refs/heads/ended/";
+
+/** Saved work: a push of it starts nothing (no workflow, no `pushed` hook), whoever it's read by. */
+const isEnded = (ref: string): boolean => ref.startsWith(ENDED);
 
 interface RefVal {
   readonly name: string;
@@ -101,10 +108,31 @@ interface RefWrite {
   /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
   readonly chain: readonly Repo.AccountId[];
+  /**
+   * can()'s `countsAs`: whom a required review counts `by` as; null, itself. Never left out: a write
+   * that forgot it would count an agent nobody gave a role as itself.
+   */
+  readonly countsAs: Reach.CountsAs | null;
+  /**
+   * can()'s `refs`: the branches `by` is held to, [] for any. A push to a pull's head by someone held
+   * to branches without its base turns its auto-merge off; so does one where this is absent.
+   */
+  readonly refs?: readonly (readonly string[])[] | null | undefined;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
+  /** The app a person's connection made it through (CanSubject.app). Absent: none. */
+  readonly app?: string | null | undefined;
+  /**
+   * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
+   * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
+   */
+  readonly choosesDefault?: boolean | undefined;
   /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
   readonly hook?: string | undefined;
+  /**
+   * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
+  readonly as?: "issue" | undefined;
+   */
 }
 
 /**
@@ -177,6 +205,20 @@ interface KeptExpired {
 /** DELETE /refs/kept's and /refs/kept/:seq's answer (202): how many kept tips it removes. */
 interface KeptRemoved {
   readonly removed: number;
+}
+
+/**
+ * A removal of kept tips before they expired: one (its ref and when it was replaced), or every one
+ * kept then (both null). Never the tips' ids.
+ */
+interface KeptRemoval {
+  readonly id: number;
+  readonly ref: string | null;
+  readonly replacedAt: Repo.Millis | null;
+  readonly removed: number;
+  /** null: a site administrator's. */
+  readonly by: Repo.Actor | null;
+  readonly at: Repo.Millis;
 }
 
 /** What a restore did: the ref and the tip it points at now. */
@@ -258,7 +300,16 @@ export type {
   KeptRestore,
   KeptRestored,
   KeptExpired,
+  KeptRemoval,
   KeptRemoved,
   RefDeleted as Deleted,
 };
-export { isRefName, keptName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };
+export {
+  ENDED,
+  isEnded,
+  isRefName,
+  keptName,
+  ZERO_OID,
+  LOG_LIMIT_DEFAULT,
+  LOG_LIMIT_MAX,
+};
