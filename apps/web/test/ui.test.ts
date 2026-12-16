@@ -844,7 +844,8 @@ void describe("server rendering", () => {
       await fetch(`${base}/settings/connections`, { headers: { cookie } })
     ).text();
     assert.match(html, /Notes app/);
-    assert.match(html, /From app\.example, returning to app\.example/);
+    assert.match(html, /From<\/dt><dd[^>]*>app\.example/);
+    assert.match(html, /Returns to<\/dt><dd[^>]*>app\.example/);
     assert.match(html, /Last used<\/dt><dd[^>]*>Never/);
     const confirm = await (
       await fetch(`${base}/settings/connections?confirm=revoke&id=c1`, {
@@ -3079,7 +3080,7 @@ void describe("server rendering", () => {
     // An agent is named owner/name and marked as one; a pending invitation isn't a member yet.
     assert.match(
       people,
-      /acceptance\/scout<\/a><span class="op-kind"[^>]*>agent/,
+      /acceptance\/scout<\/a><span class="label[^"]*"[^>]*>Agent/,
     );
     assert.doesNotMatch(people, /hopper/);
     assert.match(people, />Owner</);
@@ -3231,13 +3232,16 @@ void describe("server rendering", () => {
     assert.match(mine, /Builder/);
     assert.match(mine, /ada\/old-bot/);
     // Each one's repositories and latest act, from ada's Tenant (GET /feed/agents).
-    assert.match(mine, />2 repositories<\/a> · active <time/);
+    assert.match(
+      mine,
+      /Reaches<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
+    );
     // Revoked last, as main lists them, saying when it was created: its grants stay while it's
     // revoked, so no count reads as none.
     assert.match(mine, /ada\/builder-1[\s\S]*ada\/old-bot/);
     assert.match(
       mine.slice(mine.indexOf(">ada/old-bot<")),
-      /^[\s\S]*?created <time[^>]*>Nov 3/,
+      /^[\s\S]*?Created<\/dt><dd[^>]*><time[^>]*>Nov 3/,
     );
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
@@ -4143,7 +4147,7 @@ void describe("server rendering", () => {
     // The device with its quiet hours; the three mutes, a subject's as people say it; the count
     // of watches from one page; and push off on this instance.
     assert.match(page, /Pixel 8/);
-    assert.match(page, /Quiet 22:00–07:00/);
+    assert.match(page, /Quiet hours<\/dt><dd[^>]*>22:00–07:00/);
     assert.match(page, /Flaky checkout test/);
     assert.match(page, /Issue #12 in/);
     assert.match(page, /Pull request #3 in/);
@@ -4321,7 +4325,7 @@ void describe("server rendering", () => {
     // ada's own: old-notes, with Restore… behind its confirmation.
     const mine = await get("/settings/repositories");
     assert.match(mine, /ada\/old-notes/);
-    assert.match(mine, /restorable until <time/);
+    assert.match(mine, /Restorable until<\/dt><dd[^>]*><time/);
     assert.doesNotMatch(mine, /acceptance\/retired/);
     assert.match(
       await get("/settings/repositories?confirm=restore&id=11"),
@@ -4526,9 +4530,10 @@ void describe("server rendering", () => {
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);
     assert.match(page, /hopper/);
-    // The stand-in's invitations are dated past their expiry: said as attention, not "expires".
-    assert.match(page, /label-attention[^>]*>expired <time/);
-    assert.doesNotMatch(page, /, expires <time/);
+    // The stand-in's invitations are dated past their expiry: said as attention, not "Expires".
+    assert.match(page, /label-attention[^>]*>Expired</);
+    assert.match(page, /Expired<\/dt><dd[^>]*><time/);
+    assert.doesNotMatch(page, /Expires<\/dt>/);
     assert.match(page, /set-name"[^>]*>Core<\/span> <span[^>]*>team/);
     assert.match(page, /Write<\/span> · pushes to any branch/);
     assert.match(page, /<option value="reviewers"[^>]*>Reviewers/);

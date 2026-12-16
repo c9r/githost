@@ -147,11 +147,10 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
                     <span class="set-icon" aria-hidden="true"><Icon name={mobile(d) ? "device-mobile" : "device-desktop"} /></span>
                     <div class="set-row-main">
                       <p class="set-row-h">{d.name}</p>
-                      <p class="set-row-d">
-                        {d.last_used_at !== null ? <>Last used <Time at={Date.parse(d.last_used_at)} /></> : "Not used yet"}
-                        {" · "}
-                        {d.quiet_hours !== null ? <>Quiet {d.quiet_hours.start}–{d.quiet_hours.end} <span class="dev-zone">({d.quiet_hours.time_zone})</span></> : "No quiet hours"}
-                      </p>
+                      <dl class="set-facts">
+                        <div><dt>Last used</dt><dd>{d.last_used_at !== null ? <Time at={Date.parse(d.last_used_at)} /> : "Never"}</dd></div>
+                        <div><dt>Quiet hours</dt><dd>{d.quiet_hours !== null ? <>{d.quiet_hours.start}–{d.quiet_hours.end}, {d.quiet_hours.time_zone}</> : "None"}</dd></div>
+                      </dl>
                     </div>
                   </div>
                   {editing !== d && confirming !== d && (
@@ -225,10 +224,10 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
                     <span class="set-icon" aria-hidden="true"><Icon name={m.kind === "repo" ? "repo" : "bell-slash"} /></span>
                     <div class="set-row-main">
                       <p class="set-row-h">{m.kind === "repo" && m.repo !== null ? <a href={repoPath(m.repo)}>{m.repo}</a> : muteName(m)}</p>
-                      <p class="set-row-d">
-                        {m.kind === "repo" ? "The whole repository" : m.repo === null ? (subjectWhere(m) ?? "Your account") : subjectWhere(m) === null ? <>In <a href={repoPath(m.repo)}>{m.repo}</a></> : <>{subjectWhere(m)} in <a href={repoPath(m.repo)}>{m.repo}</a></>}
-                        {" · "}Muted <Time at={m.createdAt} />
-                      </p>
+                      <dl class="set-facts">
+                        <div><dt>Covers</dt><dd>{m.kind === "repo" ? "The whole repository" : m.repo === null ? (subjectWhere(m) ?? "Your account") : subjectWhere(m) === null ? <>A thread in <a href={repoPath(m.repo)}>{m.repo}</a></> : <>{subjectWhere(m)} in <a href={repoPath(m.repo)}>{m.repo}</a></>}</dd></div>
+                        <div><dt>Muted</dt><dd><Time at={m.createdAt} /></dd></div>
+                      </dl>
                     </div>
                   </div>
                   <div class="set-row-side">
@@ -272,7 +271,6 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
 </script>
 <style>
   .dev-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
-  .dev-zone { color: var(--fg-muted); }
   .dev-edit { display: grid; gap: var(--space-4); padding: var(--space-4); border-top: 1px solid var(--border-muted); }
   .dev-quiet { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
   .dev-quiet legend { font-weight: var(--fw-semibold); padding: 0; margin-bottom: var(--space-2); }
