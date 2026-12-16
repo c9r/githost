@@ -43,6 +43,12 @@ async function writing(call: RestCall): Promise<Deps> {
   return deps;
 }
 
+/** GitHub's media types that add each release's notes as HTML, `body_html`. */
+const wantsNotesHtml = (request: Request): boolean =>
+  /application\/vnd\.github(\.v3)?\.(html|full)\+json/.test(
+    request.headers.get("accept") ?? "",
+  );
+
 /** @route GET /api/v3/repos/:owner/:repo/releases */
 async function getReleases(
   call: RestCall,
@@ -55,6 +61,7 @@ async function getReleases(
     owner,
     name,
     pageQueryOf(call.url),
+    wantsNotesHtml(call.request),
   );
   return pageResponse(deps.origin, call.url, page);
 }
@@ -70,7 +77,15 @@ async function getRelease(
   which: Releases.Which,
 ): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
-  return json(await Releases.getRelease(deps, owner, name, which));
+  return json(
+    await Releases.getRelease(
+      deps,
+      owner,
+      name,
+      which,
+      wantsNotesHtml(call.request),
+    ),
+  );
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/releases/:release_id */

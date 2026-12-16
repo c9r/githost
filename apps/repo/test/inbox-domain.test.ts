@@ -692,6 +692,21 @@ describe("the Inbox's edge", () => {
     );
     expect(bad.status).toBe(400);
     await bad.text();
+    // One reason's threads, whatever else is there.
+    const all = (await threadsOf(name, "person", "?all=true")).threads;
+    const messages = (
+      await threadsOf(name, "person", "?all=true&reason=message")
+    ).threads;
+    expect(messages).toEqual(all.filter((t) => t.reason === "message"));
+    expect(messages.length).toBeLessThan(all.length);
+    const unknown = await call(
+      name,
+      "GET",
+      "/threads?reason=messages",
+      as("person"),
+    );
+    expect(unknown.status).toBe(400);
+    await unknown.text();
     const self = await call(name, "POST", "/messages", as("person"), {
       text: "hi",
       repoId: null,
