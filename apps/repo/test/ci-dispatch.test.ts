@@ -524,17 +524,18 @@ describe("ci/dispatch", () => {
       headOid: B,
       headBranch: "v1.0.0",
     });
-    const github = await withAccess(
-      w,
-      (a) =>
-        a.context.sql
-          .exec<{ github: string }>(
-            "SELECT github FROM ci_plans WHERE run_id = ?",
-            run.runId,
-          )
-          .one().github,
+    const plan = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ github: string; branch: string | null }>(
+          "SELECT github, branch FROM ci_plans WHERE run_id = ?",
+          run.runId,
+        )
+        .one(),
     );
-    expect(JSON.parse(github)).toMatchObject({
+    // The run names the tag, as GitHub's head_branch does, but its jobs' checkout is detached: a
+    // `git push` from it makes no branch of the tag's name.
+    expect(plan.branch).toBeNull();
+    expect(JSON.parse(plan.github)).toMatchObject({
       event: {
         action: "released",
         release: { tag_name: "v1.0.0", name: "First", draft: false },

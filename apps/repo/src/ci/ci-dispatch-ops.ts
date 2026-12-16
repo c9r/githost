@@ -773,6 +773,11 @@ async function writesHere(
 }
 
 /** The branch a dispatch's run is on: a push's branch, a pull's head branch, else none (a tag). */
+/** A branch's name from its ref; null for anything else (a tag, a pull's ref). */
+function branchOf(ref: string): string | null {
+  return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+}
+
 function headBranchOf(body: Dispatch.Body): string | null {
   if (body.pr !== undefined) return body.pr.headRef;
   // A tag's runs name the tag, as GitHub's head_branch does.
@@ -907,7 +912,8 @@ function registerRun(
     source,
     github: isRecord(planned.github) ? planned.github : {},
     inputs: planned.inputs,
-    branch: d.body.pr === undefined ? headBranchOf(d.body) : null,
+    // The branch a job's checkout stays on: a tag's, or a pull's, is checked out detached.
+    branch: d.body.pr === undefined ? branchOf(d.body.ref) : null,
     trusted,
     held: place === "pending",
   });
