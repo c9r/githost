@@ -7,7 +7,8 @@
 // It's a start, and an incomplete one by nature: programs read variables nobody has listed. What it
 // covers are the ways to make a program load code, change where it connects or whom it trusts, and
 // githost's own. Names a service's own key goes by stay allowed: NPM_TOKEN, CARGO_REGISTRY_TOKEN,
-// TWINE_PASSWORD. Compared in capitals, as names are saved.
+// TWINE_PASSWORD, and a private registry's token where a program reads it under a prefix refused here
+// (A_SERVICE_KEY). Compared in capitals, as names are saved.
 
 /** Exactly these. */
 const NOT_A_NAME: ReadonlySet<string> = new Set([
@@ -65,6 +66,12 @@ const NOT_A_NAME: ReadonlySet<string> = new Set([
   "PIP_CERT",
   "DENO_TLS_CA_STORE",
   "DENO_CERT",
+  // Where Docker connects, and what it trusts and reads its logins from.
+  "DOCKER_HOST",
+  "DOCKER_CONFIG",
+  "DOCKER_CERT_PATH",
+  "DOCKER_TLS_VERIFY",
+  "DOCKER_CONTEXT",
 ]);
 
 /** Anything that starts so. */
@@ -88,7 +95,17 @@ const NOT_A_PREFIX: readonly string[] = [
   "CARGO_BUILD_",
   "CARGO_REGISTRIES_",
   "RUSTC",
-  "DOCKER_",
+];
+
+/**
+ * Where a service reads its own key, under a prefix refused above: allowed exactly, so a private registry's
+ * token can be saved while what points the program elsewhere (`CARGO_REGISTRIES_<NAME>_INDEX`) can't.
+ */
+const A_SERVICE_KEY: readonly RegExp[] = [
+  /^CARGO_REGISTRIES_[A-Z0-9_]+_TOKEN$/,
+  /^UV_INDEX_[A-Z0-9_]+_PASSWORD$/,
+  /^UV_PUBLISH_(?:TOKEN|PASSWORD)$/,
+  /^YARN_NPM_AUTH_TOKEN$/,
 ];
 
 /** Anything that ends so: where requests go. */
@@ -97,6 +114,7 @@ const NOT_A_SUFFIX: readonly string[] = ["_PROXY"];
 /** Why a key may not be called `name`, in a line a person reads; null when it may. */
 function refusedName(name: string): string | null {
   const upper = name.toUpperCase();
+  if (A_SERVICE_KEY.some((allowed) => allowed.test(upper))) return null;
   if (NOT_A_NAME.has(upper))
     return upper + " is a variable programs use for something else";
   const prefix = NOT_A_PREFIX.find((p) => upper.startsWith(p));
@@ -116,4 +134,4 @@ function refusedName(name: string): string | null {
   return null;
 }
 
-export { NOT_A_NAME, NOT_A_PREFIX, NOT_A_SUFFIX, refusedName };
+export { A_SERVICE_KEY, NOT_A_NAME, NOT_A_PREFIX, NOT_A_SUFFIX, refusedName };

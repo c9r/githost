@@ -16,6 +16,10 @@ void test("refuses what makes programs load, run or send elsewhere, in any case"
     "GIT_SSH_COMMAND",
     "GITHOST_URL",
     "NPM_CONFIG_REGISTRY",
+    "CARGO_REGISTRIES_ACME_INDEX",
+    "UV_INDEX_ACME_URL",
+    "YARN_NPM_REGISTRY_SERVER",
+    "DOCKER_HOST",
     "PATH",
     "SSL_CERT_FILE",
   ])
@@ -28,6 +32,11 @@ void test("allows a service's own key, and every name githost suggests", () => {
     "NPM_TOKEN",
     "TWINE_PASSWORD",
     "PROXY_TOKEN",
+    "CARGO_REGISTRIES_ACME_TOKEN",
+    "UV_INDEX_ACME_PASSWORD",
+    "UV_PUBLISH_TOKEN",
+    "YARN_NPM_AUTH_TOKEN",
+    "DOCKER_PASSWORD",
     ...KNOWN_KEYS.map((k) => k.name),
   ])
     strictEqual(refusedName(name), null, name);
