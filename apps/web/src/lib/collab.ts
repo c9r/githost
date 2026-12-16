@@ -5,6 +5,7 @@ import type { ReachMark } from "./reach";
 import type { Kind, Me, RepoDetail } from "./api";
 import type { TimelineWindow } from "./timeline";
 import { agentShown } from "./format";
+import type * as Issues from "@githost/repo/issues";
 
 export interface User {
   login: string;
@@ -250,6 +251,8 @@ export interface IssueEvent {
   state_reason?: string | null;
   /** closed by a merged pull request ("Fixes #n"): which one. */
   pull_request?: { number: number; url: string };
+  /** merged: what of the base's rule the merger skipped (an admin's bypass); absent when nothing. */
+  bypass?: Issues.Bypass;
   /** cross-referenced: the issue or pull request that named this one. */
   source?: {
     type: string;

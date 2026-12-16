@@ -317,6 +317,24 @@ type IssueStoppedAgent = {
 };
 
 /**
+ * What a merge skipped of its base's rule (bypass): the rule's pattern; each blocker the merge box
+ * would have listed for anyone else, by GitHub's rule name and the box's short reason; and the
+ * required checks that hadn't passed at the head. A type literal, so it stays assignable to an
+ * event's JSON.
+ */
+type IssueBypass = {
+  readonly pattern: string | null;
+  readonly skipped: readonly {
+    readonly rule: string;
+    readonly reason: string;
+  }[];
+  readonly checks: readonly {
+    readonly context: string;
+    readonly state: "pending" | "failure" | "reported";
+  }[];
+};
+
+/**
  * A timeline event and its facts, one shape per event, so readers (github-shapes, the pages) switch
  * on `event` and know each key. Accounts are ids.
  */
@@ -374,6 +392,8 @@ type IssueEventData =
   | {
       readonly event: "merged";
       readonly commitOid: Repo.Oid;
+      /** Merged past its base's rule; absent when nothing was skipped (and before this was kept). */
+      readonly bypass?: IssueBypass;
     }
   | {
       readonly event: "head_ref_force_pushed";
@@ -719,6 +739,7 @@ export type {
   IssueSource as Source,
   IssueHandedFrom as HandedFrom,
   IssueStoppedAgent as StoppedAgent,
+  IssueBypass as Bypass,
   QueueRemoval,
   IssueTimelineItem as TimelineItem,
   IssueTimelineCursor as TimelineCursor,

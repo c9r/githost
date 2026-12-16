@@ -823,6 +823,10 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { reason: d.code, detail: d.detail }
       : {}),
     ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    // Ours: a merge past its base's rule, what it skipped and the required checks that hadn't passed.
+    ...(d.event === "merged" && d.bypass !== undefined
+      ? { bypass: d.bypass }
+      : {}),
   };
 }
 
