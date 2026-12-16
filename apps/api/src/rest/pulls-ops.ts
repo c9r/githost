@@ -135,7 +135,8 @@ async function putMerge(
 ): Promise<Response> {
   const n = numberOf(number);
   const { deps, body } = await writing(call);
-  return json(await Pulls.mergePull(deps, owner, name, n, body));
+  const answer = await Pulls.mergePull(deps, owner, name, n, body);
+  return json(answer.body, answer.status);
 }
 
 /** @route POST /api/v3/repos/:owner/:repo/pulls/:number/reviews */
