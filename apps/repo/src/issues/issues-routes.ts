@@ -197,6 +197,59 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
+    path: "/issues/:number(\\d+)/sub_issues",
+    accepts: read,
+    subrequests: 3,
+    summary:
+      "The issue's sub-issues in their order (GitHub's sub-issues): `limit` of them (at most 100) past `skip`. An issue file has none here.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/sub_issues",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{sub_issue_id, replace_parent?}: that issue made this one's last sub-issue (triage), the parent after (201). Both are this repository's issues, never a pull request or an issue file; at most Issues.MAX_SUB_ISSUES under a parent and Issues.MAX_SUB_DEPTH levels, no loop, and one that has a parent only with replace_parent. 422 otherwise.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/sub_issue",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{sub_issue_id}: that issue no longer this one's sub-issue (triage), the parent after. 404 if it isn't one.",
+  },
+  {
+    aspect: "issues",
+    method: "PATCH",
+    path: "/issues/:number(\\d+)/sub_issues/priority",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{sub_issue_id, after_id | before_id}: a sub-issue moved just after or before a sibling (triage), the parent after.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/family",
+    accepts: read,
+    subrequests: 3,
+    summary:
+      "The issue's parent and its sub-issues in their order, each as a link shows it (Issues.Family: number, title, state): GraphQL's parent and subIssues in one read. An issue file has neither here.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/parent",
+    accepts: read,
+    subrequests: 3,
+    summary: "The issue's parent, as an issue; 404 when it has none.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
     path: "/issues/:number(\\d+)/comments",
     accepts: read,
     subrequests: 1,

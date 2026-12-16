@@ -162,6 +162,26 @@ function graphqlRepo(s: Sent): Answer | undefined {
     };
   if (s.method === "GET" && path === "/issues/1")
     return { status: 200, body: ISSUE };
+  if (s.method === "GET" && /^\/issues\/\d+\/family$/.test(path)) {
+    const family: Issues.Family = {
+      parent: {
+        number: 7,
+        title: "The epic",
+        state: "open",
+        stateReason: null,
+      },
+      subIssues: [
+        {
+          number: 8,
+          title: "One part",
+          state: "closed",
+          stateReason: "completed",
+        },
+        { number: 9, title: "Another", state: "open", stateReason: null },
+      ],
+    };
+    return { status: 200, body: family };
+  }
   // A page, or with `q` the picker and its total.
   const picker = new URLSearchParams(s.path.split("?")[1] ?? "").has("q");
   if (s.method === "GET" && path === "/labels")
@@ -1433,5 +1453,56 @@ describe("who a write @mentions", () => {
         ? comments.map((c: unknown) => fieldOf(c, "mentions"))
         : comments,
     ).toEqual([[101], undefined, [AGENT_W]]);
+  });
+});
+
+describe("sub-issues (gh issue view)", () => {
+  it("answers an issue's parent and sub-issues from one family read, and loads a sub-issue only for more", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      '{ repository(owner: "acceptance", name: "pin") { issue(number: 1) { parent { number title state } subIssues(first: 10) { totalCount nodes { number title state stateReason } } subIssuesSummary { total completed percentCompleted } } } }',
+    );
+    bounded(r);
+    expect(answerOf(r)).toEqual({
+      data: {
+        repository: {
+          issue: {
+            parent: { number: 7, title: "The epic", state: "OPEN" },
+            subIssues: {
+              totalCount: 2,
+              nodes: [
+                {
+                  number: 8,
+                  title: "One part",
+                  state: "CLOSED",
+                  stateReason: "COMPLETED",
+                },
+                {
+                  number: 9,
+                  title: "Another",
+                  state: "OPEN",
+                  stateReason: null,
+                },
+              ],
+            },
+            subIssuesSummary: { total: 2, completed: 1, percentCompleted: 50 },
+          },
+        },
+      },
+      errors: [],
+    });
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.path.endsWith("/family")),
+    ).toHaveLength(1);
+    // The parent's body isn't in its link: it loads the parent itself.
+    const more = await gql(
+      w,
+      '{ repository(owner: "acceptance", name: "pin") { issue(number: 1) { parent { body } } } }',
+    );
+    bounded(more);
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.path === "/issues/7"),
+    ).toHaveLength(1);
   });
 });

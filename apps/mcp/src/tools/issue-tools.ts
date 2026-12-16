@@ -118,7 +118,27 @@ function issueView(
     closed_by: loginOf(named, issue.closedBy?.accountId ?? null),
     url: page,
     ...fileView(issue.file),
+    // GitHub's sub-issues: an issue file's parent is its front matter's (fileView).
+    ...(issue.isPull || issue.file !== undefined
+      ? {}
+      : { parent: issue.parent, sub_issues: issue.subIssues }),
   };
+}
+
+/** An issue as a link names it: its parent and sub-issues in `issue`. */
+function headView(h: Issues.Head): Record<string, unknown> {
+  return {
+    number: h.number,
+    title: h.title,
+    state: h.state,
+    state_reason: h.stateReason,
+  };
+}
+
+/** A write's refusal, said in a field rather than thrown: what came before it stands. */
+function refusalOf(error: unknown): string {
+  if (error instanceof HttpError && error.status < 500) return error.message;
+  throw error;
 }
 
 function commentView(
@@ -345,7 +365,7 @@ const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written, and one in `answered` has had an answer since: the decision file it names says what. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
+    "An issue and its timeline: its state, assignees and labels, its parent and sub-issues (GitHub's), its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written, and one in `answered` has had an answer since: the decision file it names says what. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -362,9 +382,10 @@ const issue: Tool = {
   annotations: { title: "Read an issue", ...READ },
   purpose: COLLAB_PURPOSE,
   otherPurposes: [INBOX_PURPOSE, READS_PURPOSE],
-  // The directory batch, the page, and on a first read what agents said and the Inbox's mark; the names;
-  // which other repositories its cross-references come from the caller reads (only when there are any).
-  bound: 6,
+  // The directory batch, the page, its parent and sub-issues when it has any, and on a first read
+  // what agents said and the Inbox's mark; the names; which other repositories its
+  // cross-references come from the caller reads (only when there are any).
+  bound: 7,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -381,6 +402,15 @@ const issue: Tool = {
         timelineFrom: from,
       }),
     );
+    const related =
+      !page.issue.isPull &&
+      page.issue.file === undefined &&
+      (page.issue.parent !== null || page.issue.subIssues.total > 0);
+    const family = related
+      ? await ctx.call("repo", (token) =>
+          IssuesClient.getFamily(collab(ctx, token), repoId, number),
+        )
+      : null;
     const t = page.timeline;
     const items =
       from === undefined ? [...t.head, ...t.tail] : sliceFrom(t, from);
@@ -451,6 +481,15 @@ const issue: Tool = {
           named,
           pageOf(ctx, names, number, page.issue.isPull),
         ),
+        ...(family === null
+          ? {}
+          : {
+              parent: family.parent === null ? null : headView(family.parent),
+              sub_issues: {
+                ...page.issue.subIssues,
+                issues: family.subIssues.map(headView),
+              },
+            }),
         body: page.issue.body,
       },
       ...(said === null ? { statuses_error: UNREAD } : {}),
@@ -504,7 +543,7 @@ const openIssue: Tool = {
   name: "open_issue",
   title: "Open an issue",
   description:
-    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. Elsewhere, and for someone with no role here, it's a numbered issue kept on githost; `kept` says which it made and why. @mentions in the body notify who they name.",
+    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. Elsewhere, and for someone with no role here, it's a numbered issue kept on githost; `kept` says which it made and why. `parent` makes a numbered one a sub-issue of that issue (GitHub's sub-issues; triage). @mentions in the body notify who they name.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -517,13 +556,19 @@ const openIssue: Tool = {
       },
       assignees: S.logins("Who works on it"),
       labels: S.labels,
+      parent: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "The issue it's part of, by number: it opens as that one's last sub-issue",
+      },
     },
     ["repo", "title"],
   ),
   annotations: { title: "Open an issue", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the write.
-  bound: 2,
+  // The directory batch, the write, its parent's.
+  bound: 3,
   write: true,
   tells: true,
   async handler(a, ctx) {
@@ -535,6 +580,8 @@ const openIssue: Tool = {
     if (typeof assignees === "string") return badArguments(assignees);
     const labels = strings(a, "labels", MAX_LABELS);
     if (typeof labels === "string") return badArguments(labels);
+    const parent = int(a, "parent", 1, Number.MAX_SAFE_INTEGER);
+    if (typeof parent === "string") return badArguments(parent);
     const body = str(a, "markdown");
     const full = r.owner + "/" + r.name;
     const names = await resolve(ctx, r.owner, r.name, [
@@ -558,6 +605,22 @@ const openIssue: Tool = {
     const url = pageOf(ctx, names, opened.number, false);
     const gone = retiredIn(names, body, full);
     const kept = keptWords(opened);
+    // Its parent, once it's open: a refusal is said beside the issue, which stands.
+    let parentRefused: string | undefined;
+    if (parent !== undefined && opened.file !== undefined)
+      parentRefused =
+        "an issue file names its parent in its front matter, not as a sub-issue";
+    else if (parent !== undefined)
+      try {
+        await ctx.call("repo", (token) =>
+          IssuesClient.addSubIssue(collab(ctx, token), repoId, parent, {
+            subIssue: opened.number,
+            replaceParent: false,
+          }),
+        );
+      } catch (error) {
+        parentRefused = refusalOf(error);
+      }
     return toolResult(
       false,
       {
@@ -565,11 +628,25 @@ const openIssue: Tool = {
         url,
         ...fileView(opened.file),
         kept,
+        ...(parent === undefined
+          ? {}
+          : parentRefused === undefined
+            ? { parent }
+            : { parent: null, parent_refused: parentRefused }),
         ...gone.fields,
       },
       "opened #" +
         String(opened.number) +
         (opened.file === undefined ? "" : " as " + opened.file.path) +
+        (parent === undefined
+          ? ""
+          : parentRefused === undefined
+            ? ", a sub-issue of #" + String(parent)
+            : ", not a sub-issue of #" +
+              String(parent) +
+              " (" +
+              parentRefused +
+              ")") +
         ": " +
         kept +
         gone.words,
@@ -597,7 +674,7 @@ const updateIssue: Tool = {
   name: "update_issue",
   title: "Update an issue",
   description:
-    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole), or where it stands on the repository's board (triage and up): `column`, one of the board's (see board; its closed column closes it, any other reopens it), and `rank`, its order there, lowest first. Any issue moves this way, a file or not. Pass only what changes.",
+    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole), or where it stands on the repository's board (triage and up): `column`, one of the board's (see board; its closed column closes it, any other reopens it), and `rank`, its order there, lowest first. Any issue moves this way, a file or not. `parent` makes a numbered issue a sub-issue of another, moving it from any parent it had, and null takes it from its parent (GitHub's sub-issues; triage). Pass only what changes.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -619,12 +696,19 @@ const updateIssue: Tool = {
         type: "number",
         description: "Its order in its column, lowest first",
       },
+      parent: {
+        type: ["integer", "null"],
+        minimum: 1,
+        description:
+          "The issue it's part of, by number (it goes last among that one's sub-issues), or null for none",
+      },
     },
     ["repo", "number"],
   ),
   annotations: { title: "Update an issue", ...EDIT },
   purpose: COLLAB_PURPOSE,
-  bound: 3,
+  // The directory batch, the edit, the board's move, and its parent's: a read to find it, and the write.
+  bound: 5,
   write: true,
   tells: true,
   async handler(a, ctx) {
@@ -659,10 +743,20 @@ const updateIssue: Tool = {
     )
       return badArguments("rank must be a number");
     const rank = rankArg;
+    // `parent`: a number to set, null to clear, absent to leave.
+    const parentArg = a["parent"];
+    const parent =
+      parentArg === null ? null : int(a, "parent", 1, Number.MAX_SAFE_INTEGER);
+    if (typeof parent === "string") return badArguments(parent);
     const edits = [title, body, state, reason, labels, assignees].some(
       (x) => x !== undefined,
     );
-    if (!edits && column === undefined && rank === undefined)
+    if (
+      !edits &&
+      column === undefined &&
+      rank === undefined &&
+      parent === undefined
+    )
       return badArguments("pass at least one thing to change");
     const full = r.owner + "/" + r.name;
     const names = await resolve(ctx, r.owner, r.name, [
@@ -700,6 +794,29 @@ const updateIssue: Tool = {
           ],
         }),
       );
+    // Its parent: added to one (from any it had), or taken from the one it has.
+    if (parent !== undefined) {
+      const sub = number;
+      if (parent !== null)
+        await ctx.call("repo", (token) =>
+          IssuesClient.addSubIssue(collab(ctx, token), repoId, parent, {
+            subIssue: sub,
+            replaceParent: true,
+          }),
+        );
+      else {
+        const had = (
+          updated ??
+          (await ctx.call("repo", (token) =>
+            IssuesClient.get(collab(ctx, token), repoId, sub),
+          ))
+        ).parent;
+        if (had !== null)
+          await ctx.call("repo", (token) =>
+            IssuesClient.removeSubIssue(collab(ctx, token), repoId, had, sub),
+          );
+      }
+    }
     return toolResult(
       false,
       {
@@ -709,6 +826,7 @@ const updateIssue: Tool = {
           : { state: updated.state, state_reason: updated.stateReason }),
         ...(column === undefined ? {} : { column }),
         ...(rank === undefined ? {} : { rank }),
+        ...(parent === undefined ? {} : { parent }),
         url: pageOf(ctx, names, number, updated?.isPull ?? false),
       },
       "updated #" + String(number),

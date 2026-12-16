@@ -890,7 +890,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         creatorId: 101,
         chain: [101],
         ownerId: 101,
-        retiredAt: null,
+        retired: null,
         cascade: null,
         stopped: null,
       },
@@ -1851,6 +1851,15 @@ async function fakeTenant(
             lastPushAt: Date.UTC(2026, 11, 2),
             repos: 2,
             shared: [],
+            // Asleep after a failed turn, with Claude Code's words.
+            now: {
+              session: "s-1",
+              moment: "failed",
+              why: "turn",
+              until: null,
+              detail: "API Error: 529 overloaded",
+              at: Date.UTC(2026, 11, 3),
+            },
           })),
       },
     };
@@ -1930,9 +1939,23 @@ async function fakeTenant(
         { n: 1, at: Date.UTC(2026, 11, 3), path: "decisions/one-server.md" },
       ],
       removed: null,
+      sessionNow: {
+        moment: "waiting",
+        why: "limit",
+        until: Date.UTC(2026, 11, 3, 1),
+        at: Date.UTC(2026, 11, 3),
+      },
+      agentNow: null,
     };
     if (s.method === "DELETE") return { status: 204, body: null };
-    if (s.method === "POST") return { status: 201, body: said };
+    if (s.method === "POST")
+      return {
+        status: 201,
+        body: {
+          ...said,
+          dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
+        },
+      };
     return {
       status: 200,
       body: s.path.startsWith("/statuses/latest")
@@ -3468,6 +3491,18 @@ function fakeIssues(s: Sent): Answer | undefined {
     return { status: 200, body: { ...issue, labels: [label] } };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
+  if (s.method === "GET" && /^\/issues\/\d+\/sub_issues(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: { items: [{ ...issue, number: 2, parent: 1 }], next: null },
+    };
+  if (
+    /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: { ...issue, subIssues: { total: 1, completed: 0 } },
+    };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return { status: 200, body: { items: [event], next: null } };
@@ -3610,6 +3645,8 @@ const DIRECTORY = {
     { id: 2 ** 40 + 1025, owner_id: 101, name: "scout" },
     // The acceptance org's own agent: its owners set its caps.
     { id: 2 ** 40 + 2049, owner_id: 1, name: "deployer" },
+    // An agent of the person's that was retired: read as it was left, written to never.
+    { id: 2 ** 40 + 1026, owner_id: 101, name: "gone", retired_at: 7 },
   ],
   repos: [{ id: 501, owner_id: 1, name: "pin" }],
 } as const;
@@ -3642,7 +3679,7 @@ function agentRow(g: (typeof DIRECTORY.agents)[number]) {
     owner: owner?.login ?? "",
     owner_type: owner?.type ?? "User",
     name: g.name,
-    retired_at: null,
+    retired_at: "retired_at" in g ? g.retired_at : null,
   };
 }
 
@@ -3727,7 +3764,10 @@ function directoryRows(
       const name: unknown = pair[1];
       return DIRECTORY.agents.flatMap((g) => {
         const row = agentRow(g);
-        return row.owner === owner && g.name === name
+        const live = !sql.includes("g.retired_at IS NULL");
+        return row.owner === owner &&
+          g.name === name &&
+          (live || row.retired_at === null)
           ? [{ ...row, asked: row.owner + "/" + g.name }]
           : [];
       });
@@ -3741,6 +3781,36 @@ function directoryRows(
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
+  }
+  // The accounts export (exportAccounts): accounts and live owned agents ("owner/name") by login
+  // after the first param, up to the second. Before the agents' lookup by id, which it also matches.
+  if (sql.includes("FROM accounts WHERE login_lc > ?1 UNION ALL")) {
+    const [after, n] = params;
+    const agents = DIRECTORY.agents.map((g) => {
+      const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
+      const login = `${owner?.login ?? ""}/${g.name}`;
+      return {
+        id: g.id,
+        login,
+        type: "Bot",
+        created_at: 1,
+        creator_id: null,
+        revoked: 0,
+        retired_at: null,
+        login_v: 0,
+        login_lc: login,
+      };
+    });
+    return [
+      ...DIRECTORY.accounts.map((a) => ({
+        ...accountRow(a),
+        login_lc: a.login,
+      })),
+      ...agents,
+    ]
+      .sort((a, b) => (a.login < b.login ? -1 : 1))
+      .filter((a) => a.login > String(after))
+      .slice(0, Number(n));
   }
   if (sql.includes("FROM agents g JOIN accounts a ON a.id = g.owner_id")) {
     const ids = jsonParam(params);
@@ -3762,17 +3832,6 @@ function directoryRows(
         name: r.name,
         created_at: 1,
       }));
-  }
-  // The accounts export (exportAccounts), by login after the first param, up to the second.
-  if (
-    sql.includes("FROM accounts WHERE login_lc > ? ORDER BY login_lc LIMIT ?")
-  ) {
-    const [after, n] = params;
-    return [...DIRECTORY.accounts]
-      .sort((a, b) => (a.login < b.login ? -1 : 1))
-      .filter((a) => a.login > String(after))
-      .slice(0, Number(n))
-      .map((a) => ({ ...accountRow(a), login_lc: a.login }));
   }
   throw new Error("the fake directory doesn't answer: " + sql);
 }
@@ -3837,6 +3896,7 @@ interface FakeWorld {
   readonly accounts: Readonly<Record<AccountName, FakeAccount>>;
   readonly sent: Sent[];
   readonly anon: FakeLimiter;
+  readonly verify: FakeLimiter;
   readonly credentials: FakeLimiter;
   /** Every subrequest made: the calls the fakes received and the limiters' charges. */
   subrequests(): number;
@@ -3852,6 +3912,8 @@ interface FakeOptions {
   /** ACCEPTANCE_TOKEN; the pool's by default. */
   readonly acceptanceToken?: string | undefined;
   readonly anonAllow?: number | undefined;
+  /** What VerifyLimiter allows each key: credentials checked from one address. */
+  readonly verifyAllow?: number | undefined;
   /** People who already hold a direct grant on the repository (the Tenant changes theirs at once). */
   readonly granted?: readonly number[] | undefined;
   /** Whether the Repo hides the repository from the caller (its GET / answers 404). */
@@ -4017,6 +4079,7 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const sent: Sent[] = [];
   const anon = new FakeLimiter(options.anonAllow);
+  const verify = new FakeLimiter(options.verifyAllow);
   const credentials = new FakeLimiter();
   const accounts = newAccounts();
   const known = Object.values(accounts);
@@ -4107,6 +4170,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       directory: fakeDirectory(sent, options.repos ?? []),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
+      VerifyLimiter: verify,
       SERVICE_KEYS: env.SERVICE_KEYS,
       ACCEPTANCE_TOKEN: options.acceptanceToken ?? env.ACCEPTANCE_TOKEN,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
@@ -4118,8 +4182,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     },
     sent,
     anon,
+    verify,
     credentials,
-    subrequests: () => sent.length + anon.keys.length + credentials.keys.length,
+    subrequests: () =>
+      sent.length +
+      anon.keys.length +
+      verify.keys.length +
+      credentials.keys.length,
     writes: () =>
       sent.filter(
         (s) =>

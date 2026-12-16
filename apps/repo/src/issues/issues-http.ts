@@ -30,6 +30,7 @@ import * as IssuesOps from "./issues-ops.ts";
 import * as Parse from "./issues-parse.ts";
 import { ISSUES_ROUTES } from "./issues-routes.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesSubs from "./issues-subs.ts";
 import * as IssuesXref from "./issues-xref.ts";
 
 /** How many items a page answers when the caller doesn't say. */
@@ -307,6 +308,27 @@ async function routeFile(
     case "GET /issues/:number(\\d+)/lists":
     case "GET /subscriptions":
       return undefined;
+    // An issue file's parent and children are in its front matter, not sub-issues here.
+    case "GET /issues/:number(\\d+)/sub_issues":
+      await RecordNumbers.read(access, f);
+      return json({ items: [], next: null });
+    case "GET /issues/:number(\\d+)/family":
+      await RecordNumbers.read(access, f);
+      return json({ parent: null, subIssues: [] } satisfies Issues.Family);
+    case "GET /issues/:number(\\d+)/parent":
+      await RecordNumbers.read(access, f);
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "#" + String(f.number) + " has no parent",
+      });
+    case "POST /issues/:number(\\d+)/sub_issues":
+    case "DELETE /issues/:number(\\d+)/sub_issue":
+    case "PATCH /issues/:number(\\d+)/sub_issues/priority":
+      return RecordNumbers.notOfAFile(
+        f,
+        "its parent and children are in its front matter, not sub-issues",
+      );
     case "GET /issues/:number(\\d+)/subscription":
     case "PUT /issues/:number(\\d+)/subscription":
       return RecordNumbers.notOfAFile(
@@ -658,6 +680,59 @@ async function routeIssues(
           now,
         ),
       );
+    }
+    case "GET /issues/:number(\\d+)/sub_issues": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      IssuesOps.mustIssue(access, number());
+      const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
+      const skip = skipParam(url);
+      const items = IssuesSql.selectSubIssues(
+        sql,
+        repoId,
+        number(),
+        limit + 1,
+        skip,
+      );
+      return json({
+        items: items.slice(0, limit),
+        next: items.length > limit ? String(skip + limit) : null,
+      });
+    }
+    case "GET /issues/:number(\\d+)/family": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      IssuesOps.mustIssue(access, number());
+      return json(IssuesSql.selectFamily(sql, number()));
+    }
+    case "GET /issues/:number(\\d+)/parent": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      const { parent } = IssuesOps.mustIssue(access, number());
+      if (parent === null)
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "#" + String(number()) + " has no parent",
+        });
+      return json(IssuesOps.mustIssue(access, parent));
+    }
+    case "POST /issues/:number(\\d+)/sub_issues": {
+      const add = Parse.parseSubIssueAdd(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesSubs.addSubIssue(access, acting, number(), add, now),
+        201,
+      );
+    }
+    case "DELETE /issues/:number(\\d+)/sub_issue": {
+      const sub = Parse.parseSubIssueId(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesSubs.removeSubIssue(access, acting, number(), sub, now),
+      );
+    }
+    case "PATCH /issues/:number(\\d+)/sub_issues/priority": {
+      const move = Parse.parseSubIssueMove(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(IssuesSubs.moveSubIssue(access, acting, number(), move, now));
     }
     case "GET /issues/:number(\\d+)/comments": {
       await can(access, issueAction("issues:read", "pulls:read"));

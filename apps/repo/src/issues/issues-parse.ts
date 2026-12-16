@@ -377,6 +377,30 @@ function parseAccounts(body: unknown): number[] {
   return ids(record(body)["assignees"], "assignees");
 }
 
+/** POST /issues/:n/sub_issues: {sub_issue_id, replace_parent?}, GitHub's own body. */
+function parseSubIssueAdd(body: unknown): Issues.SubIssueAdd {
+  const b = record(body);
+  return {
+    subIssue: id(b["sub_issue_id"], "sub_issue_id"),
+    replaceParent: optBool(b["replace_parent"], "replace_parent") ?? false,
+  };
+}
+
+/** DELETE /issues/:n/sub_issue: {sub_issue_id}. */
+function parseSubIssueId(body: unknown): number {
+  return id(record(body)["sub_issue_id"], "sub_issue_id");
+}
+
+/** PATCH /issues/:n/sub_issues/priority: {sub_issue_id, after_id | before_id}, exactly one of the two. */
+function parseSubIssueMove(body: unknown): Issues.SubIssueMove {
+  const b = record(body);
+  const after = optId(b["after_id"], "after_id");
+  const before = optId(b["before_id"], "before_id");
+  if ((after === undefined) === (before === undefined))
+    return contract("give one of after_id and before_id");
+  return { subIssue: id(b["sub_issue_id"], "sub_issue_id"), after, before };
+}
+
 function parseReaction(body: unknown): Issues.Reaction {
   return oneOf(Issues.REACTIONS, record(body)["content"], "content");
 }
@@ -537,6 +561,9 @@ export {
   parseText,
   parseLabelNames,
   parseAccounts,
+  parseSubIssueAdd,
+  parseSubIssueId,
+  parseSubIssueMove,
   parseReaction,
   reactionParam,
   parseLabelSave,

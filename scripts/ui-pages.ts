@@ -127,11 +127,6 @@ export function shots(s: Seed): Shot[] {
       path: "/geo/orbit/standing",
     },
     {
-      id: "decision",
-      title: "A decision asking the viewer: the options as buttons (orbit)",
-      path: "/geo/orbit/decisions/projects/geocoding/decisions/reverse-radius.md",
-    },
-    {
       id: "project",
       title:
         "A project's overview: geocoding in orbit (status, plan, what's being worked)",

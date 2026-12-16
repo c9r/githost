@@ -17,7 +17,6 @@ import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Unset from "./Unset.astro";
 import WatchButton from "../WatchButton.astro";
-import Decided from "./Decided.astro";
 import ForYou from "./ForYou.astro";
 import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
@@ -45,9 +44,7 @@ interface Props {
   canWrite?: boolean;
 }
 const { repo: name, record, statusHtml, seenAt = null, watches = [], planHtml = null, board = null, canWrite = false } = Astro.props;
-// Open decisions asking this viewer, at the top of For you.
-const asks = record.decisions?.for_you ?? [];
-// Open issues assigned to this viewer, after the decisions.
+// Open issues assigned to this viewer, at the top of For you.
 const assigned = record.issues?.for_you ?? [];
 const project = record.project;
 /** The page's project directory; "" is the root. */
@@ -63,7 +60,7 @@ const rootName = name.split("/").pop() ?? name;
 // own words. A status cut to a reading height keeps them (some may be out of sight).
 const statusWhole = record.status !== null && record.status.markdown != null && !long;
 const forYou = record.for_you.filter((r) => !(statusWhole && r.path === record.status?.path && r.branch === record.status.branch));
-const hasForYou = forYou.length > 0 || asks.length > 0 || assigned.length > 0;
+const hasForYou = forYou.length > 0 || assigned.length > 0;
 const notes = record.notes.slice(0, 6);
 const projects = record.projects;
 // The root's side column is the map: its projects, a line each. A project's page is one column, so
@@ -160,8 +157,8 @@ const crumbs = path
   <div class:list={["cols", { solo: !side }]}>
     <div class="stack-lg main">
       <slot name="before" />
-      {hasForYou ? <ForYou repo={name} rows={forYou} decisions={asks} issues={assigned} project={path} me={Astro.locals.me?.name} id="foryou-h" />
-        : !path && (record.status !== null || record.plan !== null) && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
+      {hasForYou ? <ForYou repo={name} rows={forYou} issues={assigned} project={path} id="foryou-h" />
+        : !path && (record.status !== null || record.plan !== null) && <p class="small muted nothing">Nothing in the status or plans mentions you.</p>}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
@@ -178,8 +175,6 @@ const crumbs = path
           </div>
         )}
       </section>) : <Unset what="Status: the file that says where the work stands" step="Write a STATUS.md at the top of the repository to show it here." />}
-      {/* What was settled, and by whom: after where the work stands, before the projects and the changes. */}
-      {record.decisions !== null && record.decisions.decided.length > 0 && <Decided repo={name} decisions={record.decisions.decided} id="decided-h" />}
       {/* Stacked (one column), the map follows the status rather than ending the page. */}
       {side && projects.length > 0 && <div class="map-here"><ProjectMap repo={name} projects={projects} base={ref} board={record.issues !== null} id="map-here-h" /></div>}
 
@@ -242,7 +237,7 @@ const crumbs = path
       {/* A project page leaves the section out when it has no notes; the root says how they come. */}
       {(notes.length > 0 || !path) && <section class="stack" aria-labelledby="notes-h">
         <h2 id="notes-h">Recent notes</h2>
-        <p class="muted small lede">Notes and decisions changed lately, newest first.</p>
+        <p class="muted small lede">Notes changed lately, newest first.</p>
         {notes.length === 0 ? (
           <Blankslate icon="file" title="No recent notes" level={3}>Markdown files changed on the default branch appear here.</Blankslate>
         ) : (

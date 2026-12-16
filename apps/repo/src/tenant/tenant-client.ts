@@ -823,10 +823,10 @@ async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   body: Status.Def,
-): Promise<Status.Val> {
+): Promise<Status.Said> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)
-  ).json<Status.Val>();
+  ).json<Status.Said>();
 }
 
 /** `GET /statuses/:id` (as `GET /statuses`): one, by its id at this Tenant. */

@@ -57,6 +57,8 @@ import {
 
 /** Most a starter's words may be (main's MAX_MESSAGE, auth's too). */
 const MAX_MESSAGE = 10_000;
+/** Most a stop's why may be (auth's Stop.MAX_WHY). */
+const MAX_WHY = 500;
 /** A list page: main's default, and the most auth answers. */
 const PAGE = 30;
 const MAX_PAGE = 100;
@@ -104,8 +106,16 @@ async function resolve(
       type: "unauthenticated",
       message: "Requires authentication",
     });
+  // A retired agent is read as it was left (its budget and ledger, its sessions and what they said),
+  // so whoever comes back can see what it spent and why; nothing is written to it.
   const found = [
-    ...(await agentsByLogins(reads(call.env.directory), [login])).values(),
+    ...(
+      await agentsByLogins(
+        reads(call.env.directory),
+        [login],
+        write ? "live" : "retired-too",
+      )
+    ).values(),
   ][0];
   if (found === undefined) throw notFound();
   return {
@@ -156,6 +166,22 @@ const tokensOut = (t: Session.ModelTokens) => ({
 });
 
 /** A session in main's shape (sessions-routes.ts sessionOut), its people by login. */
+/** A session's failure as it's answered; absent from an auth older than it, as none. */
+function failedOut(
+  f:
+    | {
+        readonly why: string;
+        readonly detail: string | null;
+        readonly at: number;
+      }
+    | null
+    | undefined,
+): { why: string; detail: string | null; at: string } | null {
+  return f === null || f === undefined
+    ? null
+    : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -210,6 +236,9 @@ function sessionOut(
     ended_at: iso(s.endedAt),
     ended_why: s.endedWhy,
     unheard_since: iso(s.unheardAt),
+    // Absent from an auth older than them: none.
+    waiting_until: iso(s.waitsUntil ?? null),
+    failed: failedOut(s.failed),
     role: s.guide?.role ?? null,
     guide:
       s.guide === null
@@ -287,6 +316,14 @@ function messageOf(b: Record<string, unknown>): string | null {
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && v.length <= MAX_MESSAGE) return v;
   throw fail(422, `message is text, at most ${String(MAX_MESSAGE)} characters`);
+}
+
+/** A stop's `why`: null when left out. */
+function whyOf(b: Record<string, unknown>): string | null {
+  const v = b["why"];
+  if (v === undefined || v === null) return null;
+  if (typeof v === "string" && v.length <= MAX_WHY) return v;
+  throw fail(422, `why is text, at most ${String(MAX_WHY)} characters`);
 }
 
 function runnerOf(b: Record<string, unknown>): string | null {
@@ -550,10 +587,16 @@ async function stopRoute(call: RestCall, login: string): Promise<Response> {
   const { stopped, session } = await SessionClient.stopAgent(
     access(call, r),
     ref(r),
+    { why: whyOf(await bodyOf(call.request)) },
   );
   return json(
     {
-      stopped: { reason: "stopped", by: stopped.by, at: iso(stopped.at) },
+      stopped: {
+        reason: "stopped",
+        by: stopped.by,
+        at: iso(stopped.at),
+        why: stopped.why,
+      },
       session,
     },
     202,
@@ -718,10 +761,7 @@ const LEDGER_PAGE = 30;
 const MAX_LEDGER_PAGE = 100;
 
 /** A ledger row in main's shape (budget-sql.ts entryOut), its people by login. */
-function entryOut(
-  e: Budget.Entry,
-  login: (id: number | null) => string | null,
-) {
+function entryOut(e: Budget.Line, login: (id: number | null) => string | null) {
   return {
     id: e.id,
     at: new Date(e.at).toISOString(),
@@ -742,6 +782,16 @@ function entryOut(
     budget_usd: e.budget === null ? null : usd(e.budget),
     spent_usd: usd(e.spent),
     allotted_usd: usd(e.allotted),
+    // The state before a change that isn't a spend: what a set moved the budget from, what a return
+    // added to spent. Null for a spend and the oldest row kept.
+    before:
+      e.before === null
+        ? null
+        : {
+            budget_usd: e.before.budget === null ? null : usd(e.before.budget),
+            spent_usd: usd(e.before.spent),
+            allotted_usd: usd(e.before.allotted),
+          },
   };
 }
 
@@ -919,6 +969,37 @@ async function usageRoute(call: RestCall, agent: string): Promise<Response> {
   });
 }
 
+/**
+ * What the agent spent on each goal its sessions were set on, as `owner/name#12` or
+ * `owner/name:path`, the top `per_page` (10, at most 50), the rest summed, and what it spent with no
+ * goal (`not_said_usd`): auth's GET /usage/goals (1), which decides who may read.
+ */
+async function usageGoalsRoute(
+  call: RestCall,
+  agent: string,
+): Promise<Response> {
+  if (call.request.method !== "GET") throw notAllowed();
+  const text = call.url.searchParams.get("per_page");
+  const limit = text === null ? null : Number(text);
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1))
+    throw fail(422, "per_page is how many goals to list, 1 to 50");
+  const r = await resolve(call, agent, false);
+  const g = await SessionClient.getUsageGoals(access(call, r), ref(r), {
+    limit,
+  });
+  return json({
+    goals: g.goals.map((x) => ({
+      goal: x.goal,
+      spent_usd: usd(x.microUsd),
+      first_at: iso(x.firstAt),
+      last_at: iso(x.lastAt),
+    })),
+    others_usd: usd(g.others),
+    not_said_usd: usd(g.notSaid),
+    total_usd: usd(g.total),
+  });
+}
+
 const notAllowed = (): HttpError =>
   new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
 
@@ -977,4 +1058,5 @@ export {
   sessionsRoute,
   stopRoute,
   usageRoute,
+  usageGoalsRoute,
 };
