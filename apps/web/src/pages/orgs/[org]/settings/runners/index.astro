@@ -13,7 +13,6 @@ import { flash } from "../../../../../lib/page";
 import { listRunners, runnersPost } from "../../../../../lib/account/runners";
 import { claudePost, readClaudeKey, type ClaudeRefusal } from "../../../../../lib/account/claude-key";
 import type { Runner } from "../../../../../lib/sessions";
-import Button from "../../../../../components/Button.astro";
 
 const org = Astro.params.org!;
 const { services, me } = Astro.locals;
@@ -48,7 +47,6 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
       <nav aria-label="Settings" class="small ro-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
       <div class="ro-title">
         <h2 class="ro-h">Where agents run</h2>
-        {!showForm && <Button size="sm" variant="primary" href={`${here}?new=1`} icon="plus">New runner</Button>}
       </div>
       <p class="ro-d">{claude.containers ? `On githost, with ${o.login}’s Claude key, or on computers of ${o.login}’s.` : `Computers that run ${o.login}’s agents’ sessions. One takes work from githost when it’s on; nothing listens on a port.`}</p>
     </div>

@@ -73,7 +73,10 @@ const now = Date.now();
 <section aria-labelledby="runners-h" class="set-sec">
   <div class="set-head">
     <h2 id="runners-h">{whose === "you" ? "On your computers" : `On ${whose}'s computers`}</h2>
-    {runners.length > 0 && <p class="set-count">{runners.filter((r) => online(r, now)).length} online</p>}
+    <div class="rl-head-end">
+      {runners.length > 0 && <p class="set-count">{runners.filter((r) => online(r, now)).length} online</p>}
+      {!showForm && <Button size="sm" href={`${here}?new=1`} icon="plus">New runner</Button>}
+    </div>
   </div>
   <div class="set-sheet">
     {runners.length === 0 ? (
@@ -106,6 +109,7 @@ const now = Date.now();
   </div>
 </section>
 <style>
+  .rl-head-end { display: flex; align-items: center; gap: var(--space-3); }
   .rl-two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); }
   .rl-once p { margin: 0; }
   .rl-cmd { margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-inset); border-radius: var(--radius-control); font-size: var(--text-meta); overflow-x: auto; white-space: pre; }

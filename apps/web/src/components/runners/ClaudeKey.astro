@@ -56,7 +56,7 @@ const anthropic = "https://console.anthropic.com/settings/keys";
       </form>
     ) : (
       <div class="set-sheet"><div class="set-body stack">
-        <p class="ck-host">api.anthropic.com</p>
+        <h3 class="ck-name">Claude API key</h3>
         <p class="ck-plain">Only to talk to Claude. {who} added it on <time datetime={new Date(claude.key!.addedAt).toISOString()}>{longDate(claude.key!.addedAt)}</time>.</p>
         {removing ? (
           <Confirm id="claude-remove" title="Remove the Claude key?" action={`${here}#claude`} value="claude-remove" confirm="Remove it" cancel={`${here}#claude`}>
@@ -78,7 +78,7 @@ const anthropic = "https://console.anthropic.com/settings/keys";
 <style>
   .ck-plain { margin: 0; line-height: 1.55; max-width: 40rem; text-wrap: pretty; }
   .ck-meta { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); line-height: 1.5; text-wrap: pretty; }
-  .ck-host { margin: 0; font-family: var(--font-mono); font-size: var(--text-md); }
+  .ck-name { margin: 0; font-size: var(--text-md); }
   .ck-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .ck-away { margin: 0; line-height: 1.5; }
 </style>

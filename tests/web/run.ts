@@ -8152,7 +8152,7 @@ try {
       );
       const shown = clean(page, await me.get(page));
       expect(
-        text(shown.html).includes("api.anthropic.com") &&
+        text(shown.html).includes("Claude API key") &&
           text(shown.html).includes("You added it on") &&
           !shown.html.includes('id="claude-key"'),
         "the saved key's page doesn't say who added it",
