@@ -2570,7 +2570,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "Runner door: dispatch token covers only its repository and its dispatchId (221)",
-    system: "packages/lib/src/claims.ts:1533",
+    system: "packages/lib/src/claims.ts:1542",
     anchor: "if (sealed.repoId !== repoId || sealed.dispatch !== dispatch)",
     status: "same",
     how: "[G-ci-46] ",
@@ -3025,7 +3025,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1355",
+    system: "apps/auth/src/session/session-ops.ts:1395",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3413,7 +3413,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:179",
     check: "A connector (`ghu_`) token verifies only inside /mcp.",
-    system: "apps/auth/src/credential/credential-ops.ts:434",
+    system: "apps/auth/src/credential/credential-ops.ts:461",
     anchor: 'params.via !== "mcp" ||',
     status: "same",
     how: "[G-rest-6] It must come via mcp with mcp in aud, else 401.",
@@ -3460,7 +3460,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1162",
+    system: "apps/auth/src/credential/credential-ops.ts:1217",
     anchor:
       "token.accountId === entity.accountId && Credential.isLive(token, now)",
     status: "same",

@@ -308,8 +308,8 @@ const MAX_PRINCIPAL_JSON =
   jsonStrings(1, MAX_LOGIN) +
   // token.id, credential and session.
   jsonStrings(3, MAX_CLAIMS_NAME) +
-  // id, owner, token.expiresAt and token.agentsOrg.
-  4 * JSON_ID +
+  // id, owner, token.expiresAt, token.agentsOrg and credential.expiresAt.
+  5 * JSON_ID +
   // grantVersion: an agent's, at its longest (a person's or connector's null is shorter).
   '"grantVersion":'.length +
   JSON_ID +
@@ -368,8 +368,8 @@ interface ClaimsToken {
   /** Folders and files narrowing writes (at most MAX_TOKEN_PATHS); null: every path. */
   readonly paths: readonly string[] | null;
   /**
-   * When the token ends, ms since the epoch; null: never. Verify has refused an ended one already:
-   * this bounds what the token makes, so an agent's grant never outlasts the token it fits in.
+   * When the token ends, ms since the epoch; null: never. Verify has refused an ended one already.
+   * The end is the token's, never an agent's that it makes or manages (lib's grant.ts excessOfToken).
    */
   readonly expiresAt: number | null;
   /**
@@ -386,8 +386,15 @@ type ClaimsPrincipalKind = "user" | "agent" | "connector";
 type ClaimsCredential =
   /** A web session the person signed in to. */
   | { readonly kind: "signed-in" }
-  /** A personal token by its id, or a web session that token opened, which ends with it. */
-  | { readonly kind: "token"; readonly id: string }
+  /**
+   * A personal token by its id, or a web session that token opened, which ends with it. `expiresAt`:
+   * when the token ends, ms since the epoch, null never. A token it gives ends no later (auth).
+   */
+  | {
+      readonly kind: "token";
+      readonly id: string;
+      readonly expiresAt: number | null;
+    }
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
   /** A connected app's access token. */
@@ -923,8 +930,10 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
     case "connector":
       return hasOnly(value, ["kind"]) ? { kind: value.kind } : undefined;
     case "token":
-      return hasOnly(value, ["kind", "id"]) && isName(value.id)
-        ? { kind: "token", id: value.id }
+      return hasOnly(value, ["kind", "id", "expiresAt"]) &&
+        isName(value.id) &&
+        (value.expiresAt === null || isId(value.expiresAt))
+        ? { kind: "token", id: value.id, expiresAt: value.expiresAt }
         : undefined;
     default:
       return undefined;

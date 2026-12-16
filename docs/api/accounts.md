@@ -186,7 +186,8 @@ own agents, any owner of the organization for its agents.
 - `PUT` the same path with `{"version", "grant"}` replaces the whole grant and answers the same shape.
   `version` is the one you read. If someone changed the grant since, it's `409` `grant-changed` and
   nothing is written: read it again. A repository you leave out is dropped, including one you can't
-  read. `"grant": null` removes the limit.
+  read. `"grant": null` removes the limit. An `expires_at` the agent has is put off or lifted only by
+  someone signed in: on a token that's `403` `end-kept`, though it may bring the end nearer.
 
 It takes a session you signed in to, a full-access token, or a token with
 [**Agents: write**](auth.md#managing-an-organizations-agents). That last one can't set or remove a
