@@ -734,6 +734,18 @@ export type Report = (
  */
 export type Keep = (session: string, turns: readonly Turn[]) => Promise<void>;
 
+/**
+ * Notes, after every model request and every report, everything githost hasn't counted yet:
+ * the turns waiting, and the one still open under the id it will be sent with. The runner reads
+ * it once the session is gone and reports it, so a session stopped from outside, before its
+ * plugin could report, loses nothing. The newest note wins; resolves once it, or a newer one, is
+ * on disk.
+ */
+export type Journal = (
+  session: string,
+  turns: readonly Turn[],
+) => Promise<void>;
+
 /** The budget in report_usage's answer. */
 export function parseBudget(x: unknown): Budget | null | undefined {
   if (!isObj(x) || !("budget" in x)) return undefined;
@@ -838,6 +850,9 @@ export class Meter {
   private readonly keep: Keep;
   /** The session whose turns are kept on disk now, until they're counted. */
   private kept: string | undefined;
+  private readonly journal: Journal;
+  /** The id the sums will be sent under when they close: the journal names them by it meanwhile. */
+  private open: string = crypto.randomUUID();
 
   constructor(
     report: Report,
@@ -846,8 +861,10 @@ export class Meter {
     heard: (budget: Budget | null | undefined, units: number) => void = () =>
       undefined,
     keep: Keep = async () => undefined,
+    journal: Journal = async () => undefined,
   ) {
     this.keep = keep;
+    this.journal = journal;
     this.report = report;
     this.heard = heard;
     this.sessionId = sessionId;
@@ -868,6 +885,25 @@ export class Meter {
       // Not said is taken as five minutes, the cheaper of the two.
       ephemeral_1h_input_tokens: count(usage, "ephemeral_1h_input_tokens"),
     });
+    void this.note();
+  }
+
+  /** What githost hasn't counted, to the journal: the turns waiting, and the open one by its id. */
+  private async note(): Promise<void> {
+    const session = this.sessionId();
+    if (session === null || session === undefined) return;
+    const open: Turn[] =
+      this.sums.size === 0
+        ? []
+        : [
+            {
+              turn: this.open,
+              state: "working",
+              at: this.now().toISOString(),
+              usage: [...this.sums.values()],
+            },
+          ];
+    await this.journal(session, [...this.pending.filter(used), ...open]);
   }
 
   /** The main conversation's turn starts: the session is working. */
@@ -915,11 +951,12 @@ export class Meter {
       return;
     }
     const turn: Turn = {
-      turn: crypto.randomUUID(),
+      turn: this.open,
       state,
       at: this.now().toISOString(),
       usage,
     };
+    this.open = crypto.randomUUID();
     // A state with nothing used is news only until the next one: keep the newest of those.
     const kept = this.pending.filter(used);
     // One past a report's worth has never been sent, so more can be added to it under its id. One
@@ -929,6 +966,10 @@ export class Meter {
       last === undefined
         ? [...kept, turn]
         : [...kept.slice(0, MAX_TURNS), merged(last, turn)];
+    // On disk before it can be sent: a turn merged into one the note named under another id would
+    // otherwise be in a report githost counted and in the note under its old id, and the runner
+    // would send it again.
+    await this.note().catch(() => undefined);
     await this.send();
   }
 
@@ -949,6 +990,7 @@ export class Meter {
     try {
       const budget = await this.report(session, turns);
       this.pending = this.pending.filter((t) => !turns.includes(t));
+      void this.note();
       this.heard(budget, unitsOf(turns.flatMap((t) => t.usage)));
     } catch {
       // Kept for the next report, and on disk for the next session; githost counts each turn once.
@@ -1059,6 +1101,7 @@ export class Purse {
     say: (text: string) => void,
     now: () => number = () => Date.now(),
     keep: Keep = async () => undefined,
+    journal: Journal = async () => undefined,
   ) {
     this.meter = new Meter(
       report,
@@ -1066,6 +1109,7 @@ export class Purse {
       () => new Date(now()),
       (budget, units) => this.hear(budget, units),
       keep,
+      journal,
     );
     this.say = say;
     this.now = now;
@@ -1680,6 +1724,10 @@ export interface Host {
   };
   ui: { log(text: string): unknown };
   store: Store;
+  fs: {
+    write(path: string, data: string): Promise<unknown>;
+    rename(from: string, to: string): Promise<unknown>;
+  };
 }
 
 /** The plugin's own store, kept between sessions (Claude Code's `$.store`). */
@@ -1764,6 +1812,66 @@ interface Unsent {
   at: string;
   turns: Turn[];
 }
+
+/**
+ * The journal's file as the runner reads it: the session's uncounted turns, already cut into
+ * reports githost takes whole (`batchOf`), so the runner sends each as it is and keeps no limits
+ * of its own.
+ */
+export interface Uncounted {
+  session: string;
+  at: string;
+  reports: Turn[][];
+}
+
+/** The journal's turns cut into reports githost takes whole. */
+export function reportsOf(turns: readonly Turn[]): Turn[][] {
+  const reports: Turn[][] = [];
+  for (let rest = turns; rest.length > 0;) {
+    const batch = batchOf(rest);
+    reports.push(batch);
+    rest = rest.slice(batch.length);
+  }
+  return reports;
+}
+
+/**
+ * How the meter's journal is written: to the file the runner names (`GITHOST_UNCOUNTED`), whole,
+ * by writing a copy beside it and moving that into place, so the runner never reads half a note.
+ * One write at a time; notes made meanwhile are taken together, as the newest says it all.
+ */
+export const journaler = (
+  $: Pick<Host, "fs">,
+  path: string,
+  now: () => Date = () => new Date(),
+): { journal: Journal; settled: () => Promise<void> } => {
+  const part = path + ".part";
+  let newest: Uncounted | undefined;
+  let writing: Promise<void> | undefined;
+  const drain = async (): Promise<void> => {
+    while (newest !== undefined) {
+      const note = newest;
+      newest = undefined;
+      try {
+        await $.fs.write(part, JSON.stringify(note));
+        await $.fs.rename(part, path);
+      } catch {
+        // The plugin's own reports go on; only what a stop from outside would lose is at stake.
+      }
+    }
+    writing = undefined;
+  };
+  return {
+    journal: (session, turns) => {
+      newest = { session, at: now().toISOString(), reports: reportsOf(turns) };
+      writing ??= drain();
+      return writing;
+    },
+    settled: async () => {
+      while (writing !== undefined) await writing;
+    },
+  };
+};
 
 /** How the meter keeps turns on disk: in the plugin's store, by session. */
 export const keeper =
@@ -1857,6 +1965,11 @@ export function register(on: On): void {
     if (courier === undefined) {
       const c = new Courier(port($));
       courier = c;
+      // Where the runner reads what githost hasn't counted once the session is gone: set only by
+      // a runner (githostd) that reads it.
+      const uncounted = (await $.env.get("GITHOST_UNCOUNTED")) ?? "";
+      const journal =
+        uncounted === "" ? undefined : journaler($, uncounted).journal;
       purse = new Purse(
         reporter($),
         () => (c.session === undefined ? undefined : (c.session?.id ?? null)),
@@ -1864,6 +1977,7 @@ export function register(on: On): void {
           void $.prompt.submit({ text, wait: false }).catch(() => undefined),
         () => Date.now(),
         keeper($),
+        journal,
       );
       // githost's server first: until it's connected the session can't be read, and the system
       // prompt is composed without the goal. A Claude Code without `connect` goes on as before.
