@@ -24,6 +24,7 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -367,14 +368,24 @@ async function sha256File(file: string) {
   return h.digest("hex");
 }
 
-/** Export one repository into `dir`. Returns its contents (also written to contents.json). */
+/**
+ * Export one repository into `dir`. Returns its contents (also written to contents.json).
+ * `previous`, an earlier whole export of the same repository, lends the packs it already holds:
+ * a pack's key is unique to the pack (a time and a UUID) and a pack never changes, so the same key
+ * is the same bytes, and a repeat backup fetches only the packs that are new since.
+ */
 export async function exportRepo(
   c: Client,
   full: string,
   dir: string,
+  previous?: string,
 ): Promise<Contents> {
   const t0 = Date.now();
   rmSync(dir, { recursive: true, force: true });
+  const held =
+    previous === undefined
+      ? new Map<string, ObjectEntry>()
+      : heldPacks(previous);
   mkdirSync(join(dir, "tables"), { recursive: true });
   // As restoreRepo: a bare name is the acceptance organization's.
   const { owner, name } = ownerAndName(full);
@@ -386,7 +397,8 @@ export async function exportRepo(
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
     for (const p of m.packs)
       contents.objects.push(
-        (await download(c, api, m.id, `packs/${p.key}`, dir))!,
+        reuse(held, previous, `packs/${p.key}`, dir) ??
+          (await download(c, api, m.id, `packs/${p.key}`, dir))!,
       );
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
@@ -454,6 +466,36 @@ export async function exportRepo(
     JSON.stringify(contents, null, 2) + "\n",
   );
   return contents;
+}
+
+/** The packs a whole earlier export holds, by path, each still its recorded size on disk. */
+function heldPacks(previous: string): Map<string, ObjectEntry> {
+  const held = new Map<string, ObjectEntry>();
+  const file = join(previous, "contents.json");
+  if (!existsSync(file)) return held;
+  const contents = JSON.parse(readFileSync(file, "utf8")) as Contents;
+  if (contents.complete !== true) return held;
+  for (const o of contents.objects) {
+    if (!o.path.startsWith("packs/")) continue;
+    const f = join(previous, localPath(o.path));
+    if (existsSync(f) && statSync(f).size === o.size) held.set(o.path, o);
+  }
+  return held;
+}
+
+/** A pack an earlier export already holds, linked into `dir` (no copy, no fetch); null if none. */
+function reuse(
+  held: Map<string, ObjectEntry>,
+  previous: string | undefined,
+  path: string,
+  dir: string,
+): ObjectEntry | null {
+  const o = held.get(path);
+  if (o === undefined || previous === undefined) return null;
+  const file = join(dir, localPath(path));
+  mkdirSync(dirname(file), { recursive: true });
+  linkSync(join(previous, localPath(path)), file);
+  return o;
 }
 
 async function download(
@@ -1188,7 +1230,7 @@ export async function backupAll(
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
-        const t = await exportRepo(c, name, tmp);
+        const t = await exportRepo(c, name, tmp, target);
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);

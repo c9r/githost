@@ -10,7 +10,16 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { answerWithin, client, tablePages } from "../../scripts/backup.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  answerWithin,
+  client,
+  exportRepo,
+  tablePages,
+  verifyExport,
+} from "../../scripts/backup.ts";
 
 /** A server that answers the nth request to it with `answer(n, body)`, and what each request carried. */
 async function serve(
@@ -170,5 +179,117 @@ void test("a body that keeps coming isn't cut off, however long it takes", async
     assert.equal(await r.text(), "xxxxxx");
   } finally {
     await s.close();
+  }
+});
+
+/** An export endpoint with these packs (key → bytes), no tables and no grants; counts pack fetches. */
+async function exporter(packs: Record<string, string>): Promise<{
+  base: string;
+  fetched: string[];
+  close: () => Promise<void>;
+}> {
+  const fetched: string[] = [];
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "", "http://x");
+    req.resume();
+    req.on("end", () => {
+      const json = (v: unknown) =>
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify(v));
+      if (req.method === "POST" && url.pathname.endsWith("/export"))
+        json({
+          id: "e1",
+          packs: Object.keys(packs).map((key) => ({ key })),
+          removed: null,
+          tables: [],
+          prefixes: [],
+        });
+      else if (url.pathname.endsWith("/export/e1/object")) {
+        const path = url.searchParams.get("path") ?? "";
+        fetched.push(path);
+        res.writeHead(200).end(packs[path.slice("packs/".length)]);
+      } else if (url.pathname.endsWith("/collaborators"))
+        json({ collaborators: [], unnamed: [], next: null });
+      else if (url.pathname.endsWith("/teams")) json({ teams: [], next: null });
+      else if (url.pathname.endsWith("/shut-out"))
+        json({ agents: [], unnamed: [], next: null });
+      else if (req.method === "DELETE") res.writeHead(204).end();
+      else res.writeHead(404).end();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    base: `http://127.0.0.1:${port}`,
+    fetched,
+    close: () =>
+      new Promise<void>((r) => {
+        server.closeAllConnections();
+        server.close(() => r());
+      }),
+  };
+}
+
+void test("a repeat backup fetches only the packs that are new, and is whole", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-reuse-"));
+  const first = await exporter({
+    "r/1-a.pack": "pack one",
+    "r/2-b.pack": "pack two",
+  });
+  try {
+    await exportRepo(client(first.base, "t"), "acme/web", join(root, "one"));
+    assert.equal(first.fetched.length, 2);
+  } finally {
+    await first.close();
+  }
+  const second = await exporter({
+    "r/1-a.pack": "pack one",
+    "r/2-b.pack": "pack two",
+    "r/3-c.pack": "pack three",
+  });
+  try {
+    const c = await exportRepo(
+      client(second.base, "t"),
+      "acme/web",
+      join(root, "two"),
+      join(root, "one"),
+    );
+    assert.deepEqual(second.fetched, ["packs/r/3-c.pack"]);
+    assert.equal(c.objects.length, 3);
+    assert.deepEqual(await verifyExport(join(root, "two")), []);
+    // The earlier export can go: the new one holds its own links to the packs.
+    rmSync(join(root, "one"), { recursive: true });
+    assert.deepEqual(await verifyExport(join(root, "two")), []);
+  } finally {
+    await second.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("a pack an unfinished earlier export holds is fetched again", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-reuse-"));
+  const a = await exporter({ "r/1-a.pack": "pack one" });
+  try {
+    await exportRepo(client(a.base, "t"), "acme/web", join(root, "one"));
+    const contents = join(root, "one", "contents.json");
+    writeFileSync(
+      contents,
+      readFileSync(contents, "utf8").replace(
+        '"complete": true',
+        '"complete": false',
+      ),
+    );
+    a.fetched.length = 0;
+    await exportRepo(
+      client(a.base, "t"),
+      "acme/web",
+      join(root, "two"),
+      join(root, "one"),
+    );
+    assert.deepEqual(a.fetched, ["packs/r/1-a.pack"]);
+  } finally {
+    await a.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
