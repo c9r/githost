@@ -2373,7 +2373,7 @@ void describe("server rendering", () => {
     assert.match(open, /In the merge queue · 1st/);
     assert.match(
       open,
-      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View the main queue/,
+      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View <span class="mono"[^>]*>main<\/span>(?:&#39;|')s queue/,
     );
     // An agent in a sentence is its bare name.
     assert.doesNotMatch(open, /ada\/builder-1 needs/);
@@ -2686,13 +2686,16 @@ void describe("server rendering", () => {
     const own = ownHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     assert.match(own, /In the merge queue · 1st in line for main/);
     // Its merge box agrees: queued, not built yet, and ada (who queued it) may take it out.
-    assert.match(own, /Queued: 1st in line for main/);
+    assert.match(
+      ownHtml,
+      /Queued: 1st in line for <span class="ref"[^>]*><span class="ref-t"[^>]*>main<\/span><\/span>/,
+    );
     assert.match(own, /Not built yet Built with the ones ahead of it\./);
     assert.doesNotMatch(own, /Merge into main/);
     assert.match(own, /Remove from queue/);
     assert.match(
       ownHtml,
-      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View the main queue/,
+      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View <span class="ref"[^>]*><span class="ref-t"[^>]*>main<\/span><\/span>(?:&#39;|')s queue/,
     );
   });
 
