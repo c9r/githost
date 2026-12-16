@@ -686,6 +686,29 @@ function applyReceive(
         ? []
         : RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
+    // A stopped agent's save (can.ts checkStopped: only new ended/ refs reach here) is audited by
+    // itself, beside the ref log's row: who saved what where, and whose stop it was saved under.
+    const stopped =
+      claims !== undefined &&
+      (claims.kind === "agent" || claims.kind === "user") &&
+      claims.stopped !== undefined
+        ? claims.stopped
+        : undefined;
+    if (stopped !== undefined)
+      for (const u of applied)
+        console.log(
+          JSON.stringify({
+            event: "stopped-save",
+            repoId: context.entity.repoId,
+            ref: u.name,
+            commit: u.new,
+            accountId: subject.accountId,
+            login: subject.login,
+            stoppedBy: stopped.by,
+            stoppedAt: stopped.at,
+            session,
+          }),
+        );
     // The registration this push makes, only with its default branch's update (main's applied(ref)).
     if (hooked !== null) {
       const registered = applied.find(

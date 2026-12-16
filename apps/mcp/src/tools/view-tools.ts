@@ -11,7 +11,7 @@
 // someone the decision asks who can write (`decision`'s viewer.can_decide), and the tap commits
 // against the blob that was shown: a file changed since is refused (stale), never overwritten.
 import { withDecided } from "@githost/lib/front-matter";
-import { decisionSlug } from "@githost/lib/decision-page";
+import { decisionSlug, issueSlug } from "@githost/lib/record-page";
 import * as CommitsClient from "@githost/repo/commits-client";
 import { namedByIds, reposByIds } from "@githost/directory/read";
 import { frontOf, frontValue } from "@githost/lib/front-matter";
@@ -510,7 +510,10 @@ const showProject: Tool = {
                 page:
                   repoPage +
                   "/issues/" +
-                  c.path.split("/").map(encodeURIComponent).join("/"),
+                  issueSlug(c.path)
+                    .split("/")
+                    .map(encodeURIComponent)
+                    .join("/"),
               })),
             },
       changed,

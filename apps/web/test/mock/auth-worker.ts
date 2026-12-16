@@ -249,6 +249,24 @@ function sessions(): Record<
     endedWhy: "renewed",
     endedBy: 101,
     renewedBy: { id: "s2", startedAt: at - 3_600_000, startedBy: 101 },
+    kept: [
+      {
+        repo: ".",
+        repository: "acceptance/atlas",
+        ref: "ended/ada/builder-1/20261209T090000Z",
+        sha: "0123456789abcdef0123456789abcdef01234567",
+        result: null,
+        notes: [],
+      },
+      {
+        repo: "docs",
+        repository: null,
+        ref: null,
+        sha: null,
+        result: "failed",
+        notes: ["githost refused the push"],
+      },
+    ],
   };
   const s2: Session.Detail = {
     ...base,

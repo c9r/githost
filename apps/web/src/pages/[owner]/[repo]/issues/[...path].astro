@@ -5,10 +5,14 @@
  * reaches first). Its forms post back here: a comment, a close or a reopen, a comment's edit or
  * delete, or a checklist line made an issue, each a commit by the caller through repo's record.
  *
+ * The address leaves out the root's issues/ folder (@githost/lib/record-page): issues/csv/quoting.md is
+ * /issues/csv/quoting.md, and a root file one segment deep reaches [n].astro, which hands it here as
+ * /issues/issues/<name>.md. So the file is the likelier of two paths, and the other is read only when
+ * that one isn't there (1 more read).
  * Reads: the repository (2), the file's conversation from repo's record (1), who has worked
  * here (1), the people it names (1), its comments' bodies as HTML (at most 3), and the file
  * rendered (1). At most 9.
- * A post: the people a comment names (1), the conversation (1, a close or reopen, for its schema),
+ * A post: which file it is (1), the people a comment names (1), the conversation (1, a close or reopen, for its schema),
  * and at most two writes (a comment, then the close or reopen), made only once both are checked.
  * Each write carries the blob the page showed, so a change made since is refused (409), never
  * overwritten: the page is drawn again as it is now, with what was typed kept in the reply box.
@@ -25,14 +29,17 @@ import { repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { reachChoices } from "../../../../lib/reach";
 import { issueFilePath } from "../../../../lib/record";
+import { issuePathsFor } from "@githost/lib/record-page";
 import { accountIds, bodies, onRepo, peopleAndNames } from "../../../../lib/repo/collab";
 import { issueFileNames, issueFileOf, issueFilePeople } from "../../../../lib/repo/issue-file";
 import { projectPeople } from "../../../../lib/repo/record-summary";
 import { repoPage } from "../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
-const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
-if (!path.endsWith(".md")) return Astro.rewrite("/404");
+const slug = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+if (!slug.endsWith(".md")) return Astro.rewrite("/404");
+const [likely, other] = issuePathsFor(slug);
+let path = likely;
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
@@ -42,7 +49,21 @@ const here = issueFilePath(name, path);
 const place = { repoId: found.repoId, full: name };
 // Record writes commit on the default branch.
 const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
-const readConversation = () => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, path));
+const readAt = (at: string) => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, at));
+// The first read finds which file this is; a page drawn without a post uses it as the conversation.
+const first = readAt(likely).catch((e: unknown) => {
+  if (!(e instanceof HttpError && e.status === 404)) throw e;
+  path = other;
+  return readAt(other);
+});
+// Reported where it's used (the page's load, or the write it leaves at `likely`), not here.
+first.catch(() => undefined);
+let firstUnused = Astro.request.method !== "POST";
+const readConversation = () => {
+  if (!firstUnused) return readAt(path);
+  firstUnused = false;
+  return first;
+};
 
 // A refused write: the page drawn again, as it is now, with why, and with what was typed kept in the
 // reply box, so nothing is lost and posting again isn't a guess.
@@ -51,6 +72,8 @@ const changed = "This issue changed since you opened it. Reload, and your words 
 const isConflict = (e: unknown): boolean => (e instanceof HttpError || e instanceof ApiError) && e.status === 409;
 
 if (Astro.request.method === "POST") {
+  // A write names the file, so find it first; one that can't be found is refused by the write.
+  await first.catch(() => undefined);
   const form = await Astro.request.formData().catch(() => null);
   const field = (key: string): string => {
     const v = form?.get(key);

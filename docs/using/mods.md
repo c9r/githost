@@ -76,6 +76,8 @@ Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
     front matter is the hook's to parse. A deletion comes with its path and `oldOid` but no text.
   - `partial: true`: the hook can judge part of a push (see "Limits").
   - `name`: the name refusals and records use. Without it, the function's name, else `<event>#<n>`.
+  - `start`: the agent the hook may start, by its whole login (`owner/agent`). Any event but
+    `pre-receive` takes it; see `$.start` in "What a hook can do".
 - **A `pre-receive` hook** is `($, e, next)`:
   - `e` is the push, frozen: `{event: "pre-receive", ref, old, new, pusher: {name, kind}, changes,
     truncated}`. Each change is `{path, status, from?, oldOid?, newOid?, old?, new?, binary?,
@@ -106,8 +108,8 @@ export function register(on) {
     $.comment({ issue: e.issue.number }, "What are the steps to reproduce it?");
   });
   // Anyone who can read the repository may open an issue: hear of theirs too.
-  on("issues.opened", { from: "anyone" }, function tellAna($, e) {
-    $.notify("ana", `${e.sender.login} opened #${e.issue.number}`, { key: "opened" });
+  on("issues.opened", { from: "anyone" }, function tellBo($, e) {
+    $.notify("acceptance-agents/bo", `${e.sender.login} opened #${e.issue.number}`, { key: "opened" });
   });
   // Whoever began a build hears when it fails.
   on("workflow_run.completed", function tellWhoBegan($, e) {
@@ -184,7 +186,7 @@ an issue, `"issues.labeled"` that one.
 ### What a hook can do
 
 - **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
-  login or a list of logins. The notice is the hook's own: it names the hook and what set it off, its
+  login or a list of logins, each whole: an agent's is `owner/agent`. The notice is the hook's own: it names the hook and what set it off, its
   title is `text`, and it links to what it's about. Notices from one hook with one `key` gather in one
   thread. By default that's the issue's or pull request's number, the pushed ref, or a build's commit.
   Give one `key` to gather them, above all with `from: "anyone"`: a hundred issues are then one thread,
@@ -223,8 +225,17 @@ an issue, `"issues.labeled"` that one.
   - it isn't already running;
   - the hook has asked to start fewer than 10 agents in this repository in the last hour.
 
-  Otherwise the hook's run says why, and nothing is started. The run says `started owner/agent` when
-  it was.
+  Otherwise nothing is started, and the run says why: `didn't start owner/agent: owner/agent is
+  already running, and a mod starts only an agent that isn't`, say, first in its message. A refused
+  start doesn't fail the run: it keeps its outcome, what the hook logged (after the refusal), and its
+  notices and comments. The run says `started owner/agent` when it was.
+
+  So make the agent without starting it: **New agent** under **Settings › Agents**, or
+  `POST /api/v3/user/agents` ([Agents](agents.md#create-an-agent)) with `"budget_usd"` in its
+  grant (or [later](agents.md#budgets), `POST /api/v3/users/<agent>/budget`).
+  `start_agent` (the MCP tool) both makes an agent and starts it, and the mod's start is then
+  refused while that session lives.
+
 - **A notice or a comment doesn't wake a sleeping agent:** an agent hears them when it next pauses or
   starts.
 - **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction

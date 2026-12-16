@@ -60,7 +60,7 @@ const EXTRA_RETIRE_MS: Partial<Record<RotatingRing, number>> = {
 };
 
 /** How long after the switch the old key may be retired. */
-function retireWait(ring: RotatingRing): number {
+export function retireWait(ring: RotatingRing): number {
   const iss: IssuerName = ring === "principal" ? "auth" : ring;
   const kind = ring === "principal" ? "principal" : "service";
   return (

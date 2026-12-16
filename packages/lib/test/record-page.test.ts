@@ -1,8 +1,15 @@
-// A decision's page address (src/decision-page.ts): the root's decisions/ folder isn't named twice, and
+// A decision's page address (src/record-page.ts): the root's decisions/ folder isn't named twice, and
 // every address, the older doubled one included, reads back as the file it names first or second.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { decisionPathsFor, decisionSlug } from "../src/decision-page.ts";
+import {
+  decisionPathsFor,
+  decisionSlug,
+  issuePathsFor,
+  issueSlug,
+  pageSlug,
+  pathsFor,
+} from "../src/record-page.ts";
 
 void describe("decisionSlug", () => {
   void it("leaves out the root's decisions folder", () => {
@@ -50,5 +57,28 @@ void describe("decisionPathsFor", () => {
       "decisions/ship.md",
       "ship.md",
     ]);
+  });
+});
+
+void describe("issues", () => {
+  void it("leaves out the root's issues folder, and reads an address back as the file", () => {
+    assert.equal(issueSlug("issues/csv/quoting.md"), "csv/quoting.md");
+    assert.equal(
+      issueSlug("projects/web/issues/x.md"),
+      "projects/web/issues/x.md",
+    );
+    assert.deepEqual(issuePathsFor("roadmap.md"), [
+      "issues/roadmap.md",
+      "roadmap.md",
+    ]);
+    assert.deepEqual(issuePathsFor("issues/roadmap.md"), [
+      "issues/roadmap.md",
+      "issues/issues/roadmap.md",
+    ]);
+  });
+
+  void it("is the same rule as decisions', for its own folder", () => {
+    assert.equal(pageSlug("issues", "decisions/x.md"), "decisions/x.md");
+    assert.deepEqual(pathsFor("issues", "x.md"), ["issues/x.md", "x.md"]);
   });
 });
