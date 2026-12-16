@@ -257,6 +257,11 @@ export class Quiesce {
     return false;
   }
 
+  /** Whether no request is open: a stop now would cut nothing. */
+  idle(): boolean {
+    return this.open === 0;
+  }
+
   /** Forget a wanted stop (it happened). */
   reset(): void {
     this.wanted = false;
