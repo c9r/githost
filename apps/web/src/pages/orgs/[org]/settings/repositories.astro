@@ -25,7 +25,7 @@ const links = keyLinks(Astro.url, at, page.next);
 const asked = Number(Astro.url.searchParams.get("id") ?? "");
 const asking = Astro.url.searchParams.get("confirm");
 const action: "restore" | "purge" | null = asking === "restore" || asking === "purge" ? asking : null;
-const confirming = action !== null && Number.isSafeInteger(asked) ? { id: asked, action, wrong: Astro.url.searchParams.get("wrong") === "1" } : null;
+const confirming = action !== null && Number.isSafeInteger(asked) ? { id: asked, action, typed: Astro.url.searchParams.get("typed") } : null;
 const restored = Astro.url.searchParams.get("restored");
 const purged = Astro.url.searchParams.get("purged");
 const note = flash(Astro.url);

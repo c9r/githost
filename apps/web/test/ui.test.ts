@@ -4310,11 +4310,13 @@ void describe("server rendering", () => {
     const typo = where(await purge("ada/old-note"));
     assert.equal(
       typo,
-      "/settings/repositories?confirm=purge&id=11&wrong=1#purge",
+      "/settings/repositories?confirm=purge&id=11&typed=ada/old-note#purge",
     );
     assert.match(
-      await get("/settings/repositories?confirm=purge&id=11&wrong=1"),
-      /aria-invalid="true"[\s\S]*That isn.t its name\./,
+      await get(
+        "/settings/repositories?confirm=purge&id=11&typed=ada%2Fold-note",
+      ),
+      /value="ada\/old-note" aria-invalid="true" aria-describedby="purge-wrong"[\s\S]*id="purge-wrong"[^>]*>That isn.t its name\./,
     );
     assert.equal(
       where(await purge("ada/old-notes")),

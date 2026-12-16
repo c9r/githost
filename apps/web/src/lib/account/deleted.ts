@@ -140,8 +140,11 @@ export async function restorePost(
     const name = field("name");
     const full = `${owner}/${name}`;
     // As a delete is: the name typed, for what nothing brings back.
-    if (name === "" || field("verify").trim() !== full)
-      return `${to({ confirm: "purge", id: String(id), wrong: "1" })}#purge`;
+    const typed = field("verify").trim();
+    // Kept in the address, so the field shows what was typed beside what's wrong with it. It's a
+    // repository's name, mistyped, and only this owner reaches the page.
+    if (name === "" || typed !== full)
+      return `${to({ confirm: "purge", id: String(id), typed: typed.slice(0, 200) })}#purge`;
     try {
       await purgeRepository(s, id, name);
       return to({ purged: full });
