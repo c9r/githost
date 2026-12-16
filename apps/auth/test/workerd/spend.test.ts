@@ -1569,6 +1569,28 @@ describe("budget", () => {
     expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ allotted: 300_000 });
   });
 
+  it("tells a session's spends of a day in one line, and each movement of money in its own", async () => {
+    await world();
+    await funded(1000);
+    await report([turn("t1", 1, 10)]);
+    await funded(500);
+    await spendMicros(ACCOUNTS.agent, 20, "s2");
+    await report([turn("t2", 1, 20)]);
+    const ledger = await ledgerOf(ACCOUNTS.agent);
+    expect(ledger.map((e) => [e.kind, e.amount, e.session])).toEqual(
+      expect.arrayContaining([
+        ["spend", 600, "s1"],
+        ["spend", 20, "s2"],
+        ["fund", 500, null],
+        ["set", 1000, null],
+      ]),
+    );
+    expect(ledger).toHaveLength(4);
+    // Each says the budget as it left it, so the newest is how it stands.
+    expect(ledger[0]).toMatchObject({ budget: 1500, spent: 620 });
+    expect(ledger.at(-1)).toMatchObject({ budget: 1000, spent: 0 });
+  });
+
   it("pages its ledger newest first", async () => {
     await world();
     for (const amount of [1, 2, 3]) {
