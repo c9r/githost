@@ -8,12 +8,14 @@
 //   /disk/<name>       the agent's saved home folder, under its own prefix in R2: each object's
 //                      SHA-256 checked by R2 as it's written (x-githost-sha256), and an etag with
 //                      If-Match / If-None-Match, so a write lands only over the version its writer saw
+//   /disk/             the names saved there, a page at a time (?cursor= the last page's), so githostd
+//                      can find and delete what a save that failed left behind
 //
 // Anyone in the container can call these: the agent's code can read all that githostd can. So they
 // answer whose container it is (the props, set by ContainerDomain at the start), never what a call
 // says, and do only what this one agent may. Whatever credential a call carries is dropped.
 //
-// Subrequests: the runner protocol 1, the disk 1 (R2), Claude 3 (may it, the call, and what it used,
+// Subrequests: the runner protocol 1, the disk 1 (R2, a page of names included), Claude 3 (may it, the call, and what it used,
 // told after the answer ends).
 import type { R2Bucket, R2Object } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -227,12 +229,37 @@ const SHA256 = "x-githost-sha256";
 const hexOf = (b: ArrayBuffer): string =>
   [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
+/** The most names a page of the saved folder lists: R2's own most. */
+const LIST_PAGE = 1000;
+
+/** A page of the names in the agent's saved folder, from `?cursor=`. One R2 call. */
+async function diskNames(
+  request: Request,
+  url: URL,
+  egress: AgentEgress,
+): Promise<Response> {
+  if (request.method !== "GET")
+    throw new HttpError({ status: 405, type: "method", message: "GET" });
+  const prefix = prefixOf(egress.of.runnerId);
+  const cursor = url.searchParams.get("cursor");
+  const page = await egress.folders.list({
+    prefix,
+    limit: LIST_PAGE,
+    ...(cursor === null ? {} : { cursor }),
+  });
+  return Response.json({
+    names: page.objects.map((o) => o.key.slice(prefix.length)),
+    cursor: page.truncated ? page.cursor : null,
+  });
+}
+
 /** One object of the agent's saved folder: read, written whole, or deleted. One R2 call. */
 async function disk(
   request: Request,
   url: URL,
   egress: AgentEgress,
 ): Promise<Response> {
+  if (url.pathname === "/disk/") return await diskNames(request, url, egress);
   const name = DISK_NAME.exec(url.pathname)?.[1];
   if (name === undefined) throw notServed();
   const key = prefixOf(egress.of.runnerId) + name;

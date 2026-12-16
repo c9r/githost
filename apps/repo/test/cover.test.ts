@@ -346,7 +346,10 @@ describe("a clone's cover", () => {
           .exec("SELECT reason FROM pack_garbage WHERE key = ?", key)
           .toArray(),
       ).toEqual([
-        { reason: "a cover dropped: a ref moved away from what it holds" },
+        {
+          reason:
+            "a cover dropped: a ref moved away from what it holds: refs/heads/base forced",
+        },
       ]);
       expect(CoverSql.selectCoverBuilding(c.sql)?.jobId).not.toBe(jobId);
     });
@@ -600,42 +603,46 @@ async function building(
   return cover;
 }
 
-describe("RepoService, relaying a clone that waits for its cover", () => {
-  it("sends the negotiation at once, then the cover's pack with its length", async () => {
+describe("RepoService, a clone with no cover ready", () => {
+  it("has the engine build it while a cover is asked for, then streams the cover once it's ready", async () => {
     await messy(971, []);
     const concats: ConcatRequest[] = [];
-    const read = answerReader(await relayed(971, concatOnly(concats)));
-    expect(await read.line()).toEqual({ stream: NEGOTIATED });
-    const cover = await building(971);
+    const engine = concatOnly(concats);
+    const uploads: unknown[] = [];
+    const withUpload: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        uploadPack: (_, head) => {
+          uploads.push(head);
+          return Promise.resolve({
+            kind: "whole",
+            body: streamOf("the engine's clone"),
+            forgotten: [],
+          });
+        },
+      },
+    };
+    // RepoService asks for no lines: a clone never waits on a cover (a repository pushed to faster
+    // than one is built would never be served), so the engine builds this one, as before covers.
+    const first = answerReader(await relayed(971, withUpload));
+    expect(await first.line()).toEqual({ engine: { bytes: 0, sideband: 0 } });
+    expect(await first.line()).toEqual({ pack: true });
+    expect(await first.rest()).toBe("the engine's clone");
+    expect(uploads).toHaveLength(1);
     expect(concats).toEqual([]);
+    // The cover it asked for, built: the next clone streams it, with its length.
+    const cover = await building(971);
     await finish(971, cover.jobId, {
       ok: true,
       kind: "cover",
       value: { key: cover.key, objects: 25, bytes: 2500 },
     });
-    let line = await read.line();
-    while (typeof line === "object" && line !== null && "progress" in line)
-      line = await read.line();
-    expect(line).toEqual({ pack: true, bytes: 2500 });
-    expect(await read.rest()).toBe("PACK the cover");
+    const next = answerReader(await relayed(971, withUpload));
+    expect(await next.line()).toEqual({ stream: NEGOTIATED });
+    expect(await next.line()).toEqual({ pack: true, bytes: 2500 });
+    expect(await next.rest()).toBe("PACK the cover");
     expect(concats.map((c) => c.packs)).toEqual([[cover.key]]);
-  });
-
-  it("relays the error when the cover couldn't be built, and asks no engine for a pack", async () => {
-    await messy(972, []);
-    const concats: ConcatRequest[] = [];
-    const read = answerReader(await relayed(972, concatOnly(concats)));
-    expect(await read.line()).toEqual({ stream: NEGOTIATED });
-    const cover = await building(972);
-    await finish(972, cover.jobId, { ok: false, error: "out of disk" });
-    let line = await read.line();
-    while (typeof line === "object" && line !== null && "progress" in line)
-      line = await read.line();
-    expect(line).toEqual({
-      error:
-        "githost: the pack for this clone couldn't be built (engine: out of disk); try again",
-    });
-    expect(await read.rest()).toBe("");
-    expect(concats).toEqual([]);
+    expect(uploads).toHaveLength(1);
   });
 });
