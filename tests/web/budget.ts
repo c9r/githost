@@ -7,7 +7,7 @@
 //   - a page wasn't requested at all (a ceiling nobody measured),
 //   - a request went past its page's ceiling, or
 //   - a page, requested again after the worst-case seeding (more repositories than a page holds,
-//     long feeds, many issues and notifications), costs more than it did on the same URL before.
+//     long feeds, many issues and notifications), costs over MORE_TO_SHOW more than it did before.
 // A stranger's profile from the named cache is held to CACHE_HIT; a miss to its page's ceiling plus
 // the cache's two calls. A stranger's page of a public repository, forwarded to the cache-enabled
 // entrypoint (apps/web/src/lib/stranger-pages.ts), is held to PAGES_FORWARD in the default entry,
@@ -29,7 +29,20 @@ const PAGES_FORWARD = 3;
 const ISLAND_FILE = "../components/docs/DocsHeader.astro";
 const ISLANDS = new Map([["/_server-islands/DocsHeader", ISLAND_FILE]]);
 
-/** Each page's ceiling, by its file under apps/web/src/pages. A page not listed fails. */
+/**
+ * What a page may cost more on the same URL once there is more to show: a read it makes only when
+ * something is there or past one page (who the new rows name, the totals past a full ref picker).
+ * The worst case seeds over a hundred of everything, so a call per item is far past this.
+ */
+const MORE_TO_SHOW = 2;
+
+/**
+ * Each page's ceiling, by its file under apps/web/src/pages. A page not listed fails.
+ *
+ * Measured again on 2026-12-15, on serve:system: web asks the directory, the Repo, the Tenant and
+ * the Account itself, where one gateway call used to answer, so a page counts one to eight more. The
+ * notes beside the numbers say what a page asks for, and some of their sums are the gateway's.
+ */
 export const CEILINGS: Record<string, number> = {
   // A person's public profile, for a stranger: the page-view limit, the account, its public view and
   // its Tenant's repositories, plus the edge cache.
@@ -43,7 +56,7 @@ export const CEILINGS: Record<string, number> = {
   "404.astro": 2,
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
-  "[org].astro": 5,
+  "[org].astro": 7,
   "[owner]/[repo]/actions/index.astro": 8, // +1 one workflow's file, for Run workflow (writers); a run by hand +1
   "[owner]/[repo]/actions/jobs/[id].astro": 11, // +4 for a job that wrote a step summary: the summary, then its Markdown rendered as a comment's is (at most 3: link facts, accounts, the render)
   "[owner]/[repo]/actions/runs/[id].astro": 8, // +1 the run's artifacts (one page)
@@ -55,18 +68,20 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/actions/runs/[id]/artifacts/[artifact].ts": 4,
   "[owner]/[repo]/actions/runs/[id]/job/[job].ts": 2,
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
-  "[owner]/[repo]/branches.astro": 8, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name
-  "[owner]/[repo]/queue/[...branch].astro": 5, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
-  "[owner]/[repo]/releases/index.astro": 5, // GET …/releases as html+json (notes rendered in the same call), plus the shell's and page's fixed calls
-  "[owner]/[repo]/releases/tag/[...tag].astro": 6, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
-  "[owner]/[repo]/people.astro": 5, // GET …/collaborators?affiliation=all (a page of 100 with sources, one call), plus the shell's and page's fixed calls
-  "[owner]/[repo]/tags.astro": 5, // GET /api/repos/:repo/tags (tags, dates and releases in one call), plus the shell's and page's fixed calls
-  "[owner]/[repo]/blame.astro": 8, // the repository and its refs (the branch picker), the blob, its blame, its highlighting, the header's open pull request count, plus the shell's fixed calls (was 7, with no picker)
-  "[owner]/[repo]/blob.astro": 9, // the repository's refs (the branch picker, +1), the blob, its highlighting, and the latest commit that touched it (one history call, limit 1), the viewer's watches here (Watch), plus the shell's fixed calls
+  "[owner]/[repo]/blob/[...path].ts": 5, // GitHub's address: the repository (2) and the refs it starts with (1), plus the shell's fixed calls; a commit or HEAD asks nothing
+  "[owner]/[repo]/tree/[...path].ts": 5,
+  "[owner]/[repo]/branches.astro": 11, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name
+  "[owner]/[repo]/queue/[...branch].astro": 6, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
+  "[owner]/[repo]/releases/index.astro": 9, // GET …/releases as html+json (notes rendered in the same call), plus the shell's and page's fixed calls
+  "[owner]/[repo]/releases/tag/[...tag].astro": 10, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
+  "[owner]/[repo]/people.astro": 6, // GET …/collaborators?affiliation=all (a page of 100 with sources, one call), plus the shell's and page's fixed calls
+  "[owner]/[repo]/tags.astro": 7, // GET /api/repos/:repo/tags (tags, dates and releases in one call), plus the shell's and page's fixed calls
+  "[owner]/[repo]/blame.astro": 11, // the repository and its refs (the branch picker), the blob, its blame, its highlighting, the header's open pull request count, plus the shell's fixed calls (was 7, with no picker)
+  "[owner]/[repo]/blob.astro": 10, // the repository's refs (the branch picker, +1), the blob, its highlighting, and the latest commit that touched it (one history call, limit 1), the viewer's watches here (Watch), plus the shell's fixed calls
   "[owner]/[repo]/commit/[oid].astro": 11, // +1 the slice of check runs Load more opened (checks_after), +1 repo's roll-up (…/ci/states) when one page doesn't hold them; the commit, its check runs (…/ci/commits/:oid/checks?order=state) and combined status (…/status), the people they name, the pull request it landed, plus the shell's fixed calls (was 10 before the checks were read: +1, the people)
   "[owner]/[repo]/commits.astro": 9, // refs, the page of history, the listed commits' checks rolled up (…/ci/states, one call), plus the shell's and page's fixed calls (was 8 while the checks were a gap)
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
-  "[owner]/[repo]/index.astro": 13, // the Overview: who is added directly, repo (with its description), refs, the ref log (30), open pulls (100), the README, the status-and-projects summary, the status rendered, the read marker, the watches, plus the shell's fixed calls (was 10, when a root was one or the other)
+  "[owner]/[repo]/index.astro": 15, // the Overview: who is added directly, repo (with its description), refs, the ref log (30), open pulls (100), the README, the status-and-projects summary, the status rendered, the read marker, the watches, plus the shell's fixed calls (was 10, when a root was one or the other)
   "[owner]/[repo]/record/[...path].astro": 3, // where the Record tab's pages were: a 301, past the shell's fixed calls
   // The Projects page (lib/board-page.ts), every project's or one's: the shell's and the repository's
   // fixed calls, the board, the projects for the picker, then the issue folder's README (or, with no
@@ -75,89 +90,84 @@ export const CEILINGS: Record<string, number> = {
   // /projects. Filters, swimlanes and the list are drawn from the same board read.
   "[owner]/[repo]/projects/index.astro": 9,
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
-  "[owner]/[repo]/issues/[...path].astro": 7, // an issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare assignee is), the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
+  "[owner]/[repo]/issues/[...path].astro": 9, // an issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare assignee is), the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
   // The older board address: a 301, or the board (9, above) of a folder named board or overview.
   "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
-  "[owner]/[repo]/issues/index.astro": 10,
-  "[owner]/[repo]/issues/new.astro": 7,
-  "[owner]/[repo]/log.astro": 7, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
-  "[owner]/[repo]/pull/[n]/commits.astro": 7, // 5, +1 the last page (the newest), +1 the slice Load more opened
-  "[owner]/[repo]/pull/[n]/files.astro": 8, // +1 a later page of line comments (comments_page, only then); +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
-  "[owner]/[repo]/pull/[n]/index.astro": 11, // +1 the head's check roll-up when it has more than 100 check runs; repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)
+  "[owner]/[repo]/issues/[n].astro": 10, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
+  "[owner]/[repo]/issues/index.astro": 11,
+  "[owner]/[repo]/issues/new.astro": 8,
+  "[owner]/[repo]/log.astro": 8, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
+  "[owner]/[repo]/pull/[n]/commits.astro": 9, // 5, +1 the last page (the newest), +1 the slice Load more opened
+  "[owner]/[repo]/pull/[n]/files.astro": 9, // +1 a later page of line comments (comments_page, only then); +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
+  "[owner]/[repo]/pull/[n]/index.astro": 15, // +1 the head's check roll-up when it has more than 100 check runs; repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)
   "[owner]/[repo]/pulls/index.astro": 9, // repo, the page, open and closed counts, and for "Compare & pull request" refs, the ref log (30) and the open pulls (100), plus the shell's fixed calls
   "[owner]/[repo]/reviews/[id].astro": 2,
   "[owner]/[repo]/reviews/index.astro": 2,
-  "[owner]/[repo]/runs/[id].ts": 3,
-  "[owner]/[repo]/archive/[...file].ts": 3, // the shell's 2, the stream
+  "[owner]/[repo]/runs/[id].ts": 5,
+  "[owner]/[repo]/invitations.astro": 5, // the caller's pending repository invitations (one call); answering is one more, then a redirect
+  "[owner]/[repo]/search.astro": 7, // the repository (2), and a code or commit search (1) or an issue search (3), plus the shell's fixed calls
+  "[owner]/[repo]/settings/access.astro": 11, // +1 pending invitations, to those who manage access
   "[owner]/[repo]/compare/[...spec].ts": 2, // a redirect: the shell's
-  "[owner]/[repo]/raw.ts": 3, // the shell's 2, the stream
   "[owner]/[repo]/releases/download/[...path].ts": 6, // the shell's 2, the repository (2), its release, the stream
   "[owner]/[repo]/similar.ts": 5, // the shell's 2, the repository (2), the similar issues
-  "[owner]/[repo]/invitations.astro": 3, // the caller's pending repository invitations (one call); answering is one more, then a redirect
-  "[owner]/[repo]/search.astro": 5, // the repository, the header's open pull request count, one search
-  "[owner]/[repo]/settings/access.astro": 9, // +1 pending invitations, to those who manage access
   "[owner]/[repo]/settings/actions.astro": 7, // the branches page's calls, plus the secrets' names and a page of variables, and the variable being changed or a write
   "[owner]/[repo]/settings/branches/index.astro": 4,
-  "[owner]/[repo]/settings/branches/[...pattern].astro": 6, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
+  "[owner]/[repo]/settings/branches/[...pattern].astro": 7, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
   "[owner]/[repo]/settings/index.astro": 6,
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
-  "[owner]/[repo]/watch.ts": 4,
-  "[owner]/[repo]/tree.astro": 12, // the root lists who is added directly (+1); at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
-  "activity.astro": 3,
-  "agents/[...name].astro": 8, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
+  "[owner]/[repo]/watch.ts": 6,
+  "[owner]/[repo]/tree.astro": 14, // the root lists who is added directly (+1); at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
+  "activity.astro": 5,
+  "agents/[...name].astro": 16, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
-  "agents/[...name]/sessions/[id].astro": 7,
-  "agents/index.astro": 6, // +1 your organizations, for the Yours · <org> switcher (4b); +1 the agents you started, with their session state
-  "orgs/[org]/settings/runners/index.astro": 5, // the org, its runners, plus the shell's (registering adds one write)
-  "orgs/[org]/settings/runners/[id].astro": 4, // the org, the runner, plus the shell's
-  "settings/runners/index.astro": 4, // the runners, plus the shell's (registering adds one write)
-  "settings/runners/[id].astro": 3, // the runner, plus the shell's (a write redirects before it)
-  "index.astro": 8, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts). Only when nothing waits on you, the first run's two: your repositories and your agents (GET /repos, GET /api/v3/user/agents), fixed whatever the data
-  "new.astro": 4,
-  "notifications/index.astro": 5, // 4, +1 the threads with no repository (GET /api/v3/user/notices: messages, account notices) on the first page
-  "notifications/[id].astro": 5, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
-  "orgs/[org]/agents.astro": 4, // the org (who you are in it) and its agents, plus the shell's fixed calls
-  "orgs/[org]/people.astro": 5,
-  "orgs/[org]/invitation.astro": 3, // the caller's pending memberships (one call); answering is one more, then a redirect
-  "orgs/[org]/settings.astro": 9, // 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans, +1 pending invitations
-  "orgs/[org]/teams/index.astro": 4,
-  "orgs/index.astro": 3,
-  "pulls.astro": 3,
+  "agents/[...name]/sessions/[id].astro": 9,
+  "agents/index.astro": 10, // +1 your organizations, for the Yours · <org> switcher (4b); +1 the agents you started, with their session state
+  "orgs/[org]/settings/runners/index.astro": 8, // the org, its runners, plus the shell's (registering adds one write)
+  "orgs/[org]/settings/runners/[id].astro": 8, // the org, the runner, plus the shell's
+  "settings/runners/index.astro": 6, // the runners, plus the shell's (registering adds one write)
+  "settings/runners/[id].astro": 6, // the runner, plus the shell's (a write redirects before it)
+  "index.astro": 11, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts). Only when nothing waits on you, the first run's two: your repositories and your agents (GET /repos, GET /api/v3/user/agents), fixed whatever the data
+  "new.astro": 6,
+  "notifications/index.astro": 8, // 4, +1 the threads with no repository (GET /api/v3/user/notices: messages, account notices) on the first page
+  "notifications/[id].astro": 6, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
+  "orgs/[org]/agents.astro": 9, // the org (who you are in it) and its agents, plus the shell's fixed calls
+  "orgs/[org]/people.astro": 7,
+  "orgs/[org]/invitation.astro": 5, // the caller's pending memberships (one call); answering is one more, then a redirect
+  "orgs/[org]/settings.astro": 14, // with a team open, its id, members and their names; 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans, +1 pending invitations
+  "orgs/[org]/teams/index.astro": 6, // the org (directory, account, who you are in it), its teams, plus the shell's fixed calls
+  "orgs/index.astro": 4,
+  "pulls.astro": 5,
   "r/[...path].ts": 2,
-  "repos.astro": 4,
+  "repos.astro": 7,
   "reviews.astro": 2,
   // The search (one call), and, when a line links to your repositories, your repositories.
-  "search/index.astro": 4,
+  "search/index.astro": 7, // an issue search that names a repository: the directory, whether you read it, the reviews, then their people and repositories
   "seen.ts": 3, // +1: moving the feed marker (PUT /user/marks)
-  "settings/agents.astro": 3,
+  "settings/agents.astro": 7,
   // The owner's connector: the shell's 2, then one call (the list, or a revoke that redirects).
-  "settings/connections.astro": 3,
+  "settings/connections.astro": 4,
   // The shell's 2, then the sealed request's view; an answer that's refused, then shows it again (+1).
   "connect.astro": 4,
   "organizations/new.astro": 4, // making one: the organization, then its base role, plus the shell's 2
-  // The deleted repositories: the shell's 2, your account, the list; a restore instead of the list.
-  "settings/repositories.astro": 4,
-  "orgs/[org]/settings/repositories.astro": 6, // the same, plus the org and who you are in it
-  // Sign-in (src/signin/): the shell's 2, then the instance's settings (and a form's one write).
-  "settings/instance/sign-in.astro": 4,
+  // Sign-in (src/signin/): the shell's 2, the instance's settings and who its invites and links
+  // name; a new sign-in link is made, then shown on the page itself (+1).
+  "settings/instance/sign-in.astro": 6,
   // The shell's 2, the person's identities, the enabled providers.
   "settings/sign-in.astro": 4,
   "settings/index.astro": 2,
   // Every watch you keep (one Inbox DO read; the first 100), plus the shell's fixed calls; Unwatch adds its one write.
-  "settings/watching.astro": 4,
+  "settings/watching.astro": 5,
   // The shell's 2, then four reads in parallel (the instance's push key, devices, watches, mutes);
   // a form's one write (two for a mute: mute, then read) redirects before them.
-  "settings/notifications.astro": 6,
+  "settings/notifications.astro": 7,
   // The service worker's renewal: the session's calls, then one Inbox write.
   "settings/notifications/renew.ts": 3,
   "settings/plan.astro": 3, // where Billing was: a 301, past the shell's fixed calls
   "settings/billing.astro": 3, // GET /api/v3/user/plan (plans), plus the shell's fixed calls; without plans a 404 at 2
-  "settings/profile.astro": 3,
+  "settings/profile.astro": 4,
   "settings/tokens.astro": 12, // a form revoking the agents a token made: a call each, at most 10 (AGENTS_PICKED), plus the shell's; making a token: your organizations (2), the repositories named, the token, the list (2), plus the shell's
-  // The enabled providers, and a token sign-in's one call.
   // The public front page: one instance read. Signed out it's served at / (counted there); signed in,
   // /-/front adds the shell's 2.
   "-/front.astro": 3,
@@ -175,12 +185,18 @@ export const CEILINGS: Record<string, number> = {
   // The docs' header, a server island the prerendered pages ask for: signed in, the shell's two
   // calls (who, the unread dot); signed out, none.
   [ISLAND_FILE]: 2,
+  // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
+  "join/claim.astro": 3,
+  "join/refused.astro": 2,
+  "orgs/[org]/settings/repositories.astro": 8,
+  "settings/repositories.astro": 6,
+  // Downloads, and deleted repositories to restore: the shell's 2, then what each file's header says.
+  "[owner]/[repo]/archive/[...file].ts": 4,
+  "[owner]/[repo]/raw.ts": 4,
   "signin.astro": 2,
   // A provider sign-in's own steps: who's asking (2), then the enabled providers.
   "join.astro": 3,
-  "join/claim.astro": 3,
   "join/link.astro": 3,
-  "join/refused.astro": 2,
 };
 
 /** Pages prerendered at build time: served as static assets, never invoking the Worker, so they
@@ -342,7 +358,7 @@ export function budgetRecorder(pagesDir: string) {
         over.push(`${method} ${url}: ${n} > ${CEILINGS[file]} (${file})`);
       const k = `${method} ${url}`;
       if (phase === "before") byUrl.set(k, Math.max(byUrl.get(k) ?? 0, n));
-      else if (byUrl.has(k) && n > byUrl.get(k)!)
+      else if (byUrl.has(k) && n > byUrl.get(k)! + MORE_TO_SHOW)
         grew.push(`${k}: ${byUrl.get(k)} → ${n} with more data (${file})`);
     },
     /** GET URLs seen so far, to request again after the worst-case seeding. */

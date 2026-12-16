@@ -979,7 +979,16 @@ class TenantDomain extends DurableObject<Env> {
           !Number.isSafeInteger(body.actorId)
         )
           return contract("actorId must be an account id");
-        return json(ReachOps.expandTeams(context, body.slugs, body.actorId));
+        const after = body.after ?? 0;
+        if (
+          typeof after !== "number" ||
+          !Number.isSafeInteger(after) ||
+          after < 0
+        )
+          return contract("after must be an answer's next");
+        return json(
+          ReachOps.expandTeams(context, body.slugs, body.actorId, after),
+        );
       }
       case "GET /reach/teams": {
         TenantAuth.requireInsideOrAdmin(access);

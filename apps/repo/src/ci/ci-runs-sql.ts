@@ -31,7 +31,7 @@ type WorkflowRow = {
   readonly workflowId: number;
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: Ci.WorkflowState;
   readonly createdAt: number;
   readonly updatedAt: number;
 };
@@ -85,6 +85,47 @@ function selectWorkflow(
     )
     .toArray()[0];
   return row === undefined ? undefined : fromWorkflowRow(repoId, row);
+}
+
+function workflowAt(
+  sql: SqlStorage,
+  repoId: number,
+  path: string,
+): Ci.WorkflowVal | undefined {
+  const row = sql
+    .exec<WorkflowRow>(
+      "SELECT " + WORKFLOW_COLUMNS + " FROM ci_workflows WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromWorkflowRow(repoId, row);
+}
+
+/** The paths of the workflows that are off. */
+function disabledPaths(sql: SqlStorage): ReadonlySet<string> {
+  return new Set(
+    sql
+      .exec<{ path: string }>(
+        "SELECT path FROM ci_workflows WHERE state != 'active'",
+      )
+      .toArray()
+      .map((r) => r.path),
+  );
+}
+
+function setWorkflowState(
+  sql: SqlStorage,
+  path: string,
+  state: Ci.WorkflowState,
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_workflows SET state = ?, updated_at = ? WHERE path = ? AND state != ?",
+    state,
+    now,
+    path,
+    state,
+  );
 }
 
 /** Workflows by id after `after`, at most `limit`. */
@@ -803,6 +844,9 @@ export {
   MAX_JOBS_PAGE,
   registerWorkflow,
   selectWorkflow,
+  workflowAt,
+  disabledPaths,
+  setWorkflowState,
   countWorkflows,
   selectWorkflows,
   insertRun,

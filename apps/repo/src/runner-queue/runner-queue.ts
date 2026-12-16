@@ -41,6 +41,8 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
   readonly diskFree: number | null;
+  /** Whether it can keep a budget, as it last reported; null until it has. */
+  readonly budgets: boolean | null;
 }
 
 function runnerQueueObjectName(ref: RunnerQueueRef): string {
@@ -62,11 +64,12 @@ type Goal =
   | { readonly repo: string; readonly number: number }
   | { readonly repo: string; readonly path: string };
 
-/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. */
+/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it. */
 interface JobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
+  readonly budget: boolean;
 }
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
@@ -129,7 +132,8 @@ type EnqueueRefusal =
   | "busy"
   | "no-session"
   | "session-exists"
-  | "ended";
+  | "ended"
+  | "no-plugin";
 
 /** 201 `{ jobId }`; a refusal is 409 with its type. */
 interface EnqueueAnswer {
@@ -219,6 +223,8 @@ interface Report {
     readonly bytes: number;
   }[];
   readonly disk_free?: number | undefined;
+  /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
+  readonly budgets: boolean;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */

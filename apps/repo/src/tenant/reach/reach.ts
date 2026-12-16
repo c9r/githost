@@ -168,8 +168,8 @@ const MAX_WHICH = 100;
 
 /** The most teams one `/reach/teams/expand` expands (more is 422): main's MAX_TEAMS. A write's parse keeps its first ones. */
 const MAX_MENTION_TEAMS = 10;
-/** The most members it answers per team; past it, `truncated` (main's TEAM_MEMBERS). */
-const MAX_TEAM_MENTION_MEMBERS = 50;
+/** The most members one answer carries; `next` leads to the rest. */
+const MAX_TEAM_MENTION_PAGE = 100;
 
 /**
  * `POST /reach/roles`: who can do what on which of this Tenant's repositories, for an Inbox's settle
@@ -253,25 +253,22 @@ interface TeamsWhichAnswer {
 }
 
 /**
- * `POST /reach/teams/expand`: the members of at most MAX_MENTION_TEAMS teams, by slug, in one call
- * (notify expanding an event's team mentions: one call per event, however many teams it names).
+ * `POST /reach/teams/expand`: whom at most MAX_MENTION_TEAMS teams, by slug, hold between them, a
+ * page at a time (notify telling a text's team mentions): someone on two of them is there once.
  */
 interface TeamsExpandBody {
   readonly slugs: readonly string[];
   /** Who wrote the mention: the teams expand only for the org's member. */
   readonly actorId: number;
+  /** The last page's `next`; absent for the first. */
+  readonly after?: number | undefined;
 }
 
-/** Each team this org has among the slugs, with at most MAX_TEAM_MENTION_MEMBERS of its members. */
 interface TeamsExpandAnswer {
-  readonly teams: readonly {
-    readonly slug: string;
-    readonly teamId: number;
-    /** Account ids, ascending; the first MAX_TEAM_MENTION_MEMBERS. */
-    readonly members: readonly number[];
-    /** True when the team has more members than it answered. */
-    readonly truncated: boolean;
-  }[];
+  /** Account ids, ascending, at most MAX_TEAM_MENTION_PAGE. */
+  readonly members: readonly number[];
+  /** Ask again with this `after` for the rest; null at the end. */
+  readonly next: number | null;
 }
 
 /** `POST /reach/together`: two accounts. */
@@ -725,7 +722,7 @@ export {
   countedAs,
   countsAsOf,
   MAX_MENTION_TEAMS,
-  MAX_TEAM_MENTION_MEMBERS,
+  MAX_TEAM_MENTION_PAGE,
   MAX_BULK_GRANTS,
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,

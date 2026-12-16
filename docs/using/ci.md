@@ -139,7 +139,7 @@ named **Invalid workflow file**, failed, whose log lists every error as
 | Key | Supported | Notes |
 |---|---|---|
 | `name` | yes | Defaults to the file's path. |
-| `on` | push, pull_request, merge_group, workflow_dispatch | See [Triggers](#triggers). |
+| `on` | push, pull_request, merge_group, workflow_dispatch, schedule, issues, issue_comment | See [Triggers](#triggers). |
 | `env` | yes | Strings, numbers and booleans (become strings). May use `${{ }}`. |
 | `defaults.run` | `shell`, `working-directory` | |
 | `jobs` | yes | |
@@ -168,8 +168,43 @@ even by YAML 1.1 tools that make it `true`.
 - **workflow_dispatch**: `inputs` with `description`, `required`, `default`, and `type`
   `string`, `boolean`, `number`, `choice` (with `options`) or `environment`. Missing required
   inputs, values outside a choice's options, and unknown inputs fail the run with a message.
-- **Other GitHub events** (`schedule`, `issues`, `workflow_call`, ...) are accepted so
-  existing files parse, and never trigger here. An unknown event name is an error.
+- **schedule**: a list of `cron` lines, each with an optional `timezone` (`Europe/Berlin`; UTC
+  without one). Runs can be at most every five minutes, and GitHub's syntax is the one read: no
+  `@daily`. `github.event.schedule` is the line that fired. See
+  [Schedules and issues](#schedules-and-issues).
+- **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
+  requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
+- **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
+  are accepted so existing files parse, and don't start anything yet. An unknown event name is an
+  error.
+
+#### Schedules and issues
+
+These run the **default branch's** workflow files at its last commit, so a workflow starts
+listening once it's on the default branch.
+
+- **Who a scheduled run is for:** whoever pushed the last change to that `cron` line, or whoever made
+  its branch the default. After a backup is restored it can be the repository's owner, because
+  githost doesn't go back through a long history to find out.
+- **When that account loses access or retires,** its schedules keep running in its name for now. A
+  retired agent's are meant to pass to whoever made it, and that isn't built. Until then, change the
+  `cron` line to take one over. If the account no longer exists, each run fails and says so.
+- **A `cron` line pushed by a job never runs,** and shows as a failed run that says why. Otherwise a
+  job could start runs in someone else's name.
+- **A late run** happens once and is never made up for twice: after an outage, the next one is on
+  time.
+- **A schedule that can't be read** shows as a failed run that says why.
+- **What a job's own token does starts nothing,** so a workflow that comments on an issue doesn't
+  set itself off.
+- **In a public repository nobody has touched for 60 days,** scheduled workflows are turned off.
+  Changing the `cron`, or turning the workflow on, starts them again. CI's own runs don't count as
+  activity. A new fork's scheduled workflows start turned off too.
+- **Issues kept as files don't start `issues` or `issue_comment` workflows yet.** In a repository with a
+  `.githost/` directory that's every issue, however it's opened. A change to one that's pushed with git
+  runs `on: push` workflows as any push does; one made on the page or through the API starts nothing.
+
+To turn a workflow off or on: `PUT …/actions/workflows/<file>/disable` and `/enable`. While it's
+off nothing starts it, pushes included.
 
 Filter patterns follow GitHub's: `*` matches anything but `/`, `**` anything, `?` makes the
 preceding character optional, `+` repeats it, `[a-z]` is a class, `\` escapes, and a leading
@@ -631,6 +666,8 @@ the `ci` queue; `workflow_dispatch` comes through the API.
 | `pull_request` | the PR is `opened`, `synchronize`d (new head) or `reopened` | the PR's **head commit** / `refs/pull/<n>/head` |
 | `merge_group` | the merge queue asks for checks (`checks_requested`) on a group it formed | the group's merge commit / `refs/heads/gh-readonly-queue/<base>/...` |
 | `workflow_dispatch` | `POST …/actions/workflows/<file>/dispatches` | the tip of the `ref` asked for |
+| `schedule` | a `cron` line of a workflow on the default branch comes due | the default branch's tip / that branch |
+| `issues`, `issue_comment` | an issue or a conversation's comment changes, for the `types` a workflow on the default branch names | the default branch's tip / that branch |
 
 The runner reads every workflow file at that commit and runs the ones whose `on:` filters
 match (branches, tags, paths, PR `types`).
