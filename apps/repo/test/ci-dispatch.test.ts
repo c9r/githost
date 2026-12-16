@@ -14,6 +14,7 @@ import * as RecordEvent from "../src/events/record.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as ReleasesSql from "../src/releases/releases-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import { ALARM_BUDGETS } from "../src/routes.ts";
 import {
@@ -420,6 +421,126 @@ describe("ci/dispatch", () => {
         pr: { ...pr("opened").pr, number: 2, fork: true },
       },
     ]);
+  });
+
+  it("starts a release's workflows at its tag's commit, once for each of GitHub's actions, with GitHub's release body", async () => {
+    const w = await world();
+    const OUT = ".github/workflows/out.yml";
+    const PRE = ".github/workflows/pre.yml";
+    w.files = [
+      workflow({ on: { release: null } }),
+      workflow({ on: { release: { types: ["released"] } } }, OUT),
+      workflow({ on: { release: { types: ["prereleased"] } } }, PRE),
+      workflow({ on: ["push"] }, LINT),
+    ];
+    await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        const sql = state.storage.sql;
+        // An annotated tag: the run is on the commit it names.
+        sql.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES ('refs/tags/v1.0.0', ?, ?)",
+          "c".repeat(40),
+          B,
+        );
+        const release = (tag: string, draft: boolean) =>
+          ReleasesSql.insert(sql, {
+            repoId: context.entity.repoId,
+            tag,
+            target: "main",
+            name: "First",
+            body: null,
+            draft,
+            prerelease: false,
+            author: person,
+            createdAt: 1,
+            publishedAt: draft ? null : 1,
+            latestAt: null,
+          });
+        const event = (
+          type: "releases.created" | "releases.published",
+          r: { readonly releaseId: number; readonly tag: string },
+          draft: boolean,
+        ) =>
+          state.storage.transactionSync(() =>
+            RecordEvent.event(
+              context,
+              {
+                type,
+                actor: person,
+                subject: { kind: "release", id: String(r.releaseId) },
+                payload: {
+                  releaseId: r.releaseId,
+                  tag: r.tag,
+                  was: { draft, prerelease: false },
+                },
+              },
+              Date.now(),
+              byOf(context.sql, "writer"),
+            ),
+          );
+        // A draft's `created` starts nothing, nor does a release whose tag isn't there.
+        event("releases.created", release("v2.0.0", true), true);
+        const made = release("v1.0.0", false);
+        event("releases.created", made, false);
+        event("releases.published", made, false);
+      },
+    );
+    const sent = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ body: string; eventId: string }>(
+          "SELECT body, event_id AS eventId FROM ci_dispatches ORDER BY created_at, rowid",
+        )
+        .toArray()
+        .map((r): unknown => [
+          r.eventId.replace(/^e\d+/, "e"),
+          JSON.parse(r.body),
+        ]),
+    );
+    const at = (action: string) => ({
+      event: "release",
+      sha: B,
+      ref: "refs/tags/v1.0.0",
+      action,
+    });
+    expect(sent).toEqual([
+      ["e.created", at("created")],
+      ["e.published", at("published")],
+      ["e.released", at("released")],
+    ]);
+    await drive(w);
+    // The workflow with no types runs for each; `released` for its own; nothing for push's.
+    expect(await allRuns(w)).toEqual([
+      [CI, "queued", null],
+      [CI, "queued", null],
+      [CI, "queued", null],
+      [OUT, "queued", null],
+    ]);
+    const run = await runNow(w);
+    expect(run).toMatchObject({
+      event: "release",
+      headOid: B,
+      headBranch: "v1.0.0",
+    });
+    const plan = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ github: string; branch: string | null }>(
+          "SELECT github, branch FROM ci_plans WHERE run_id = ?",
+          run.runId,
+        )
+        .one(),
+    );
+    // The run names the tag, as GitHub's head_branch does, but its jobs' checkout is detached: a
+    // `git push` from it makes no branch of the tag's name.
+    expect(plan.branch).toBeNull();
+    expect(JSON.parse(plan.github)).toMatchObject({
+      event: {
+        action: "released",
+        release: { tag_name: "v1.0.0", name: "First", draft: false },
+      },
+    });
   });
 
   it("reads a fork pull's commit with the fork's packs borrowed, for its own run alone", async () => {

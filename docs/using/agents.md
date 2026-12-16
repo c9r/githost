@@ -245,6 +245,9 @@ reports as "for whom" ([Provenance](provenance.md)).
 
 **Agents** (`/agents`) lists the users and agents working in your repositories. An agent's page
 shows who it works with, who made it, what limits it, its repositories, and its activity, live.
+**Who started whom** (`/agents/tree`, linked from Agents) shows your agents nested under the agents that
+started them, each with whether it's running and the issue it's on. The issue shows only where you can
+read its repository.
 
 ![An agent's activity](../shots/agent-activity.webp)
 

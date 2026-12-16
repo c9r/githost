@@ -116,7 +116,7 @@ const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next =
       <Pagination label="Agents pages" previous={agentLinks.previous} following={agentLinks.next} />
     </section>}
     {index.moreOthers && <p class="ag-foot">Other people's agents may work in {org === null ? "your" : `${owner.login}'s`} repositories too. This page reads only some of them.</p>}
-    {org !== null && <p class="ag-foot ink-links"><a href={orgPeoplePath(org.org)}>People in {org.org}</a></p>}
+    {!everyone && <p class="ag-foot ink-links"><a href={org !== null ? `/agents/tree?org=${encodeURIComponent(org.org)}` : "/agents/tree"}>Who started whom</a>{org !== null && <> · <a href={orgPeoplePath(org.org)}>People in {org.org}</a></>}</p>}
     {index.users !== null && <section aria-labelledby="people-h" class="ag-sec">
       <h2 id="people-h" class="ag-h">Users <span class="ag-n">{countOf(humans.length, usersOne)}</span></h2>
       {humans.length === 0 && usersLinks.next !== undefined ? <p class="ag-note">None on this page. <a href={usersLinks.next}>Next</a> has more.</p> : (

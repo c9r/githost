@@ -15,6 +15,7 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
@@ -138,6 +139,20 @@ function applyRefs(
         ? [c.new]
         : [],
     ),
+  );
+  // What a clone may be given changed (clone-carries.md, step 2): a kept tip's commits, or a ref
+  // that may now reach into a hidden pack. A push's check never sees a hidden pack.
+  ReclaimOps.noteHidden(
+    access.context.sql,
+    {
+      kept: commands.some(
+        (c, i) => results[i]?.ok === true && RefsSql.keeps(c),
+      ),
+      moved:
+        write.visibleOnly !== true &&
+        commands.some((c, i) => results[i]?.ok === true && c.new !== ZERO_OID),
+    },
+    now,
   );
   if (first) chooseDefault(access, results, write, now);
   // An update let past its branch's rule is in the audit log with it.

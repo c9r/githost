@@ -207,7 +207,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "Reclaim's state, for measurements and operators, after the caller and auth's site-admin (1): the directory's repository (1), repo's GET /packs/reclaim with S(api, reclaim-state) for the caller (1). 200 {packs (the first 200, oldest first, each with what the last scan found), packs_total, bytes_total, live_total, scanned_at, due_at, job, collect, cap, error, why}; 404 for no such repository.",
+      "Reclaim's state, for measurements and operators, after the caller and auth's site-admin (1): the directory's repository (1), repo's GET /packs/reclaim with S(api, reclaim-state) for the caller (1). 200 {packs (the first 200, oldest first, each with what the last scan found, whether it's hidden and whether it's marked), packs_total, bytes_total, live_total, scanned_at, due_at, job, collect, cap, error, why}; 404 for no such repository.",
   },
   {
     aspect: "admin",
@@ -389,6 +389,15 @@ const ADMIN_ROUTES: readonly Route[] = [
  * limiter call instead of the caller's three; signing S(api, reads) is local.
  */
 const REST_ROUTES: readonly Route[] = [
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS,
+    summary:
+      "The API's root, as GitHub's: where its main resources are. gh reads it for the credential's headers (gh auth status).",
+  },
   {
     aspect: "rest",
     method: "GET",
@@ -669,9 +678,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/api/v3/orgs/:org",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2 + 4,
+    subrequests: CALLER_CALLS + 3 + 4,
     summary:
-      "{default_repository_permission: none|read|write|admin} (owners; other fields 422): org-v3 patchOrg (≤6: the org from the directory, the Tenant's PUT /reach/base on the caller's seal, then rest getOrg's 4 for the answer).",
+      "{name?, description?, default_repository_permission?: none|read|write|admin, members_can_create_*: false} (owners; any other field, or another value of a fixed one, 422 and named, with nothing changed): org-v3 patchOrg (≤7: the org from the directory, auth's PATCH / for name and description on the caller's seal, the Tenant's PUT /reach/base on it, then rest getOrg's 4 for the answer).",
   },
   {
     aspect: "rest",

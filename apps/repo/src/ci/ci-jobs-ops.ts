@@ -48,10 +48,11 @@ const CONCLUSIONS: readonly Ci.Conclusion[] = [
   "action_required",
 ];
 
-/** Why a job ends failed when its runner didn't say so: what its page shows. */
+/** Why a job ends when its runner didn't say so: what its page shows. Failed, unless it's `cancelled`. */
 interface Failure {
   readonly title: string;
   readonly why: string;
+  readonly cancelled?: true | undefined;
 }
 
 /** Text only people read (a title, a name): cut to MAX_NAME, never a reason to refuse a run. */
@@ -414,7 +415,7 @@ function writeJob(
   return after;
 }
 
-/** Job `job` of `run` ends failed, saying why, in its caller's transaction. */
+/** Job `job` of `run` ends failed, or cancelled, saying why, in its caller's transaction. */
 function failJob(
   access: Repo.ContextAccess,
   job: Ci.CheckVal,
@@ -428,7 +429,7 @@ function failJob(
     run,
     {
       status: "completed",
-      conclusion: "failure",
+      conclusion: failure.cancelled === true ? "cancelled" : "failure",
       completedAt: now,
       annotations: [
         {

@@ -272,7 +272,7 @@ describe("an agent that makes a repository", () => {
     });
     await addAgent(AGENT, PERSON, null);
     await addAgent(CHILD, PERSON, WHOLE);
-    await addAgent(ORG_AGENT, ORG, null);
+    await addAgent(ORG_AGENT, ORG, WHOLE);
   });
 
   it.each(["private", "public"])(

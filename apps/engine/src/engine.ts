@@ -1402,6 +1402,20 @@ export interface CodeStreams {
   rawdiff: { format: "diff" | "patch" };
 }
 
+/**
+ * What a clone may be given, of a reclaim job's roots and packs (program design/clone-carries.md,
+ * step 2). Absent: every root is visible and no pack hidden, as before it.
+ */
+export interface Split {
+  /**
+   * How many of the roots, from the first, a clone or fetch may reach (refs, pull request heads);
+   * the rest only keep what they reach (kept tips, drafts, decisions, the queue).
+   */
+  visible?: number;
+  /** Listed packs no clone or fetch is given. */
+  hidden?: string[];
+}
+
 /** A Container job: repo's pack maintenance, reported by queue (PackJobReport). */
 export type Job =
   /** Merge `merge` (of the live `keys`) into one pack stored under `key`. */
@@ -1414,20 +1428,25 @@ export type Job =
    * roots). EngineDomain streams it into the engine's body, so no Worker or Durable Object holds the
    * list, however many roots a repository has.
    */
-  | { kind: "scan"; rootsKey: string }
+  | ({ kind: "scan"; rootsKey: string } & Split)
   /**
    * Copy `pack`'s live entries into a new pack under `key`; what roots that moved since the
    * engine's record of this job reach that only `pack` holds goes into a pack under `extra`
    * (reclaim.rs collect). The engine keeps the job by `key`: the same job started again is
    * collected, never rewritten.
    */
-  | {
+  | ({
       kind: "rewrite";
       pack: string;
       rootsKey: string;
       key: string;
       extra: string;
-    }
+      /**
+       * Key for a pack of the live entries only roots past `visible` reach, which repo lists
+       * hidden: stored only when there are some. Only with `visible`.
+       */
+      kept?: string;
+    } & Split)
   /**
    * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check): every
    * object they reach that no live pack holds, named with its root. Writes nothing; an
@@ -1620,12 +1639,16 @@ export interface ScanResult {
     live: number;
     /** Bytes of entries nothing reaches. */
     unreachable: number;
+    /** Of `live`, the bytes only roots past `visible` reach. Absent from an engine before it. */
+    hidden?: number;
     /** Entries an older pack holds (exact). */
     duplicates: number;
   }[];
   reachable: number;
   /** Roots the engine couldn't find. */
   missing: number;
+  /** Whether it was asked for `hidden` (an engine before it never says). */
+  split?: boolean;
 }
 /** `objects: 0`: nothing of the pack is live, nothing stored. */
 export interface RewriteResult extends RepackResult {
@@ -1633,6 +1656,11 @@ export interface RewriteResult extends RepackResult {
   deduplicated: number;
   /** Packs of what roots that moved during the job reach that only the rewritten pack held. */
   extras: RepackResult[];
+  /**
+   * The pack of what only roots past `visible` reach, null when there was none: present only when
+   * the job asked for it (`kept`) and the engine knows how. Absent, the output holds it all.
+   */
+  kept?: RepackResult | null;
 }
 
 /**
