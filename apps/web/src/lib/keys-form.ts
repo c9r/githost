@@ -303,7 +303,7 @@ export function refusal(
       return {
         agent: `${agent} can't open ${at.repo}.`,
       };
-    case "agent-cant":
+    case "no-agent":
       return { agent: e.message + "." };
     case "sign-in-needed":
       return {

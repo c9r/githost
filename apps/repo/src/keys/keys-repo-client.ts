@@ -5,7 +5,8 @@ import type * as Keys from "./keys.ts";
 
 /** What a person sends: the same bodies, less whose the repository is, which Repo adds. */
 type Save = Omit<Keys.SaveBody, keyof Keys.Owner>;
-type Change = Partial<Omit<Keys.ChangeBody, keyof Keys.Owner>>;
+type Change = Pick<Keys.ChangeBody, "version"> &
+  Partial<Omit<Keys.ChangeBody, keyof Keys.Owner | "version">>;
 type Give = Omit<Keys.GiveBody, keyof Keys.Owner>;
 
 const keyPath = (ref: Keys.Ref): string => "/keys/" + String(ref.number);

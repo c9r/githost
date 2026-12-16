@@ -24,6 +24,7 @@ interface ApiEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
+  readonly KeysDomain: DurableObjectNamespace;
   /** D1, read only: names and listings (repo writes them). */
   readonly directory: D1Database;
   readonly facts: D1Database;
@@ -75,6 +76,8 @@ interface ApiBindings {
    * `webSocket` is the queue's channel a waiting take listens on.
    */
   readonly RunnerQueueDomain: { getByName(name: string): DomainStreamStub };
+  /** A repository's keys, for the engine's question on each use (runner/key-ops.ts). */
+  readonly KeysDomain: { getByName(name: string): DomainStub };
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
   readonly directory: D1Like;
   readonly AnonLimiter: ApiLimiter;

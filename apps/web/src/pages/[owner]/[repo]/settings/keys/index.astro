@@ -20,16 +20,17 @@ const name = found.detail.name;
 const shut = !viewerCan(found.detail, "secrets:write");
 if (shut) Astro.response.status = 403;
 const here = repoSettingsPath(name, "keys");
-const { keys, workflowSecrets } = shut ? { keys: [], workflowSecrets: false } : await keysList(services, found);
+const { keys, workflowSecrets, canSave } = shut ? { keys: [], workflowSecrets: false, canSave: false } : await keysList(services, found);
 const did = Astro.url.searchParams.get("did");
 // Only a key's own name is said back from the address, never other words.
 const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") ?? "")?.[0];
 ---
 <KeysFrame title="Keys" found={found} shut={shut}>
   <PageHeader title="Keys" description={`What ${name}’s agents can use, and where.`}>
-    <Button slot="actions" variant={keys.length === 0 ? "default" : "primary"} href={`${here}/new`}>Save a key</Button>
+    {canSave && <Button slot="actions" variant={keys.length === 0 ? "default" : "primary"} href={`${here}/new`}>Save a key</Button>}
   </PageHeader>
   <div class="stack-lg">
+    {!canSave && <Flash>This githost isn’t set up to keep keys yet. Whoever runs it can do that.</Flash>}
     {did === "removed" && <Flash variant="success" title="Removed." focus>{which ?? "The key"} is gone, and the next use of it fails.</Flash>}
     {did === "gone" && <Flash title={which === undefined ? "That key isn’t here any more." : `Someone removed ${which}.`} focus />}
     <section class="set-sec" aria-label="Saved keys">

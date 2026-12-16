@@ -65,8 +65,9 @@ if (posted !== undefined) {
   }
   if (action === "where" || action === "key" || action === "about" || action === "give") {
     open = action;
-    // A form filled before someone else's change would put back what they took out.
-    stale = action !== "give" && formText(posted, "seen") !== String(held.changed.at);
+    // The version the form was filled from: repo saves nothing made from an older one, which could put
+    // back what someone else took out meanwhile.
+    const version = Number(formText(posted, "version"));
     const pasted = formText(posted, "key").trim() !== "";
     const value = pasted || action === "key" ? readKey(posted) : undefined;
     if (value !== undefined && "problem" in value) problems.key = value.problem;
@@ -83,14 +84,14 @@ if (posted !== undefined) {
     if (action === "give" && agent === "") problems.agent = "Choose an agent.";
     let gave: number | undefined;
     let saved = false;
-    if (!stale && firstProblem(problems) === undefined) {
+    if (firstProblem(problems) === undefined) {
       const sent = value !== undefined && "key" in value ? { value: value.key } : {};
       try {
         if (action === "give") gave = await giveKey(services, found, number, agent, "until" in ends ? ends.until : null);
-        else if (action === "about") await changeKey(services, found, number, { about });
-        else if (action === "key") await changeKey(services, found, number, sent);
+        else if (action === "about") await changeKey(services, found, number, { version, about });
+        else if (action === "key") await changeKey(services, found, number, { version, ...sent });
         else if (where !== undefined && "place" in where && (pasted || !samePlace(where.place, held.where)))
-          await changeKey(services, found, number, { where: where.place, ...sent });
+          await changeKey(services, found, number, { version, where: where.place, ...sent });
         saved = true;
       } catch (e) {
         if (!(e instanceof HttpError) || (e.status >= 500 && e.type !== "unavailable")) throw e;
@@ -147,7 +148,7 @@ const now = Date.now();
 
     {open === "about" && (
       <form method="post" action={here} class="set-sheet key-form" id="about">
-        <input type="hidden" name="was" value={key.name} /><input type="hidden" name="seen" value={String(key.changed.at)} />
+        <input type="hidden" name="was" value={key.name} /><input type="hidden" name="version" value={String(key.version)} />
         <div class="set-body">
           <div class="field">
             <label for="key-about">What it’s for</label>
@@ -163,7 +164,7 @@ const now = Date.now();
       <h2 id="where-h">Where it may go</h2>
       {open === "where" ? (
         <form method="post" action={here} class="set-sheet key-form">
-          <input type="hidden" name="was" value={key.name} /><input type="hidden" name="seen" value={String(key.changed.at)} />
+          <input type="hidden" name="was" value={key.name} /><input type="hidden" name="version" value={String(key.version)} />
           <div class="set-body">
             <KeyFields typed={typed} problems={problems} held={where} focus={focus} />
             <KeyPaste label="The key, again" required={false} why={problems.key} focus={focus === "key"} hint="A new address always needs it, whoever saved it. Nobody can send a key somewhere new without having it. If you’re only taking something away, leave this empty." />
@@ -253,7 +254,7 @@ const now = Date.now();
       <h2 id="key-h">The key itself</h2>
       {open === "key" ? (
         <form method="post" action={here} class="set-sheet key-form">
-          <input type="hidden" name="was" value={key.name} /><input type="hidden" name="seen" value={String(key.changed.at)} />
+          <input type="hidden" name="was" value={key.name} /><input type="hidden" name="version" value={String(key.version)} />
           <div class="set-body">
             <KeyPaste label="The new key" why={problems.key} focus hint="It goes to the same places, and the same agents may use it." />
             <KeyWhy id="key-form-why" why={problems.form} />

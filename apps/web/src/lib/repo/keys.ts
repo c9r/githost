@@ -63,6 +63,8 @@ export interface KeyList {
   readonly keys: readonly KeyRow[];
   /** Whether workflows here have secrets, which these pages don't list. */
   readonly workflowSecrets: boolean;
+  /** False on an instance that can't keep keys: there's nothing to offer but to say so. */
+  readonly canSave: boolean;
 }
 
 const loginOf = (n: Named, id: number): string | undefined =>
@@ -108,6 +110,7 @@ export async function keysList(s: Services, r: FoundRepo): Promise<KeyList> {
       userCount: k.userCount,
     })),
     workflowSecrets: secrets.totalCount > 0,
+    canSave: answer.canSave,
   };
 }
 
@@ -132,6 +135,8 @@ export interface KeyAct {
 
 export interface KeyPage {
   readonly number: number;
+  /** What a change names, so one made from an older version isn't saved. */
+  readonly version: number;
   readonly name: string;
   readonly about: string;
   readonly where: Keys.View["where"];
@@ -166,6 +171,7 @@ export async function keyPage(
   ]);
   return {
     number: k.number,
+    version: k.version,
     name: k.name,
     about: k.about,
     where: k.where,
@@ -243,7 +249,7 @@ export async function giveKey(
   if (agent === undefined)
     throw new HttpError({
       status: 422,
-      type: "agent-cant",
+      type: "no-agent",
       message: `There's no agent called ${login}`,
     });
   await onRepo(s, "repo give key", (a) =>

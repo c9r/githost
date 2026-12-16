@@ -101,7 +101,7 @@ const b = ref ? refName(ref) : null;
         <Fragment slot="fields"><input type="hidden" name="archive" value={removing.archived} /></Fragment>
       </Confirm>
     )}
-    {confirming && confirming.archived && (
+    {confirming && confirming.archived && confirming.old !== null && confirming.new !== null && (
       <RestoreConfirm
         repo={name}
         archive={confirming.archived}
