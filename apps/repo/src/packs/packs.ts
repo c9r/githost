@@ -334,6 +334,10 @@ export interface ReclaimPack {
   live: number | null;
   /** Bytes nothing reaches. */
   unreachable: number | null;
+  /** Listed hidden: what only kept tips, drafts, decisions and the queue reach. */
+  hidden: boolean;
+  /** Never streamed whole until reclaim looks: it may hold what a clone mayn't be given. */
+  marked: boolean;
 }
 
 /**
