@@ -6,6 +6,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Rate from "@githost/lib/ratelimit";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as AgentsSql from "../agents/agents-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as RateLimitOps from "./ratelimit-ops.ts";
 
@@ -108,12 +109,16 @@ async function postCharge(
       type: "bad_credentials",
       message: "Bad credentials",
     });
-  const state: Rate.State = RateLimitOps.charge(context.sql, {
-    accountId: context.entity.accountId,
-    meter,
-    tokenId: principal.token?.id ?? null,
-    now: Date.now(),
-  });
+  const state: Rate.State = await RateLimitOps.chargeShared(
+    context,
+    access.rid,
+    {
+      accountId: context.entity.accountId,
+      meter,
+      tokenId: principal.token?.id ?? null,
+      now: Date.now(),
+    },
+  );
   return AccountOps.json(state);
 }
 
@@ -168,4 +173,42 @@ async function putRate(
   );
 }
 
-export { getRate, postCharge, postLate, putRate };
+/**
+ * POST /rate/lease `{resource, want}`: auth's own claim for one of this owner's agents (`for` it),
+ * from the agent's Account: up to `want` (at most LEASE) of the bucket all the owner's agents share.
+ */
+async function postLease(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { caller, context } = access;
+  const agentId =
+    caller.kind === "claims" &&
+    caller.opened.iss === "auth" &&
+    caller.opened.claims.kind === "service" &&
+    caller.opened.claims.purpose === "lease" &&
+    caller.opened.claims.acting.kind === "for"
+      ? caller.opened.claims.acting.id
+      : undefined;
+  if (
+    agentId === undefined ||
+    AgentsSql.selectOwned(context.sql, agentId) === undefined
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "A lease is for one of this owner's agents",
+    });
+  const body = await AccountOps.readJson(request);
+  const resource = AccountOps.isRecord(body) ? body["resource"] : undefined;
+  const want = AccountOps.isRecord(body) ? body["want"] : undefined;
+  if (resource !== "core" && resource !== "graphql")
+    throw new HttpError({ status: 422, type: "invalid", message: "resource" });
+  if (typeof want !== "number" || !Number.isSafeInteger(want) || want < 1)
+    throw new HttpError({ status: 422, type: "invalid", message: "want" });
+  return AccountOps.json(
+    RateLimitOps.lease(context, resource, want, Date.now()),
+  );
+}
+
+export { getRate, postCharge, postLate, postLease, putRate };

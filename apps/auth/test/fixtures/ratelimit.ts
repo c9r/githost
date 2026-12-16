@@ -235,6 +235,33 @@ const RATELIMIT_FIXTURES = {
     answer: { type: "forbidden", message: "Not allowed" },
     match: ["type"],
   } satisfies Fixture<Rate.CapsChange, Rate.View>,
+  anAgentLeasesFromItsOwnerSSharedBucket: {
+    name: "an agent leases from its owner's shared bucket",
+    method: "POST",
+    route: "/rate/lease",
+    path: "/rate/lease",
+    account: "person",
+    caller: { kind: "service", iss: "auth", purpose: "lease", for: "agent" },
+    body: { resource: "core", want: 500 },
+    status: 200,
+    answer: { granted: 200, limit: 100_000, used: 200, reset: 0 },
+    match: ["granted", "limit", "used"],
+  } satisfies Fixture<
+    { resource: "core"; want: number },
+    { granted: number; limit: number; used: number; reset: number }
+  >,
+  aStrangerCanTLeaseFromIt: {
+    name: "a stranger can't lease from an owner's shared bucket",
+    method: "POST",
+    route: "/rate/lease",
+    path: "/rate/lease",
+    account: "person",
+    caller: { kind: "service", iss: "auth", purpose: "lease", for: "stranger" },
+    body: { resource: "core", want: 200 },
+    status: 403,
+    answer: { type: "forbidden", message: "" },
+    match: ["type"],
+  } satisfies Fixture<{ resource: "core"; want: number }, FixtureError>,
   aFrontResolvesOwnerNameAtTheOwner: {
     name: "a front resolves owner/name at the owner",
     method: "GET",

@@ -292,6 +292,14 @@ const CALLS = {
     const ref = refOf(f);
     return RateClient.chargeLate(access, ref, f.body);
   },
+  "POST /rate/lease": (
+    f: Fixture<{ resource: "core" | "graphql"; want: number }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RateClient.leaseRate(access, ref, f.body);
+  },
   "GET /rate": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

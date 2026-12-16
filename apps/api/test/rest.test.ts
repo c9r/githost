@@ -394,10 +394,15 @@ describe("rate limits", () => {
     ).toEqual(["/rate/charge", "/service/credentials/verify"]);
   });
 
-  it("refuses past the primary limit 403 and the secondary 429, in GitHub's words", async () => {
+  it("refuses past the primary limit 403, the owner's shared one 403 and the secondary 429, in GitHub's words", async () => {
     for (const [refused, status, message] of [
       ["primary", 403, /^API rate limit exceeded for user ID \d+\./],
       ["secondary", 429, /^You have exceeded a secondary rate limit\./],
+      [
+        "owner",
+        403,
+        /^API rate limit exceeded for the owner of user ID \d+: .*share one bucket.*A site administrator can raise/,
+      ],
     ] as const) {
       const w = fakeWorld({ rateRefused: refused });
       const auth = "Bearer " + w.accounts.person.token;
@@ -411,7 +416,7 @@ describe("rate limits", () => {
       );
       expect(field(r.body, "status")).toBe(String(status));
       expect(r.headers.get("retry-after")).toBe("30");
-      if (refused === "primary")
+      if (refused !== "secondary")
         expect(r.headers.get("x-ratelimit-remaining")).toBe("0");
       expect(w.sent.slice(before).some((s) => s.to === "repo")).toBe(false);
     }
