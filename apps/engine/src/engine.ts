@@ -350,7 +350,16 @@ export type CodeAction =
   | "tree-commits"
   | "push-hooks"
   | "search";
-export interface CodeRequest extends Granted {
+/** A grant for code reads, with the packs it fills only on a miss (CodeRequest's `lazy`). */
+export interface CodeGranted extends Granted {
+  /**
+   * Of the scope's `keys`, the hidden packs (repo's packsFor): filled only if the read names an
+   * object the others lack (code.rs view_for). Empty when none may be left out.
+   */
+  readonly lazy: readonly string[];
+}
+
+export interface CodeRequest extends CodeGranted {
   action: CodeAction;
   /**
    * The action's own parameters, as today's body has them less `repo` and `packs`, which the

@@ -1617,6 +1617,7 @@ function tenantAnswer(s: Sent): Answer {
           ...SAID,
           issue: statusIssueOf(at(s.body, "issue")),
           dropped: [],
+          notDropped: [],
         } satisfies Tenant.Status.Said,
       }
     : {
@@ -2068,6 +2069,7 @@ describe("each tool", () => {
     const dropped: Tenant.Status.Said["dropped"] = [
       { status: 3, n: 2, belief: "Nobody calls it." },
     ];
+    const notDropped: Tenant.Status.Said["notDropped"] = [{ status: 2, n: 1 }];
     const w = fakeWorld({
       reads: answerFor,
       tenant: (s) =>
@@ -2078,6 +2080,7 @@ describe("each tool", () => {
                 ...SAID,
                 issue: null,
                 dropped,
+                notDropped,
               } satisfies Tenant.Status.Said,
             }
           : tenantAnswer(s),
@@ -2092,8 +2095,36 @@ describe("each tool", () => {
       dropped,
     });
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn\'t already say, say so in your next one',
+      "You no longer say \"Nobody calls it.\" (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know, and name it in that one's answers.",
     );
+    // A belief named as answered that the status doesn't drop is said back, so a typo shows.
+    const answered = await callTool(w, agent, "status", {
+      text: "Moving the carriers",
+      answers: [{ status: 2, n: 1 }],
+    });
+    expect(w.repoCalls().at(-1)?.body).toMatchObject({
+      answers: [{ status: 2, n: 1 }],
+    });
+    expect(at(answered.body, "result", "structuredContent")).toMatchObject({
+      not_dropped: [{ status: 2, n: 1 }],
+    });
+    expect(
+      String(at(answered.body, "result", "structuredContent", "note")),
+    ).toContain(
+      "answers named status 2 belief 1, which this status doesn't drop",
+    );
+    for (const answers of [
+      [{ status: 2 }],
+      [{ status: 2, n: 0 }],
+      [{ status: "2", n: 1 }],
+      "2.1",
+    ]) {
+      const refused = await callTool(w, agent, "status", {
+        text: "Moving the carriers",
+        answers,
+      });
+      expect(at(refused.body, "result", "isError")).toBe(true);
+    }
     // There's nothing to settle with: an argument the tool doesn't take is refused.
     const bad = await callTool(w, agent, "status", {
       text: "Moving the carriers",
@@ -2136,6 +2167,7 @@ describe("each tool", () => {
           text: "Moving the carriers",
           issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
           assuming: ["One server runs it; I haven't checked."],
+          answers: [],
         },
       ],
       [
@@ -2159,6 +2191,7 @@ describe("each tool", () => {
       text: "On it",
       issue: null,
       assuming: [],
+      answers: [],
     });
   });
 
@@ -5088,7 +5121,10 @@ describe("whoami", () => {
     const previous = (body: object): unknown =>
       JSON.parse(
         JSON.stringify(body, (k, v: unknown) =>
-          k === "sessionNow" || k === "agentNow" || k === "dropped"
+          k === "sessionNow" ||
+          k === "agentNow" ||
+          k === "dropped" ||
+          k === "notDropped"
             ? undefined
             : v,
         ),
@@ -5102,7 +5138,11 @@ describe("whoami", () => {
         status: s.method === "POST" ? 201 : 200,
         body: previous(
           s.method === "POST"
-            ? ({ ...own, dropped: [] } satisfies Tenant.Status.Said)
+            ? ({
+                ...own,
+                dropped: [],
+                notDropped: [],
+              } satisfies Tenant.Status.Said)
             : ({
                 readsIssues: true,
                 own,

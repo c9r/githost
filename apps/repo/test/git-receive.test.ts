@@ -29,7 +29,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type {
   CodeAction,
   CodeActions,
-  Granted,
+  CodeGranted,
   ImportRequest,
   ImportResult,
   PathsOutside,
@@ -245,7 +245,7 @@ async function repository(
       engine: {
         ...noEngine,
         code<T>(
-          granted: Granted,
+          granted: CodeGranted,
           action: CodeAction,
           params: Engine.Params,
         ): Promise<Engine.Answer<T>> {
