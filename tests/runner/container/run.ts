@@ -255,7 +255,8 @@ try {
   boot();
   await until("the folder is back", (x) => x.acks.j2 !== undefined);
   assert.equal(
-    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/last.txt"]),
+    // The agent image's own home, inside the container.
+    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/last.txt"]), // paths-ok
     "last-words",
   );
   step("githost's storage away as it fell asleep: it waited, and lost nothing");
