@@ -2,9 +2,10 @@
 // Mirror page reads and changes it, with the viewer's seal: where it pushes, the saved key it pushes with and
 // whose that is, and its last push. Repo decides who may (members:admin; setting it up, the key's giver alone).
 //
-// Bounds, in subrequests: readMirror 3 (the mirror, then the keys and the names, at once); setMirror,
+// Bounds, in subrequests: readMirror 3 (the mirror, the key it pushes with, the names, in turn); setMirror,
 // removeMirror and pushMirror 1.
 import { namedByIds } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
 import type * as Mirror from "@githost/repo/mirror";
 import * as MirrorClient from "@githost/repo/mirror-client";
 import * as KeysClient from "@githost/repo/keys-repo-client";
@@ -25,10 +26,25 @@ async function onRepo<T>(
   });
 }
 
+/** Who gave or took back a key: their login, or undefined for someone the directory has no more. */
+export interface KeyWho {
+  readonly by: string | undefined;
+  readonly byViewer: boolean;
+}
+
 export interface MirrorPage {
   readonly remote: Mirror.Remote;
   /** The saved key it pushes with, and its number here (undefined when there's no key by that name now). */
   readonly key: { readonly name: string; readonly number: number | undefined };
+  /**
+   * Whether that key is given to the mirror by whoever set it up: "given"; "taken" back (`who`, when the record says);
+   * "other", given again by someone else, who alone can set it up now; or "gone", no key by that name. Else no push starts.
+   */
+  readonly keyState:
+    | { readonly kind: "given" }
+    | { readonly kind: "gone" }
+    | { readonly kind: "taken"; readonly who?: KeyWho | undefined }
+    | ({ readonly kind: "other" } & KeyWho);
   readonly refs: readonly string[];
   /** Who set it up: the key's giver, the one person who can change where it pushes. */
   readonly setBy: string | undefined;
@@ -38,7 +54,10 @@ export interface MirrorPage {
   readonly pending: boolean;
 }
 
-/** The mirror, or null when there's none (3: the mirror, then the keys and the names, at once). */
+/**
+ * The mirror, or null when there's none (3, in turn: the mirror, the key it pushes with, then the names of
+ * its setter and of whoever gave or took back that key).
+ */
 export async function readMirror(
   s: Services,
   r: FoundRepo,
@@ -47,22 +66,43 @@ export async function readMirror(
     MirrorClient.view(a, r.repoId),
   );
   if (m === null) return null;
-  const ids = [m.setBy];
-  const [keys, named] = await Promise.all([
-    onRepo(s, "repo keys", (a) => KeysClient.list(a, r.repoId)),
-    (async () => {
-      s.budget.spend("directory names by id");
-      return namedByIds(await s.directory(), ids);
-    })(),
-  ]);
+  const k = await onRepo(s, "repo key", (a) =>
+    KeysClient.viewNamed(a, r.repoId, m.key.name),
+  ).catch((e: unknown) => {
+    if (e instanceof HttpError && e.status === 404) return undefined;
+    throw e;
+  });
+  const takenBy =
+    k !== undefined && k.mirror === null && k.taken?.who.kind === "mirror"
+      ? k.taken.by
+      : null;
+  const ids = [
+    m.setBy,
+    ...(k?.mirror === null || k === undefined ? [] : [k.mirror.givenBy]),
+    ...(takenBy === null ? [] : [takenBy]),
+  ];
+  s.budget.spend("directory names by id");
+  const named = await namedByIds(await s.directory(), ids);
   const login = (id: number) =>
     named.accounts.get(id)?.login ?? named.agents.get(id)?.login;
+  const who = (id: number) => ({
+    by: login(id),
+    byViewer: id === s.viewerId,
+  });
   return {
     remote: m.remote,
-    key: {
-      name: m.key.name,
-      number: keys.keys.find((k) => k.name === m.key.name)?.number,
-    },
+    key: { name: m.key.name, number: k?.number },
+    keyState:
+      k === undefined
+        ? { kind: "gone" }
+        : k.mirror === null
+          ? {
+              kind: "taken",
+              ...(takenBy === null ? {} : { who: who(takenBy) }),
+            }
+          : k.mirror.givenBy === m.setBy
+            ? { kind: "given" }
+            : { kind: "other", ...who(k.mirror.givenBy) },
     refs: m.refs,
     setBy: login(m.setBy),
     setByViewer: m.setBy === s.viewerId,

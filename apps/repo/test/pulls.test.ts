@@ -2140,6 +2140,7 @@ describe("pulls: linked pull requests on an issue page", () => {
         state: "open",
         draft: true,
         mergedAt: null,
+        sentence: null,
       },
       {
         repoId: 2002,
@@ -2149,6 +2150,7 @@ describe("pulls: linked pull requests on an issue page", () => {
         state: null,
         draft: null,
         mergedAt: null,
+        sentence: null,
       },
     ]);
   });

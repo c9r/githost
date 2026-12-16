@@ -54,14 +54,14 @@ interface EnginePort {
    */
   receiveNothing(head: ReceiveHead): Promise<ReceiveAnswer>;
   /**
-   * One page of the packs stored under `repo` (its storage key), or of its code search segments
-   * (`area` "search", keys whole), for collection: EngineService list, under a job grant that writes
-   * only that prefix. One subrequest.
+   * One page of the packs stored under `repo` (its storage key), of its code search segments
+   * (`area` "search", keys whole), or of its flights' parts (`area` "flights", keys whole), for
+   * collection: EngineService list, under a job grant that writes only that prefix. One subrequest.
    */
   listPacks(
     repo: string,
     cursor: string | null,
-    area?: "search",
+    area?: "search" | "flights",
   ): Promise<ListPage>;
   /**
    * Delete `keys` (≤ 1,000, each a pack under `repo`'s prefix, or a segment under
