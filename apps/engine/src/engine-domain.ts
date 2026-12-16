@@ -30,6 +30,7 @@ import {
   mintEgress,
   mintKeyGrants,
 } from "./egress-auth.ts";
+import { PARTS_MAX } from "./flight-bounds.ts";
 import {
   JOB_DEADLINE_MS,
   LAST_CHOICE,
@@ -173,6 +174,44 @@ export async function readFramed(
     throw new HttpError({ status: 400, message: "The framed head isn't JSON" });
   }
   return { head, rest: body };
+}
+
+/** The most a follow's ask (`{hash, from}`) may be. */
+const FOLLOW_ASK_BYTES = 1024;
+
+/**
+ * A small JSON body read off what's left of a framed request. readFramed read the head through
+ * the same stream, so it can't be a Response's body again (workerd refuses a disturbed stream).
+ */
+async function smallJson(
+  rest: ReadableStream<Uint8Array>,
+  most: number,
+): Promise<unknown> {
+  const reader = rest.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > most) {
+      await reader.cancel();
+      throw new HttpError({ status: 413, message: "The ask is too large" });
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  try {
+    const v: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return v;
+  } catch {
+    throw new HttpError({ status: 400, message: "The ask isn't JSON" });
+  }
 }
 
 /** The most job polls one alarm turn makes (one engine call each): repo runs one job at a time. */
@@ -800,6 +839,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return this.receivePack(req, keys);
       case "upload-pack":
         return this.uploadPack(req, keys);
+      case "flight":
+        if (action !== "follow")
+          throw new HttpError({
+            status: 404,
+            message: "No such flight action",
+          });
+        return this.follow(req, keys);
       case "code":
         if (action === undefined || action === "")
           throw new HttpError({ status: 404, message: "No action" });
@@ -1393,9 +1439,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     }
     await this.endJob(
       record,
-      collected.status >= 200 && collected.status < 300
-        ? jobResult(record.kind, collected.answer)
-        : { ok: false, error: errorOf(collected.answer, collected.status) },
+      collected.status < 200 || collected.status >= 300
+        ? { ok: false, error: errorOf(collected.answer, collected.status) }
+        : jobResult(record.kind, collected.answer),
     );
   }
 
@@ -1709,6 +1755,40 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 
   /**
+   * POST /flight/follow: framed (UploadPackHead, then `{hash, from}`), under the grant the
+   * upload-pack carried. The engine answers from its own flight registry: its NDJSON events as
+   * they come, or a 404 when it has no such flight. Only part numbers pass through here, never a
+   * pack's bytes, so a reset of this object cuts a follow the caller opens again, not a clone.
+   */
+  protected async follow(req: Request, keys: IssuerKeys): Promise<Response> {
+    if (req.body === null)
+      throw new HttpError({ status: 400, message: "No body" });
+    const { head, rest } = await readFramed(req.body);
+    const v = await this.verified(head, keys, "upload-pack");
+    const asked = await smallJson(rest, FOLLOW_ASK_BYTES);
+    const hash: unknown = Reflect.get(Object(asked), "hash");
+    const from: unknown = Reflect.get(Object(asked), "from");
+    if (
+      typeof hash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(hash) ||
+      typeof from !== "number" ||
+      !Number.isSafeInteger(from) ||
+      from < 0 ||
+      from >= PARTS_MAX
+    )
+      throw new HttpError({
+        status: 400,
+        message: "A follow names a flight's hash and the part it's from",
+      });
+    return this.forward(
+      v,
+      `/flight/${hash}?follow&from=${String(from)}`,
+      new Headers(),
+      null,
+    );
+  }
+
+  /**
    * How long the engine's gate may queue this build (eng-flight): a repository's own engine is
    * always the last choice, nothing spills from it, so it queues rather than answer busy.
    */
@@ -1735,6 +1815,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     if (h.deepenNot.length > 0)
       headers.set("x-githost-deepen-not", h.deepenNot.join(","));
+    if (h.follow === true) headers.set("x-githost-follow", "1");
     for (const [k, val] of Object.entries(this.waitHeaders(v, req)))
       headers.set(k, val);
     const body = joined(

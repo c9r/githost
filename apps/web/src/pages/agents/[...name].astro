@@ -30,9 +30,8 @@ import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
 import { tally } from "../../lib/feed";
-import { agentPath, issuePath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { issueFilePath } from "../../lib/record";
-import { usd, usdDown, usdExact, usdRow, goalWords, goalInput, parseGoal, ledgerChange, type Goal } from "../../lib/sessions";
+import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
@@ -518,7 +517,7 @@ const haltRunner = live === undefined ? null : (() => {
             <div class="field">
               <label for="renew-goal">Goal</label>
               <input id="renew-goal" name="goal" type="text" class="mono" value={goalText(live.goal)} autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby="renew-goal-hint" />
-              <span class="hint" id="renew-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>. Empty: no goal.</span>
+              <span class="hint" id="renew-goal-hint">An issue, <code>owner/repo#12</code>, an issue file, <code>owner/repo/path/to/issue.md</code>, either with words after it, or what it’s for in words. Empty: no goal.</span>
             </div>
             <div class="field">
               <label for="renew-message">First words <span class="muted">(optional)</span></label>
@@ -541,7 +540,7 @@ const haltRunner = live === undefined ? null : (() => {
             <div class="field">
               <label for="goal-goal">Goal</label>
               <input id="goal-goal" name="goal" type="text" class="mono" value={goalText(live.goal)} autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby="goal-goal-hint" />
-              <span class="hint" id="goal-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>. Empty: no goal.</span>
+              <span class="hint" id="goal-goal-hint">An issue, <code>owner/repo#12</code>, an issue file, <code>owner/repo/path/to/issue.md</code>, either with words after it, or what it’s for in words. Empty: no goal.</span>
             </div>
             <div class="field">
               <label for="goal-message">Words to go with it <span class="muted">(optional)</span></label>
@@ -643,7 +642,7 @@ const haltRunner = live === undefined ? null : (() => {
           <ul class="sheet sheet-rows ledger" aria-labelledby="bought-h">
             {spentOn.goals.map((g) => (
               <li class="item-row ledger-row">
-                <span class="ledger-what ink-links"><a href={"number" in g.goal ? issuePath(g.goal.repo, g.goal.number) : issueFilePath(g.goal.repo, g.goal.path)}>{goalWords(g.goal)}</a><span class="muted"> · {g.turns} {g.turns === 1 ? "turn" : "turns"}</span></span>
+                <span class="ledger-what ink-links">{goalHref(g.goal) !== null ? <a href={goalHref(g.goal)!}>{goalWords(g.goal)}</a> : <q>{goalWords(g.goal)}</q>}<span class="muted"> · {g.turns} {g.turns === 1 ? "turn" : "turns"}</span></span>
                 <span class="ledger-amt" title={usdExact(g.spent)}>{usdRow(g.spent)}</span>
                 <span class="ledger-when muted"><Time at={g.lastAt} /></span>
               </li>

@@ -507,7 +507,6 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
       };
 }
 
-/** What a live receive reserved before its size was known: null when sized otherwise or gone. */
 /**
  * Record `uploadId` as receive `id`'s upload (push-via-r2.md), so its expiry aborts it: false when
  * the receive is gone or past `now`, or already has one, and the caller aborts it instead.
@@ -541,6 +540,7 @@ function receiveKey(sql: SqlStorage, id: string): string | null {
   return row?.pack_key ?? null;
 }
 
+/** What a live receive reserved before its size was known: null when sized otherwise or gone. */
 function receiveReserved(sql: SqlStorage, id: string): number | null {
   const [row] = sql
     .exec<{ reserved: number | null }>(
@@ -1364,8 +1364,9 @@ function setWorkCursor(
 }
 
 /**
- * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, or the output of a job
- * not yet ended. One query, whatever the number of keys.
+ * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, the output of a job
+ * not yet ended, or a cover being built or serving (a base lives as long as its ref, often past
+ * the sweep's day). One query, whatever the number of keys.
  */
 function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
   if (keys.length === 0) return new Set();
@@ -1375,7 +1376,8 @@ function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
         `SELECT value AS key FROM json_each(?) WHERE value IN (SELECT key FROM packs)
            OR value IN (SELECT key FROM pack_garbage)
            OR value IN (SELECT pack_key FROM receives)
-           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)`,
+           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)
+           OR value IN (SELECT key FROM pack_covers WHERE state IN ('running', 'reported', 'ready'))`,
         JSON.stringify(keys),
       )
       .toArray()

@@ -327,11 +327,11 @@ export async function run(t: Helpers) {
         (x) => (x.structured as McpIssue | undefined)?.timeline.total === 52,
         "52 comments",
       );
-      // A slice runs up to where the tail begins (the last 20): 52 comments, so 32 from 0.
+      // `from` answers the 50 items from there (docs/api/mcp.md `issue`), 52 comments or more.
       eq(
         [p1.structured.timeline.items.length, p1.structured.timeline.from],
-        [32, 0],
-        "from 0, up to the tail",
+        [50, 0],
+        "from 0, a page of 50",
       );
       const p2 = await mcp<McpIssue>(reader, "issue", { number: cm, from: 50 });
       eq(
@@ -1008,7 +1008,15 @@ export async function run(t: Helpers) {
         item: "Do one",
       });
       eq(child.isError, false, `a database issue's item: ${child.text}`);
-      const pbody = (await v3Issue(parent.number, other)).json.body ?? "";
+      // The edit and the read can pass each other under load: wait for the body to change.
+      const pbody =
+        (
+          await until(
+            () => v3Issue(parent.number, other),
+            (r) => r.json.body?.includes("- [ ] Do one") === false,
+            "the parent's body without the box",
+          )
+        ).json.body ?? "";
       eq(
         [
           pbody.includes("- [ ] Do one"),
@@ -1094,6 +1102,8 @@ export async function run(t: Helpers) {
         ...as(geo),
         body: { state: "closed" },
       });
+      // A write outside the caller's paths is 403 whatever state the index is in: authority is judged
+      // before freshness (rev-auth on githost#19), so no wait for the record to catch up.
       const notColumn = await call(
         "POST",
         `/api/repos/${P}/board/columns?project=projects/billing`,
@@ -1242,12 +1252,18 @@ export async function run(t: Helpers) {
         ...as(writer),
         body: { body: "Back?" },
       });
-      // An edit is a commit the record then reads: wait for it before reading back.
+      // An edit is a commit the record then reads: wait for it before reading back, by the comment
+      // and by the list (the list reads the record's own pass).
       const read = await until(
         () =>
           call<V3Comment>("GET", `${issues}/comments/${third.id}`, as(writer)),
         (r) => r.json.body === "Third, edited.",
         "the edited comment read back",
+      );
+      const listed = await until(
+        () => ok<V3Comment[]>("GET", `${issues}/${n}/comments`, as(writer)),
+        (cs) => cs.some((c) => c.body === "Third, edited."),
+        "the edited comment in the list",
       );
       eq(
         [
@@ -1257,9 +1273,7 @@ export async function run(t: Helpers) {
           byStale.json.githost?.path === third.githost?.path,
           again.status,
           read.json.body,
-          (
-            await ok<V3Comment[]>("GET", `${issues}/${n}/comments`, as(writer))
-          ).map((c) => c.body),
+          listed.map((c) => c.body),
         ],
         [
           true,
@@ -1270,7 +1284,7 @@ export async function run(t: Helpers) {
           "Third, edited.",
           ["Seen it.", "Third, edited."],
         ],
-        `a comment file's id outlives the comments before it: ${byStale.text}`,
+        `a comment file's id outlives the comments before it`,
       );
       const retitled = await call("PATCH", `${issues}/${n}`, {
         ...as(writer),
@@ -1513,89 +1527,71 @@ export async function run(t: Helpers) {
   await check(
     "conversations: a comment asks the agents it mentions to look now, as the server judges it",
     async () => {
-      // An issue file's comment: `reach` per mentioned login; only mentions count, a `now` from a
-      // writer stands, and the read says who was asked to look now (a send is a plain comment).
+      // There's no choice to make (docs/api/pulls.md "Reaching an agent from a comment"; prod-status's
+      // b62b33917 dropped the body's `reach`): a writer's mention asks each agent it names to look
+      // now, anyone else's is delivered as any other, and the reads say who was asked.
       const opened = await call<Opened>("POST", OPEN, {
         ...as(writer),
         body: { title: "Reach the builder", markdown: "Who builds it?" },
       });
       eq(opened.status, 201, `open: ${opened.text}`);
       const n = await numberOf("issues/reach-the-builder.md");
-      const bad = await call("POST", `${V}/issues/${n}/comments`, {
-        ...as(writer),
-        body: { body: `@${kin.name} look`, reach: { [kin.name]: "soon" } },
-      });
-      eq(bad.status, 422, `a choice that isn't now or send: ${bad.text}`);
       const said = await call<V3Comment>("POST", `${V}/issues/${n}/comments`, {
         ...as(writer),
-        body: {
-          body: `@${kin.name}, @${yo.name} and @zed: is it built?`,
-          reach: { [kin.name]: "now", [yo.name]: "send", nobody: "now" },
-        },
+        body: { body: `@${kin.name}, @${yo.name} and @zed: is it built?` },
       });
       eq(said.status, 201, `comment: ${said.text}`);
+      const both = [
+        { agent: kin.name, act: "now" },
+        { agent: yo.name, act: "now" },
+      ];
       eq(
         said.json.reach,
-        [{ agent: kin.name, act: "now" }],
-        "the file comment's answer: kin asked to look now",
+        both,
+        "the file comment's answer: both asked to look now",
       );
       const listed = await comments(n, writer);
       eq(
         listed.map((c) => c.reach),
-        [[{ agent: kin.name, act: "now" }]],
+        [both],
         "and its read",
       );
       await fetchMain();
       const msg = await git(work, "log", "-1", "--format=%B", "origin/main");
       expect(
-        msg.includes(`\n\nReach-Now: ${kin.name}`),
-        `the commit's trailer: ${msg}`,
+        msg.includes(`\n\nReach-Now: ${kin.name}\nReach-Now: ${yo.name}`),
+        `the commit's trailers: ${msg}`,
       );
       // A database comment, over GitHub's route: the same field, on the comment and its reads.
       const dbn = await ok<{ number: number }>("POST", `${V}/issues`, {
         ...as(writer),
         body: { title: "Reach in rows", body: "." },
       });
-      const refused = await call("POST", `${V}/issues/${dbn.number}/comments`, {
-        ...as(writer),
-        body: { body: `@${kin.name}`, reach: [kin.name] },
-      });
-      eq(refused.status, 422, `reach as a list: ${refused.text}`);
       const c = await ok<V3Comment>(
         "POST",
         `${V}/issues/${dbn.number}/comments`,
         {
           ...as(other),
-          body: {
-            body: `@${kin.name} and @${yo.name}, a look?`,
-            reach: { [`@${kin.name}`]: "now", [yo.name]: "send" },
-          },
+          body: { body: `@${kin.name} and @${yo.name}, a look?` },
         },
       );
-      eq(
-        c.reach,
-        [{ agent: kin.name, act: "now" }],
-        "the made comment says so",
-      );
+      eq(c.reach, both, "the made comment says so");
       const got = await ok<V3Comment>(
         "GET",
         `${V}/issues/comments/${c.id}`,
         as(reader),
       );
-      eq(
-        got.reach,
-        [{ agent: kin.name, act: "now" }],
-        "and its read, to a reader",
-      );
+      eq(got.reach, both, "and its read, to a reader");
+      // A reader can't ask anyone to look now: their mention is delivered as any other, with no mark.
       const plain = await ok<V3Comment>(
         "POST",
         `${V}/issues/${dbn.number}/comments`,
-        { ...as(other), body: { body: `@${kin.name}, when you can.` } },
+        { ...as(reader), body: { body: `@${kin.name}, when you can.` } },
       );
-      eq(plain.reach, undefined, "no choice: no mark");
+      eq(plain.reach, undefined, "a reader's mention: no mark");
       eq(
         (await comments(dbn.number)).map((e) => e.reach),
-        [[{ agent: kin.name, act: "now" }], undefined],
+        [both, undefined],
         "the database conversation's comments",
       );
     },

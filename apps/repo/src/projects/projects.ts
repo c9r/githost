@@ -6,6 +6,7 @@
 //
 // Values cross the object's edge as JSON, so absence there is GitHub's `null`.
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type * as Issues from "../issues/issues.ts";
 
 /** The object's name for Project `id`. */
 const projectName = (id: number): string => "p" + String(id);
@@ -292,6 +293,26 @@ interface ItemAdd {
   readonly number: number;
 }
 
+/**
+ * PUT /items/facts: an item's issue or pull request as its Repo tells it changed (project-items-ops.ts),
+ * on repo's own claim S(repo, project-facts).
+ */
+interface FactsTold {
+  readonly repoId: number;
+  /** The repository's name now: the item keeps its owner's login as it had it. */
+  readonly repo: string;
+  readonly issue: Issues.Val;
+}
+
+/** An item's Status option, as its issue's Repo keeps it (project-items); null for none. */
+type ItemStatus = { readonly optionId: string; readonly name: string } | null;
+
+/** PUT /items/facts's answer: the item, and its Status after the workflows ran. */
+interface FactsAnswer {
+  readonly itemId: number;
+  readonly status: ItemStatus;
+}
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -349,6 +370,132 @@ interface ProjectView {
   readonly fieldVals: readonly FieldVal[];
 }
 
+/** GitHub's view layouts, as REST names them (GraphQL's TABLE_LAYOUT, BOARD_LAYOUT, ROADMAP_LAYOUT). */
+type ViewLayout = "table" | "board" | "roadmap";
+
+const LAYOUTS: readonly ViewLayout[] = ["table", "board", "roadmap"];
+
+type SortDirection = "asc" | "desc";
+
+/** A roadmap's marker line: an iteration field's iterations, the items' milestones, or a date field. */
+type RoadmapMarker =
+  | { readonly kind: "iteration"; readonly fieldId: number }
+  | { readonly kind: "milestone" }
+  | { readonly kind: "date"; readonly fieldId: number };
+
+type RoadmapZoom = "month" | "quarter" | "year";
+
+const ZOOMS: readonly RoadmapZoom[] = ["month", "quarter", "year"];
+
+/**
+ * A roadmap's settings, githost's own (roadmap-ux): GitHub keeps them but its API shows none. Its
+ * start and target date fields (date or iteration; null until chosen), its zoom and its markers.
+ */
+interface RoadmapSettings {
+  readonly startField: number | null;
+  readonly targetField: number | null;
+  readonly zoom: RoadmapZoom;
+  readonly markers: readonly RoadmapMarker[];
+}
+
+const ROADMAP_DEFAULT: RoadmapSettings = {
+  startField: null,
+  targetField: null,
+  zoom: "month",
+  markers: [],
+};
+
+/** A view's field sums (GitHub's View › Field sum, in group heads): number fields, and the count. */
+interface FieldSums {
+  readonly fields: readonly number[];
+  readonly count: boolean;
+}
+
+const SUMS_DEFAULT: FieldSums = { fields: [], count: false };
+
+/**
+ * A board's columns, githost's own (projects-ux; GitHub's advisory limits): a column's limit by
+ * option id, and the columns hidden ("none" for the "No <field>" column).
+ */
+interface ColumnSettings {
+  readonly limits: Readonly<Record<string, number>>;
+  readonly hidden: readonly string[];
+}
+
+const COLUMNS_DEFAULT: ColumnSettings = { limits: {}, hidden: [] };
+
+/** One sort: a field and its direction, applied in order. */
+interface ViewSort {
+  readonly fieldId: number;
+  readonly direction: SortDirection;
+}
+
+/** A Project's view (GitHub's ProjectV2View; REST's view). Field ids are the Project's fields'. */
+interface ViewVal {
+  readonly viewId: number;
+  /** Its number in the Project, from 1, never reused. */
+  readonly number: number;
+  readonly name: string;
+  readonly layout: ViewLayout;
+  /** GitHub's filter query, as written; null for none. */
+  readonly filter: string | null;
+  /** The fields it shows, in order (a roadmap shows none: GitHub's `visible_fields` isn't one's). */
+  readonly visibleFields: readonly number[];
+  readonly sortBy: readonly ViewSort[];
+  /** Its row grouping, at most one field. */
+  readonly groupBy: readonly number[];
+  /** A board's columns, at most one field. */
+  readonly verticalGroupBy: readonly number[];
+  /** githost's own, as GitHub keeps them unseen by its API: the field it's sliced by (any layout). */
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums;
+  readonly roadmap: RoadmapSettings;
+  readonly columns: ColumnSettings;
+  /** Its place among the views, ascending. */
+  readonly position: number;
+  readonly creator: ProjectPerson;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** POST /views, GitHub's body: `visibleFields` null for the layout's default fields. */
+interface ViewCreate {
+  readonly name: string;
+  readonly layout: ViewLayout;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[] | null;
+  readonly sortBy: readonly ViewSort[];
+  readonly groupBy: readonly number[];
+  readonly verticalGroupBy: readonly number[];
+}
+
+/** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
+interface ViewPatch {
+  readonly name: string | null;
+  readonly layout: ViewLayout | null;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[] | null;
+  readonly sortBy: readonly ViewSort[] | null;
+  readonly groupBy: readonly number[] | null;
+  readonly verticalGroupBy: readonly number[] | null;
+  /** `{field: null}` clears it; null leaves it. */
+  readonly sliceBy: { readonly field: number | null } | null;
+  readonly fieldSums: FieldSums | null;
+  readonly roadmap: RoadmapSettings | null;
+  readonly columns: ColumnSettings | null;
+}
+
+/** A view's routes' answer: the view, with the Project and its fields to shape it. */
+type FramedView = Framed & { readonly view: ViewVal };
+/** GET /views: every view, in order (≤ MAX_VIEWS). */
+type FramedViews = Framed & { readonly views: readonly ViewVal[] };
+
+/** The most views a Project has (GitHub's 50). */
+const MAX_VIEWS = 50;
+/** The longest view name and filter. */
+const MAX_VIEW_NAME = 256;
+const MAX_FILTER = 1024;
+
 /** An item's place in a page: `<position>:<itemId>`, base64url, opaque to the caller (`after`). */
 function itemCursor(item: ItemVal): string {
   return btoa(String(item.position) + ":" + String(item.itemId))
@@ -401,8 +548,24 @@ interface ProjectAccess {
 }
 
 export type {
+  ColumnSettings,
+  FieldSums,
+  FramedView,
+  FramedViews,
+  RoadmapMarker,
+  RoadmapSettings,
+  RoadmapZoom,
+  SortDirection,
+  ViewCreate,
+  ViewLayout,
+  ViewPatch,
+  ViewSort,
+  ViewVal,
   Archived,
   ContentFacts,
+  FactsAnswer,
+  FactsTold,
+  ItemStatus,
   CustomFieldType,
   DraftAdd,
   DraftFacts,
@@ -440,6 +603,14 @@ export type {
   ValueSet,
 };
 export {
+  COLUMNS_DEFAULT,
+  LAYOUTS,
+  MAX_FILTER,
+  MAX_VIEW_NAME,
+  MAX_VIEWS,
+  ROADMAP_DEFAULT,
+  SUMS_DEFAULT,
+  ZOOMS,
   itemCursor,
   COLORS,
   CUSTOM_TYPES,

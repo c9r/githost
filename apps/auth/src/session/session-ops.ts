@@ -661,7 +661,8 @@ function reposOf(
   goal: Session.Goal | null,
   origin: string,
 ): RunnerQueue.JobSpec["repos"] {
-  const repos = named ?? (goal === null ? [] : [goal.repo]);
+  const repo = goal === null ? undefined : Session.goalRepo(goal);
+  const repos = named ?? (repo === undefined ? [] : [repo]);
   return repos.length === 0
     ? undefined
     : repos.map((r) => ({
@@ -679,10 +680,10 @@ function reposOf(
  */
 async function keptDays(
   access: Account.ContextAccess,
-  goal: Session.Goal,
+  goalRepo: string,
 ): Promise<number | null> {
   const { context } = access;
-  const [owner = "", name = ""] = goal.repo.split("/");
+  const [owner = "", name = ""] = goalRepo.split("/");
   const repo = await repoByName(reads(context.env.directory), owner, name);
   if (repo === undefined || repo.ownerId !== refreshAgent(context).ownerId)
     return null;
@@ -706,7 +707,7 @@ async function keptDays(
       status: 503,
       type: "unavailable",
       message:
-        goal.repo +
+        goalRepo +
         " didn't say how its transcripts are kept, so nothing was started: try again",
     });
   }
@@ -715,7 +716,7 @@ async function keptDays(
       status: 422,
       type: "bad-config",
       message:
-        goal.repo +
+        goalRepo +
         "'s .githost/config doesn't parse, so it can't say whether to keep a transcript, and nothing was started: " +
         kept.error,
     });
@@ -922,7 +923,10 @@ async function startAs(
   now: number,
 ): Promise<Session.View> {
   const { context } = access;
-  const asked = body.goal === null ? null : await keptDays(access, body.goal);
+  // Words alone name no repository: nothing says its transcripts are off.
+  const goalRepo = body.goal === null ? undefined : Session.goalRepo(body.goal);
+  const asked =
+    goalRepo === undefined ? null : await keptDays(access, goalRepo);
   // The role asked, else the one the renewed or resumed session has, read again as its program has
   // it now: a resumed conversation still needs its instructions after its next compaction.
   const self = context.entity.accountId;
@@ -2627,6 +2631,9 @@ async function sessionMoved(
         },
         now,
       );
+    // Delivered to its home off this request (1, from the queue): recorded alone, a moment waited for
+    // whatever else of the agent's was next delivered, and most never reached its timeline.
+    if (moment !== undefined) StreamOps.scheduleDelivery(context, now, 0);
     if (after?.state === "asleep" && until !== null)
       QueueSql.enqueue(
         context.sql,
@@ -2892,10 +2899,16 @@ async function tellListed(
     told = true;
   } catch (error) {
     told = isFinalRefusal(error);
-    console.error(
-      told ? "session/listed: refused" : "session/listed: failed",
-      error,
-    );
+    // A refusal for good is by design (an owner that doesn't list this agent: 404) and lets the
+    // message go, so it's no error; one that may pass later is retried, and is.
+    if (told && error instanceof HttpError)
+      console.info(
+        "session/listed: refused, let go",
+        agent.accountId,
+        error.status,
+        error.type,
+      );
+    else console.error("session/listed: failed", error);
   }
   context.storage.transactionSync(() => {
     if (told && SessionSql.clearListed(sql, agent.accountId, body.generation))

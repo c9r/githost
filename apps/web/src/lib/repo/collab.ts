@@ -735,6 +735,11 @@ export function eventOf(
       // A numbered issue moved on the board: drawn as an issue file's move is (EventRow's "moved").
       return { ...base, event: "moved", from: d.from, to: d.column };
     case "referenced":
+      return {
+        ...base,
+        commit_id: d.commitOid,
+        ...(d.heldOpen === undefined ? {} : { held_open: d.heldOpen }),
+      };
     case "merged":
       return { ...base, commit_id: d.commitOid };
     case "cross-referenced": {
@@ -858,6 +863,8 @@ export function issueOf(
     labels: i.labels.map(labelOf),
     assignees: i.assignees.map(who),
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
+    ...(i.parent === null ? {} : { parent: i.parent }),
+    ...(i.subIssues.total === 0 ? {} : { sub_issues: i.subIssues }),
     ...(i.type === null
       ? {}
       : {

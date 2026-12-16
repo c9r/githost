@@ -12,6 +12,9 @@ import {
 /** The owner's Tenant making the Project it just numbered. */
 const CONSTRUCT = service(["repo"], "projects");
 
+/** An item's Repo telling it its issue changed (project-items-ops.ts). */
+const FACTS = service(["repo"], "project-facts");
+
 const READ = [anonymous, principal];
 const WRITE = [principal];
 
@@ -48,9 +51,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. The Tenant (1), the directory (1).",
+      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. The Tenant (1), a folder's repository letting go of it, judged on the person's paths (1), the directory (1).",
   },
   {
     aspect: "projects",
@@ -69,6 +72,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "unlinkProjectV2FromRepository (an admin's). 204. The Tenant (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/folder",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "githost's own: the Project becomes the board of folder {repoId, path} (an admin's; the folder's repository takes contents:write within the person's paths, 403 else) → Projects.ProjectVal. Its items' writers are then held to the folder (the path rule). The Tenant (1), a folder's repository judging the write on the person's paths (1) when its own Repo doesn't, the new folder's Repo (1), the old one's (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/folder",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "githost's own: the Project is no folder's board → Projects.ProjectVal. The Tenant (1), the old folder's Repo (1), the directory (1).",
   },
   {
     aspect: "projects",
@@ -130,16 +151,16 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 4,
     summary:
-      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's GET /issues/:n (1), the directory's logins (1), its counts (1).",
+      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's POST /project-items/:n, which reads the issue and records the membership (1), the directory's logins (1), its counts (1). One it already is: the Tenant (1), the Repo's GET /issues/:n (1).",
   },
   {
     aspect: "projects",
     method: "POST",
     path: "/drafts",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), the directory's counts (1).",
+      "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
   },
   {
     aspect: "projects",
@@ -154,27 +175,80 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/items/:itemId(\\d+)",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 4,
     summary:
-      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), the directory's counts when archiving (1).",
+      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts when archiving (1), an issue's Repo told its Status when Status changed (1).",
   },
   {
     aspect: "projects",
     method: "PUT",
     path: "/items/:itemId(\\d+)/position",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Projects.ItemMove {after: item id | null, expect} (updateProjectV2ItemPosition; a writer's) → Projects.ChangedItem, or 409 conflict. The Tenant (1).",
+      "Projects.ItemMove {after: item id | null, expect} (updateProjectV2ItemPosition; a writer's) → Projects.ChangedItem, or 409 conflict. The Tenant (1), a folder's repository judging the write on the person's paths (1).",
   },
   {
     aspect: "projects",
     method: "DELETE",
     path: "/items/:itemId(\\d+)",
     accepts: WRITE,
-    subrequests: 2,
+    subrequests: 4,
     summary:
-      "The item goes, with its values (a writer's). 204. The Tenant (1), the directory's counts (1).",
+      "The item goes, with its values (a writer's). 204; from a folder's Project, 403 unless the person's paths cover its folder (the path rule). The Tenant (1), an issue's Repo forgetting the membership first (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/items/facts",
+    accepts: [FACTS],
+    subrequests: 1,
+    summary:
+      "Projects.FactsTold, from an item's Repo (S(repo, project-facts)): the item's copy of its issue or pull request told again, and GitHub's default workflows (closed or merged → Status Done, from open). → {itemId}; 404 when the Project or its item for the issue is gone. The directory's logins (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedViews: every view, in order (≤ MAX_VIEWS), with the Project and its fields. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/views",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: READ,
+    subrequests: 1,
+    summary: "Projects.FramedView: one view by its number. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ViewPatch (updateProjectV2View, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "deleteProjectV2View (a writer's) → Projects.FramedView as it was; 422 for a Project's last view. The Tenant (1).",
   },
 ];
 

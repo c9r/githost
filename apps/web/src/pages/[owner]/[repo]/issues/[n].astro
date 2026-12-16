@@ -224,7 +224,7 @@ const open = issue.state === "open";
           </div>
         ) : <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} />)}
       </div>
-      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
+      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
         <SideLinked repo={name} pulls={pulls} owners={owners} />
         <SideParticipants people={[issue.user, ...comments.map((c) => c.user)]} author={issue.user.login} owners={owners} />
         <SideSubscribe slot="end" subscription={data.page.viewer.subscription} noun="issue" action={here} />

@@ -88,7 +88,7 @@ import {
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const A = "a".repeat(40);
@@ -154,6 +154,7 @@ async function repository(
     instance.ports = {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       jobs: NO_JOBS,
@@ -389,6 +390,7 @@ function fakeEngine(
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         importPack: unused,
@@ -402,6 +404,7 @@ function fakeEngine(
       },
       service: { concat: unused },
       reader: {
+        follow: async () => "unknown" as const,
         uploadPack: () => Promise.reject(new Error("not a reader call")),
       },
     },
@@ -439,6 +442,21 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
     start(c) {
       c.enqueue(encoder.encode(text));
       c.close();
+    },
+  });
+}
+
+/** `text` in chunks of `size`, as git's chunked body comes. */
+function chunked(text: string, size: number): ReadableStream<Uint8Array> {
+  const bytes = encoder.encode(text);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (at >= bytes.byteLength) c.close();
+      else {
+        c.enqueue(bytes.slice(at, at + size));
+        at += size;
+      }
     },
   });
 }
@@ -491,6 +509,11 @@ describe("RepoService POST /git/receive", () => {
   // push-via-r2.md: a pack past MAX_DIRECT (256 KiB) is written to R2 at the receive's key before
   // the engine sees it, and every call of the engine after that can be made again.
   const LARGE = "P".repeat(300 * 1024);
+  // Past a 5 MiB part, and every 8 bytes its own (its offset in base 36): a byte lost, doubled or
+  // moved, at the prefix MAX_DIRECT read or at a part's edge, shows in the compare.
+  const PATTERNED = Array.from({ length: (6 * 1024 * 1024) / 8 }, (_, i) =>
+    i.toString(36).padStart(8, "0"),
+  ).join("");
 
   it("writes a large pack to R2 first, and the engine reads it from there", async () => {
     const r = await repository("private");
@@ -505,7 +528,7 @@ describe("RepoService POST /git/receive", () => {
         [],
         null,
         undefined,
-        LARGE,
+        PATTERNED,
       ),
     ).toEqual({
       report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
@@ -516,7 +539,10 @@ describe("RepoService POST /git/receive", () => {
       pack: "",
     });
     const key = call?.head.key ?? "";
-    expect(await (await env.packs.get(`packs/${key}`))?.text()).toBe(LARGE);
+    expect(
+      (await (await env.packs.get(`packs/${key}`))?.text()) === PATTERNED,
+      "the R2 object is the pack, byte for byte",
+    ).toBe(true);
     expect(
       await sql(r.repoId, (s) => ({
         packs: PacksSql.select(s).map((p) => p.key),
@@ -604,12 +630,14 @@ describe("RepoService POST /git/receive", () => {
       engine,
       s.engine,
       () => Promise.resolve("unknown" as const),
-      streamOf(LARGE),
+      chunked(PATTERNED, 64 * 1024),
     );
     expect(answer).toMatchObject({ staged: false, stored: true });
+    expect(calls.map((c) => c.head.stored)).toEqual([false]);
     expect(
-      calls.map((c) => ({ stored: c.head.stored, length: c.pack.length })),
-    ).toEqual([{ stored: false, length: LARGE.length }]);
+      calls[0]?.pack === PATTERNED,
+      "the engine got the pack, byte for byte",
+    ).toBe(true);
     expect(await env.packs.head(`packs/${s.engine.key}`)).toBeNull();
   });
 
@@ -3947,6 +3975,47 @@ describe("a stopped agent's push", () => {
     });
   });
 
+  it("is an administrator's to force or delete, and the audit log names it ended_work", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    await push(
+      await pushClaim(stopped),
+      r.name,
+      [{ ref: SAVED, old: ZERO_OID, new: A }],
+      engine,
+    );
+    r.tenant.role = "admin";
+    expect(
+      await push(
+        await pushClaim(helper),
+        r.name,
+        [{ ref: SAVED, old: A, new: B }],
+        engine,
+      ),
+    ).toMatchObject({ report: { refs: [{ ref: SAVED, ok: true }] } });
+    expect(
+      await push(
+        await pushClaim(helper),
+        r.name,
+        [{ ref: SAVED, old: B, new: ZERO_OID }],
+        engine,
+      ),
+    ).toMatchObject({ report: { refs: [{ ref: SAVED, ok: true }] } });
+    expect(
+      await sql(r.repoId, (q) => RefsSql.select(q, SAVED)),
+    ).toBeUndefined();
+    const skipped = await sql(r.repoId, (q) =>
+      q
+        .exec<{ skipped: string }>(
+          "SELECT json_extract(entry, '$.after.skipped') AS skipped FROM audit_log " +
+            "WHERE json_extract(entry, '$.what') = 'bypass' ORDER BY seq",
+        )
+        .toArray()
+        .map((e): unknown => JSON.parse(e.skipped)),
+    );
+    expect(skipped).toEqual([["ended_work"], ["ended_work"]]);
+  });
+
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
@@ -4100,6 +4169,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         receivePack: unused,
@@ -4110,6 +4180,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
       },
       service: { concat: unused },
       reader: {
+        follow: async () => "unknown" as const,
         uploadPack: () => Promise.reject(new Error("not a reader call")),
       },
     },

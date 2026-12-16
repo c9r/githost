@@ -22,6 +22,8 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import type { Env } from "../cloudflare.ts";
 import * as IssuesClient from "../issues/issues-client.ts";
+import * as ProjectItemsClient from "../project-items/project-items-client.ts";
+import { mintRepoSeal } from "../repo/mint.ts";
 import * as RepoClient from "../repo/repo-client.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
@@ -61,6 +63,29 @@ const sealOf = (request: Request): string | undefined =>
     .exec(request.headers.get("Authorization") ?? "")?.[1]
     ?.trim();
 
+/**
+ * An issue's Repo, for its project-items routes: repo's own claim S(repo, project-items), on the
+ * caller's seal, so the Repo reads the issue as the caller may.
+ */
+async function membershipAccess(
+  env: Env,
+  seal: string | undefined,
+): Promise<ProjectItemsClient.Access> {
+  if (seal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Sign in to change a Project",
+    });
+  return {
+    RepoDomain: env.RepoDomain,
+    token: await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "project-items", on: seal },
+      rid: crypto.randomUUID(),
+    }),
+  };
+}
+
 /** The ports a request reaches through, on the caller's seal. */
 function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
   const directory = reads(env.directory);
@@ -75,6 +100,47 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         )
       ).standing,
     issue: (repoId, number) => IssuesClient.get(repo, repoId, number),
+    join: async (repoId, number, m) =>
+      ProjectItemsClient.join(
+        await membershipAccess(env, seal),
+        repoId,
+        number,
+        m,
+      ),
+    folder: async (repoId, projectId, path) =>
+      ProjectItemsClient.folder(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        path,
+      ),
+    folderWrites: async (repoId, projectId) =>
+      ProjectItemsClient.writes(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+      ),
+    unfolder: async (repoId, projectId) =>
+      ProjectItemsClient.folder(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        null,
+      ),
+    status: async (repoId, number, m) =>
+      ProjectItemsClient.status(
+        await membershipAccess(env, seal),
+        repoId,
+        number,
+        m,
+      ),
+    leave: async (repoId, number, projectId) =>
+      ProjectItemsClient.leave(
+        await membershipAccess(env, seal),
+        repoId,
+        number,
+        projectId,
+      ),
     people: async (ids) => {
       const named = await namedByIds(directory, ids);
       return ids.flatMap((id): Projects.ProjectPerson[] => {
@@ -186,6 +252,7 @@ class ProjectDomain extends DurableObject<Env> {
     };
     const itemId = Number(params["itemId"]);
     const fieldId = Number(params["fieldId"]);
+    const viewNumber = Number(params["viewNumber"]);
     switch (key) {
       case "GET /":
         return json(await ProjectsOps.view(ctx));
@@ -263,6 +330,44 @@ class ProjectDomain extends DurableObject<Env> {
       case "DELETE /items/:itemId(\\d+)":
         await ProjectsOps.deleteItem(ctx, itemId);
         return noContent();
+      case "PUT /folder":
+        return json(
+          await ProjectsOps.setFolder(
+            ctx,
+            ProjectsParse.parseFolder(await readObject(request)),
+          ),
+        );
+      case "DELETE /folder":
+        return json(await ProjectsOps.setFolder(ctx, null));
+      case "GET /views":
+        return json(await ProjectsOps.views(ctx));
+      case "POST /views":
+        return json(
+          await ProjectsOps.createView(
+            ctx,
+            ProjectsParse.parseViewCreate(await readObject(request)),
+          ),
+          201,
+        );
+      case "GET /views/:viewNumber(\\d+)":
+        return json(await ProjectsOps.viewOne(ctx, viewNumber));
+      case "PATCH /views/:viewNumber(\\d+)":
+        return json(
+          await ProjectsOps.patchView(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewPatch(await readObject(request)),
+          ),
+        );
+      case "DELETE /views/:viewNumber(\\d+)":
+        return json(await ProjectsOps.deleteView(ctx, viewNumber));
+      case "PUT /items/facts":
+        return json(
+          await ProjectsOps.contentChanged(
+            ctx,
+            ProjectsParse.parseFactsTold(await readObject(request)),
+          ),
+        );
       default:
         throw new HttpError({
           status: 404,

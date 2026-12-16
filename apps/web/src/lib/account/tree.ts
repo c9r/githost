@@ -41,8 +41,12 @@ export interface TreePage {
   readonly next: string | null;
 }
 
-/** `owner/name#12` or `owner/name:path` as a goal; null for anything else. */
-export function goalOf(key: string): Goal | null {
+/**
+ * `owner/name#12` or `owner/name:path` as a goal; null for anything else, a goal in words included:
+ * a list shows what its repository's readers may see, and the words are for those who answer for the
+ * agent (its session page shows them).
+ */
+export function goalOf(key: string): Extract<Goal, { repo: string }> | null {
   const n = /^([^/\s#:]+\/[^/\s#:]+)#(\d+)$/.exec(key);
   if (n !== null) return { repo: n[1]!, number: Number(n[2]) };
   const p = /^([^/\s#:]+\/[^/\s#:]+):(.+)$/.exec(key);
