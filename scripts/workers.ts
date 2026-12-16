@@ -274,11 +274,14 @@ class LineLog extends Log {
  * routes github.localhost and api.github.localhost to it, and it rewrites their paths to the ones
  * production serves. `GATEWAY` names the Worker that takes the rest; `API`, where given, the one
  * that takes /api/* (the split system's api, which Miniflare's routes reach only from its entry,
- * not from a service binding). Give it after the Worker that takes the port's other requests.
+ * not from a service binding). `AUTH`, where given, takes auth's apex paths (`patterns`, its
+ * PUBLIC_PATTERNS: gh's device flow at /login/device/code and /login/oauth/access_token), for the
+ * same reason. Give it after the Worker that takes the port's other requests.
  */
 export function ghLocalWorker(services: {
   GATEWAY: string;
   API: string | undefined;
+  AUTH?: { worker: string; patterns: readonly string[] } | undefined;
 }): WorkerOptions {
   const source = readFileSync(join(import.meta.dirname, "gh-local.ts"), "utf8");
   return {
@@ -294,6 +297,15 @@ export function ghLocalWorker(services: {
         ...(services.API === undefined
           ? {}
           : { API: { type: "worker" as const, worker: services.API } }),
+        ...(services.AUTH === undefined
+          ? {}
+          : {
+              AUTH: { type: "worker" as const, worker: services.AUTH.worker },
+              AUTH_PATTERNS: {
+                type: "text" as const,
+                value: JSON.stringify(services.AUTH.patterns),
+              },
+            }),
       },
       manifest: {
         mainModule: "gh-local.js",
