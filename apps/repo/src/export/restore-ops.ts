@@ -25,6 +25,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
+import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { MIGRATIONS } from "../repo/repo-domain.ts";
@@ -347,6 +348,10 @@ async function commit(
     );
     // The packs it brought may supersede none, but collection's mark wasn't exported: arm it.
     CollectOps.rearm(context.sql, now);
+    // Nor was the last scan's reachable set (export-tables.ts pack_reach): until one is taken here,
+    // a read by id reads every pack it brought whole, what nothing reaches in them included. So a
+    // scan is due at once.
+    ReclaimOps.markReclaim(context.sql, now);
     return { rows: n, open };
   });
   await abortOpen(context, committed.open);
