@@ -197,14 +197,15 @@ async function revoke(
 
 /**
  * Tell the listing of this account's mark now, from the request that set it, rather than only from
- * its queue (tellListing, 1 for a revoke). A failure is left to tree/step, which still owes it.
+ * its queue (tellListing: 1 for an account not retired). A retired one's listing also tells its Inbox
+ * (2), so it's left to tree/step, as is a failure, which tree/step still owes.
  */
 async function tellListedNow(
   context: Account.Context,
   rid: string,
 ): Promise<void> {
   const state = TreeSql.selectState(context.sql);
-  if (!state.listedDirty) return;
+  if (!state.listedDirty || context.entity.retiredAt !== null) return;
   if (await tellListing(context, state.markAt, rid))
     TreeSql.clearListed(context.sql, state.markAt);
 }
