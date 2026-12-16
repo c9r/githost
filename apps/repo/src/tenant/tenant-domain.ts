@@ -112,6 +112,7 @@ import { TENANT_ROUTES } from "./tenant-routes.ts";
 import * as TenantSql from "./tenant-sql.ts";
 import * as Tenant from "./tenant.ts";
 import * as IssueTypes from "./issue-types/issue-types.ts";
+import * as TenantProjectsOps from "./projects/tenant-projects-ops.ts";
 import * as IssueTypesOps from "./issue-types/issue-types-ops.ts";
 import * as IssueTypesSql from "./issue-types/issue-types-sql.ts";
 import * as PlacesOps from "./places/places-ops.ts";
@@ -437,6 +438,15 @@ function placesAskOf(body: Json): Places.Ask {
   return { kind, holder, holds, wants };
 }
 
+/** POST /projects's body: {title, ownerLogin}. */
+function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
+  const { title, ownerLogin } = body;
+  if (typeof title !== "string") return contract("title must be a string");
+  if (typeof ownerLogin !== "string")
+    return contract("ownerLogin must be a string");
+  return { title, ownerLogin };
+}
+
 /** An issue type's body, GitHub's: {name, is_enabled, description?, color?}. */
 function issueTypeOf(body: Json): IssueTypes.Save {
   const save = IssueTypes.saveOf(body);
@@ -657,7 +667,7 @@ class TenantDomain extends DurableObject<Env> {
         return json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
         if (request.method === "GET") return json(AuditRead.list(access, url));
-        AuditCopies.keep(context, await readObject(request), Date.now());
+        AuditCopies.keep(access, await readObject(request), Date.now());
         return noContent();
       case "directory":
         return this.directory(access, key, url, params, request);
@@ -679,6 +689,16 @@ class TenantDomain extends DurableObject<Env> {
         return this.places(access, key, request);
       case "issue-types":
         return this.issueTypes(access, key, params, request);
+      case "projects":
+        return key === "GET /projects/standing"
+          ? json({ standing: TenantProjectsOps.standing(access) })
+          : json(
+              await TenantProjectsOps.create(
+                access,
+                projectMakeOf(await readObject(request)),
+              ),
+              201,
+            );
       case "feed":
         return this.feed(access, key, url);
       case "stops":

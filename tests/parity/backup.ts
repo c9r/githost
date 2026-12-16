@@ -117,7 +117,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:228",
       check:
         "A restored object sent whole is at most one part's size, with a content-length (413); larger ones go in parts.",
-      system: "apps/repo/src/export/restore-service.ts:137",
+      system: "apps/repo/src/export/restore-service.ts:145",
       anchor:
         "`an object sent whole is at most ${String(PART)} bytes, with a Content-Length; send a larger one in parts`,",
       status: "same",
@@ -130,7 +130,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:253",
       check:
         "A restored object's parts are numbered 1 to 10000 (400), each at most one part's size with a content-length (413); an upload the repository doesn't own is 404.",
-      system: "apps/repo/src/export/restore-service.ts:169",
+      system: "apps/repo/src/export/restore-service.ts:177",
       anchor:
         "return refuse(400, `part numbers run from 1 to ${String(MAX_PARTS)}`);",
       status: "same",
@@ -156,7 +156,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: "apps/api/src/rest/rest-ops.ts:501",
+      system: "apps/api/src/rest/rest-ops.ts:528",
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",

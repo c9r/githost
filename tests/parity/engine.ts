@@ -22,7 +22,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:369",
     check:
       "An administrator is an account with siteAdmin; main doesn't narrow it by token, so a site administrator's fine-grained token is an administrator on admin GETs.",
-    system: "apps/api/src/admin/admin-ops.ts:152",
+    system: "apps/api/src/admin/admin-ops.ts:170",
     anchor: 'if (principal.kind !== "user" || principal.token !== null)',
     status: "different",
     how: "Stronger: only a person on a full credential is an administrator (agents, connectors and every fine-grained token get 403); auth's isSiteAdmin (apps/auth/src/account/account-ops.ts:182) says the same.",
@@ -47,7 +47,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1169",
     check:
       "A fine-grained token is refused on every /api write that isn't repository creation, the admin POSTs and PUTs included.",
-    system: "apps/api/src/admin/admin-ops.ts:152",
+    system: "apps/api/src/admin/admin-ops.ts:170",
     anchor: 'if (principal.kind !== "user" || principal.token !== null)',
     status: "different",
     how: "Stronger: every admin route the system serves refuses every fine-grained token, reads included.",
@@ -84,7 +84,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1531",
     check:
       "Listing every repository on the instance is for administrators only (403).",
-    system: "apps/api/src/admin/admin-lists.ts:55",
+    system: "apps/api/src/admin/admin-lists.ts:60",
     anchor:
       "async function getInstanceRepos(call: AdminCall): Promise<Response> {",
     status: "different",
@@ -109,7 +109,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1539",
     check:
       "The repository list is narrowed to a token's repositories (reader.repos).",
-    system: "apps/api/src/admin/admin-ops.ts:152",
+    system: "apps/api/src/admin/admin-ops.ts:170",
     anchor: 'if (principal.kind !== "user" || principal.token !== null)',
     status: "different",
     how: "Moot, as the row says: no token is an administrator here (403 before the list), so there's nothing to narrow.",
@@ -342,7 +342,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1516",
     check:
       "Exporting every account is for administrators only (403), a page of at most 500.",
-    system: "apps/api/src/admin/admin-lists.ts:85",
+    system: "apps/api/src/admin/admin-lists.ts:90",
     anchor:
       "async function getAccountsExport(call: AdminCall): Promise<Response> {",
     status: "different",
@@ -646,7 +646,7 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "crates/engine/src/main.rs:381",
     "The engine compares its inbound secret in constant time; an empty key opens nothing.",
-    "crates/engine/src/main.rs:448",
+    "crates/engine/src/main.rs:453",
     "same",
     "",
   ),
@@ -737,7 +737,7 @@ const ENGINE: readonly Row[] = [
     "rate",
     "crates/engine/src/main.rs:199",
     "An upload-pack answer whose reader stops reading fails after 120 s (SEND_STALL).",
-    "crates/engine/src/main.rs:266",
+    "crates/engine/src/main.rs:271",
     "same",
     "",
   ),
@@ -755,7 +755,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "crates/engine/src/main.rs:286",
     "Every engine answer reads its request's body to the end first, so a chunked body's tail never stays in a kept-alive connection.",
-    "crates/engine/src/main.rs:353",
+    "crates/engine/src/main.rs:358",
     "same",
     "",
   ),

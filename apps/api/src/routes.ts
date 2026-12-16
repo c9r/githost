@@ -124,9 +124,9 @@ const ADMIN_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/admin/export/accounts",
     accepts: [raw, INSTANCE_EXPORT],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "?limit (≤500)&after (a login): every person and organization, by login, from the directory's primary (1), after the caller and auth's site-admin (1). 200 [{name, id, type, revoked, createdAt}], a full page linking the next.",
+      "?limit (≤500)&after (a login): every person and organization, by login, from the directory's primary (1), after the caller and auth's site-admin (1). A backup token's first page is recorded in its administrator's audit log (auth, 1). 200 [{name, id, type, revoked, createdAt}], a full page linking the next.",
   },
   {
     aspect: "admin",
@@ -717,6 +717,198 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "The org's plan and this month's usage (billing.md), for those auth's reader rule lets read it (others, and plans off, 404): org-v3 getOrgPlan (≤2: the org from the directory, auth's GET /plan/usage on the caller's seal).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The owner's Projects, newest first, private ones to its people only (projects-ops getProjects: the owner and the page from the directory (2), the owner's Tenant on the caller's seal (1)).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A Project (projects-ops getProject: the directory (1), the Project's GET / (1)).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/fields",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Its fields in order: the directory (1), the Project's GET /fields (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/fields",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, data_type, single_select_options?, iteration_configuration?}: 201 the field (a writer's): the directory (1), the Project's POST /fields (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/fields/:field_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "A field: the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of its items (?fields, ?per_page ≤ 100, ?after; ?q is refused until views): the directory (1), the Project's GET /items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{type, owner, repo, number}: 201 the item (a writer's, for an issue the caller reads): the repository and the Project from the directory (2), the Project's POST /items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items/:item_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "An item (?fields): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items/:item_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{fields: [{id, value}]}: the item's values set (a writer's): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items/:item_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "204 (a writer's): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The owner's Projects, newest first, private ones to its people only (projects-ops getProjects: the owner and the page from the directory (2), the owner's Tenant on the caller's seal (1)).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A Project (projects-ops getProject: the directory (1), the Project's GET / (1)).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/fields",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Its fields in order: the directory (1), the Project's GET /fields (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/users/:username/projectsV2/:project_number/fields",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, data_type, single_select_options?, iteration_configuration?}: 201 the field (a writer's): the directory (1), the Project's POST /fields (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/fields/:field_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "A field: the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of its items (?fields, ?per_page ≤ 100, ?after; ?q is refused until views): the directory (1), the Project's GET /items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{type, owner, repo, number}: 201 the item (a writer's, for an issue the caller reads): the repository and the Project from the directory (2), the Project's POST /items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items/:item_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "An item (?fields): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items/:item_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{fields: [{id, value}]}: the item's values set (a writer's): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items/:item_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "204 (a writer's): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{title, body?}: 201 the draft's item (a writer's): the directory (1), the Project's POST /drafts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/user/:user_id/projectsV2/:project_number/drafts",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, body?}: 201 the draft's item, the owner named by id as GitHub's path does: the owner's login and the Project from the directory (2), the Project (1).",
   },
   {
     aspect: "rest",
@@ -3091,9 +3283,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/repos/:owner/:repo/export",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A snapshot of the repository started (its admins only): RepoService /export on S(api, export) (1), the directory and the Repo (2 there). 201 the manifest; 401 anonymous; 404 for anyone else.",
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A snapshot of the repository started (its admins only): RepoService /export on S(api, export) (1), the directory and the Repo (2 there). A backup token's is recorded in its administrator's audit log (auth, 1). 201 the manifest; 401 anonymous; 404 for anyone else.",
   },
   {
     aspect: "rest",
@@ -3112,6 +3304,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The snapshot ended, its pins and saved rows dropped: RepoService (1). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/keys/:part",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The repository's keys (program#364): `keys`, every key with its box still sealed and its giving to workflows; `users`, a page of their givings to agents; `used`, a page of their record of use (?after= the last page's next). Accounts by login. Live, not of the snapshot: RepoService (1), and the directory and the keys object there. 404 another part.",
   },
   {
     aspect: "rest",
@@ -3172,9 +3373,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/repos/:repo/export",
     accepts: [raw, INSTANCE_EXPORT],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A snapshot of the repository started (its admins only): RepoService /export on S(api, export) (1), the directory and the Repo (2 there). 201 the manifest; 401 anonymous; 404 for anyone else. (the repository as owner%2Fname, as backup.ts names it)",
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A snapshot of the repository started (its admins only): RepoService /export on S(api, export) (1), the directory and the Repo (2 there). A backup token's is recorded in its administrator's audit log (auth, 1). 201 the manifest; 401 anonymous; 404 for anyone else. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",
@@ -3193,6 +3394,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The snapshot ended, its pins and saved rows dropped: RepoService (1). 204. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/keys/:part",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The repository's keys (program#364): `keys`, every key with its box still sealed and its giving to workflows; `users`, a page of their givings to agents; `used`, a page of their record of use (?after= the last page's next). Accounts by login. Live, not of the snapshot: RepoService (1), and the directory and the keys object there. 404 another part. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",
@@ -3269,6 +3479,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/keys/:part",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. {rows}, a page of an export's keys (program#364), before the commit: `keys`, each sealed under the id the restore's manifest names; `users` and `used`, givings and the record of use of keys restored here, by login. RepoService (1), and the directory and the keys object there. {restored, skipped, dropped}: the agents dropped have no account of that login here. 409 keys-elsewhere when the repository's owner isn't the export's, keys-here when it has keys of its own.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
     path: "/api/repos/:owner/:repo/restore/:id/tables/:table",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
@@ -3337,6 +3556,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The restore abandoned, its staging dropped: RepoService (1). 204. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/keys/:part",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. {rows}, a page of an export's keys (program#364), before the commit: `keys`, each sealed under the id the restore's manifest names; `users` and `used`, givings and the record of use of keys restored here, by login. RepoService (1), and the directory and the keys object there. {restored, skipped, dropped}: the agents dropped have no account of that login here. 409 keys-elsewhere when the repository's owner isn't the export's, keys-here when it has keys of its own. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",

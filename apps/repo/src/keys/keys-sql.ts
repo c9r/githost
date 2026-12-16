@@ -12,6 +12,7 @@ import migration0006 from "../../migrations/keys/0006-used.sql";
 import migration0007 from "../../migrations/keys/0007-asks.sql";
 import migration0008 from "../../migrations/keys/0008-sent-despite.sql";
 import migration0009 from "../../migrations/keys/0009-workflows.sql";
+import migration0010 from "../../migrations/keys/0010-sealed-as.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -30,6 +31,7 @@ const migrations: readonly Migration[] = [
     sql: migration0008,
   },
   { aspect: "keys", version: 9, name: "workflows", sql: migration0009 },
+  { aspect: "keys", version: 10, name: "sealed-as", sql: migration0010 },
 ];
 
 type KeyRow = {
@@ -44,6 +46,7 @@ type KeyRow = {
   readonly savedAt: number;
   readonly changedBy: number;
   readonly changedAt: number;
+  readonly sealedAs: string | null;
 };
 
 type UserRow = {
@@ -59,7 +62,7 @@ type UserRow = {
 
 const KEY_COLUMNS =
   "number, name, about, box, place, shape, version, saved_by AS savedBy, saved_at AS savedAt, " +
-  "changed_by AS changedBy, changed_at AS changedAt";
+  "changed_by AS changedBy, changed_at AS changedAt, sealed_as AS sealedAs";
 const USER_COLUMNS =
   "number, agent_id AS agentId, from_id AS fromId, owner_id AS ownerId, " +
   "given_by AS givenBy, given_at AS givenAt, until, may_pass_on AS mayPassOn";
@@ -72,6 +75,7 @@ function fromKeyRow(row: KeyRow): Keys.Val {
     ...row,
     place,
     shape: row.shape === "" ? UNKNOWN_SHAPE : (JSON.parse(row.shape) as Shape),
+    sealedAs: row.sealedAs ?? undefined,
   };
 }
 
@@ -172,14 +176,19 @@ function insertKey(
   );
 }
 
-/** `key` as it's now to be, at its next version. */
+/**
+ * `key` as it's now to be, at its next version. A new box was sealed here, under this repository's own
+ * id, so a restored key's `sealed_as` goes with the box it named.
+ */
 function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
   return fromKeyRow(
     sql
       .exec<KeyRow>(
-        "UPDATE keys_saved SET about = ?, box = ?, place = ?, shape = ?, version = version + 1, saved_by = ?, " +
-          "saved_at = ?, changed_by = ?, changed_at = ? WHERE number = ? RETURNING " +
+        "UPDATE keys_saved SET sealed_as = iif(box IS ?, sealed_as, NULL), about = ?, box = ?, place = ?, " +
+          "shape = ?, version = version + 1, saved_by = ?, saved_at = ?, changed_by = ?, changed_at = ? " +
+          "WHERE number = ? RETURNING " +
           KEY_COLUMNS,
+        key.box,
         key.about,
         key.box,
         JSON.stringify(key.place),
