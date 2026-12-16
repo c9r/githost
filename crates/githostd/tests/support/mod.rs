@@ -74,6 +74,9 @@ pub struct State {
     pub held: usize,
 }
 
+/// Where the fake says it serves MCP: another host than its API, as a deployed githost's is.
+pub const MCP_URL: &str = "http://mcp.githost.test/mcp";
+
 pub struct Fake {
     pub url: String,
     pub repos: PathBuf,
@@ -315,7 +318,7 @@ fn handle(
         return json(
             rq,
             200,
-            serde_json::json!({"id": "r1", "name": "test", "kind": "local", "capacity": 2, "sessions": sessions}),
+            serde_json::json!({"id": "r1", "name": "test", "kind": "local", "capacity": 2, "mcp_url": MCP_URL, "sessions": sessions}),
         );
     }
     if let Some(rest) = path.strip_prefix("/api/runner/") {

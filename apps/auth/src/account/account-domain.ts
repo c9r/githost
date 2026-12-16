@@ -30,6 +30,8 @@ import * as BillingOps from "../billing/billing-ops.ts";
 import * as BillingSql from "../billing/billing-sql.ts";
 import * as BudgetDomain from "../budget/budget-domain.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
+import * as ClaudeDomain from "../claude/claude-domain.ts";
+import * as ClaudeSql from "../claude/claude-sql.ts";
 import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
@@ -80,6 +82,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...PlanSql.migrations,
   ...BillingSql.migrations,
   ...NoticeSql.migrations,
+  ...ClaudeSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -319,6 +322,16 @@ class AccountDomain extends DurableObject<Env> {
         return await RunnerDomain.deleteRunner(access, params["id"] ?? "");
       case "POST /runner/verify":
         return await RunnerDomain.postVerify(access);
+      case "POST /runner/container":
+        return await RunnerDomain.postContainer(access);
+      case "PUT /claude-key":
+        return await ClaudeDomain.putKey(access, request);
+      case "GET /claude-key":
+        return await ClaudeDomain.getKey(access);
+      case "DELETE /claude-key":
+        return await ClaudeDomain.deleteKey(access);
+      case "POST /claude/spend":
+        return ClaudeDomain.postSpend(access);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":

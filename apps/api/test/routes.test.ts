@@ -37,6 +37,7 @@ import * as Plans from "@githost/rest/plans";
 import * as AgentsRest from "@githost/rest/agents";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
+import * as GitObjects from "@githost/rest/git-objects";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
@@ -98,6 +99,7 @@ function runnerWorld(): FakeWorld {
               sessions: [],
               folders: [],
               jobs: [],
+              openJobs: 0,
               jobsPrunedBefore: null,
             },
           }
@@ -193,7 +195,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/(restore|removed))?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/(refs|matching-refs)\/tags(\/\*rest)?|git\/ref\/tags\/\*rest|git\/tags\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/(restore|removed))?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/refs|git\/(refs|matching-refs|ref)\/\*ref|git\/(tags|commits)\/:sha)|POST \/api\/v3\/repos\/:owner\/:repo\/git\/\w+|PATCH \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
     key,
   );
 
@@ -432,7 +434,7 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
       "/archived-refs?archive=refs/archive/heads/topic/19700101T000000Z-41",
     undefined,
   ],
-  ["DELETE", R_ + "/git/refs/:ref", PIN_ + "/git/refs/heads/topic", undefined],
+  ["DELETE", R_ + "/git/refs/*ref", PIN_ + "/git/refs/heads/topic", undefined],
   [
     "POST",
     R_ + "/archived-refs/restore",
@@ -464,21 +466,47 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ["GET", R_ + "/git/blobs/:sha", PIN_ + "/git/blobs/" + SHA_, undefined],
   ["GET", R_ + "/push-hooks", PIN_ + "/push-hooks?per_page=5", undefined],
   ["GET", R_ + "/tags", PIN_ + "/tags?per_page=2", undefined],
-  ["GET", R_ + "/git/refs/tags", PIN_ + "/git/refs/tags", undefined],
-  ["GET", R_ + "/git/refs/tags/*rest", PIN_ + "/git/refs/tags/v1", undefined],
+  ["GET", R_ + "/git/refs", PIN_ + "/git/refs", undefined],
+  ["GET", R_ + "/git/refs/*ref", PIN_ + "/git/refs/tags/v1", undefined],
   [
     "GET",
-    R_ + "/git/matching-refs/tags",
-    PIN_ + "/git/matching-refs/tags",
+    R_ + "/git/matching-refs/*ref",
+    PIN_ + "/git/matching-refs/heads/f",
     undefined,
+  ],
+  ["GET", R_ + "/git/ref/*ref", PIN_ + "/git/ref/heads/main", undefined],
+  ["GET", R_ + "/git/commits/:sha", PIN_ + "/git/commits/" + SHA_, undefined],
+  [
+    "POST",
+    R_ + "/git/refs",
+    PIN_ + "/git/refs",
+    { ref: "refs/heads/topic", sha: SHA_ },
   ],
   [
-    "GET",
-    R_ + "/git/matching-refs/tags/*rest",
-    PIN_ + "/git/matching-refs/tags/v",
-    undefined,
+    "PATCH",
+    R_ + "/git/refs/*ref",
+    PIN_ + "/git/refs/heads/topic",
+    { sha: SHA_, force: true },
   ],
-  ["GET", R_ + "/git/ref/tags/*rest", PIN_ + "/git/ref/tags/v1", undefined],
+  ["POST", R_ + "/git/blobs", PIN_ + "/git/blobs", { content: "a" }],
+  [
+    "POST",
+    R_ + "/git/trees",
+    PIN_ + "/git/trees",
+    { tree: [{ path: "a.md", mode: "100644", content: "a" }] },
+  ],
+  [
+    "POST",
+    R_ + "/git/commits",
+    PIN_ + "/git/commits",
+    { message: "m", tree: SHA_, parents: [SHA_] },
+  ],
+  [
+    "POST",
+    R_ + "/git/tags",
+    PIN_ + "/git/tags",
+    { tag: "v1", message: "m", object: SHA_, type: "commit" },
+  ],
   ["GET", R_ + "/git/tags/:sha", PIN_ + "/git/tags/" + SHA_, undefined],
   [
     "POST",
@@ -2857,6 +2885,51 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  // The Claude key (claude-key-ops.ts).
+  ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
+    (
+      [
+        ["/api/v3/user/claude-key", "/api/v3/user/claude-key"],
+        ["/api/v3/orgs/:org/claude-key", "/api/v3/orgs/acceptance/claude-key"],
+      ] as const
+    ).map(([route, path]): Case => ({
+      method,
+      route,
+      name: "a Claude key's call",
+      exact: false,
+      async run() {
+        const w = fakeWorld({
+          account: (s) =>
+            s.path !== "/claude-key"
+              ? undefined
+              : method === "DELETE"
+                ? { status: 204, body: null }
+                : { status: 200, body: { key: { addedBy: 101, addedAt: 0 } } },
+        });
+        await call(w, method, path, {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(method === "PUT" ? { body: { key: "sk-ant-stand-in" } } : {}),
+        });
+        return w;
+      },
+    })),
+  ),
+  {
+    method: "POST",
+    route: "/api/runner/claude",
+    name: "a container's claim that doesn't verify",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        account: () => ({ status: 401, body: { message: "no" } }),
+      });
+      await call(w, "POST", "/api/runner/claude", {
+        auth: "Bearer v2.forged.signature",
+        headers: { "x-githost-owner": "9" },
+      });
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3542,7 +3615,7 @@ describe("each route's subrequest bound", () => {
         3 + Archived.BOUNDS.removeArchived,
       "POST /api/v3/repos/:owner/:repo/archived-refs/restore":
         3 + Archived.BOUNDS.restoreArchived,
-      "DELETE /api/v3/repos/:owner/:repo/git/refs/:ref":
+      "DELETE /api/v3/repos/:owner/:repo/git/refs/*ref":
         3 + Archived.BOUNDS.deleteGitRef,
       "POST /api/v3/repos/:owner/:repo/provenance/sessions":
         3 + ProvenanceRest.BOUNDS.attachSessions,
@@ -3572,16 +3645,24 @@ describe("each route's subrequest bound", () => {
       "GET /api/v3/repos/:owner/:repo/git/blobs/:sha":
         3 + Code.BOUNDS.getGitBlob,
       "GET /api/v3/repos/:owner/:repo/tags": 3 + Tags.BOUNDS.listTags,
-      "GET /api/v3/repos/:owner/:repo/git/refs/tags":
+      "GET /api/v3/repos/:owner/:repo/git/refs": 3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/refs/*ref":
         3 + Tags.BOUNDS.getGitRefs,
-      "GET /api/v3/repos/:owner/:repo/git/refs/tags/*rest":
+      "GET /api/v3/repos/:owner/:repo/git/matching-refs/*ref":
         3 + Tags.BOUNDS.getGitRefs,
-      "GET /api/v3/repos/:owner/:repo/git/matching-refs/tags":
-        3 + Tags.BOUNDS.getGitRefs,
-      "GET /api/v3/repos/:owner/:repo/git/matching-refs/tags/*rest":
-        3 + Tags.BOUNDS.getGitRefs,
-      "GET /api/v3/repos/:owner/:repo/git/ref/tags/*rest":
-        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/ref/*ref": 3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/commits/:sha":
+        3 + GitObjects.BOUNDS.getGitCommit,
+      "POST /api/v3/repos/:owner/:repo/git/refs": 3 + GitObjects.BOUNDS.postRef,
+      "PATCH /api/v3/repos/:owner/:repo/git/refs/*ref":
+        3 + GitObjects.BOUNDS.patchRef,
+      "POST /api/v3/repos/:owner/:repo/git/blobs":
+        3 + GitObjects.BOUNDS.postBlob,
+      "POST /api/v3/repos/:owner/:repo/git/trees":
+        3 + GitObjects.BOUNDS.postTree,
+      "POST /api/v3/repos/:owner/:repo/git/commits":
+        3 + GitObjects.BOUNDS.postCommit,
+      "POST /api/v3/repos/:owner/:repo/git/tags": 3 + GitObjects.BOUNDS.postTag,
       "GET /api/v3/repos/:owner/:repo/git/tags/:sha": 3 + Tags.BOUNDS.getGitTag,
       "POST /api/v3/repos/:owner/:repo/files": 3 + Contents.BOUNDS.postFiles,
       "PUT /api/v3/repos/:owner/:repo/contents/*path":
@@ -3756,6 +3837,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "GET /api/runner": 3,
+      "POST /api/runner/claude": 2,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,

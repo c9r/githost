@@ -3843,6 +3843,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
       SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,
       PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
+      MCP_ORIGIN: env.MCP_ORIGIN,
       VAPID_PUBLIC_KEY: options.vapidPublicKey ?? "",
     },
     sent,

@@ -401,9 +401,6 @@ A connection acts as you. Its tools are these, with the same names and arguments
 bootstrap connector. Each names its repository as `repo: "owner/name"`, and each answer links to
 its page on githost.
 
-**Not there yet:** `record`, `decision`, `search` and `decide`. Today a connection has `repos`,
-`program_status`, `project` and `board`, and the views below in a client that draws them.
-
 | Tool                                     | What it does                                                                                                                                                                                                                                                                                                |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `repos`                                  | The repositories you can reach, as for an agent.                                                                                                                                                                                                                                                            |

@@ -14,7 +14,11 @@ interface RunnerQueueRef {
   readonly runnerId: string;
 }
 
-const RUNNER_KINDS = ["local"] as const;
+/**
+ * What a runner is: a computer somebody registered (`local`), or a container githost starts for one
+ * agent when a job waits (`container`; program projects/runner/notebooks/hosted.md).
+ */
+const RUNNER_KINDS = ["local", "container"] as const;
 type RunnerKind = (typeof RUNNER_KINDS)[number];
 
 /** Most sessions a runner runs at once. */
@@ -31,6 +35,8 @@ interface RunnerQueueDef extends RunnerQueueRef {
 }
 
 interface RunnerQueueVal extends RunnerQueueDef {
+  /** The one agent a `container` runner runs; null for a registered computer. */
+  readonly agentId: number | null;
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
@@ -101,11 +107,23 @@ interface EnqueueBody {
   readonly agentId: number;
   /** The agent's owner: checked against the runner row's owner. */
   readonly ownerId: number;
+  /**
+   * For a `container` runner, which nobody registers: what its queue is made from when this is its
+   * first job. It's the agent's alone. Ignored once the queue exists, and taken only from auth.
+   */
+  readonly container?: ContainerDef | undefined;
+}
+
+/** A `container` runner's own part of its row; the rest is the job's agent and owner. */
+interface ContainerDef extends RunnerQueueRef {
+  readonly ownerType: "User" | "Organization";
+  readonly name: string;
 }
 
 type EnqueueRefusal =
   | "revoked"
   | "wrong-owner"
+  | "wrong-agent"
   | "jobs-full"
   | "sessions-full"
   | "busy"
@@ -222,6 +240,8 @@ interface ViewAnswer {
     readonly at: number;
   }[];
   readonly jobs: readonly StoredJob[];
+  /** Jobs queued or leased, not done: with none, and no session up, the runner has nothing to do. */
+  readonly openJobs: number;
   /** Done jobs at or before this (ms) may be gone. */
   readonly jobsPrunedBefore: number | null;
 }
@@ -232,23 +252,6 @@ interface CapacityBody {
 
 /** A frame on `GET /channel`'s WebSocket: there's something to take. */
 type ChannelFrame = { readonly kind: "ready"; readonly queued: number };
-
-/**
- * The outbox's message on `githost-session-moved`, consumed in auth: a session moved. `seq`
- * increases per session; Account applies a move only past the last seq it applied.
- */
-interface SessionMovedMessage {
-  readonly kind: "session/moved";
-  readonly agentId: number;
-  readonly session: string;
-  readonly runner: string;
-  readonly seq: number;
-  readonly state: SessionState;
-  readonly why: string | null;
-  readonly nativeId: string | null;
-  readonly workdir: string | null;
-  readonly kept: readonly KeptWork[] | null;
-}
 
 /** What a client needs to call a RunnerQueue (backend-client): the namespace, and the caller's seal (the owner's, the runner's, or a service's for this call). */
 interface RunnerQueueDomainAccess {
@@ -269,6 +272,7 @@ export type {
   KeptWork,
   Job,
   JobSpec,
+  ContainerDef,
   EnqueueBody,
   EnqueueRefusal,
   EnqueueAnswer,
@@ -285,7 +289,6 @@ export type {
   ViewAnswer,
   CapacityBody,
   ChannelFrame,
-  SessionMovedMessage,
 };
 export {
   JOB_KINDS,
