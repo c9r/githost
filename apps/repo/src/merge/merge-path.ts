@@ -177,7 +177,7 @@ function judged(
   access: Repo.ContextAccess,
   as: MergeAs,
   number: number,
-): { refused: Merge.Refused | null; skipped: string[] } {
+): { refused: Merge.Refused | null; bypass: Issues.Bypass | null } {
   const g = MergeOps.gate(
     access,
     { acting: as.acting, bypass: as.bypass },
@@ -190,7 +190,16 @@ function judged(
         : refused(405, "not-mergeable", "protected branch", {
             blockers: g.blockers,
           }),
-    skipped: [...new Set(g.bypassed.map((b) => b.rule))],
+    bypass:
+      g.bypassed.length === 0
+        ? null
+        : {
+            pattern: g.pattern,
+            skipped: g.bypassed.map(({ rule, reason }) => ({ rule, reason })),
+            checks: g.requiredChecks.flatMap(({ context, state }) =>
+              state === "success" ? [] : [{ context, state }],
+            ),
+          },
   };
 }
 
@@ -660,19 +669,21 @@ function apply(
       oid: made.oid,
       method: req.method,
     };
-    PullsOps.recordMerged(access, as.acting, number, merged);
-    // Merged past what the rule would hold it for: in the audit log with the merge.
+    // Merged past what the rule would hold it for: on the timeline's merge, and in the audit log
+    // with it.
+    PullsOps.recordMerged(access, as.acting, number, merged, gate.bypass);
     AuditBypass.recordSkips(
       access,
-      gate.skipped.length === 0
+      gate.bypass === null
         ? []
         : [
             {
               ref: fullRef(pre.baseRef),
               old: tip ?? ZERO_OID,
               new: made.oid,
-              skipped: gate.skipped,
+              skipped: [...new Set(gate.bypass.skipped.map((b) => b.rule))],
               pull: number,
+              merge: gate.bypass,
             },
           ],
       now,
@@ -687,7 +698,13 @@ function apply(
         now,
       );
     }
-    return { ok: true, oid: made.oid, method: made.method, merged: true };
+    return {
+      ok: true,
+      oid: made.oid,
+      method: made.method,
+      merged: true,
+      bypass: gate.bypass,
+    };
   });
 }
 
@@ -888,6 +905,8 @@ const landing = new Map<
     readonly acting: Issues.Acting;
     /** What landing it registers, on the default branch. */
     readonly hooks: PushHooksWrite.Switch | null;
+    /** The enqueuer's login, for the ref log (an ordinary merge names its merger the same way). */
+    readonly login: string | null;
   }
 >();
 const landingKey = (ask: QueuePath.LandAsk): string =>
@@ -895,8 +914,9 @@ const landingKey = (ask: QueuePath.LandAsk): string =>
 
 /**
  * A landing's prepare: the enqueuer may still merge into the base (can() pulls:merge, 1) and their
- * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited), and
- * what its .githost/ registers on the default branch (the engine 1, the hooks leaf ≤ 1).
+ * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited),
+ * what its .githost/ registers on the default branch (the engine 1, the hooks leaf ≤ 1), and the
+ * enqueuer's login for the ref log (the directory, 1).
  */
 async function queuePrepareLand(
   access: Repo.ContextAccess,
@@ -933,7 +953,12 @@ async function queuePrepareLand(
       : null;
   if (hooks !== null && "refused" in hooks)
     return { ok: false, refused: "hooks", reason: hooks.refused };
-  landing.set(landingKey(ask), { acting, hooks });
+  // By name in the ref log, as engineMerge names an ordinary merger (one directory read).
+  const login =
+    (await access.context.ports.directory.logins([ask.enqueuer.accountId])).get(
+      ask.enqueuer.accountId,
+    ) ?? null;
+  landing.set(landingKey(ask), { acting, hooks, login });
   return { ok: true, acting, bypass: answer.bypass !== null };
 }
 
@@ -951,7 +976,7 @@ function queueApplyLand(
   const kept = landing.get(landingKey(ask));
   landing.delete(landingKey(ask));
   if (kept === undefined) return "moved";
-  const { acting, hooks } = kept;
+  const { acting, hooks, login } = kept;
   const write: Refs.Write = {
     // Their act as queuePrepareLand judged it, named as they are now.
     act: { ...acting.act, login: login ?? acting.act.login },
@@ -992,12 +1017,19 @@ function queueApplyLand(
     write,
     now,
   );
-  PullsOps.recordMerged(access, acting, ask.number, {
-    at: now,
-    by: ask.enqueuer,
-    oid: ask.groupHead,
-    method: ask.method,
-  });
+  PullsOps.recordMerged(
+    access,
+    acting,
+    ask.number,
+    {
+      at: now,
+      by: ask.enqueuer,
+      oid: ask.groupHead,
+      method: ask.method,
+    },
+    // The queue merges what it judged held by the rule: it skips nothing.
+    null,
+  );
   if (pull !== undefined && pull.headRepoId === access.context.entity.repoId)
     RefsOps.deleteMergedHead(
       access,

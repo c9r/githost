@@ -4,7 +4,9 @@
 //! disk cache of each repository's packs (fetched from the gateway's internal endpoint and
 //! indexed on arrival), checks pushed packs, and generates packs for fetches.
 //!
-//! HTTP endpoints (all but `/health` need `x-githost-secret`):
+//! HTTP endpoints (all but `/health` and `/busy` need `x-githost-secret`):
+//! - `GET /busy` -> how many other requests this process is serving, as decimal text: what the
+//!   Engine DO asks before it stops the Container (`Serving`)
 //! - `POST /repos/<repo>/receive`  JSON [`ReceiveReq`] -> JSON [`ReceiveRes`]
 //! - `POST /repos/<repo>/upload-pack` (header `x-githost-packs: key,key,...`), body: the client's
 //!   upload-pack request -> the upload-pack response (negotiation lines and side-band pack).
@@ -72,6 +74,8 @@ mod logzip;
 mod jobs;
 #[cfg(test)]
 mod maintenance_bench;
+#[cfg(test)]
+mod upload_bench;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -438,12 +442,47 @@ fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
     sent.len() == secret.len() && sent.iter().zip(secret).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
+/// The requests this process is serving, `/health` and `/busy` aside: counted from when `handle`
+/// takes one until it returns, its answer written.
+static SERVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One request counted in `SERVING` while it lives.
+///
+/// Why the process counts, and not only the Engine DO: a deploy resets the DO while a push or a
+/// clone still streams through the old instance to this same process, and the new instance starts
+/// with no calls of its own in flight. It asks `/busy` before a stop, so a stop it decides (a stale
+/// image, a rotated key, an outgrown class) waits for those streams instead of destroying the
+/// Container under them.
+struct Serving;
+
+impl Serving {
+    fn begin() -> Self {
+        SERVING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Serving
+    }
+
+    fn now() -> usize {
+        SERVING.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        SERVING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     let url = req.url().to_string();
     if url == "/health" {
         answer(req, tiny_http::Response::from_string("ok"));
         return;
     }
+    if url == "/busy" {
+        answer(req, tiny_http::Response::from_string(Serving::now().to_string()));
+        return;
+    }
+    let _serving = Serving::begin();
     // An empty key opens nothing.
     if cfg.inbound.is_empty() || !header(&req, "x-githost-secret").is_some_and(|s| secret_eq(s.as_bytes(), cfg.inbound.as_bytes())) {
         respond_json(req, 403, &serde_json::json!({"error": "forbidden"}));
@@ -812,13 +851,16 @@ pub(crate) fn odb_at(dir: &Path) -> Res<gix::odb::Handle> {
 pub(crate) struct View {
     dir: PathBuf,
     _using: Using,
+    /// How long making it took: the fill, when the cache lacked a listed pack.
+    took: std::time::Duration,
 }
 
 impl View {
     /// Every listed pack in the cache (`ensure_packs`), and the view of them.
     pub(crate) fn of(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<View> {
+        let started = std::time::Instant::now();
         let using = ensure_packs(cfg, repo, keys)?;
-        let view = View { dir: cfg.data.join("tmp").join(format!("view-{}", unique_id())), _using: using };
+        let mut view = View { dir: cfg.data.join("tmp").join(format!("view-{}", unique_id())), _using: using, took: std::time::Duration::ZERO };
         let to = view.objects().join("pack");
         std::fs::create_dir_all(&to)?;
         let from = objects_dir(cfg, repo).join("pack");
@@ -837,6 +879,7 @@ impl View {
             let idx = if idx.exists() { idx } else { from.join(format!("pack-{name}.idx.retired")) };
             link(&idx, &to.join(format!("pack-{name}.idx")))?;
         }
+        view.took = started.elapsed();
         Ok(view)
     }
 
@@ -2665,8 +2708,9 @@ fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectI
 
 /// Write a pack with everything reachable from the wants that the client lacks, cut at the
 /// shallow boundary and thinned by the filter.
-fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write) -> Res<()> {
+fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write, built: &mut Built) -> Res<()> {
     use gix_pack::data::output::count::objects::ObjectExpansion::*;
+    let walking = std::time::Instant::now();
     let mut buf = Vec::new();
     // Wanted tags and blobs are sent as they are; wanted trees with their contents; commits
     // through the walk below. Every object wanted (a tag's targets too) passes the filter, as in
@@ -2720,6 +2764,9 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
             (Vec::new(), commits)
         }
     };
+    built.walk = walking.elapsed();
+    built.commits = full.len() + additions.len();
+    let counting = std::time::Instant::now();
     let f = &spec.filter;
     let mut counts = if let Some(limit) = f.depth().filter(|_| f.opens_trees()) {
         // tree:<depth>: which trees and blobs a commit's root reaches within the depth, at the
@@ -2756,7 +2803,13 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         count(db, ids, AsIs)?
     } else {
         let opens = f.opens_trees();
-        let mut counts = if opens {
+        let mut counts = if opens && shallow.is_none() && spec.common.is_empty() && f.is_none() {
+            // Nothing in common, every ancestor sent and nothing filtered (a whole clone): what
+            // each commit adds, over all of them, is everything their trees hold. One walk of the
+            // trees with one seen set finds it in a pass over each object, where new_objects diffs
+            // every commit against its parents (githost, 132k objects: 1.4 s against 7.3 s).
+            count(db, additions.into_iter().chain(trees).collect(), TreeContents)?
+        } else if opens {
             let mut c = count(db, full.into_iter().chain(trees).collect(), TreeContents)?;
             c.extend(count(db, new_objects(db, &additions)?, AsIs)?);
             c
@@ -2808,9 +2861,37 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         let mut seen = HashSet::new();
         counts.retain(|c| seen.insert(c.id));
     }
-
-    write_counts(db, counts, out, &mut Written::default(), None)?;
+    built.count = counting.elapsed();
+    built.objects = counts.len();
+    let writing = std::time::Instant::now();
+    let done = write_counts(db, counts, out, &mut built.written, None);
+    built.write = writing.elapsed();
+    done?;
     Ok(())
+}
+
+/// Where one pack build's time went: the commits to send (`walk`), the trees and blobs they bring
+/// (`count`), and the entries written (`write`, which ends when the client has read the last).
+/// Logged with every upload-pack, so a slow clone on githost.ai says which it was.
+#[derive(Default)]
+pub(crate) struct Built {
+    walk: std::time::Duration,
+    commits: usize,
+    count: std::time::Duration,
+    objects: usize,
+    write: std::time::Duration,
+    written: Written,
+}
+
+impl std::fmt::Display for Built {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let w = &self.written;
+        write!(
+            f,
+            "walk {:?} ({} commits), count {:?} ({} objects), write {:?} ({} copied, {} deltas, {} whole)",
+            self.walk, self.commits, self.count, self.objects, self.write, w.copied, w.deltas, w.whole
+        )
+    }
 }
 
 fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
@@ -3024,7 +3105,7 @@ fn write_pack_between(db: &gix::odb::Handle, wants: &[ObjectId], common: &[Objec
         filter: filter::Filter::default(),
         tags: Vec::new(),
     };
-    write_pack(db, &spec, None, out)
+    write_pack(db, &spec, None, out, &mut Built::default())
 }
 
 /// Longest bundle header line read: a SHA-256 id, a space, and a ref name well past git's own.
@@ -3429,6 +3510,8 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         filter,
         tags,
     };
+    let mut built = Built::default();
+    let walking = std::time::Instant::now();
     let shallow = match &spec.deepen {
         Some(d) => match shallow_walk(&db, &spec, d) {
             Ok(s) => Some(s),
@@ -3436,6 +3519,7 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         },
         None => None,
     };
+    let shallow_walked = walking.elapsed();
     let shallow_lines = |out: &mut Vec<u8>| {
         if let Some(sh) = &shallow {
             for id in &sh.shallow {
@@ -3524,25 +3608,44 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         socket,
         "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
     );
-    let mut out = Chunked::buffered(socket);
+    let mut out = Tally(Chunked::buffered(socket), 0);
     let sent = started
         .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })
         .and_then(|()| Ok(out.write_all(&head)?))
         .and_then(|()| Ok(out.flush()?))
-        .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
+        .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out, &mut built))
         .and_then(|()| Ok(out.flush()?));
-    // One line a pack, sent or not: a clone that stalls is otherwise silent until it fails
-    // (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at all).
-    let (wants, common) = (spec.wants.len(), spec.common.len());
+    // One line a pack, sent or not, with where its time went: the view (the fill, on a cold
+    // engine), the walk, the count and the write. A clone that stalls is otherwise silent until it
+    // fails (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at
+    // all), and a slow one says which part was slow.
+    let (wants, common, bytes) = (spec.wants.len(), spec.common.len(), out.1);
+    let phases = format!("view {:?}, shallow {shallow_walked:?}, {built}, {bytes} bytes", view.took);
+    let Tally(out, _) = out;
     match sent {
         Ok(()) => {
-            eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}", timer.elapsed());
+            eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}: {phases}", timer.elapsed());
             Chunked::end(out, true);
         }
         Err(e) => {
-            eprintln!("engine: upload-pack {repo}: {e} ({wants} wants, {common} common, after {:?})", timer.elapsed());
+            eprintln!("engine: upload-pack {repo}: {e} ({wants} wants, {common} common, after {:?}: {phases})", timer.elapsed());
             Chunked::end(out, false);
         }
+    }
+}
+
+/// A writer that counts the bytes written through it.
+struct Tally<W: Write>(W, u64);
+
+impl<W: Write> Write for Tally<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let n = self.0.write(b)?;
+        self.1 += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
     }
 }
 
@@ -4414,7 +4517,7 @@ mod ref_delta_tests {
     use super::*;
 
     /// Run git in `dir` with `input` → its trimmed output.
-    fn git(dir: &Path, args: &[&str], input: &str) -> String {
+    pub(super) fn git(dir: &Path, args: &[&str], input: &str) -> String {
         let mut c = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -4621,6 +4724,40 @@ mod keepalive_tests {
     /// the handler left (the whole body, or only the last, empty chunk after a pack read to its
     /// trailer) stayed in the connection, and the next request on it, of any kind, parsed as
     /// garbage. Every answer now reads its request's body to the end first.
+    /// `/busy` counts a request until its answer is written, and never itself or `/health`.
+    #[test]
+    fn busy_counts_the_requests_being_served_until_they_are_answered() {
+        let data = std::env::temp_dir().join(format!("busy-{}", std::process::id()));
+        let cfg = Cfg { data, gateway: String::new(), inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let addr = serve(cfg);
+        let busy = || {
+            let mut c = TcpStream::connect(addr).unwrap();
+            c.write_all(b"GET /busy HTTP/1.1\r\nHost: e\r\nConnection: close\r\n\r\n").unwrap();
+            let mut out = String::new();
+            c.read_to_string(&mut out).unwrap();
+            out.rsplit("\r\n\r\n").next().unwrap().parse::<usize>().unwrap()
+        };
+        let before = busy();
+        // A request whose body is still arriving (a push streaming in): served, so counted.
+        let mut push = TcpStream::connect(addr).unwrap();
+        push.write_all(b"POST /nowhere HTTP/1.1\r\nHost: e\r\nx-githost-secret: s\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while busy() == before {
+            assert!(std::time::Instant::now() < deadline, "the streaming request was never counted");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(busy(), before + 1);
+        // Its body ends and it's answered: no longer counted.
+        push.write_all(b"0\r\n\r\n").unwrap();
+        let mut r = BufReader::new(push);
+        assert_eq!(response(&mut r), 404);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while busy() != before {
+            assert!(std::time::Instant::now() < deadline, "the answered request is still counted");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn a_chunked_body_answered_early_leaves_the_connection_clean_for_the_next_request() {
         let data = std::env::temp_dir().join(format!("keepalive-{}", std::process::id()));
@@ -4645,6 +4782,7 @@ mod keepalive_tests {
 #[cfg(test)]
 mod merge_fetch_tests {
     use super::*;
+    use ref_delta_tests::git;
 
     /// A client that holds both sides of a merge gets the merge commit and its root tree, not what
     /// the merged side brought: gix's union over the parents sent githost/program's merged project
@@ -4675,6 +4813,81 @@ mod merge_fetch_tests {
         // Holding only main's side: the side's commit, its trees and the large file come too.
         let (objects, bytes) = pack(&[a]);
         assert!(objects >= 5 && bytes > 20_000, "{objects} objects, {bytes} bytes");
+    }
+
+    /// 150's shape (reclaim.rs `reach_tests`): `entries/` is just `.keep`, then `.keep` and `foo`,
+    /// then put back as it was. A clone's one walk must open every tree it marks seen: one that took
+    /// the restoring commit's diff for the directory (TreeAdditionsComparedToAncestor) left the empty
+    /// blob out of the clone.
+    #[test]
+    fn a_clone_of_a_directory_put_back_as_it_was_holds_what_it_holds() {
+        let r = crate::merge::tests::Repo::new("clone-back");
+        let blob = |s: &str| git(&r.dir, &["hash-object", "-w", "--stdin"], s);
+        let (keep, foo, readme) = (blob(""), blob("foo\n"), blob("hi\n"));
+        let tree = |lines: &str| git(&r.dir, &["mktree"], lines);
+        let entries1 = tree(&format!("100644 blob {keep}\t.keep\n"));
+        let entries2 = tree(&format!("100644 blob {keep}\t.keep\n100644 blob {foo}\tfoo\n"));
+        let root1 = tree(&format!("040000 tree {entries1}\tentries\n100644 blob {readme}\tREADME\n"));
+        let root2 = tree(&format!("040000 tree {entries2}\tentries\n100644 blob {readme}\tREADME\n"));
+        let c1 = git(&r.dir, &["commit-tree", &root1, "-m", "r"], "");
+        let c2 = git(&r.dir, &["commit-tree", &root2, "-p", &c1, "-m", "a"], "");
+        let c3 = git(&r.dir, &["commit-tree", &root1, "-p", &c2, "-m", "b"], "");
+        let db = crate::odb_at(&r.dir.join(".git/objects")).unwrap();
+        let mut out = Vec::new();
+        write_pack_between(&db, &[ObjectId::from_hex(c3.as_bytes()).unwrap()], &[], &mut out).unwrap();
+        let file = r.dir.join("sent.pack");
+        std::fs::write(&file, &out).unwrap();
+        git(&r.dir, &["index-pack", file.to_str().unwrap()], "");
+        let listed = git(&r.dir, &["verify-pack", "-v", r.dir.join("sent.idx").to_str().unwrap()], "");
+        let sent: HashSet<&str> = listed.lines().filter_map(|l| l.split_whitespace().next().filter(|id| id.len() == 40)).collect();
+        assert!(sent.contains(keep.as_str()), "the empty blob in entries/ is sent");
+        assert_eq!(sent.len(), 3 + 4 + 3, "3 commits, 4 trees, 3 blobs: {sent:?}");
+    }
+
+    /// A clone (nothing in common) walks the trees once with one seen set, instead of diffing each
+    /// commit against its parents: it must send exactly what the history reaches, no more and no
+    /// less, through merges, moves, deletions and restorations. A fetch with haves still diffs.
+    #[test]
+    fn a_clone_sends_exactly_what_the_history_reaches() {
+        let r = crate::merge::tests::Repo::new("clone-walk");
+        r.commit("README.md", "hi\n", "base");
+        r.commit("src/a/one.txt", "one\n", "a file deep down");
+        r.git(&["checkout", "-qb", "side"]);
+        r.commit("src/b/two.txt", "two\n", "side adds");
+        r.git(&["mv", "src/a/one.txt", "moved.txt"]);
+        r.git(&["commit", "-qm", "side moves"]);
+        r.git(&["checkout", "-q", "main"]);
+        r.git(&["rm", "-q", "README.md"]);
+        r.git(&["commit", "-qm", "main deletes"]);
+        r.commit("README.md", "hi\n", "main restores");
+        // A directory taken away and put back as it was: the same tree again.
+        r.git(&["rm", "-rq", "src"]);
+        r.git(&["commit", "-qm", "main drops src"]);
+        r.git(&["checkout", "-q", "HEAD~1", "--", "src"]);
+        r.git(&["commit", "-qm", "main puts src back"]);
+        r.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+        let (tip, side) = (r.head(), ObjectId::from_hex(r.git(&["rev-parse", "side"]).trim().as_bytes()).unwrap());
+        let mut db = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
+        db.prevent_pack_unload();
+        let sent = |common: &[ObjectId]| -> HashSet<String> {
+            let mut out = Vec::new();
+            write_pack_between(&db, &[tip], common, &mut out).unwrap();
+            let file = r.dir.join("sent.pack");
+            std::fs::write(&file, &out).unwrap();
+            r.git(&["index-pack", file.to_str().unwrap()]);
+            let listed = r.git(&["verify-pack", "-v", r.dir.join("sent.idx").to_str().unwrap()]);
+            listed.lines().filter_map(|l| l.split_whitespace().next().filter(|id| id.len() == 40).map(str::to_owned)).collect()
+        };
+        let reached = |range: &[&str]| -> HashSet<String> {
+            r.git(&[&["rev-list", "--objects"][..], range].concat()).lines().map(|l| l[..40].to_owned()).collect()
+        };
+        let all = reached(&[&tip.to_string()]);
+        assert_eq!(sent(&[]), all);
+        // With a have, per commit against its parents (new_objects): all the side lacks, and less
+        // than a clone. Per path, so a blob the side holds elsewhere may come again.
+        let fetched = sent(&[side]);
+        assert!(reached(&[&tip.to_string(), &format!("^{side}")]).is_subset(&fetched), "{fetched:?}");
+        assert!(!fetched.contains(&side.to_string()) && fetched.len() < all.len(), "{fetched:?}");
     }
 }
 

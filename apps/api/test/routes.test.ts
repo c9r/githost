@@ -60,7 +60,7 @@ import {
   update,
   type FakeWorld,
 } from "./fakes.ts";
-import { ADMIN_AUTH, call } from "./http.ts";
+import { ADMIN_AUTH, ORIGIN, call } from "./http.ts";
 import { SESSION, sessionAccount } from "./session-fakes.ts";
 import { TOKEN_ID, tokenAccount } from "./token-fakes.ts";
 
@@ -79,13 +79,15 @@ const SAID = {
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [
-    {
-      n: 1,
-      at: "2026-12-03T00:00:00.000Z",
-      decision: "decisions/one-server.md",
-    },
-  ],
+  answered: [{ n: 1, at: "2026-12-03T00:00:00.000Z" }],
+  // Its session waits on a usage limit, until an hour later.
+  session_now: {
+    moment: "waiting",
+    why: "limit",
+    until: "2026-12-03T01:00:00.000Z",
+    at: "2026-12-03T00:00:00.000Z",
+  },
+  agent_now: null,
 };
 
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
@@ -1395,6 +1397,31 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { assignees: ["mona"] },
   ],
   [
+    "GET",
+    R_ + "/issues/:number/sub_issues",
+    PIN_ + "/issues/1/sub_issues",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/sub_issues",
+    PIN_ + "/issues/1/sub_issues",
+    { sub_issue_id: 2 },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/sub_issue",
+    PIN_ + "/issues/1/sub_issue",
+    { sub_issue_id: 2 },
+  ],
+  [
+    "PATCH",
+    R_ + "/issues/:number/sub_issues/priority",
+    PIN_ + "/issues/1/sub_issues/priority",
+    { sub_issue_id: 2, before_id: 3 },
+  ],
+  ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
+  [
     "PUT",
     R_ + "/issues/:number/lock",
     PIN_ + "/issues/1/lock",
@@ -1571,6 +1598,12 @@ const ORG_PEOPLE_CASES: readonly Case[] = (
       { role: "member" },
     ],
     [
+      "GET",
+      "/api/v3/orgs/:org/audit-log",
+      "/api/v3/orgs/acceptance/audit-log?what=role&why=repository-made",
+      undefined,
+    ],
+    [
       "PUT",
       "/api/repos/:repo/teams/:slug",
       "/api/repos/acceptance%2Fpin/teams/core",
@@ -1608,6 +1641,34 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       "/api/v3/orgs/acceptance/plan",
       undefined,
       OrgV3.BOUNDS.orgPlan,
+    ],
+    [
+      "GET",
+      "/api/v3/orgs/:org/issue-types",
+      "/api/v3/orgs/acceptance/issue-types",
+      undefined,
+      OrgV3.BOUNDS.issueTypes,
+    ],
+    [
+      "POST",
+      "/api/v3/orgs/:org/issue-types",
+      "/api/v3/orgs/acceptance/issue-types",
+      { name: "Epic", is_enabled: true, color: "purple" },
+      OrgV3.BOUNDS.postIssueType,
+    ],
+    [
+      "PUT",
+      "/api/v3/orgs/:org/issue-types/:issue_type_id",
+      "/api/v3/orgs/acceptance/issue-types/1",
+      { name: "Chore", is_enabled: false },
+      OrgV3.BOUNDS.putIssueType,
+    ],
+    [
+      "DELETE",
+      "/api/v3/orgs/:org/issue-types/:issue_type_id",
+      "/api/v3/orgs/acceptance/issue-types/1",
+      undefined,
+      OrgV3.BOUNDS.deleteIssueType,
     ],
     [
       "PUT",
@@ -2259,6 +2320,19 @@ const CASES: readonly Case[] = [
     async run() {
       const w = fakeWorld();
       await call(w, "GET", "/api/admin/repos/pin/reclaim", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/repos/:repo/reclaim",
+    name: "a site administrator not yet verified makes reclaim's scan due",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/repos/pin/reclaim", {
         auth: "Bearer " + w.accounts.admin.token,
       });
       return w;
@@ -3232,6 +3306,8 @@ const CASES: readonly Case[] = [
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
+        // What its last status said and this one doesn't: asked about once.
+        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
@@ -3282,6 +3358,10 @@ const CASES: readonly Case[] = [
         "/api/v3/users/mona/scout/timeline?with=mona",
       ],
       [
+        "/api/v3/users/:agent/timeline",
+        "/api/v3/users/mona/scout/timeline?kinds=status,message,session&told=steering",
+      ],
+      [
         "/api/v3/users/:login/timeline/agents",
         "/api/v3/users/mona/timeline/agents",
       ],
@@ -3305,10 +3385,21 @@ const CASES: readonly Case[] = [
             agent: "mona/scout",
             kind: "message",
             direction: "received",
-            from: { login: "acceptance", type: "User" },
-            to: { login: "mona/scout", type: "Bot" },
+            from: {
+              login: "acceptance",
+              type: "User",
+              avatar_url: ORIGIN + "/avatars/acceptance",
+            },
+            to: {
+              login: "mona/scout",
+              type: "Bot",
+              avatar_url: ORIGIN + "/avatars/mona/scout",
+            },
             text: "Move the carriers first.",
             session: null,
+            steering: true,
+            read_at: "2026-12-03T00:00:00.003Z",
+            read_in: { session: "s-1", at: "2026-12-03T00:00:00.003Z" },
           },
           {
             id: "p501.9",
@@ -3336,13 +3427,21 @@ const CASES: readonly Case[] = [
           },
         ],
         next: null,
+        // One agent's whole read: its unheard notes, and whether the caller may send it one.
+        ...(path.includes("told=")
+          ? { unread_steering: 1, viewer: { can_steer: true } }
+          : {}),
       });
       const asked = w.sent.find(
         (s) => s.to === "tenant" && s.path.startsWith("/timeline"),
       );
       // A person's agents together are every agent at their home; an agent's, the ones it made.
       expect(asked?.path).toContain(
-        path.includes("agents") ? "all=1" : "with=",
+        path.includes("agents")
+          ? "all=1"
+          : path.includes("told=")
+            ? "told=steering"
+            : "with=",
       );
       return w;
     },
@@ -3453,6 +3552,12 @@ const CASES: readonly Case[] = [
         "GET",
         "/api/v3/users/:agent/usage",
         "/api/v3/users/mona/scout/usage",
+        undefined,
+      ],
+      [
+        "GET",
+        "/api/v3/users/:agent/usage/goals",
+        "/api/v3/users/mona/scout/usage/goals",
         undefined,
       ],
       [
@@ -3683,6 +3788,7 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "/api/v3": 3,
+      "/api/v3/orgs/:org/audit-log": 3 + OrgPeople.ROUTE_CALLS.auditLog,
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
@@ -4094,6 +4200,16 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.assignIssue,
       "DELETE /api/v3/repos/:owner/:repo/issues/:number/assignees":
         3 + Issues.BOUNDS.assignIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/sub_issues":
+        3 + Issues.BOUNDS.listSubIssues,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/sub_issues":
+        3 + Issues.BOUNDS.addSubIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/sub_issue":
+        3 + Issues.BOUNDS.removeSubIssue,
+      "PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority":
+        3 + Issues.BOUNDS.reprioritizeSubIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/parent":
+        3 + Issues.BOUNDS.getParent,
       "PUT /api/v3/repos/:owner/:repo/issues/:number/lock":
         3 + Issues.BOUNDS.lockIssue,
       "DELETE /api/v3/repos/:owner/:repo/issues/:number/lock":
@@ -4140,6 +4256,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/export/accounts": 5,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "GET /api/admin/repos/:repo/reclaim": 6,
+      "POST /api/admin/repos/:repo/reclaim": 6,
       "GET /api/admin/repos/:repo/check": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
       "PUT /api/admin/orgs/:org/members/:login":

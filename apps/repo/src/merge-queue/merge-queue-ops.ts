@@ -640,6 +640,7 @@ function buildAsk(
         ? `${title} (#${String(e.number)})`
         : `Merge pull request #${String(e.number)} from ${pull.topic === null ? pull.headRef : Pulls.proposalRef(e.number)}\n\n${title}\n\nMerged by the merge queue into ${e.base}.`,
     enqueuer: e.enqueuer,
+    by: e.by,
   };
 }
 

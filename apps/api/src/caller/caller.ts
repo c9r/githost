@@ -22,7 +22,12 @@ type CallerOutcome =
   /** auth refused the credential: 401, saying `message`. */
   | { readonly kind: "refused"; readonly message: string }
   /** Shed: 429 with Retry-After. */
-  | { readonly kind: "limited"; readonly retryAfter: number }
+  | {
+      readonly kind: "limited";
+      readonly retryAfter: number;
+      /** Shed checking a new credential from this address (VerifyLimiter), not the caller's own limit. */
+      readonly verify?: true | undefined;
+    }
   /** The account's limit refused it: GitHub's 403 (primary) or 429 (secondary), with its state. */
   | {
       readonly kind: "over";

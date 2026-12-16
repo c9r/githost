@@ -89,7 +89,7 @@ void describe("getUser", () => {
         creatorId: SCOUT,
         // The agent's creator, then the creator's: an agent the index hasn't is left out.
         chain: [SCOUT, AGENT + 99, MONA],
-        retiredAt: at,
+        retired: { at, by: "mona", returned: 1_500_000 },
         cascade: {
           kind: "retire",
           startedAt: at,
@@ -126,6 +126,8 @@ void describe("getUser", () => {
       { login: "mona", id: MONA, type: "User" },
     ]);
     assert.equal("retired_at" in a ? a.retired_at : undefined, when);
+    assert.equal("retired_by" in a ? a.retired_by : undefined, "mona");
+    assert.equal("returned_usd" in a ? a.returned_usd : undefined, 1.5);
     assert.deepEqual("cascade" in a ? a.cascade : undefined, {
       kind: "retire",
       started_at: when,

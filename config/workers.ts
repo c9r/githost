@@ -136,6 +136,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     // Both answer, with no redirect between them: a client drops Authorization crossing hosts.
     apex: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
     binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
+    // whoami says which commit the instance runs, and since when: agents guess it otherwise.
+    version: true,
   },
   {
     role: "git",
@@ -180,7 +182,15 @@ export const WORKERS: readonly WorkerSpec[] = [
     dir: "apps/engine",
     // RunnerDomain is retired: defined for one release more, while a repo from before jobs-apart
     // still binds it, and then declared deleted (runner-domain.ts).
-    defines: ["EngineDomain", "JobDomain", "ContainerDomain", "RunnerDomain"],
+    defines: [
+      "EngineDomain",
+      "JobDomain",
+      "ContainerDomain",
+      "RunnerDomain",
+      "BackupDomain",
+    ],
+    // A scheduled backup names the commit it was taken on (backup-domain.ts).
+    version: true,
     binds: [],
   },
 ];

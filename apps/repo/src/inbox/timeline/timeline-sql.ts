@@ -1,5 +1,5 @@
 // The Inbox's timeline aspect's tables (migrations/timeline-out): the outbox of messages waiting to be
-// kept at their agents' homes, and timeline/send's mark.
+// kept at their agents' homes, and of when the agent heard one, and timeline/send's mark.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/timeline-out/0001-timeline-out.sql";
@@ -19,16 +19,43 @@ const timelineMigrations: readonly Migration[] = [
 /** timeline/send's mark. */
 const SEND_MARK: MarkSpec = { table: "timeline_state", column: "send_at" };
 
-function insertOut(
-  sql: SqlStorage,
-  homeId: number,
-  recorded: Timeline.Recorded,
-): void {
+/** A row's body: a message to keep, or that the agent heard one. */
+type Out =
+  | { readonly kind: "message"; readonly recorded: Timeline.Recorded }
+  | { readonly kind: "heard"; readonly heard: Timeline.Heard };
+
+function insertOut(sql: SqlStorage, homeId: number, out: Out): void {
   sql.exec(
     "INSERT INTO timeline_out (home_id, body) VALUES (?, ?)",
     homeId,
-    JSON.stringify(recorded),
+    JSON.stringify(
+      out.kind === "message" ? out.recorded : { heard: out.heard },
+    ),
   );
+}
+
+/** A heard row's body as hear() wrote it. */
+function heardOf(v: unknown): Timeline.Heard | undefined {
+  if (!isObject(v)) return undefined;
+  const { id, accountId, at, session } = v;
+  if (
+    typeof id !== "string" ||
+    !isInt(accountId) ||
+    !isInt(at) ||
+    (session !== null && typeof session !== "string")
+  )
+    return undefined;
+  return { id, accountId, at, session };
+}
+
+/** A row's body; undefined for one that isn't either, which send() deletes unsent. */
+function outOf(v: unknown): Out | undefined {
+  if (isObject(v) && "heard" in v) {
+    const heard = heardOf(v.heard);
+    return heard === undefined ? undefined : { kind: "heard", heard };
+  }
+  const recorded = recordedOf(v);
+  return recorded === undefined ? undefined : { kind: "message", recorded };
 }
 
 const isKind = (v: unknown): v is Timeline.AccountKind =>
@@ -49,6 +76,7 @@ function recordedOf(v: unknown): Timeline.Recorded | undefined {
     toKind,
     text,
     session,
+    steering,
   } = v;
   if (
     typeof id !== "string" ||
@@ -60,7 +88,8 @@ function recordedOf(v: unknown): Timeline.Recorded | undefined {
     !isInt(toId) ||
     !isKind(toKind) ||
     typeof text !== "string" ||
-    (session !== null && typeof session !== "string")
+    (session !== null && typeof session !== "string") ||
+    typeof steering !== "boolean"
   )
     return undefined;
   return {
@@ -74,6 +103,7 @@ function recordedOf(v: unknown): Timeline.Recorded | undefined {
     toKind,
     text,
     session,
+    steering,
   };
 }
 
@@ -85,8 +115,8 @@ function selectBatch(
   readonly homeId: number;
   readonly rows: readonly {
     readonly seq: number;
-    /** Undefined for a row that isn't one keep() wrote: deleted unsent. */
-    readonly recorded: Timeline.Recorded | undefined;
+    /** Undefined for a row that isn't one keep() or hear() wrote: deleted unsent. */
+    readonly out: Out | undefined;
   }[];
 } | null {
   const first = sql
@@ -102,7 +132,7 @@ function selectBatch(
       limit,
     )
     .toArray()
-    .map((r) => ({ seq: r.seq, recorded: recordedOf(JSON.parse(r.body)) }));
+    .map((r) => ({ seq: r.seq, out: outOf(JSON.parse(r.body)) }));
   return { homeId: first.homeId, rows };
 }
 
@@ -117,6 +147,7 @@ function deleteOut(sql: SqlStorage, seqs: readonly number[]): void {
 const anyOut = (sql: SqlStorage): boolean =>
   sql.exec("SELECT 1 FROM timeline_out LIMIT 1").toArray().length > 0;
 
+export type { Out };
 export {
   SEND_MARK,
   anyOut,

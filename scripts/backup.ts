@@ -35,6 +35,12 @@ import { open } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import {
+  download as downloadCopy,
+  targetFromEnv,
+  upload as uploadCopy,
+  type Target,
+} from "./backup-upload.ts";
 import { env } from "./env.ts";
 
 /** What a request takes besides its method and path: a JSON body or a raw one, headers, the statuses that are fine. */
@@ -136,6 +142,8 @@ export interface AgentGrant {
 export interface AccountsRestored {
   made: string[];
   existing: string[];
+  /** The acceptance interface's own accounts, left out: the interface makes them (INTERFACE_OWN). */
+  leftOut: string[];
   failed: AccountFailure[];
   grants: AgentGrant[];
 }
@@ -789,6 +797,12 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
   return n;
 }
 
+/** The acceptance interface's own accounts (lower case): restoreAccounts leaves them and theirs out. */
+const INTERFACE_OWN: ReadonlySet<string> = new Set([
+  "acceptance",
+  "acceptance-agents",
+]);
+
 /**
  * Recreate the accounts in `file` on this instance (an administrator's token): people, then
  * organizations, then agents (whose owners must exist), then members and teams, then revocations.
@@ -809,7 +823,16 @@ export async function restoreAccounts(
     throw new Error(
       `accounts format ${head.format}: this githost reads 1 and ${ACCOUNTS_FORMAT}`,
     );
-  const all = lines.map((l) => JSON.parse(l) as Account);
+  // The acceptance interface's own accounts aren't restored: `acceptance-agents` is a reserved name
+  // no create takes, and the `acceptance` org comes into being only when the interface first makes
+  // an agent (POST /acceptance/agents), on an instance that serves it (ACCEPTANCE_TOKEN). Where it
+  // does, the interface makes them, and its repositories restore under the org once it's there.
+  const read = lines.map((l) => JSON.parse(l) as Account);
+  const own = (a: Account): boolean =>
+    INTERFACE_OWN.has(a.login.toLowerCase()) ||
+    INTERFACE_OWN.has((a.owner ?? "").toLowerCase());
+  const leftOut = read.filter(own).map((a) => a.login);
+  const all = read.filter((a) => !own(a));
   const made: string[] = [],
     existing: string[] = [],
     failed: AccountFailure[] = [],
@@ -878,6 +901,8 @@ export async function restoreAccounts(
               fullName: a.name,
               bio: a.bio,
               baseRole: a.baseRole,
+              // None yet: its members come back in a later step, its owners among them.
+              owners: [],
             })
           : await create(a, "/api/principals", {
               name: a.login,
@@ -1005,7 +1030,7 @@ export async function restoreAccounts(
         c.json("POST", "/api/admin/signin/invites", { body: i }),
       );
   }
-  return { made, existing, failed, grants };
+  return { made, existing, leftOut, failed, grants };
 }
 
 /**
@@ -1140,6 +1165,12 @@ export async function backupAll(
 ): Promise<{ accounts: number | null; done: string[]; failed: Failure[] }> {
   const done: string[] = [],
     failed: Failure[] = [];
+  // The version the instance runs, so the way back is to redeploy it and restore this onto it. An
+  // instance too old to say has none.
+  const version = await c
+    .json<{ version?: unknown }>("GET", "/api/instance")
+    .then((i) => (typeof i.version === "string" ? i.version : undefined))
+    .catch(() => undefined);
   // The accounts first (an administrator's token; anyone else's backup is of repositories only).
   let accounts: number | null = null;
   const admin = await c.req("GET", "/api/admin/export/accounts?limit=1", {
@@ -1194,7 +1225,14 @@ export async function backupAll(
   writeFileSync(
     join(dir, "backup.json"),
     JSON.stringify(
-      { at: new Date().toISOString(), base: c.base, accounts, done, failed },
+      {
+        at: new Date().toISOString(),
+        base: c.base,
+        version,
+        accounts,
+        done,
+        failed,
+      },
       null,
       2,
     ) + "\n",
@@ -1231,8 +1269,16 @@ export async function restoreAll(
   for (const name of b.done) {
     try {
       await restoreRepo(c, join(dir, ...name.split("/")), name);
-      for (const f of await regrant(c, join(dir, ...name.split("/")), name))
+      // A grant to one of the acceptance interface's own agents is given back where the interface
+      // has made it here, and isn't a failure where it hasn't: those accounts were left out.
+      const leftOut = new Set(
+        (out.accounts?.leftOut ?? []).map((l) => l.toLowerCase()),
+      );
+      for (const f of await regrant(c, join(dir, ...name.split("/")), name)) {
+        const who = "grant" in f ? f.grant : "shutOut" in f ? f.shutOut : "";
+        if (typeof who === "string" && leftOut.has(who.toLowerCase())) continue;
         out.failed.push({ repo: name, ...f });
+      }
       out.done.push(name);
       log(`${name}: restored`);
     } catch (e) {
@@ -1260,6 +1306,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       );
     return client(base, token);
   };
+  // The bucket a copy goes to (backup-upload.ts): R2's S3 API, or any S3-compatible one.
+  const bucket = (): Target => {
+    const t = targetFromEnv(env);
+    if (Array.isArray(t))
+      die(`set ${t.join(", ")} (a token for that bucket alone)`);
+    return t;
+  };
   try {
     if (cmd === "export" && a !== undefined && b !== undefined)
       log(
@@ -1282,7 +1335,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     } else if (cmd === "restore-all" && a !== undefined) {
       const r = await restoreAll(need(), resolve(a));
       log(
-        `restored ${r.done.length} repositories${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there)` : ""}`,
+        `restored ${r.done.length} repositories${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there${r.accounts.leftOut.length > 0 ? `; the acceptance interface's own left out: ${r.accounts.leftOut.join(", ")}` : ""})` : ""}`,
       );
       for (const f of r.failed) log(`FAILED ${JSON.stringify(f)}`);
       if (r.failed.length > 0) process.exit(1);
@@ -1319,13 +1372,36 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         log(
           `WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`,
         );
+    } else if (cmd === "upload" && a !== undefined && b !== undefined) {
+      // The commit the instance ran: backup.json's version, unless given.
+      const u = await uploadCopy(
+        resolve(a),
+        b,
+        process.argv[5] ?? null,
+        bucket(),
+        verifyExport,
+      );
+      log(
+        `uploaded ${b}/${u.entry.dir}: ${u.entry.repositories} repositories, ${u.packsSent} packs sent and ${u.packsHeld} already there, ${u.others} other files, ${(u.bytes / 2 ** 20).toFixed(0)} MiB`,
+      );
+    } else if (cmd === "download" && a !== undefined && b !== undefined) {
+      const d = await downloadCopy(
+        a,
+        resolve(b),
+        bucket(),
+        verifyExport,
+        process.argv[5],
+      );
+      log(
+        `downloaded ${a}/${d.entry.dir}, taken ${d.entry.at} on githost ${d.entry.sha}: ${d.repositories.length} repositories verified, ${d.fetched} files fetched (${(d.bytes / 2 ** 20).toFixed(0)} MiB), ${d.held} already here. Restore it on that commit: deploy it, then restore-all ${resolve(b)}`,
+      );
     } else if (cmd === "verify" && a !== undefined) {
       const p = await verifyExport(resolve(a));
       log(p.length > 0 ? p.join("\n") : "whole");
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

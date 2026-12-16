@@ -62,6 +62,7 @@ import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
@@ -435,7 +436,6 @@ async function openReceive(
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: engineScopes(paths.scopes),
-        removed,
       },
       refused,
       bypass,
@@ -488,6 +488,7 @@ async function commitReceive(
   return report;
 }
 
+  req: ReceiveCommit,
 /**
  * A receive's commit, its caller's claim already checked: git's push (commitReceive), api's import
  * (imports-ops.ts), which checks and stores its pack as a push does, or a ref pointed at an object
@@ -548,6 +549,9 @@ function applyReceive(
     // Bigger than the storage left (commitReceive): refused whole, its pack collected.
     if (overLimit !== undefined)
       return end("storage limit", STORAGE_LIMIT, overLimit);
+    // A pack a rewrite replaced: the rewrite dropped what was unreachable at its roots, and the
+    // engine may have found this push's tip or a reference only there. Refused as stale, as the
+    // gateway does (reclaim_gone; rev-engine's E3): its copy lists it `merged`, which mustn't count.
     const rewritten = PacksSql.selectRewritten(sql);
     if (o.used.some((k) => rewritten.has(k)))
       return end(
@@ -671,22 +675,20 @@ function applyReceive(
       subject.login,
       claims !== undefined && "session" in claims ? claims.session : null,
     );
+    // The ref log names a job's push github-actions[bot] (can()'s act); what follows (events, pulls'
+    // provenance, overlap lines) is for an account, and a job is none.
     const actor: Repo.Actor | null =
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const write: Refs.Write = {
-      by: actor,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      act: req.act,
       reason: "push",
       session,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      login: subject.login,
-      // Every ref going was checked whole against its pusher's paths (updateRefusal).
-      accepted: true,
       // Its check saw no hidden pack.
       visibleOnly: true,
     };

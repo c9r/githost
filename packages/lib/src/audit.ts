@@ -33,6 +33,8 @@ type AuditWhy =
   | "organization-made"
   /** A repository's makers, with the repository. */
   | "repository-made"
+  /** What a repository's making gave the agents above its maker, taken back (reach 0019). */
+  | "chain-roles-removed"
   | "repository-purged"
   | "repository-transferred"
   /** A deleted repository's window ended; `act` is the deletion's. */
@@ -223,6 +225,25 @@ interface AuditNamedAccount {
   readonly name: string;
 }
 
+/**
+ * An entry as a reader is given it: where it was written (`origin`, as `r7`; null for this object's
+ * own), the entry, and what the accounts and the repository it names were called then, as far as
+ * this object knows.
+ */
+interface AuditListed {
+  readonly seq: number;
+  readonly origin: string | null;
+  readonly entry: AuditEntry;
+  readonly names: readonly AuditNamedAccount[];
+  readonly repository: string | null;
+}
+
+/** A page of entries, newest first: `next` is the seq to read on before, null at the start. */
+interface AuditPage {
+  readonly entries: readonly AuditListed[];
+  readonly next: number | null;
+}
+
 /** What the claims say about who acts, and their login now (for audit_names). */
 interface AuditActor {
   readonly by: AuditBy | null;
@@ -287,5 +308,7 @@ export type {
   AuditCopy as Copy,
   AuditCopiesBody as CopiesBody,
   AuditNamedAccount as NamedAccount,
+  AuditListed as Listed,
+  AuditPage as Page,
 };
 export { NOBODY, actorOf, actorOfClaims, causeOf, parseCause };

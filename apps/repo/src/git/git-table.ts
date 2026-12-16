@@ -25,7 +25,7 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["git"], "fetch")],
     subrequests: 4,
     summary:
-      "A fetch (framed FetchHead → NDJSON FetchLines, then the pack): the directory D1, RepoDomain /git/fetch's plan, then EngineService concat, or EngineDomain upload-pack and EngineService tmp.",
+      "A fetch (framed FetchHead → NDJSON FetchLines, then the pack): the directory D1, RepoDomain /git/fetch's plan, then one engine call: EngineService concat of the stored packs, or EngineDomain upload-pack.",
   },
   {
     aspect: "git",
@@ -77,9 +77,9 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     path: "/git/receive/commit",
     whileStopped: true,
     accepts: [service(["git"], "push")],
-    subrequests: 1,
+    subrequests: 10,
     summary:
-      "A push's commit (ReceiveCommit → {report}): the rest of the bytes reserved when the pack is bigger than its start reserved (the Tenant, ≤1); then the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction.",
+      "A push's commit (ReceiveCommit → {report}): when the engine found githost credentials, the owner's login (the directory, 1) and their hashes on githost-credential-leaked (one sendBatch, 1); the rest of the bytes reserved when the pack is bigger than its start reserved (the Tenant, ≤1); then the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction.",
   },
 ];
 

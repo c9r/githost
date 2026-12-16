@@ -3,6 +3,7 @@
 // that's a zone of its own.
 
 export interface Zone {
+  readonly id: string;
   readonly name: string;
   readonly account: { readonly id: string };
 }

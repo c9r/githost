@@ -193,7 +193,6 @@ function full(
     branches: [],
     branches_total: 1,
     activity: [],
-    for_you: [],
     issues,
   };
 }
@@ -3949,16 +3948,6 @@ describe("record: the summary a page reads", () => {
         },
       ],
       branches_total: 4,
-      for_you: [
-        {
-          path: "a/STATUS.md",
-          branch: "refs/heads/main",
-          project: "a",
-          line: 3,
-          text: "Decide the wrap width.",
-          last: null,
-        },
-      ],
     };
     const calls: RecordParams[] = [];
     const out = await withCollab(async (plain) => {
@@ -4196,10 +4185,6 @@ describe("record: the summary a page reads", () => {
     // The root holds a, which holds b: two below the root, one below a.
     expect(out.root.project?.below).toBe(2);
     expect(out.root.projects).toMatchObject([{ path: "a", below: 1 }]);
-    expect(out.root.forYou).toHaveLength(1);
-    expect(out.rootReader.forYou).toEqual([]);
-    expect(out.a.forYou).toHaveLength(1);
-    expect(out.b.forYou).toEqual([]);
     // a's page: its 20 and b's 15, the shared commit once, newest first: 34, a page of 30 and more.
     expect(out.a.projectActivity).toHaveLength(30);
     expect(out.a.activityMore).toBe(true);
@@ -4239,9 +4224,9 @@ describe("record: the summary a page reads", () => {
       "a/b/record/decisions/fonts.md",
     ]);
     // Assigned: open ones only, the viewer's, under the page.
-    expect(paths(out.mona.issues?.forYou)).toEqual(["a/issues/wrap.md"]);
-    expect(paths(out.root.issues?.forYou)).toEqual(["a/b/issues/kern.md"]);
-    expect(out.anonymous.issues).toEqual({ forYou: [], forYouMore: false });
+    expect(paths(out.mona.issues?.assigned)).toEqual(["a/issues/wrap.md"]);
+    expect(paths(out.root.issues?.assigned)).toEqual(["a/b/issues/kern.md"]);
+    expect(out.anonymous.issues).toEqual({ assigned: [], assignedMore: false });
     expect(out.anonymous.decisions?.forYou).toEqual([]);
     // Projects: every one, the root first; after a cursor; under one, itself first.
     expect(out.all.projects.map((p) => [p.path, p.below])).toEqual([
@@ -4744,7 +4729,7 @@ describe("record: what web's issue page and overview read", () => {
         schema: talk.schema,
         soonOid: RecordOps.conversation(access, "issues/soon.md", "admin").file
           .oid,
-        forYou: [...(page.issues?.forYou ?? [])]
+        assigned: [...(page.issues?.assigned ?? [])]
           .sort((x, y) => x.path.localeCompare(y.path))
           .map((f) => [f.path, f.column, f.due, f.pastDue]),
       };
@@ -4757,7 +4742,7 @@ describe("record: what web's issue page and overview read", () => {
       parent: "parent",
       rank: "rank",
     });
-    expect(out.forYou).toEqual([
+    expect(out.assigned).toEqual([
       ["issues/late.md", "todo", "2000-01-02", true],
       ["issues/soon.md", "review", "2999-01-02", false],
       ["issues/vague.md", "todo", "1 week", false],

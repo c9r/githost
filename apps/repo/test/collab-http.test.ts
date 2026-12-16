@@ -151,6 +151,7 @@ function fakes(
           }),
         teamIds: async () => [],
         owns: async () => false,
+        issueTypes: async () => [],
         expandTeams: async (_t, slugs, _actor, after) => {
           calls.push(
             `expandTeams ${slugs.join(",")}${after === 0 ? "" : " after " + String(after)}`,
@@ -396,8 +397,11 @@ describe("cross-references over HTTP", () => {
     const source = {
       repoId: 900,
       number: 7,
-      title: "Wire it up",
       isPull: false,
+      said: {
+        title: "Wire it up",
+        sentence: "Wire it up as acme/self#1 says.",
+      },
     };
     const from = async (purpose: string): Promise<Record<string, string>> => ({
       Authorization:
@@ -814,6 +818,29 @@ describe("pulls over HTTP", () => {
         })
       ).status,
     ).toBe(201);
+  });
+
+  it("lets a reader comment in a review, pending or sent, and give no verdict", async () => {
+    const f = fakes(new Map([[MEMBER, "read"]]));
+    const { stub, repoId } = await repo("private", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const reviews =
+      "/pulls/" +
+      String((opened.body as Pulls.Stored).issue.number) +
+      "/reviews";
+    const statusOf = async (path: string, body: unknown) =>
+      (await call(stub, MEMBER, "POST", path, body)).status;
+    expect(await statusOf(reviews, { event: "COMMENT", body: "Hm." })).toBe(
+      201,
+    );
+    expect(await statusOf(reviews, { event: "APPROVE" })).toBe(403);
+    expect(
+      await statusOf(reviews, { event: "REQUEST_CHANGES", body: "No." }),
+    ).toBe(403);
   });
 
   it("pages reviews and threads newest first on ?order=desc, each once", async () => {
@@ -1475,7 +1502,7 @@ describe("requested reviewers' bound", () => {
             n,
             "team",
             5000 + t,
-            { accountId: OWNER, standing: "writer" },
+            actOf(OWNER),
             1,
           );
       },
@@ -2458,7 +2485,7 @@ describe("a pull's new base", () => {
         fn(state.storage.sql),
       );
     const push: Stack["push"] = async (branch, old, to, forced = false) => {
-      return sql((db) => {
+      await sql((db) => {
         const [r] = RefsSql.apply(
           db,
           [{ name: "refs/heads/" + branch, old, new: to, forced }],
