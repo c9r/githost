@@ -781,6 +781,7 @@ function applyReceive(
             now,
           );
     if ((applied.length > 0 || proposed.opened > 0) && o.stored) {
+      // With the pack, not the refs: a push that only opens a pull request brings its files too.
       // One pack for every ref of the push, so it holds the refused ones' commits too.
       const opened = new Set(
         proposed.refs.flatMap((r) => ("ok" in r ? [r.ref] : [])),

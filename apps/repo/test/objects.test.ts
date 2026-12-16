@@ -104,7 +104,11 @@ function world(base: Repo.ContextAccess): World {
       const value: CodeActions["make"]["answer"] = {
         ...made[kind],
         kind,
-        pack: { key: String(params["key"]), objects: 1, bytes: 100 },
+        pack: {
+          key: String(params["key"]),
+          objects: 1,
+          bytes: 100,
+        },
         value: null,
       };
       return { ok: true, value };

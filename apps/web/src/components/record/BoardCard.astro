@@ -141,7 +141,7 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
             {steer.lane.to.map((who) => <button type="submit" name="assignee" value={who}>Move to {who}</button>)}
           </>
         )}
-        <p class="board-move-note small muted">Saved as a commit by you. You can also drag a card, or press Space on it and use the arrow keys.</p>
+        <p class="board-move-note small muted">You can also drag a card, or press Space on it and use the arrow keys.</p>
       </form>
     </Menu>
   )}
@@ -152,6 +152,8 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
   )}
 </li>
 <style>
+  /* It's about a mouse and a keyboard: on touch there may be neither. */
+  @media (pointer: coarse) { .board-move-note { display: none; } }
   .board-card { position: relative; display: grid; gap: var(--space-2); padding: var(--space-3) var(--sheet-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); }
   .board-card-top { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-2); margin: 0; min-width: 0; }
   .board-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
