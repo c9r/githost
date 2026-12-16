@@ -1,0 +1,69 @@
+---
+// An organization's audit log, for its owners (its Settings tab): who changed who may reach what,
+// a rule skipped (`bypass`), a repository made, newest first (lib/account/audit.ts). `?what=` and
+// `?why=` narrow it, as `?why=repository-made`.
+import Pagination from "../../../../components/Pagination.astro";
+import Time from "../../../../components/Time.astro";
+import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import { auditOf, auditWord } from "../../../../lib/account/audit";
+import { readOrg } from "../../../../lib/account/orgs";
+import { orgSettingsPath } from "../../../../lib/format";
+import { orgTabs } from "../../../../lib/nav";
+import { keyAt, keyLinks } from "../../../../lib/paging";
+
+const { services } = Astro.locals;
+const o = await readOrg(services, Astro.params.org!);
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const word = (name: string): string | null => {
+  const v = Astro.url.searchParams.get(name) ?? "";
+  return auditWord(v) ? v : null;
+};
+const what = word("what");
+const why = word("why");
+const at = keyAt(Astro.url);
+const page = await auditOf(services, o.login, o.id, { before: at.after === null ? null : Number(at.after), what, why });
+const links = keyLinks(Astro.url, at, page.next);
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Audit log · ${o.login}`} tabs={tabs}>
+  <div class="stack-lg">
+    <div class="al-head">
+      <nav aria-label="Settings" class="small al-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
+      <h2 class="al-h">Audit log</h2>
+      <p class="al-d">Who changed who may reach what in {o.login}, newest first: roles, members, teams, rules, a rule skipped, a repository made. Only owners see it.{(what !== null || why !== null) && <> Showing {what !== null && <><code>{what}</code></>}{what !== null && why !== null && " "}{why !== null && <>from <code>{why}</code></>}: <a href={Astro.url.pathname}>show all</a>.</>}</p>
+    </div>
+    {page.items.length === 0 ? (
+      <p class="muted al-empty">{at.after === null ? "Nothing here yet." : "No more entries."}</p>
+    ) : (
+      <ol class="al-rows" aria-label="Audit log entries">
+        {page.items.map((r) => (
+          <li class="al-row" id={`entry-${r.seq}`}>
+            <p class="al-line">
+              <strong>{r.by ?? "githost"}</strong>{r.admin && <span class="muted"> (as a site administrator)</span>}{" "}
+              <a href={`?what=${encodeURIComponent(r.what)}`}><code>{r.what}</code></a>{r.why !== null && <> from <a href={`?why=${encodeURIComponent(r.why)}`}><code>{r.why}</code></a></>}{" "}
+              on {r.on}{r.who !== null && <>, for {r.who}</>}{" "}
+              <span class="muted"><Time at={r.at} /></span>
+            </p>
+            {(r.before !== null || r.after !== null) && (
+              <p class="al-change"><span class="muted">before</span> {r.before ?? "none"}<br /><span class="muted">after</span> {r.after ?? "none"}</p>
+            )}
+          </li>
+        ))}
+      </ol>
+    )}
+    <Pagination label="Pages of the audit log" previous={links.previous} following={links.next} />
+  </div>
+</ProfileLayout>
+<style>
+  .al-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
+  .al-back a { color: var(--fg-muted); text-decoration: none; }
+  .al-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .al-h { margin: 0; font-size: var(--text-lg); }
+  .al-d { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  .al-empty { padding-inline: var(--head-inset); }
+  .al-rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-md); }
+  .al-row { padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border-muted); }
+  .al-row:first-child { border-top: 0; }
+  .al-line { margin: 0; font-size: var(--text-sm); }
+  .al-change { margin: var(--space-1) 0 0; font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
+</style>
