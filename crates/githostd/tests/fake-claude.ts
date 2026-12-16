@@ -539,8 +539,8 @@ async function session(id: string): Promise<void> {
         r.status = "idle";
       }
     });
-    const [last, ...lastArgs] = script.lastAct ?? [];
-    if (last !== undefined)
+    const [last, ...lastArgs] = script.lastAct ?? [""];
+    if (last !== "")
       process.on("SIGTERM", () => {
         const c = spawn(last, lastArgs, {
           cwd: row.cwd,
