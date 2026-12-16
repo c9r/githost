@@ -25,7 +25,11 @@ import type * as Projects from "../projects/projects.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
-import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
+import type {
+  CodeAction,
+  CodeGranted,
+  GrantScope,
+} from "@githost/engine/contract";
 import * as PlanClient from "@githost/engine/plan-client";
 import type * as JobsPort from "./jobs-port.ts";
 import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
@@ -532,7 +536,7 @@ function enginePort(env: Env): Engine.Port {
       return deleted;
     },
     async code<T>(
-      granted: Granted,
+      granted: CodeGranted,
       action: CodeAction,
       params: Engine.Params,
     ): Promise<Engine.Answer<T>> {

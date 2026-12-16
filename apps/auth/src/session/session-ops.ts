@@ -372,8 +372,8 @@ async function requireMayRun(
 }
 
 /**
- * Who may read its sessions: the agent itself, its person owner, its chain (still a member, 1), or an
- * owner of its organization (1), as may read its budget. 404 otherwise.
+ * Who may read its sessions: the agent itself, its person owner, its chain (still a member, 1), an
+ * owner of its organization (1), or a deputy of it (2), as may read its budget. 404 otherwise.
  */
 async function requireReader(access: Account.ContextAccess): Promise<void> {
   const { context } = access;
@@ -385,6 +385,8 @@ async function requireReader(access: Account.ContextAccess): Promise<void> {
   if (principal !== undefined && chain.includes(principal.id)) {
     if (await AccountOps.isChainMember(access, chain)) return;
   } else if (await AccountOps.isOrgOwner(access)) return;
+  // A deputy may start, stop and fund it, so it reads how its sessions went (DeputyOps, 2).
+  else if ((await DeputyOps.deputyOf(access, Date.now())) !== undefined) return;
   throw notFound();
 }
 
@@ -2890,10 +2892,16 @@ async function tellListed(
     told = true;
   } catch (error) {
     told = isFinalRefusal(error);
-    console.error(
-      told ? "session/listed: refused" : "session/listed: failed",
-      error,
-    );
+    // A refusal for good is by design (an owner that doesn't list this agent: 404) and lets the
+    // message go, so it's no error; one that may pass later is retried, and is.
+    if (told && error instanceof HttpError)
+      console.info(
+        "session/listed: refused, let go",
+        agent.accountId,
+        error.status,
+        error.type,
+      );
+    else console.error("session/listed: failed", error);
   }
   context.storage.transactionSync(() => {
     if (told && SessionSql.clearListed(sql, agent.accountId, body.generation))

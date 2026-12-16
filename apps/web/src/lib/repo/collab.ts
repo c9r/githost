@@ -863,6 +863,8 @@ export function issueOf(
     labels: i.labels.map(labelOf),
     assignees: i.assignees.map(who),
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
+    ...(i.parent === null ? {} : { parent: i.parent }),
+    ...(i.subIssues.total === 0 ? {} : { sub_issues: i.subIssues }),
     ...(i.type === null
       ? {}
       : {

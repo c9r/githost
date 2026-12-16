@@ -66,8 +66,7 @@ interface LogEntry {
 }
 interface ReleaseEvent {
   type: string;
-  action: string;
-  release?: { tag_name: string };
+  payload: { action: string; release?: { tag_name: string } };
 }
 /** The body of a "release" webhook. */
 interface ReleaseHook {
@@ -250,7 +249,8 @@ export async function run(t: Helpers) {
         ],
         "log",
       );
-      // GitHub's `release` event, one per action, through the outbox to the index (poll: it lags).
+      // GitHub's ReleaseEvent in the feed (docs/api/events.md): `published` once, as GitHub's own feed has
+      // it; created and released are webhook actions only. It comes through the outbox to the index.
       let ev!: { events: ReleaseEvent[] };
       for (
         let t = Date.now();
@@ -259,18 +259,16 @@ export async function run(t: Helpers) {
       ) {
         ev = await ok<{ events: ReleaseEvent[] }>(
           "GET",
-          `/api/events?repo=acceptance/${repo}&types=release`,
+          `/api/events?repo=acceptance/${repo}`,
           as(rita),
         );
-        if (ev.events.length >= 3) break;
+        if (ev.events.some((e) => e.type === "ReleaseEvent")) break;
       }
       eq(
-        ev.events.map((e) => [e.type, e.action, e.release?.tag_name]),
-        [
-          ["release", "created", "v1.0"],
-          ["release", "published", "v1.0"],
-          ["release", "released", "v1.0"],
-        ],
+        ev.events
+          .filter((e) => e.type === "ReleaseEvent")
+          .map((e) => [e.type, e.payload.action, e.payload.release?.tag_name]),
+        [["ReleaseEvent", "published", "v1.0"]],
         "events",
       );
     },

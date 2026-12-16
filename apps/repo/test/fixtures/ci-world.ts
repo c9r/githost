@@ -288,9 +288,7 @@ async function world(): Promise<World> {
             ),
           ),
       },
-      inbox: {
-        deliver: () => Promise.reject(new Error("ci never delivers")),
-      },
+      inbox: {} as Repo.Ports["inbox"],
       engine: {
         ...noEngine,
         logRange: (granted, key, from, length) => {

@@ -18,6 +18,7 @@ import type { CodeActions, CodeEngineCommit } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { grantFor } from "../git/git-fetch.ts";
+import { lazyFor } from "../packs/readable-ops.ts";
 import type { CommitsMessage } from "../packs/jobs.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -118,7 +119,10 @@ async function walk(context: Repo.Context): Promise<void> {
   let commits: CodeEngineCommit[];
   try {
     const answer = await context.ports.engine.code<CodeEngineCommit[]>(
-      await grantFor(context, "code", null, plan.packs),
+      {
+        ...(await grantFor(context, "code", null, plan.packs)),
+        lazy: lazyFor(context, plan.packs),
+      },
       "log",
       { start: [...frontier], hide: [...hide], limit: PAGE, after: null },
     );

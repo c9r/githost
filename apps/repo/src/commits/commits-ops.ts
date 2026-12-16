@@ -93,7 +93,6 @@ type TryEnd =
 /** The entries, summed over every directory a commit rewrites, that one commit here may hold. */
 const MAX_DIR_ROWS = 20_000;
 
-  context: Repo.Context,
 function fail(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
 }

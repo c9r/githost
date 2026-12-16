@@ -197,6 +197,10 @@ export interface Issue {
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
+  /** The issue it's a sub-issue of, by number; absent for none. */
+  parent?: number | undefined;
+  /** Its sub-issues, counted; absent for none. */
+  sub_issues?: { total: number; completed: number } | undefined;
   /** Its organization's issue type; absent for none. */
   type?:
     | { name: string; description: string | null; color: string | null }
