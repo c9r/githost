@@ -30,6 +30,7 @@
     "./grant": "./src/grant.ts",
     "./end-day": "./src/end-day.ts",
     "./key-names": "./src/key-names.ts",
+    "./agent-image": "./src/agent-image.ts",
     "./agent-size": "./src/agent-size.ts",
     "./known-keys": "./src/known-keys.ts",
     "./key-place": "./src/key-place.ts",
@@ -44,6 +45,7 @@
     "./pitr": "./src/pitr.ts",
     "./record-page": "./src/record-page.ts",
     "./assumption": "./src/assumption.ts",
+    "./pass-on": "./src/pass-on.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },

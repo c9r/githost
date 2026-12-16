@@ -1187,6 +1187,7 @@ describe("refs", () => {
                   paths: null,
                   content: false,
                   partial: false,
+                  work: false,
                   catches: false,
                   from: null,
                 },

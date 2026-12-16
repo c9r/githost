@@ -1,10 +1,11 @@
 // An agent's timeline over REST (docs/api/statuses.md, "Timeline"): what it said (statuses), was
-// told and told others (messages, whole) and pushed, one list newest first.
+// told and told others (messages, whole) and pushed, and what was done to it (acts), one list newest
+// first.
 //
 //   GET /api/v3/users/:agent/timeline           one agent's; ?with=<login> narrows to its messages with one account
 //   GET /api/v3/users/:login/timeline/agents    an agent's agents (those it made), or every agent a person or organization owns, together
 //
-// ?kinds=message,status,push, ?before=<next>, ?per_page= (30; at most 100). The answer is
+// ?kinds=message,status,push,act, ?before=<next>, ?per_page= (30; at most 100). The answer is
 // {events, next}: `next` is the next page's `before`, null at the end.
 //
 // The agent's home Tenant decides who reads (tenant/timeline/timeline-ops.ts): the agent, its chain
@@ -34,7 +35,7 @@ import {
 } from "./statuses-ops.ts";
 
 const PAGE = 30;
-const KINDS: readonly Timeline.Kind[] = ["message", "status", "push"];
+const KINDS: readonly Timeline.Kind[] = ["message", "status", "push", "act"];
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -111,7 +112,9 @@ async function page(
       ? [e.agentId, e.fromId, e.toId]
       : e.kind === "status" && e.status.removed !== null
         ? [e.agentId, e.status.removed.by]
-        : [e.agentId],
+        : e.kind === "act" && e.by !== null
+          ? [e.agentId, e.by.id]
+          : [e.agentId],
   );
   const login = await loginsOf(call, ids);
   const events = answer.events.flatMap((e): Record<string, unknown>[] => {
@@ -152,6 +155,27 @@ async function page(
               },
             ];
       }
+      case "act":
+        return [
+          {
+            ...base,
+            kind: "act",
+            act: e.act,
+            what: e.what,
+            by:
+              e.by === null
+                ? null
+                : {
+                    login: login(e.by.id),
+                    type: e.by.kind === "agent" ? "Bot" : "User",
+                  },
+            admin: e.admin,
+            session: e.session,
+            why: e.why,
+            before: e.before,
+            after: e.after,
+          },
+        ];
     }
   });
   return json({ events, next: answer.next });

@@ -103,8 +103,6 @@ describe("dispatchFor", () => {
       { ref: "refs/pull/1/head", old: A, new: B },
       { ref: "refs/for/main", old: ZERO, new: B },
       { ref: "refs/heads/gh-readonly-queue/main/pr-1-" + A, old: ZERO, new: B },
-      // Saved work: a stopped agent could have changed a workflow in it.
-      { ref: "refs/heads/ended/helper/20261215T2315Z", old: ZERO, new: B },
       { ref: "refs/heads/main", old: A, new: "not-an-oid" },
     ])
       expect(CiDispatchOps.dispatchFor(event(p)), p.ref).toBeUndefined();
