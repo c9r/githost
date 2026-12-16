@@ -77,7 +77,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
 <Layout title={`Pull requests · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: nOpen }}>
   <div class="stack-lg">
     <PageHeader title="Pull requests" named>
-      {(canOpen || queued.length > 0) && <Fragment slot="actions">{queued.map((b) => <Button href={queuePath(name, b)} icon="git-merge">View <span class="mono">{b}</span>'s queue</Button>)}{canOpen && <Button variant="primary" href={comparePath(name, repo.defaultBranch?.replace(/^refs\/heads\//, ""))} icon="git-pull-request">New pull request</Button>}</Fragment>}
+      {(canOpen || queued.length > 0) && <Fragment slot="actions">{queued.map((b) => <Button href={queuePath(name, b)} icon="git-merge"><span>View <span class="mono">{b}</span>'s queue</span></Button>)}{canOpen && <Button variant="primary" href={comparePath(name, repo.defaultBranch?.replace(/^refs\/heads\//, ""))} icon="git-pull-request">New pull request</Button>}</Fragment>}
     </PageHeader>
     <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
