@@ -24,7 +24,8 @@ const PICK_BELOW = 32768;
  */
 export async function listenFree(srv: Server): Promise<number> {
   for (let tries = 0; tries < 64; tries++) {
-    const port = PICK_FROM + Math.floor(Math.random() * (PICK_BELOW - PICK_FROM));
+    const port =
+      PICK_FROM + Math.floor(Math.random() * (PICK_BELOW - PICK_FROM));
     const taken = await new Promise<boolean>((resolve, reject) => {
       const failed = (e: NodeJS.ErrnoException): void => {
         if (e.code === "EADDRINUSE" || e.code === "EACCES") resolve(true);
