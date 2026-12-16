@@ -32,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 type Flags = {
   settings?: string;
@@ -613,10 +613,11 @@ function resume(a: Parsed, target: string): number {
   const row = withRoster((rows) => {
     let r: Row = rows.find((x) => x.id === r0.id) ?? r0;
     if (copy) {
+      const sessionId = randomUUID();
       r = {
         ...r,
-        id: randomBytes(4).toString("hex"),
-        sessionId: randomUUID(),
+        id: sessionId.slice(0, 8),
+        sessionId,
         runs: 0,
       };
       rows.push(r);
@@ -654,9 +655,10 @@ function start(a: Parsed): number {
     );
     return 1;
   }
+  const sessionId = a.sessionId ?? randomUUID();
   const row: Row = {
-    id: randomBytes(4).toString("hex"),
-    sessionId: a.sessionId ?? randomUUID(),
+    id: sessionId.slice(0, 8),
+    sessionId,
     cwd: process.cwd(),
     kind: "background",
     state: "working",

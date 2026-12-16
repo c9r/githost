@@ -252,6 +252,11 @@ pub fn folder_for(root: &Path, login: &str) -> Res<PathBuf> {
     Ok(parts.iter().fold(root.to_path_buf(), |p, x| p.join(x)))
 }
 
+/// What Claude Code writes in ~/.claude about its running processes. After a kill these say the
+/// conversation is open "on another machine or container", and a resume then opens a copy of it,
+/// under another id and without its settings, plugin or tools.
+const CLAUDE_PROCESSES: [&str; 4] = ["sessions", "daemon", "daemon.lock", "daemon.status.json"];
+
 /// In a container, before anything runs: the agent's memory put back (its home folder, which holds
 /// githostd's own), and Claude Code's first-run state for an agent that's new.
 pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
@@ -264,7 +269,8 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
             person.display()
         ));
     }
-    let skip = vec![
+    let processes = CLAUDE_PROCESSES.map(|p| person.join(".claude").join(p));
+    let mut skip = vec![
         // Made again by whoever needs them.
         person.join(".cache"),
         person.join(".npm/_cacache"),
@@ -275,6 +281,7 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         // githost's to keep. It ends with the container.
         person.join(".claude/.credentials.json"),
     ];
+    skip.extend(processes.clone());
     let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
     let mut memory = Memory::new(&person, skip, Box::new(store));
     let from = std::time::Instant::now();
@@ -290,6 +297,14 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         },
         from.elapsed().as_millis()
     );
+    // One saved before these were skipped has them still.
+    for p in &processes {
+        if p.is_dir() {
+            std::fs::remove_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        } else if p.exists() {
+            std::fs::remove_file(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+    }
     let state = crate::trust::state_file();
     if !state.exists() {
         if let Some(d) = state.parent() {
