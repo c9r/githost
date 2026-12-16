@@ -2,7 +2,6 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
-import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -971,7 +970,33 @@ function selectPusherLogin(
   );
 }
 
+/**
+ * Who moved `ref` to `oid` last, when the ref's latest move is to `oid` (one row, by the ref's log
+ * index); undefined when it isn't, or githost moved it for nobody.
+ */
+function selectTipPusher(
+  sql: SqlStorage,
+  ref: string,
+  oid: string,
+): Repo.Actor | undefined {
+  const row = sql
+    .exec<{
+      new: string | null;
+      agentId: number | null;
+      agentOwnerId: number | null;
+    }>(
+      "SELECT new, agent_id AS agentId, agent_owner_id AS agentOwnerId FROM ref_log WHERE ref = ? " +
+        "ORDER BY seq DESC LIMIT 1",
+      ref,
+    )
+    .toArray()[0];
+  if (row === undefined || row.new !== oid || row.agentId === null)
+    return undefined;
+  return { accountId: row.agentId, ownerId: row.agentOwnerId };
+}
+
 export {
+  selectTipPusher,
   selectPusherLogin,
   iterateBranches,
   selectLogSeq,

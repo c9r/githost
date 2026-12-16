@@ -284,9 +284,54 @@ function recordCheck(
     },
     check.at,
   );
+  if (size?.commits === 0 && mergedByPush(access, number, check)) return true;
   if (MergeSql.selectAutoMerge(context.sql, number) !== null)
     requestAttempt(access, number, check.at);
   return true;
+}
+
+/**
+ * The base already holds every commit of the head (the engine counted none to carry): someone pushed
+ * it there themselves (a fast-forward, a merge made elsewhere, land.ts). The pull is merged, as
+ * GitHub marks it, by whoever moved the base to the tip the engine read, at that tip. Only while the
+ * head and the base are still what was computed, in one transaction; false when they moved, or
+ * githost moved the base for nobody (then it stays open, as before).
+ */
+function mergedByPush(
+  access: Repo.ContextAccess,
+  number: number,
+  check: Merge.Check,
+): boolean {
+  const { context } = access;
+  return context.storage.transactionSync(() => {
+    const sql = context.sql;
+    const pull = PullsSql.selectRow(sql, number);
+    const issue = IssuesSql.selectRow(sql, number);
+    if (pull === undefined || issue === undefined || issue.state !== "open")
+      return false;
+    if (pull.headOid !== check.head || pull.mergedAt !== null) return false;
+    const base = fullRef(pull.baseRef);
+    if (RefsSql.select(sql, base)?.oid !== check.tip) return false;
+    const by = RefsSql.selectTipPusher(sql, base, check.tip);
+    if (by === undefined) return false;
+    const acting: Issues.Acting = recorded({
+      actor: by,
+      // It moved the base, so it could write it; what it is here otherwise isn't asked.
+      role: "write",
+      relation:
+        by.accountId === context.entity.ownerId ? "owner" : "collaborator",
+      act: ActsSql.select(sql, move.act),
+    });
+    PullsOps.recordMerged(
+      access,
+      acting,
+      number,
+      { at: check.at, by, oid: check.tip, method: "merge" },
+      null,
+    );
+    merged(access, number);
+    return true;
+  });
 }
 
 // ---- what the pulls' routes and MergePath call, inside their cause's transaction ----
