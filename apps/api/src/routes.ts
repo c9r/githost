@@ -4602,6 +4602,15 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/api/runner/ran",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine's word of a running container's minutes so far, on its claim for that container alone: verify (1), then its RunnerQueue's POST /ran (1), which charges its owner's minutes.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/api/runner/claude/used",
     accepts: [raw],
     subrequests: 2,
