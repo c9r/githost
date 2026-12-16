@@ -94,7 +94,7 @@ function pullView(
     review_state: p.reviewState,
     waiting_on: {
       kind: p.waitingOn.kind,
-      who: p.waitingOn.accounts.map((id) => loginOf(named, id)),
+      logins: p.waitingOn.accounts.map((id) => loginOf(named, id)),
     },
     requested_reviewers: p.requestedReviewers.map((id) => loginOf(named, id)),
     assignees: p.issue.assignees.map((id) => loginOf(named, id)),
