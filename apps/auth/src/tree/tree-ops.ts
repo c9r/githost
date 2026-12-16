@@ -391,6 +391,7 @@ async function retire(
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);
       const by = AccountOps.principalOf(access);
+      if (by !== undefined) TreeSql.setRetiredBy(context.sql, by.login);
       const ender = enderOf(access);
       // Its open session is retired on its runner, which reclaims its folder after; with none open,
       // its last session's runner is told to reclaim it.

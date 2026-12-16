@@ -569,6 +569,8 @@ function applyEvent(
       // A repository's collaborators stop listing it as its maker's.
       MadeOps.gone(context, e.accountId);
       ReachOps.retired(context, e.accountId, Date.now());
+      // And every other organization's that counts it as a member.
+      ViewsOps.retired(context, e.accountId, Date.now());
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.
