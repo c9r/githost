@@ -127,7 +127,11 @@ function readList(
       diverged: number;
       parent: string | null;
       parent_written: string | null;
-    }>(RecordBoard.BOARD_ALL, ...range, Record_.BOARD_SCAN)
+      state0: string | null;
+      rank0: string | null;
+      who0: string | null;
+      // Issue files alone (null for BOARD_ITEMS' project): a numbered issue has no dates to place.
+    }>(RecordBoard.BOARD_ALL, ...range, null, null, Record_.BOARD_SCAN)
     .toArray();
   const truncated =
     sql
