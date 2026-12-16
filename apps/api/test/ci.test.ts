@@ -278,6 +278,30 @@ describe("check suites", () => {
   });
 });
 
+describe("a repository's workflow runs", () => {
+  it("filters by an agent's owner/name login as well as a person's, and finds none for a stranger without asking the Repo", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.method === "GET" && s.path.startsWith("/ci/runs?")
+          ? { status: 200, body: { items: [], total: 0, cursor: null } }
+          : undefined,
+    });
+    const auth = "Bearer " + w.accounts.person.token;
+    const P = "/api/v3/repos/acceptance/pin/actions/runs?actor=";
+    for (const login of ["mona/scout", "Mona", "mona/nobody"]) {
+      const r = await call(w, "GET", P + encodeURIComponent(login), { auth });
+      expect([r.status, r.body]).toEqual([
+        200,
+        { total_count: 0, workflow_runs: [] },
+      ]);
+    }
+    const actors = w.sent
+      .filter((s) => s.to === "repo" && s.path.startsWith("/ci/runs?"))
+      .map((s) => new URLSearchParams(s.path.split("?")[1]).get("actor"));
+    expect(actors).toEqual([String(2 ** 40 + 1025), "101"]);
+  });
+});
+
 describe("a workflow job and its live log", () => {
   it("reads a job in GitHub's shape with ours, and its live log a page at a time", async () => {
     const w = fakeWorld();

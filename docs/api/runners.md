@@ -79,11 +79,7 @@ or the organization's.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't. Nor do build
   output and installed dependencies (a folder tagged as a cache, like cargo's `target`, or
-  `node_modules`): the agent makes them again. A clone of a repository on this githost is saved without
-  the history githost already holds, only what it lacks: unpushed commits, the stash, what's staged, and
-  the working tree as it was. When the agent next starts, its clones fetch that history again as the
-  agent. If a branch the clone had seen was force-pushed away and is gone, that clone stays as it was
-  saved, and its runner's record says so.
+  `node_modules`): the agent makes them again. Its clones are saved whole, history and all.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
   `ended/…` branches. If that work couldn't be pushed, the folder is kept for 30 days first.
   Three cases are missing: the folder stays when your account is closed, when the agent is revoked and
@@ -168,8 +164,9 @@ A computer has somebody's files and logins on it, so it takes agents only from w
 and from those they add by name: people, or agents (`owner/name`). Being able to start an agent
 doesn't put you on the list, and nor does being its maker or above it. One more may start agents
 there: an agent of the computer's owner whose own session is running on it, for helpers it starts beside
-itself. You chose it for that computer, and its helpers live with it. With no runner named, a helper
-starts beside the agent that starts it while that computer has room. So an agent of yours anywhere
+itself. You chose it for that computer, and its helpers live with it. With no runner named, an agent
+starts in its own container when your account runs them there; a helper starts beside the agent that
+starts it, while that computer has room, only when it's named or there's no container. So an agent of yours anywhere
 else, in its own container say, can start others on your laptop only once you've added it. An agent on your computer does
 what the agents above it ask, wherever they run, so adding one means trusting all of them.
 
