@@ -132,7 +132,10 @@ function headOf(
   return { ref, owner, repo: base.name };
 }
 
-/** The ids a pull's shape names: its author, assignees, reviewers, and who merged or closed it. */
+/**
+ * The ids a pull's shape names: its author, assignees, reviewers, who merged or closed it, and
+ * who it's waiting on (`waiting_on.logins`).
+ */
 function accountIdsOf(p: Pulls.Stored | Pulls.Val): number[] {
   const i = p.issue;
   const actors = [
@@ -149,7 +152,12 @@ function accountIdsOf(p: Pulls.Stored | Pulls.Val): number[] {
         ? [a.accountId]
         : [a.accountId, a.ownerId],
   );
-  return [...actors, ...i.assignees, ...p.requestedReviewers];
+  return [
+    ...actors,
+    ...i.assignees,
+    ...p.requestedReviewers,
+    ...p.waitingOn.accounts,
+  ];
 }
 
 /**

@@ -79,8 +79,9 @@ export interface CodeSearchQuery {
  */
 function applied(ignored: readonly string[]): void {
   if (ignored.length > 0)
-    invalid(
-      "Validation Failed: this search can't apply " +
+    failed(
+      "invalid",
+      "This search can't apply " +
         ignored.join(", ") +
         ': leave it out, or put it in "quotes" to search for the words',
     );
@@ -89,6 +90,20 @@ function applied(ignored: readonly string[]): void {
 /** A 422, as the port's other REST validation failures answer it: the reason in the message. */
 function invalid(message: string): never {
   throw new HttpError({ status: 422, type: "validation", message });
+}
+
+/**
+ * GitHub's Validation Failed for the query: `{message: "Validation Failed", errors: [{resource:
+ * "Search", field: "q", code, message}]}`, where `code` is `missing` for something the query
+ * lacks and `invalid` for something it can't have (docs/api/code.md, "Code search").
+ */
+function failed(code: "missing" | "invalid", message: string): never {
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "Validation Failed",
+    errors: [{ resource: "Search", field: "q", code, message }],
+  });
 }
 
 /** A positive integer, or `def` when absent; null when it isn't one. */
@@ -129,6 +144,21 @@ function parse(q: string): {
 
 /** How many repositories a search's repo: qualifiers name. */
 export const reposNamed = (q: string): number => parse(q).repos.length;
+
+/**
+ * How many of a search's results its pages of `per` can reach, for the Link header's `last`. Code
+ * and commit search in one repository answer any page that starts within the first MAX_RESULTS;
+ * across several, and issue and repository search, a page must end within the first MAX_PER_PAGE,
+ * so only whole pages of them count.
+ */
+export function reachableOf(
+  what: "code" | "commits" | "meta",
+  q: string,
+  per: number,
+): number {
+  if (what !== "meta" && reposNamed(q) <= 1) return MAX_RESULTS;
+  return Math.floor(MAX_PER_PAGE / per) * per;
+}
 
 /**
  * What a search costs the caller's rate: one a distinct repository it names (main charged each
@@ -177,28 +207,29 @@ function scope(
   if (page === null || perPage === null)
     return invalid("page and per_page must be positive integers");
   const per = Math.min(perPage, MAX_PER_PAGE);
-  if (query.q.trim() === "") return invalid("Validation Failed: q is missing");
+  if (query.q.trim() === "") return failed("missing", "q is missing.");
   if ((page - 1) * per >= MAX_RESULTS)
     return invalid(
       "Only the first " + String(MAX_RESULTS) + " search results are available",
     );
   const { text, repos, fork } = parse(query.q);
   if (text === "")
-    return invalid(
+    return failed(
+      "missing",
       what === "code"
-        ? "Validation Failed: a search term is required besides qualifiers"
-        : "Validation Failed: a search term or a qualifier besides repo: is required",
+        ? "A search term is required besides qualifiers."
+        : "A search term or a qualifier besides repo: is required.",
     );
   if (repos.length === 0)
-    return invalid(
-      "Validation Failed: " +
-        what +
+    return failed(
+      "missing",
+      (what === "code" ? "Code" : "Commit") +
         " search needs a repository: add repo:owner/name (up to " +
         String(MAX_REPO_QUALIFIERS) +
-        ")",
+        ").",
     );
   if (fork !== null && fork !== "true" && fork !== "only")
-    return invalid("Validation Failed: fork: is true or only");
+    return failed("invalid", "fork: is true or only.");
   if (repos.length > MAX_REPO_QUALIFIERS)
     return invalid(
       "at most " + String(MAX_REPO_QUALIFIERS) + " repo: qualifiers",
@@ -211,7 +242,7 @@ function scope(
         type: "not-found",
         message: "Not Found",
       });
-    return invalid("Validation Failed: " + CANNOT);
+    return failed("invalid", CANNOT);
   };
   const named: string[] = [];
   for (const n of repos) {
@@ -276,7 +307,10 @@ export async function searchCode(
   );
   const found: { full: string; a: SearchAnswer }[] = [];
   for (const { full, r } of answers)
-    found.push({ full, a: answered(r, s.cannot) });
+    found.push({
+      full,
+      a: answered(r, s.cannot, deps.viewer !== undefined),
+    });
   const items = found
     .flatMap(({ full, a }) =>
       a.items.map((it) => ({ full, ref: a.indexed ?? "", it })),
@@ -376,7 +410,10 @@ export async function searchCommits(
   );
   const found: { full: string; a: CommitAnswer }[] = [];
   for (const { full, r } of answers)
-    found.push({ full, a: answered(r, s.cannot) });
+    found.push({
+      full,
+      a: answered(r, s.cannot, deps.viewer !== undefined),
+    });
   const dir = order === "asc" ? 1 : -1;
   const dateOf = (it: CommitItem): number =>
     sort === "author-date" ? it.author.at : it.committer.at;
@@ -479,14 +516,20 @@ function commitShape(origin: string, full: string, it: CommitItem) {
   };
 }
 
-/** A repository's search answer, or the refusal as `cannot` says it, or the failure as its error. */
+/**
+ * A repository's search answer, or the refusal as `cannot` says it, or the failure as its error.
+ * `signedIn`: the caller has a credential. The code read answers a stranger's private or missing
+ * repository as "auth" (git's prompt for credentials); search tells a stranger it's missing, as
+ * the repository's pages do (docs/api/code.md, "Code search").
+ */
 function answered<T>(
   r: CodeAnswered<T> | CodeFailed | Refused,
   cannot: () => never,
+  signedIn: boolean,
 ): T {
   if ("refused" in r) {
     // A credential that doesn't open is the caller's to fix, whatever it searched.
-    if (r.refused === "auth")
+    if (r.refused === "auth" && signedIn)
       throw new HttpError({ status: 401, type: "auth", message: r.message });
     return cannot();
   }
@@ -575,7 +618,7 @@ function windowOf(query: MetaSearchQuery): {
   if (page === null || perPage === null)
     return invalid("page and per_page must be positive integers");
   const per = Math.min(perPage, MAX_PER_PAGE);
-  if (query.q.trim() === "") return invalid("Validation Failed: q is missing");
+  if (query.q.trim() === "") return failed("missing", "q is missing.");
   if ((page - 1) * per >= MAX_RESULTS)
     return invalid(
       "Only the first " + String(MAX_RESULTS) + " search results are available",
@@ -633,10 +676,11 @@ export async function searchIssues(
     ...new Set(parse(query.q).repos.map((r) => r?.toLowerCase() ?? null)),
   ];
   if (repos.length > MAX_REPO_QUALIFIERS)
-    return invalid(
-      "Validation Failed: a search takes at most " +
+    return failed(
+      "invalid",
+      "A search takes at most " +
         String(MAX_REPO_QUALIFIERS) +
-        " repo: qualifiers",
+        " repo: qualifiers.",
     );
   const cannot = (): never => {
     if (deps.viewer === undefined)
@@ -645,7 +689,7 @@ export async function searchIssues(
         type: "not-found",
         message: "Not Found",
       });
-    return invalid("Validation Failed: " + CANNOT);
+    return failed("invalid", CANNOT);
   };
   const named = repos.map((r) => {
     const [owner = "", name = ""] = (r ?? cannot()).split("/");
@@ -666,10 +710,11 @@ export async function searchIssues(
     ...new Set((found?.repos ?? []).map((r) => r?.id ?? cannot())),
   ];
   if (repoIds.length > MAX_ISSUE_REPOS)
-    return invalid(
-      "Validation Failed: an issue search reads at most " +
+    return failed(
+      "invalid",
+      "An issue search reads at most " +
         String(MAX_ISSUE_REPOS) +
-        " repositories",
+        " repositories.",
     );
   // Each Repo decides whether the caller reads it: its refusal is the search's.
   await Promise.all(
@@ -695,6 +740,11 @@ export async function searchIssues(
   if (Object.values(ids).some((v) => v === null)) return none;
   const id = (k: (typeof PEOPLE)[number]): number | undefined =>
     ids[k] ?? undefined;
+  // A sort other than the read's own (newest update) orders the window read, so the window is
+  // every result there can be (MAX_PER_PAGE), not just this page's end: with per_page=1 and
+  // sort=comments, the first item is the most commented of them all, not the newest.
+  const resorted = !(sort === null || (sort === "updated" && order === "desc"));
+  const window = resorted ? MAX_PER_PAGE : page * per;
   const reviewsIn = (repoId: number | null) =>
     ReadsClient.reviews(deps.reads, {
       filter: q.filter,
@@ -722,7 +772,7 @@ export async function searchIssues(
         count: true,
       },
       cursor: null,
-      limit: page * per,
+      limit: window,
     });
   const answers = await Promise.all(
     repoIds.length === 0 ? [reviewsIn(null)] : repoIds.map(reviewsIn),
@@ -731,7 +781,7 @@ export async function searchIssues(
   const read = answers
     .flatMap((a) => a.reviews)
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, page * per);
+    .slice(0, window);
   const dir = order === "asc" ? 1 : -1;
   const keyOf = (e: (typeof read)[number]): number =>
     sort === "created"
@@ -739,10 +789,9 @@ export async function searchIssues(
       : sort === "comments"
         ? e.comments
         : e.updatedAt;
-  const sorted =
-    sort === null || (sort === "updated" && order === "desc")
-      ? read
-      : [...read].sort((a, b) => dir * (keyOf(a) - keyOf(b)));
+  const sorted = resorted
+    ? [...read].sort((a, b) => dir * (keyOf(a) - keyOf(b)))
+    : read;
   const listed = sorted.slice((page - 1) * per, page * per);
   const total = answers.reduce(
     (n, a) => n + (a.total?.count ?? a.reviews.length),
