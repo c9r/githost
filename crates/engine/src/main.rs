@@ -39,6 +39,7 @@ macro_rules! timing {
 }
 
 mod api;
+mod by_range;
 mod carry;
 mod cut;
 mod filter;
