@@ -183,6 +183,7 @@ describe("REST v3 agent sessions", () => {
               output: 0,
               cacheCreation: 0,
               cacheRead: 0,
+              cacheCreation1h: 0,
             },
           ],
         },

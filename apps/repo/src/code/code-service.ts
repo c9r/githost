@@ -39,6 +39,7 @@ import {
   type BlobFacts,
 } from "./code-cache.ts";
 import { parseCodeBody } from "./code-messages.ts";
+import { absent, namedAbsent } from "./code-missing.ts";
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -95,7 +96,8 @@ async function routeCodeService(
     { EngineDomain: env.EngineDomain },
     planned.plan,
   );
-  if (out.kind === "json") return json(engineFailure(out.status, out.value));
+  if (out.kind === "json")
+    return json(engineFailure(out.status, out.value, body.params));
   const facts = {
     status: out.status,
     type: out.type,
@@ -129,10 +131,14 @@ function bytesAnswer(
 
 /**
  * The engine's JSON where bytes were asked for: its refusal (a 4xx, `{error, …}`: "file not
- * found", or a pull's text past its caps with the counts it saw), passed on whole; anything else
- * is the engine's fault, 502.
+ * found", or a pull's text past its caps with the counts it saw), passed on whole; an object the
+ * caller's params named that isn't here, 404; anything else is the engine's fault, 502.
  */
-function engineFailure(status: number, value: unknown): CodeFailed {
+function engineFailure(
+  status: number,
+  value: unknown,
+  params: Readonly<Record<string, unknown>>,
+): CodeFailed {
   const error =
     typeof value === "object" &&
     value !== null &&
@@ -149,6 +155,9 @@ function engineFailure(status: number, value: unknown): CodeFailed {
         error,
       },
     };
+  const id = namedAbsent(error, params);
+  if (id !== undefined)
+    return { ok: false, status: 404, value: { message: absent(id) } };
   throw new HttpError({
     status: 502,
     type: "engine",
