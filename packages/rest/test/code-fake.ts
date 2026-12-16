@@ -340,7 +340,9 @@ export function codeHandler(
         ? params.oid
         : "ref" in params
           ? params.ref
-          : undefined
+          : "head" in params && typeof params.head === "string"
+            ? params.head
+            : undefined
       : undefined;
   // No ref is the default branch, main, as the Repo object reads it.
   if (
@@ -349,6 +351,26 @@ export function codeHandler(
   )
     return { ok: false, status: 404, value: { error: "unknown ref" } };
   if (action === "commit") return { ok: true, value: COMMIT };
+  if (action === "diff") {
+    // The whole change, a page at a time (none with perPage 0), and its sums.
+    const per = Number(named["perPage"] ?? 100);
+    const from = (Number(named["page"] ?? 1) - 1) * per;
+    const all = Array.from({ length: 302 }, (_, i) => ({
+      ...COMMIT.files[1],
+      path: "src/f" + String(i).padStart(3, "0") + ".ts",
+    }));
+    return {
+      ok: true,
+      value: {
+        mergeBase: null,
+        files: all.slice(from, from + per),
+        totalFiles: all.length,
+        additions: 302,
+        deletions: 1,
+        truncated: false,
+      },
+    };
+  }
   const {
     stats: _s,
     files: _f,

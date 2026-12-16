@@ -32,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 type Flags = {
   settings?: string;
@@ -539,8 +539,8 @@ async function session(id: string): Promise<void> {
         r.status = "idle";
       }
     });
-    const [last, ...lastArgs] = script.lastAct ?? [];
-    if (last !== undefined)
+    const [last, ...lastArgs] = script.lastAct ?? [""];
+    if (last !== "")
       process.on("SIGTERM", () => {
         const c = spawn(last, lastArgs, {
           cwd: row.cwd,
@@ -638,10 +638,11 @@ function resume(a: Parsed, target: string): number {
   const row = withRoster((rows) => {
     let r: Row = rows.find((x) => x.id === r0.id) ?? r0;
     if (copy) {
+      const sessionId = randomUUID();
       r = {
         ...r,
-        id: randomBytes(4).toString("hex"),
-        sessionId: randomUUID(),
+        id: sessionId.slice(0, 8),
+        sessionId,
         runs: 0,
       };
       rows.push(r);
@@ -679,9 +680,10 @@ function start(a: Parsed): number {
     );
     return 1;
   }
+  const sessionId = a.sessionId ?? randomUUID();
   const row: Row = {
-    id: randomBytes(4).toString("hex"),
-    sessionId: a.sessionId ?? randomUUID(),
+    id: sessionId.slice(0, 8),
+    sessionId,
     cwd: process.cwd(),
     kind: "background",
     state: "working",

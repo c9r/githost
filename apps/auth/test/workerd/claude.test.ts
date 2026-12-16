@@ -463,6 +463,11 @@ describe("the engine's claim for a container", () => {
       may: false,
       why: "agent",
     });
+    // Its runner still answers for it, so the engine hears it's revoked and ends the container.
+    expect(
+      (await call("person", await container(), "POST", "/runner/container"))
+        .status,
+    ).toBe(200);
   });
 
   it("stops with a retired owner", async () => {

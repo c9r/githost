@@ -25,6 +25,7 @@
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
 // with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
 // Secret values are never printed. Node built-ins and the repository's own modules only.
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -59,6 +60,7 @@ import {
 import { loadConfig, validHost } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
+import { readServing, servingProblems } from "./selfhost/serving.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
@@ -803,6 +805,13 @@ for (const d of d1s) {
 }
 
 step("Deploy");
+// Each version carries the commit it's from, so what serves afterwards can be checked against it.
+const commit = ((): string => {
+  const at = (args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
+})();
+const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
 const logs = join(root, ".cloudflare/logs");
@@ -819,6 +828,7 @@ const deployed = await deployInOrder(
       instance: instanceFile,
       prebuilt: true,
       secretsFile,
+      tag: commit,
     };
   }),
   {
@@ -834,6 +844,27 @@ const deployed = await deployInOrder(
 );
 if (deployed !== null) fail(deployed);
 rmSync(uploadDir, { recursive: true, force: true });
+
+step("Every Worker on this version");
+const serving = await Promise.all(
+  order.map((role) => readServing(run, workerName(role))),
+);
+const notServing = servingProblems(serving, commit, deployStart);
+if (notServing.length > 0)
+  fail(
+    [
+      `the deploy finished, but not every Worker serves ${commit}:`,
+      ...notServing.map((p) => `  ${p}`),
+      "Its Workers read each other's seals, and on two versions they may not. Run the same command again.",
+    ].join("\n"),
+  );
+say(`  ${order.length} Workers, each wholly on ${commit}`);
+// That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
+// Durable Objects still on the earlier code answer beside the new. Only versions that read each
+// other's seals and wire keep that window from failing requests.
+say(
+  "  (for some minutes, the earlier code may still answer some requests beside it)",
+);
 
 step("Done");
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);

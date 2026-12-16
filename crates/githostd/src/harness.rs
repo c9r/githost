@@ -289,6 +289,16 @@ impl Claude {
         {
             next.id = s.trim().to_string();
         }
+        // A session's short id begins its long one. Another means Claude Code took the conversation
+        // for open elsewhere and went on in a copy, without these flags, which nobody would watch.
+        if !next.id.is_empty() && !next.session_id.starts_with(&next.id) {
+            let _ = self.stop(&next, &l.env);
+            return Err(format!(
+                "Claude Code opened a copy of the conversation ({}) instead of going on with it: {}",
+                next.id,
+                last_lines(&out, &err)
+            ));
+        }
         Ok(next)
     }
 

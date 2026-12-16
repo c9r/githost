@@ -94,6 +94,7 @@ const CHECK: Ci.CheckVal = {
     annotationsDropped: 0,
   },
   log: "none",
+  annotationsExpiredAt: null,
   logExpiresAt: null,
   logParts: 0,
   workflowName: "CI",
@@ -430,6 +431,28 @@ describe("POST /api/graphql", () => {
     expect(created()).toBe(0);
     await gql(w, create, {}, { auth: "Bearer " + w.accounts.wide.token });
     expect(created()).toBe(1);
+    // gh repo create --homepage --disable-wiki --disable-issues: all of it reaches the create.
+    await gql(
+      w,
+      'mutation { createRepository(input: {name: "n", visibility: PRIVATE, homepageUrl: "https://n.test", hasWikiEnabled: false, hasIssuesEnabled: false}) { repository { name } } }',
+    );
+    expect(
+      w.sent.findLast((s) => s.to === "repo-service" && s.path === "/repos")
+        ?.body,
+    ).toMatchObject({
+      homepage: "https://n.test",
+      settings: { hasWiki: false, hasIssues: false },
+    });
+    const team = answerOf(
+      await gql(
+        w,
+        'mutation { createRepository(input: {name: "n", visibility: PRIVATE, teamId: "T_1"}) { repository { name } } }',
+      ),
+    );
+    expect(team.errors).toMatchObject([
+      { message: expect.stringContaining("teamId") as unknown },
+    ]);
+    expect(created()).toBe(2);
   });
 
   it("charges the plan's points to the graphql bucket, and says so in the headers", async () => {

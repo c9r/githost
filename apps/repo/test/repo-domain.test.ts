@@ -18,6 +18,8 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import * as PacksActor from "../src/packs/packs-actor.ts";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 
 const ZERO = "0".repeat(40);
@@ -219,6 +221,7 @@ function fakes(
         },
         ids: async () => new Map<string, number>(),
         ended: async () => new Set<number>(),
+        siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         takenNames: async (_owners, names) => {
           calls.push(`taken ${names.join(",")}`);
           // The owner already has the first candidate: the second is free.
@@ -953,12 +956,10 @@ describe("Repo shell", () => {
         credential: { kind: "connector", app: "app" },
       }),
     ).toMatchObject({ status: 404 });
-    expect(await purge(user(ADMIN))).toEqual({
-      status: 403,
-      type: "forbidden",
-    });
+    // A deleted repository is its owner's people's alone (can.ts factsOf): a collaborator, even an
+    // admin, and its owner's own agent, with every right its owner could give it, don't reach it.
+    expect(await purge(user(ADMIN))).toMatchObject({ status: 404 });
     expect(await purge(user(OTHER))).toMatchObject({ status: 404 });
-    // Its owner's own agent, with every right its owner could give it.
     expect(
       await purge({
         ...user(AGENT),
@@ -968,7 +969,7 @@ describe("Repo shell", () => {
         grantVersion: 0,
         credential: { kind: "token", id: "t2", expiresAt: null },
       }),
-    ).toEqual(signIn);
+    ).toMatchObject({ status: 404 });
     expect(await purge(user(ORG_OWNER))).toEqual({ status: 202 });
   });
 
@@ -1053,6 +1054,73 @@ describe("Repo shell", () => {
         ).status,
       ).toBe(404);
     }
+  });
+
+  it("keeps its packs and its storage while it's still telling its pulls' bases, though that's held", async () => {
+    const f = fakes();
+    const { stub, repoId } = await repo("private", f);
+    storePacks(f, repoId);
+    await stub.fetch("https://repo/", {
+      method: "DELETE",
+      headers: await as(OWNER),
+    });
+    await drain(stub);
+    expect(
+      (
+        await stub.fetch("https://repo/purge", {
+          method: "POST",
+          headers: await as(OWNER),
+        })
+      ).status,
+    ).toBe(202);
+    await drain(stub);
+    // Past the grace, with a forks/head-gone held, as after its receiver threw: the purge waits.
+    const tables = (): Promise<number> =>
+      runInDurableObject(
+        stub,
+        (_instance: RepoDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
+            .toArray().length,
+      );
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec(
+          "UPDATE repo_deletion SET purged_at = purged_at - ?",
+          PacksActor.PURGE_GRACE_MS,
+        );
+        QueueSql.enqueue(
+          sql,
+          { type: "forks/head-gone", cursor: 0 },
+          { priority: Queue.PRIORITY_BACKGROUND, scheduled: 0 },
+        );
+        sql.exec(
+          "UPDATE actor_queue SET attempts = 3, heldUntil = ? WHERE type = 'forks/head-gone'",
+          Date.now() + 6 * 3_600_000,
+        );
+      },
+    );
+    for (let i = 0; i < 3; i++)
+      await runInDurableObject(
+        stub,
+        async (instance: RepoDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(
+            "UPDATE actor_queue SET scheduled = 0 WHERE type = 'repo/delete'",
+          );
+          await instance.alarm();
+        },
+      );
+    expect(f.stored.size).toBe(6);
+    expect(await tables()).toBe(1);
+    // Told (or dropped), it goes on.
+    await drain(stub);
+    expect([...f.stored]).toEqual([
+      "r999999/other.pack",
+      "search/r999999/1-b.seg",
+    ]);
+    expect(await tables()).toBe(0);
   });
 
   it("hands an agent's repository back within one payer: the directory moves it, a taken name changes nothing", async () => {

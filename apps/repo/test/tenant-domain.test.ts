@@ -1361,6 +1361,58 @@ describe("usage notices", () => {
   });
 });
 
+describe("the instance's repository cap", () => {
+  beforeEach(buildWorld);
+
+  it("refuses a repository past it whatever the plan, none here, and lets one through once it's raised", async () => {
+    const t = tenantName("org");
+    const caps = (seq: number, repositories: number): Ingest.StreamEvent => ({
+      type: "account/caps",
+      seq,
+      at: 0,
+      accountId: A.org,
+      repositories,
+    });
+    await deliver(t, { kind: "account", id: A.org }, [caps(2, 2)]);
+    for (const id of ["make:1", "make:2"])
+      await ok(t, "POST", "/usage/settle", repoSvc("usage"), {
+        repoId: REPOS.orgRepo,
+        id,
+        bytes: 0,
+        repos: 1,
+      });
+    const reserve = (): Promise<Response> =>
+      call(t, "POST", "/usage/reserve", repoSvc("admit"), {
+        repoId: REPOS.orgRepo,
+        bytes: 0,
+        use: "push",
+        repo: true,
+      });
+    const refused = await reserve();
+    expect(refused.status).toBe(422);
+    const body: unknown = await refused.json();
+    expect(body).toMatchObject({
+      type: "too_many_repositories",
+      code: "instance_limit",
+    });
+    expect(JSON.stringify(body)).toContain(
+      "ask a site administrator to raise the limit",
+    );
+    // A push to a repository it has takes no slot, so the cap doesn't refuse it.
+    const push = await call(t, "POST", "/usage/reserve", repoSvc("admit"), {
+      repoId: REPOS.orgRepo,
+      bytes: 10,
+      use: "push",
+    });
+    expect(push.status).toBe(200);
+    await push.text();
+    await deliver(t, { kind: "account", id: A.org }, [caps(3, 3)]);
+    const raised = await reserve();
+    expect(raised.status).toBe(200);
+    await raised.text();
+  });
+});
+
 describe("agents' grants", () => {
   beforeEach(buildWorld);
 
