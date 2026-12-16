@@ -840,6 +840,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "status",
     method: "GET",
+    path: "/statuses/since",
+    accepts: [service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "The agent acting: the newest thing it said, or null, and what it did since wherever it acted, newest first (at most 20, and whether there's more). For githost's plugin, which asks whether the status still holds. 404 for anyone but an agent homed here.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
     path: "/statuses/beside",
     accepts: [service(["mcp"], "status")],
     subrequests: 0,
