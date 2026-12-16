@@ -43,17 +43,23 @@ const liesIn = (
   (field === "paths" &&
     held.some((folder) => folder.endsWith("/") && entry.startsWith(folder)));
 
+/** An end as the API writes it. */
+const when = (ms: number): string => new Date(ms).toISOString();
+
 /**
- * What `next` allows beyond `current`, each as `field: value`; empty when it fits. A path fits inside a
- * folder listed. Ref patterns are compared by entry, so one inside another that isn't listed itself
- * counts as beyond it: refused where it might have fitted, never let through where it doesn't.
+ * What `next` allows beyond `current`, each as `field: asked (yours: held)`, so a refusal reads at a
+ * glance (`contents: write (yours: read)`); empty when it fits. A path fits inside a folder listed. Ref
+ * patterns are compared by entry, so one inside another that isn't listed itself counts as beyond it:
+ * refused where it might have fitted, never let through where it doesn't. Repositories are named by id
+ * alone here, and only the one asked for: auth knows no names, and the REST layer puts the caller's
+ * name back (packages/rest limits.ts withGrant).
  */
 function excessOf(current: GrantLimits, next: GrantLimits): string[] {
   const excess: string[] = [];
   for (const [name, level] of Object.entries(next.scopes)) {
     const held = current.scopes[name];
     if (held === undefined || (held === "read" && level === "write"))
-      excess.push(name + ": " + level);
+      excess.push(name + ": " + level + " (yours: " + (held ?? "none") + ")");
   }
   if (current.repos !== "all") {
     const held = new Set(current.repos);
@@ -65,17 +71,28 @@ function excessOf(current: GrantLimits, next: GrantLimits): string[] {
   for (const field of NARROWED_LISTS) {
     const held = current[field];
     if (held === null) continue;
+    const yours = " (yours: " + held.join(", ") + ")";
     const given = next[field];
-    if (given === null) excess.push(field + ": every");
+    if (given === null)
+      excess.push(
+        field + ": every " + (field === "refs" ? "ref" : "path") + yours,
+      );
     else
       for (const entry of given)
-        if (!liesIn(field, entry, held)) excess.push(field + ": " + entry);
+        if (!liesIn(field, entry, held))
+          excess.push(field + ": " + entry + yours);
   }
   if (
     current.expiresAt !== null &&
     (next.expiresAt === null || next.expiresAt > current.expiresAt)
   )
-    excess.push("expiresAt: later");
+    excess.push(
+      "expires_at: " +
+        (next.expiresAt === null ? "never" : when(next.expiresAt)) +
+        " (yours: " +
+        when(current.expiresAt) +
+        ")",
+    );
   if (next.makesRepos && !current.makesRepos) excess.push("makesRepos: true");
   return excess;
 }
