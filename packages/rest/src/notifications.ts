@@ -114,13 +114,6 @@ function peopleOf(t: Thread): number[] {
     if (t.actor.ownerId !== null) ids.push(t.actor.ownerId);
   }
   if (t.retiredMentionId !== null) ids.push(t.retiredMentionId);
-  // Whoever gave an answer, though it was passed on by someone else.
-  for (const c of t.change?.items ?? [])
-    if (
-      (c.kind === "answered" || c.kind === "told" || c.kind === "replied") &&
-      c.byId !== null
-    )
-      ids.push(c.byId);
   return ids;
 }
 

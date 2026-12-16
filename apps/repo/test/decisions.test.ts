@@ -166,13 +166,6 @@ describe("decisions: the rules", () => {
         "approve",
       ),
     ).toMatchObject({ ok: false, status: 403 });
-    expect(
-      DecisionsRules.canDecide(
-        facts({ kind: "ask", author: null }),
-        who(PERSON, { role: null }),
-        "approve",
-      ),
-    ).toEqual({ ok: true, counts: true });
   });
 
   it("hand-offs: only the holder, never to themselves or anyone who had it, at most three; take back by a delegator", () => {
@@ -522,7 +515,7 @@ describe("decisions: a review", () => {
         access,
         writer(OWNER),
         {
-          kind: "ask",
+          kind: "merge",
           subject: n,
           askedOf: OTHER,
           question: "Ship it before the freeze?",
@@ -636,18 +629,9 @@ describe("decisions: a merge", () => {
     expect(out.attemptCleared).toBe(true);
   });
 
-  it("is asked only on an open pull request, and an ask needs a question", async () => {
+  it("is asked only on an open pull request", async () => {
     const out = await withCollab((access) => {
-      const n = openPull(access);
       return {
-        noQuestion: thrown(() =>
-          DecisionsOps.ask(
-            access,
-            writer(OWNER),
-            { kind: "ask", subject: n, askedOf: PERSON, question: " " },
-            T0,
-          ),
-        ),
         missing: thrown(() =>
           DecisionsOps.ask(
             access,
@@ -658,7 +642,6 @@ describe("decisions: a merge", () => {
         ),
       };
     });
-    expect(out.noQuestion.status).toBe(422);
     expect(out.missing.status).toBe(404);
   });
 });

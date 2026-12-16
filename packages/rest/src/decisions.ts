@@ -36,7 +36,6 @@ const KINDS: readonly Decisions.Kind[] = [
   "review",
   "merge",
   "run_approval",
-  "ask",
 ];
 const ACTS: readonly Decisions.Act[] = [
   "approve",
@@ -114,7 +113,6 @@ async function shaping(
 function decisionShape(s: Shaping, d: Decisions.Read) {
   const who = (id: number | null) =>
     id === null ? null : simpleUser(s.origin, s.people(id));
-  const issueLike = d.ref === null && d.kind === "ask";
   const subject =
     d.kind === "run_approval"
       ? {
@@ -123,10 +121,10 @@ function decisionShape(s: Shaping, d: Decisions.Read) {
           url: `${s.base}/actions/runs/${String(d.subject)}`,
         }
       : {
-          type: issueLike ? "Issue" : "PullRequest",
+          type: "PullRequest",
           number: d.subject,
           title: d.title,
-          url: `${s.base}/${issueLike ? "issues" : "pulls"}/${String(d.subject)}`,
+          url: `${s.base}/pulls/${String(d.subject)}`,
         };
   const viewer =
     d.viewer === null
@@ -278,9 +276,9 @@ export async function askDecision(
 ) {
   signedIn(deps);
   const kind = b["kind"];
-  if (kind !== "ask" && kind !== "merge")
+  if (kind !== "merge")
     throw invalid(
-      "kind must be ask or merge (reviews and run approvals are asked by their own flows)",
+      "kind must be merge (reviews and run approvals are asked by their own flows)",
     );
   const subject = Number(b["subject"]);
   if (!Number.isSafeInteger(subject) || subject < 1)
@@ -289,8 +287,6 @@ export async function askDecision(
   if (askedOf === null) throw invalid("asked_of is required");
   const asked = str(b, "question", MAX_TEXT);
   const question = asked === null || asked === "" ? null : asked;
-  if (kind === "ask" && question === null)
-    throw invalid("an ask needs a question");
   const { repo, ids } = await repoAnd(deps, owner, name, [askedOf]);
   const d = await DecisionsClient.askDecision(deps.collab, repo.id, {
     kind,

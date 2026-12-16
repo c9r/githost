@@ -18,7 +18,6 @@ const KINDS: readonly Decisions.Kind[] = [
   "review",
   "merge",
   "run_approval",
-  "ask",
 ];
 const ACTS: readonly Decisions.Act[] = [
   "approve",
@@ -30,7 +29,7 @@ const ACTS: readonly Decisions.Act[] = [
 function parseAsk(body: unknown): Decisions.Ask {
   const b = Parse.record(body);
   return {
-    kind: Parse.oneOf(["ask", "merge"] as const, b["kind"], "kind"),
+    kind: Parse.oneOf(["merge"] as const, b["kind"], "kind"),
     subject: Parse.id(b["subject"], "subject"),
     askedOf: Parse.id(b["askedOf"], "askedOf"),
     question: Parse.nullableStr(b["question"], "question") ?? null,

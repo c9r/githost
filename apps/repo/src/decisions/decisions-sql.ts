@@ -59,7 +59,6 @@ const KINDS: readonly Decisions.Kind[] = [
   "review",
   "merge",
   "run_approval",
-  "ask",
 ];
 const STATES: readonly Decisions.State[] = [
   "open",

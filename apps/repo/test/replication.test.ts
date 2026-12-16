@@ -734,14 +734,14 @@ describe("replication: the feed", () => {
       RecordEvent.event(
         access.context,
         {
-          type: "answers.told",
+          type: "record.file_changed",
           actor: { accountId: OWNER, ownerId: null },
-          subject: { kind: "file", id: "decisions/ship.md" },
+          subject: { kind: "file", id: "issues/ship.md" },
           payload: {
-            path: "decisions/ship.md",
+            path: "issues/ship.md",
             title: "Ship?",
             number: null,
-            tell: [{ accountId: AGENT, reason: "answer", reach: "send" }],
+            tell: [{ accountId: AGENT, reason: "comment", reach: "send" }],
             own: { [String(AGENT)]: { why: "It reads acme/secret#12." } },
           },
         },
@@ -756,8 +756,8 @@ describe("replication: the feed", () => {
       ).findLast((e) => isObject(e) && e.type === "feed/event");
     });
     expect(out).toMatchObject({
-      kind: "answers.told",
-      payload: { path: "decisions/ship.md", title: "Ship?", number: null },
+      kind: "record.file_changed",
+      payload: { path: "issues/ship.md", title: "Ship?", number: null },
     });
     expect(JSON.stringify(out)).not.toMatch(/tell|own|secret/);
   });

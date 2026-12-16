@@ -51,17 +51,6 @@ export function authorIds(s: Record_.Summary): number[] {
   for (const b of s.branches) add(b.last);
   for (const a of s.activity) add(a);
   for (const a of s.projectActivity) add(a);
-  const signed = (x: Record_.Signed | null): void => {
-    if (x !== null && x.author.accountId !== null) ids.push(x.author.accountId);
-  };
-  const d = s.decisions;
-  for (const x of d === null ? [] : [...d.open, ...d.decided]) {
-    signed(x.added);
-    signed(x.decision.decided);
-    signed(x.decision.feedback);
-    const pusher = x.decision.decided?.pushedBy?.accountId;
-    if (pusher !== undefined) ids.push(pusher);
-  }
   return [...new Set(ids)].slice(0, MAX_LOOKUP);
 }
 
@@ -155,58 +144,6 @@ export function recordShape(
   });
   const values = (v: string | readonly string[] | undefined) =>
     v === undefined ? [] : typeof v === "string" ? [v] : [...v];
-  const first = (v: string | readonly string[] | undefined) =>
-    values(v)[0] ?? null;
-  const asker = (x: Record_.Signed | null) =>
-    x === null ? null : { ...who(x.author), at: iso(x.at), pushed_by: null };
-  // Who pushed the deciding commit is kept, and the app they answered through; who pushed an ask or
-  // feedback isn't, so asked_by's and feedback's pushed_by are null.
-  const decision = (x: Record_.Decision) => {
-    const value = first(x.front["decided"])?.trim() ?? "";
-    const assumer = first(x.front["assumed_by"])?.replace(/^@/, "") ?? null;
-    const decided = value === "" ? null : value;
-    const by = x.decision.decided;
-    return {
-      path: x.path,
-      project: x.project,
-      title: x.title,
-      options: values(x.front["options"]),
-      recommend: first(x.front["recommend"]),
-      for: values(x.front["for"]),
-      decided,
-      reported: first(x.front["reported"]) === "true",
-      updated: iso((x.changed ?? x.added)?.at ?? null),
-      decided_by:
-        decided === null || by === null
-          ? null
-          : {
-              sha: by.sha,
-              at: iso(by.at),
-              author: who(by.author),
-              pusher:
-                by.pushedBy === null
-                  ? null
-                  : { login: loginOf(named, by.pushedBy.accountId) },
-              app: by.app,
-            },
-      known: decided === null || x.decision.known,
-      // An answer to something an agent was assuming: nobody asked, whoever wrote the file answered,
-      // and the agent that assumed hears it first, as an asker would.
-      assumed_by: assumer,
-      asked_by: assumer === null ? asker(x.added) : null,
-      feedback: decided === null ? asker(x.decision.feedback) : null,
-    };
-  };
-  const decisions =
-    s.decisions === null
-      ? null
-      : {
-          open: s.decisions.open.map(decision),
-          open_total: s.decisions.openTotal,
-          for_you: s.decisions.forYou.map(decision),
-          decided: s.decisions.decided.map(decision),
-          decided_more: s.decisions.decidedMore,
-        };
   // An assigned issue: the index's facts, and where its project's schema puts it. Its parent,
   // children and schema are the board's to give.
   const issues =
@@ -249,7 +186,6 @@ export function recordShape(
       projects: s.projects.map(slim),
       projects_total: s.projectsTotal,
       issues,
-      decisions,
       page,
     };
   const root = s.project === null || s.project.path === "";
@@ -298,7 +234,6 @@ export function recordShape(
     branches_truncated: s.branchesTruncated,
     activity: (root ? s.activity : s.projectActivity).map(activity),
     activity_more: s.activityMore,
-    decisions,
     issues,
     page,
   };

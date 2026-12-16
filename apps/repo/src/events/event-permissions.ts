@@ -33,8 +33,6 @@ const AREAS: Readonly<Record<Area, readonly ReadPermission[]>> = {
   provenance: ["contents"],
   issues: ["issues"],
   decisions: ["issues"],
-  // An answer is about a decision file, and names it: what reading the file asks for.
-  answers: ["contents"],
   pulls: ["pull_requests"],
   merge: ["pull_requests"],
   merge_queue: ["pull_requests"],
