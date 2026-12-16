@@ -1,5 +1,5 @@
-// Which of a status's guesses someone answered, as repo marks them: where the answer is and when, never
-// its words (./answers.ts reads those).
+// Which of a status's guesses someone answered, as repo marks them: which repository holds the answer and
+// when, never the file or its words (./answers.ts reads those).
 
 /** A guess someone answered, as a status carries it. */
 export interface Answered {
@@ -10,8 +10,7 @@ export interface Answered {
   readonly at: number;
   /** The repository holding the answer; null where this reader isn't told. */
   readonly repoId: number | null;
-  /** The decision file there, and who answered; null where this reader isn't told. */
-  readonly path: string | null;
+  /** Who answered; null where this reader isn't told. */
   readonly byId: number | null;
 }
 

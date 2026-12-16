@@ -160,7 +160,12 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
             ) : null}
             <Button type="submit" variant="primary">{widens ? `Tell ${agent}, and share in ${name}` : gone ? "Save" : `Tell ${agent}`}</Button>
           </form>
-        ) : !removed && <p class="small muted">An answer is kept in this repository, and you can't write here. Ask an admin for write access.</p>}
+        ) : (
+          <>
+            {last !== "" && <><p class="as-line">You wrote:</p><blockquote class="as-said">{last}</blockquote></>}
+            {!removed && <p class="small muted">An answer is kept in this repository, and you can't write here. Ask an admin for write access.</p>}
+          </>
+        )}
       </>
     )}
   </article>
