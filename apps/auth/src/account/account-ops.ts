@@ -118,8 +118,7 @@ function isPersonOwner(access: Account.ContextAccess): boolean {
  * that settles nearer never pays for it.
  */
 async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
-  const { context } = access;
-  const { entity } = context;
+  const { entity } = access.context;
   const principal = principalOf(access);
   if (
     entity.type !== "Bot" ||
@@ -128,19 +127,32 @@ async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
     principal.id === entity.ownerId
   )
     return false;
+  return (await orgStandingOf(access, entity.ownerId, principal.id)).owner;
+}
+
+/** What `id` is in the organization `orgId` now: its Tenant says (1 call). */
+async function orgStandingOf(
+  access: Account.ContextAccess,
+  orgId: number,
+  id: number,
+): Promise<{ readonly owner: boolean; readonly member: boolean }> {
+  const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "members",
     aud: ["repo"],
-    acting: { for: principal.id },
+    acting: { for: id },
     rid: access.rid,
   });
   const which = await TenantClient.membersWhich(
     { TenantDomain: context.env.TenantDomain, token },
-    { tenantId: entity.ownerId },
-    { ids: [principal.id] },
+    { tenantId: orgId },
+    { ids: [id] },
   );
-  return which.owners.includes(principal.id);
+  return {
+    owner: which.owners.includes(id),
+    member: which.members.includes(id),
+  };
 }
 
 /**
@@ -155,8 +167,7 @@ async function isChainMember(
   access: Account.ContextAccess,
   chain: readonly number[],
 ): Promise<boolean> {
-  const { context } = access;
-  const { entity } = context;
+  const { entity } = access.context;
   const principal = principalOf(access);
   if (
     entity.type !== "Bot" ||
@@ -166,19 +177,7 @@ async function isChainMember(
     return false;
   if (principal.kind === "agent" || principal.id === entity.ownerId)
     return true;
-  const token = await signService({
-    keys: context.env.SERVICE_KEYS,
-    purpose: "members",
-    aud: ["repo"],
-    acting: { for: principal.id },
-    rid: access.rid,
-  });
-  const which = await TenantClient.membersWhich(
-    { TenantDomain: context.env.TenantDomain, token },
-    { tenantId: entity.ownerId },
-    { ids: [principal.id] },
-  );
-  return which.members.includes(principal.id);
+  return (await orgStandingOf(access, entity.ownerId, principal.id)).member;
 }
 
 /**
@@ -681,6 +680,7 @@ export {
   endAccount,
   endAccountIn,
   isOrgOwner,
+  orgStandingOf,
   isPersonOwner,
   isRecord,
   isSelf,

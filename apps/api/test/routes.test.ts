@@ -1407,6 +1407,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
     ],
     [
       "DELETE",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      undefined,
+      OrgV3.BOUNDS.deleteTeam,
+    ],
+    [
+      "DELETE",
       "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
       "/api/v3/orgs/acceptance/teams/core/memberships/mona",
       undefined,
@@ -2951,6 +2958,24 @@ const CASES: readonly Case[] = [
         "/api/v3/users/:agent/budget",
         "/api/v3/users/mona/scout/budget",
         { amount_usd: 1 },
+      ],
+      [
+        "GET",
+        "/api/v3/users/:agent/usage",
+        "/api/v3/users/mona/scout/usage",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
       ],
       [
         "POST",
