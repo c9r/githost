@@ -183,13 +183,20 @@ function insertKey(
   );
 }
 
-/** `key` as it's now to be, at its next version. */
-function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
+/**
+ * `key` as it's now to be, at its next version. `sentDespite`: the service the new value looked like the key of,
+ * when its writer sent it elsewhere anyway (in this change's audit entry); null for any other change.
+ */
+function updateKey(
+  sql: SqlStorage,
+  key: Keys.Val,
+  sentDespite: string | null = null,
+): Keys.Val {
   return fromKeyRow(
     sql
       .exec<KeyRow>(
         "UPDATE keys_saved SET about = ?, box = ?, place = ?, shape = ?, version = version + 1, saved_by = ?, " +
-          "saved_at = ?, saver_home = ?, changed_by = ?, changed_at = ? WHERE number = ? RETURNING " +
+          "saved_at = ?, saver_home = ?, changed_by = ?, changed_at = ?, sent_despite = ? WHERE number = ? RETURNING " +
           KEY_COLUMNS,
         key.about,
         key.box,
@@ -200,6 +207,7 @@ function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
         key.saverHome,
         key.changedBy,
         key.changedAt,
+        sentDespite,
         key.number,
       )
       .one(),
@@ -212,7 +220,7 @@ function handOver(
 ): readonly number[] {
   return sql
     .exec<{ readonly number: number }>(
-      "UPDATE keys_saved SET saved_by = ?, saver_home = ?, version = version + 1 " +
+      "UPDATE keys_saved SET saved_by = ?, saver_home = ?, sent_despite = NULL, version = version + 1 " +
         "WHERE saved_by = ? AND saver_home = ? RETURNING number",
       to.heir,
       from.agentId,
