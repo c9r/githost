@@ -131,13 +131,17 @@ const GRANT = {
 const GOAL = {
   type: ["object", "null"],
   description:
-    'Its goal: an issue `{"repo": "owner/name", "number": 12}`, or an issue file `{"repo", "path": "issues/x.md"}`.',
+    'Its goal: an issue `{"repo": "owner/name", "number": 12}`, an issue file `{"repo", "path": "issues/x.md"}`, or words `{"text": "Make the login page load under a second"}`; an issue or file can take `text` too. An issue is the better goal when there is one: its comments and subscribers carry corrections to the agent.',
   properties: {
     repo: { type: "string" },
     number: { type: "integer", minimum: 1 },
     path: { type: "string" },
+    text: {
+      type: "string",
+      maxLength: 2000,
+      description: "What it's for, in words: up to 2,000 characters.",
+    },
   },
-  required: ["repo"],
   additionalProperties: false,
 };
 const MESSAGE = {
@@ -328,13 +332,26 @@ function goalOf(a: ToolArgs): Session.Goal | null | undefined | string {
   const repo: unknown = Reflect.get(g, "repo");
   const number: unknown = Reflect.get(g, "number");
   const path: unknown = Reflect.get(g, "path");
+  const text: unknown = Reflect.get(g, "text");
+  if (
+    text !== undefined &&
+    (typeof text !== "string" ||
+      text.trim() === "" ||
+      text.length > Session.MAX_GOAL_TEXT)
+  )
+    return "goal.text is words, up to 2,000 characters";
+  const words = typeof text === "string" ? { text } : {};
+  if (repo === undefined && number === undefined && path === undefined)
+    return typeof text === "string"
+      ? { text }
+      : "goal names an issue, an issue file, or its words (text)";
   if (typeof repo !== "string" || !REPO.test(repo))
     return "goal.repo is owner/name";
   if (number !== undefined && path !== undefined)
     return "goal names a number or a path, not both";
   if (typeof number === "number" && Number.isInteger(number) && number >= 1)
-    return { repo, number };
-  if (typeof path === "string" && path !== "") return { repo, path };
+    return { repo, number, ...words };
+  if (typeof path === "string" && path !== "") return { repo, path, ...words };
   return "goal names an issue number or a file path";
 }
 
@@ -353,7 +370,9 @@ function roleOf(
   goal: Session.Goal | null | undefined,
 ): Session.StartBody["role"] | string {
   const role = str(a, "role");
-  const program = str(a, "program") ?? goal?.repo;
+  const program =
+    str(a, "program") ??
+    (goal === null || goal === undefined ? undefined : Session.goalRepo(goal));
   if (role === undefined) {
     return a.program === undefined ? null : "program goes with a role";
   }
@@ -566,7 +585,7 @@ const agents: Tool = {
         now: nowOut(now.get(g.key.accountId)),
         may_start: g.mayStart,
         // A goal on a repository the caller can't read says nothing of it.
-        on: g.goal !== null && reads.has(goalRepo(g.goal)) ? g.goal : null,
+        on: goalShown(g.goal, reads, a["org"] === undefined) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
@@ -621,9 +640,27 @@ function nowOut(n: TenantClient.Status.AgentNow | undefined) {
       };
 }
 
-/** A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`. */
+/**
+ * A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`; ""
+ * for a goal in words (`"…"`, Session.goalKey), which names none.
+ */
 function goalRepo(goal: string): string {
+  if (goal.startsWith('"')) return "";
   return (/^[^#:]+/.exec(goal)?.[0] ?? "").toLowerCase();
+}
+
+/**
+ * Whether a goal key is the caller's to see: an issue's or file's when they read its repository; one
+ * in words only in their own tree, where they answer for the agent (an organization's members see
+ * its repositories' goals, not words said to agents they don't answer for).
+ */
+function goalShown(
+  goal: string | null,
+  reads: ReadonlySet<string>,
+  ownTree: boolean,
+): goal is string {
+  if (goal === null) return false;
+  return goal.startsWith('"') ? ownTree : reads.has(goalRepo(goal));
 }
 
 /** Which of the page's goals' repositories the caller reads, lower-cased: one read, or none. */
