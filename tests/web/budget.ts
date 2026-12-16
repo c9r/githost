@@ -41,6 +41,8 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/actions/runs/[id].astro": 7,
   "[owner]/[repo]/actions/runs/[id]/job/[job].ts": 2,
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
+  "[owner]/[repo]/blob/[...path].ts": 5, // GitHub's address: the repository (2) and the refs it starts with (1), plus the shell's fixed calls; a commit or HEAD asks nothing
+  "[owner]/[repo]/tree/[...path].ts": 5,
   "[owner]/[repo]/branches.astro": 8, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name
   "[owner]/[repo]/queue/[...branch].astro": 5, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
   "[owner]/[repo]/releases/index.astro": 5, // GET …/releases as html+json (notes rendered in the same call), plus the shell's and page's fixed calls
