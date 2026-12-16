@@ -337,6 +337,31 @@ try {
   step(
     "killed while working: told so at its wake, and asleep again once it had answered",
   );
+  // What it did after the wake, in a copy of the conversation, reaches githost's transcript once,
+  // after what came before.
+  const transcript = (session: string): string =>
+    docker([
+      "exec",
+      GATEWAY,
+      "node",
+      "-e",
+      `fetch("http://127.0.0.1/test/transcript?session=${session}").then(async (r) => process.stdout.write(await r.text()))`,
+    ]);
+  const s3 = transcript("s3");
+  const told = s3.indexOf("The machine you were working on stopped");
+  assert.ok(told > 0, "the wake's words are in the transcript");
+  assert.ok(
+    s3.indexOf("REMEMBER the red key") < told,
+    "after what came before",
+  );
+  assert.equal(
+    s3.split("REMEMBER the red key").length,
+    2,
+    "nothing is sent twice",
+  );
+  step(
+    "killed while working: what it did after its wake is in githost's transcript",
+  );
   job("j8", "stop", "s3");
   boot();
   await until("stopped after dying", (x) => x.acks.j8?.ok === true);

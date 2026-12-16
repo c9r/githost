@@ -23,6 +23,7 @@ import {
   type JobSpec,
   type KeptWork,
   type EndedBody,
+  type Ran,
   type Report,
   type StateBody,
 } from "./runner-queue.ts";
@@ -338,11 +339,35 @@ function parseReport(body: Json): Report {
 }
 
 /** `POST /ended`. */
+/** The longest a container runs between its start and its end, with time to spare: a day and an hour. */
+const MAX_RUN_MS = 25 * 60 * 60 * 1000;
+
 function parseEnded(body: Json): EndedBody {
-  return { cut: cutStr(body, "cut", MAX_WHY) };
+  const cut = cutStr(body, "cut", MAX_WHY);
+  return body.ran === undefined ? { cut } : { cut, ran: parseRan(body.ran) };
+}
+
+/** A stretch of a container's run: `start` ≤ `from` ≤ `to`, all within a day and an hour. */
+function parseRan(ran: unknown): Ran {
+  const from: unknown = Reflect.get(Object(ran), "from");
+  const to: unknown = Reflect.get(Object(ran), "to");
+  const start: unknown = Reflect.get(Object(ran), "start") ?? from;
+  if (
+    !isCount(start) ||
+    !isCount(from) ||
+    !isCount(to) ||
+    from < start ||
+    to < from ||
+    to - start > MAX_RUN_MS
+  )
+    return contract(
+      "ran must be {start?, from, to}: times in ms, in that order, at most a day and an hour apart",
+    );
+  return { start, from, to };
 }
 
 export {
+  parseRan,
   keptOf,
   parseCapacity,
   parseDef,

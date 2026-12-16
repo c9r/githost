@@ -61,6 +61,12 @@ createServer((req, res) => {
       res.end(JSON.stringify(v));
     };
     const cred = req.headers.authorization ?? "none";
+    if (path === "/test/transcript") {
+      const t = transcripts.get(url.searchParams.get("session") ?? "");
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end(t ?? "");
+      return;
+    }
     if (path === "/test/state")
       return json({
         acks,

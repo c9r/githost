@@ -202,6 +202,7 @@ const narrow = {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     },
     version: 1,
   },
@@ -228,6 +229,7 @@ const making = {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     },
     budget: null,
   },
@@ -296,6 +298,7 @@ const narrowed: Agents.Grant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 const narrowGrant = {
@@ -352,6 +355,7 @@ const treeNear = {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       },
       version: 0,
     },
