@@ -67,6 +67,15 @@ Where githost differs:
 - `items(query:)` isn't served yet: filtering comes with views.
 - Multi-select fields, team links and a draft's assignees aren't served yet.
 - `projectsV2` lists by number, newest first, whatever `orderBy` asks.
+- An issue's or pull request's `projectItems` (what `gh issue view` and `gh pr view` show) comes from
+  its repository, which keeps the projects it's in and each item's Status. So it answers each item's
+  `id`, its `project` (as a list shows one) and `fieldValueByName(name: "Status")`. The rest of an item
+  there, such as its other values or `content`, is its project's, so ask the project for it. A
+  private project shows there to its owner, and to the repository owner's people when the repository
+  owner owns it. Where githost differs: on GitHub, a member of a third organization also sees that
+  organization's private project there. Here it shows only to the organization itself, because
+  asking every owner would grow with the number of projects. A renamed Status option shows its new
+  name at the item's next change.
 
 ## Who may
 
@@ -77,6 +86,31 @@ Where githost differs:
 - Adding an issue also takes reading it: its repository decides.
 - A fine-grained token can't change a project over REST yet, as for every account- or
   organization-level write.
+
+## A folder's project
+
+githost's own, beside GitHub's shape: a project can be the board of a folder in a repository (`gh issue
+create --project hooks` files into it once the cutover moves folder boards onto projects). Its admin
+links it, and so must be able to write that folder of that repository. GitHub has no such field, so the
+link is set by githost's web and its import, not over GitHub's API. Nothing is kept on the issue.
+
+**The path rule.** A credential limited to some paths (an agent's grant, a fine-grained token's
+paths) writes an issue only where its paths cover the folder of every folder's project the issue is
+an item of. That covers opening, editing, commenting and closing. It adds an item to a folder's
+project, or removes one, only within that folder, so a move between folders is judged at both ends.
+An issue in no folder's project is judged as GitHub judges it.
+
+The rule reaches the rest of a folder's project too:
+
+- Its items' own writes (a field's value, Status, a position, a draft) are judged on its folder. A
+  person with no role in the folder's repository isn't narrowed by that repository's paths there.
+- Relinking it to another folder, unlinking it, or deleting the project lifts the old folder's rule.
+  Each is judged on the folder it leaves, as well as on the one it takes.
+- "Closes #n" in a commit on the default branch closes such an issue only when the paths of the
+  person who moved the branch cover its folders. Those are their grant's paths now, and the paths of
+  the token they pushed with. When they don't cover the folders, or can't be known (a merge made
+  elsewhere, or a branch moved by queued work), the issue stays open. Its timeline then says which
+  commit named it and why it wasn't closed (`held_open` on the `referenced` event, githost's own).
 
 ## Items follow their issues
 
