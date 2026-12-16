@@ -16,27 +16,21 @@ import { HttpError } from "@githost/lib/http-error";
 const QUESTION_MS = 5_000;
 
 /** `answer`, or a refusal once `ms` have passed. */
-async function within<T>(answer: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    return await Promise.race([
-      answer,
-      new Promise<never>((_, refuse) => {
-        timer = setTimeout(() => {
-          refuse(
-            new HttpError({
-              status: 503,
-              type: "unavailable",
-              message: "Whether this key may be used took too long to find out",
-            }),
-          );
-        }, ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const within = <T>(answer: Promise<T>, ms: number): Promise<T> =>
+  new Promise((settle, refuse) => {
+    const timer = setTimeout(() => {
+      refuse(
+        new HttpError({
+          status: 503,
+          type: "unavailable",
+          message: "Whether this key may be used took too long to find out",
+        }),
+      );
+    }, ms);
+    void answer.then(settle, refuse).finally(() => {
+      clearTimeout(timer);
+    });
+  });
 
 interface Waiting<T> {
   /** The next question, for whoever came while one is being asked. */
