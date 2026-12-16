@@ -21,6 +21,11 @@ interface ProjectPorts {
   readonly repoReadable: (repoId: number) => Promise<void>;
   /** The directory's row: title, visibility, state and folder now. */
   readonly indexSet: (p: Projects.ProjectVal) => Promise<void>;
+  /** The directory's counts: items not archived, and fields. */
+  readonly indexCounts: (
+    id: number,
+    counts: { readonly items: number; readonly fields: number },
+  ) => Promise<void>;
   /** The directory forgets the Project. */
   readonly indexRelease: (id: number) => Promise<void>;
   /** The directory links or unlinks a repository. */
@@ -95,6 +100,14 @@ async function allowed(
   if (need !== "read" && ctx.caller === undefined)
     return forbidden("Sign in to change a Project");
   return { project, role };
+}
+
+/** The directory's counts, as the Project holds them now (after an item or a field comes or goes). */
+async function recount(ctx: ProjectContext): Promise<void> {
+  await ctx.ports.indexCounts(projectOf(ctx).id, {
+    items: ProjectsSql.countOpenItems(ctx.sql),
+    fields: ProjectsSql.countFields(ctx.sql),
+  });
 }
 
 /** The Project and its fields as they are now, beside a route's own answer. */
@@ -388,6 +401,7 @@ async function createField(
     ctx.now,
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
   return withField(ctx, fieldId);
 }
 
@@ -437,6 +451,7 @@ async function deleteField(
     invalid(`${had.name} is built in: it can't be deleted`);
   ProjectsSql.deleteField(ctx.sql, fieldId);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
   return { ...framed(ctx), field: had };
 }
 
@@ -583,6 +598,7 @@ async function addItem(
     ctx.now,
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
   return withItem(ctx, itemId);
 }
 
@@ -613,6 +629,7 @@ async function addDraft(
     ctx.now,
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
   return withItem(ctx, itemId);
 }
 
@@ -822,6 +839,8 @@ async function patchItem(
   if (p.position !== null) moveTo(ctx, itemId, p.position.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  if (p.archived !== null && p.archived !== (had.archivedAt !== null))
+    await recount(ctx);
   return { ...withItem(ctx, itemId), before };
 }
 
@@ -844,6 +863,7 @@ async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
   await allowed(ctx, "write");
   if (!ProjectsSql.deleteItem(ctx.sql, itemId)) notFound();
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
 }
 
 export type {
