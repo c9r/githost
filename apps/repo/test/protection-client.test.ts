@@ -45,6 +45,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.theOwnerReadsARule,
     call: (a) => ProtectionClient.getRule(a, R, "release/*"),
   },
+  theOwnerReadsABranchsRule: {
+    f: F.theOwnerReadsABranchsRule,
+    call: (a) => ProtectionClient.getRule(a, R, "release/1.0"),
+  },
   theOwnerListsTheRules: {
     f: F.theOwnerListsTheRules,
     call: (a) => ProtectionClient.listRules(a, R),

@@ -114,7 +114,8 @@ async function routeMerge(
   const ref = "refs/heads/" + pull.baseRef;
   switch (route.method + " " + route.path) {
     case "GET /pulls/:number(\\d+)/merge": {
-      const answer = await can(access, "pulls:read", { ref });
+      // As a merger would be judged: a listed bypasser's skips show as bypassed, not as blockers.
+      const answer = await can(access, "pulls:read", { ref, merger: true });
       await MergeArranged.settlePull(access, MergeQueuePath.domainPath, number);
       return json(
         MergeOps.mergeBox(
