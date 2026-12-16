@@ -1,7 +1,7 @@
 ---
 /**
  * Answering an assumption that names no issue: /agents/assumption?agent=<owner/name>&status=<id>&belief=<n>
- * (lib/repo/assumption.ts assumptionPath, with no repository). An answer is kept in a repository, with
+ * (@githost/lib/assumption assumptionPath, with no repository). An answer is kept in a repository, with
  * the assumption, and everyone who can read that repository can read both; so the person picks which,
  * seeing who that is, before they write. Each leads to the page that takes the sentence
  * ([owner]/[repo]/decisions/assumption.astro). An assumption whose issue is in a repository goes
@@ -18,7 +18,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import { agentShown } from "../../lib/format";
 import { load } from "../../lib/page";
-import { assumptionPath, beliefRefOf } from "../../lib/repo/assumption";
+import { assumptionPath, beliefRefOf } from "@githost/lib/assumption";
 import { answerTo } from "../../lib/standing/answered";
 import { readPlaces } from "../../lib/standing/places";
 

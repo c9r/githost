@@ -32,7 +32,7 @@ import {
   type NamedIssue,
   type Standing,
 } from "./standing";
-import type { BeliefRef } from "../repo/assumption";
+import type { BeliefRef } from "@githost/lib/assumption";
 import { sameGuess, underGuesses, type Guess, type Under } from "./telling";
 
 /** The open pull requests read to find those ready for the viewer. */
