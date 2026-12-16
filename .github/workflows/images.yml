@@ -1,7 +1,7 @@
-# The engine and CI runner Container images, built for linux/amd64 on every push to main that
+# The engine, CI runner and agent Container images, built for linux/amd64 on every push to main that
 # changes them, and pushed to the Cloudflare account's own registry:
 #
-#   registry.cloudflare.com/<account>/githost-{engine,runner}:src-<hash>
+#   registry.cloudflare.com/<account>/githost-{engine,runner,agent}:src-<hash>
 #
 # src-<hash> is the hash of every input of the image's Dockerfile at this commit
 # (scripts/selfhost/images.ts), the tag `pnpm selfhost` looks for. A deploy whose commit has CI's
@@ -17,6 +17,7 @@ on:
     branches: [main]
     paths:
       - "crates/**"
+      - "plugins/githost/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain*"
@@ -47,6 +48,8 @@ jobs:
             dockerfile: crates/engine/Dockerfile
           - key: runner
             dockerfile: crates/runner/Dockerfile
+          - key: agent
+            dockerfile: crates/githostd/Dockerfile
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_IMAGES_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
