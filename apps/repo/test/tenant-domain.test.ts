@@ -3943,6 +3943,28 @@ describe("a repository's grants read for its export", () => {
     expect((await call(t, "GET", shut, as("stranger"))).status).toBe(404);
   });
 
+  it("answers api asking for its caller, with that caller's role", async () => {
+    const t = tenantName("org");
+    const shut = "/reach/repos/" + repo + "/shut-out";
+    // api's S(api, reach) on the caller's seal: how it asks for anyone but a site administrator.
+    const status = async (path: string, on: Account): Promise<number> => {
+      const r = await call(t, "GET", path, {
+        kind: "service",
+        iss: "api",
+        purpose: "reach",
+        for: null,
+        on,
+      });
+      await r.text();
+      return r.status;
+    };
+    for (const path of [teams, grants, shut]) {
+      expect(await status(path, "person")).toBe(200);
+      expect(await status(path, "member")).toBe(403);
+      expect(await status(path, "stranger")).toBe(404);
+    }
+  });
+
   it("gives them to the repository's admins, and to no one else", async () => {
     const t = tenantName("org");
     const status = async (who: Caller): Promise<number> => {
