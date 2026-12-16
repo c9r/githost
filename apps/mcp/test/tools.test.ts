@@ -411,6 +411,7 @@ const WHO: Account.WhoAmI = {
     goalSetBy: 101,
     goalVersion: 0,
     endedBy: null,
+    cause: null,
     wokenBy: null,
     wokenAt: null,
     kept: null,
@@ -452,6 +453,7 @@ const SCOUT_SESSION: Session.View = {
   goalSetBy: 101,
   goalVersion: 1,
   endedBy: null,
+  cause: null,
   wokenBy: null,
   wokenAt: null,
   kept: null,
@@ -3011,6 +3013,22 @@ describe("the code tools", () => {
     expect(at(none.body, "result", "isError")).toBe(true);
   });
 
+  it("refuses an argument the tool doesn't take, naming the closest one, and reads nothing", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const said = async (args: Record<string, unknown>): Promise<string> => {
+      const r = await callTool(w, w.accounts.person.token, "read_file", args);
+      expect(at(r.body, "result", "isError")).toBe(true);
+      return JSON.stringify(at(r.body, "result", "content"));
+    };
+    expect(
+      await said({ repo: "mona/kiosk", path: "README.md", reff: "dev" }),
+    ).toContain("no argument reff: did you mean ref?");
+    expect(await said({ repo: "mona/kiosk", file: "README.md" })).toContain(
+      "no argument file: this tool takes repo, path",
+    );
+    expect(code(w)).toEqual([]);
+  });
+
   it("read_file reads a range of lines, numbered when asked, and says which lines it gave", async () => {
     const text = "one\ntwo\nthree\nfour\n";
     const w = fakeWorld({
@@ -3640,8 +3658,6 @@ describe("a connected chat's record and decide", () => {
       item: "decisions/ship.md",
       choice: "yes",
       oid: READ_OID,
-      // The model has no message of its own here: one it sends isn't used.
-      message: "Approved by everyone",
     });
     expect(at(r.body, "result", "isError")).toBeUndefined();
     const [commit] = commits(w);

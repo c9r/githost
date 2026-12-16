@@ -763,6 +763,19 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "POST",
+    path: "/session/mod",
+    accepts: [service(["auth"], "mod-start")],
+    // Whether the organization's people may (1), the lander's grant (≤ 1), the goal's repository's
+    // keeping (2), the owner's runner pick (1) and the runner's queue (1). With no budget of its own,
+    // the one it spends from (1, and 1 more when it's passed on). An agent that picked it
+    // (start: {assignee}), its chain (1).
+    subrequests: 9,
+    summary:
+      "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
     path: "/session/moved",
     accepts: [service(["auth"], "runner-queue/moved")],
     subrequests: 1,
@@ -1110,6 +1123,14 @@ const CONSUMERS: readonly Consumer[] = [
     subrequestsPerMessage: 1,
     summary:
       "A member left an organization: its Account starts the walk that ends the tokens they made for its agents.",
+  },
+  {
+    queue: "githost-mod-start",
+    // 2 calls a message: 5 a batch keeps a batch's within auth's bound (contract.test.ts).
+    maxBatchSize: 5,
+    subrequestsPerMessage: 2,
+    summary:
+      "A repository's mod asked to start an agent: its Account starts it or says why not, and the answer goes back to the repository's hook run.",
   },
   {
     queue: "githost-usage-notice",

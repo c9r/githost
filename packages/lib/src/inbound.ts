@@ -9,6 +9,8 @@
 // The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
 // repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
+// repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
+// repository's `POST /push-hooks/start-answer`.
 // The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
@@ -17,6 +19,10 @@ const WAKE_QUEUE = "githost-wake";
 const SESSION_MOVED_QUEUE = "githost-session-moved";
 const MEMBER_LEFT_QUEUE = "githost-member-left";
 const USAGE_NOTICE_QUEUE = "githost-usage-notice";
+const MOD_START_QUEUE = "githost-mod-start";
+
+/** The most characters of a mod's first message to the agent it starts (hooks EFFECT_CAPS.startChars). */
+const MOD_START_CHARS = 4000;
 
 /** What a usage notice is about: the plan's CI minutes this period. */
 const USAGE_METRICS = ["ci", "storage"] as const;
@@ -93,6 +99,52 @@ interface InboundSessionMovedMessage {
   readonly nativeId: string | null;
   readonly workdir: string | null;
   readonly kept: readonly InboundKeptWork[] | null;
+}
+
+/** Someone who answers for a mod's code: a person, or an agent (one with an owner). */
+interface InboundModStartPerson {
+  readonly id: number;
+  readonly kind: "user" | "agent";
+  /** Their login now, from the directory. */
+  readonly login: string;
+}
+
+/**
+ * A register.ts hook asked to start an agent (`$.start`), and the repository has checked what it can
+ * alone: the act was a writer's, and the hook is under its starts an hour. auth checks the rest at the
+ * agent and answers on the repository, once per `key`.
+ */
+interface InboundModStartMessage {
+  readonly kind: "mod-start";
+  /** `r<repoId>.<run>`: the same start however often it's sent; a repeat answers as the first did. */
+  readonly key: string;
+  readonly agentId: number;
+  /** Where the hook ran, the goal's and the answer's repository; `name` is owner/name. */
+  readonly repo: {
+    readonly repoId: number;
+    readonly tenantId: number;
+    readonly name: string;
+  };
+  /** The hook's run (push_hook_runs.seq) the answer is recorded on. */
+  readonly run: number;
+  /** The hook's name in register.ts. */
+  readonly hook: string;
+  /** Whoever landed register.ts, whom the hook acts for: they must be able to start the agent by hand. */
+  readonly lander: InboundModStartPerson;
+  /** An issue's number in `repo`, or none. */
+  readonly goal: number | null;
+  /** The hook's words (at most MOD_START_CHARS). */
+  readonly message: string;
+  /** What set it off, for the line githost writes above the message. */
+  readonly cause: {
+    readonly event: string;
+    readonly subject: { readonly type: string; readonly id: string };
+    readonly by: { readonly accountId: number; readonly login: string };
+    /** It came by git: a commit's author line can name anyone, so it was brought, not written. */
+    readonly brought: boolean;
+  };
+  /** The repository's clock when the hook ran. */
+  readonly at: number;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -201,6 +253,44 @@ function isUsageNoticeMessage(v: unknown): v is InboundUsageNoticeMessage {
   );
 }
 
+const isPerson = (v: unknown): v is InboundModStartPerson =>
+  isRecord(v) &&
+  isId(v["id"]) &&
+  (v["kind"] === "user" || v["kind"] === "agent") &&
+  typeof v["login"] === "string";
+
+/** Is `v` a message auth's `githost-mod-start` consumer accepts? */
+function isModStartMessage(v: unknown): v is InboundModStartMessage {
+  if (!isRecord(v) || v["kind"] !== "mod-start") return false;
+  const { repo, cause } = v;
+  if (!isRecord(repo) || !isRecord(cause)) return false;
+  const { subject, by } = cause;
+  return (
+    typeof v["key"] === "string" &&
+    v["key"].length <= 100 &&
+    isId(v["agentId"]) &&
+    isId(repo["repoId"]) &&
+    isId(repo["tenantId"]) &&
+    typeof repo["name"] === "string" &&
+    isId(v["run"]) &&
+    typeof v["hook"] === "string" &&
+    v["hook"].length <= 200 &&
+    isPerson(v["lander"]) &&
+    (v["goal"] === null || isId(v["goal"])) &&
+    typeof v["message"] === "string" &&
+    v["message"].length <= MOD_START_CHARS &&
+    typeof cause["event"] === "string" &&
+    isRecord(subject) &&
+    typeof subject["type"] === "string" &&
+    typeof subject["id"] === "string" &&
+    isRecord(by) &&
+    isId(by["accountId"]) &&
+    typeof by["login"] === "string" &&
+    typeof cause["brought"] === "boolean" &&
+    isTime(v["at"])
+  );
+}
+
 /** Is `v` a message auth's `githost-session-moved` consumer accepts? */
 function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   return (
@@ -231,12 +321,16 @@ export type {
   InboundMemberLeftMessage as MemberLeftMessage,
   InboundUsageMetric as UsageMetric,
   InboundUsageNoticeMessage as UsageNoticeMessage,
+  InboundModStartMessage as ModStartMessage,
+  InboundModStartPerson as ModStartPerson,
 };
 export {
   WAKE_QUEUE,
   SESSION_MOVED_QUEUE,
   MEMBER_LEFT_QUEUE,
   USAGE_NOTICE_QUEUE,
+  MOD_START_QUEUE,
+  MOD_START_CHARS,
   USAGE_METRICS,
   WAKE_AUTHORS,
   SESSION_STATES,
@@ -244,4 +338,5 @@ export {
   isSessionMovedMessage,
   isMemberLeftMessage,
   isUsageNoticeMessage,
+  isModStartMessage,
 };

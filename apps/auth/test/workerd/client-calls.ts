@@ -605,6 +605,14 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.wakeCheck(access, ref, f.body);
   },
+  "POST /session/mod": (
+    f: Fixture<Inbound.ModStartMessage, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.startByMod(access, ref, f.body);
+  },
   "POST /session/heard": (
     f: Fixture<Session.HeardBody, unknown>,
     sent: Sent[],

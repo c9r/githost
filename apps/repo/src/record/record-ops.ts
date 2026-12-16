@@ -49,6 +49,7 @@ import * as RecordEvents from "./record-events.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
+import * as RecordProjects from "./record-projects.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordSchema from "./record-schema.ts";
 import { rank, type Role } from "../repo/actions.ts";
@@ -329,6 +330,7 @@ function shape(
       project: {
         path: p.path,
         name: p.name,
+        title: RecordProjects.titleOf(p.name, p.heading),
         // Null for the root only, "" for a top project.
         parent: p.path === "" ? null : (p.parent ?? ""),
         statusPath: p.status_path,
