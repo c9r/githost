@@ -175,11 +175,26 @@ async function credentialView(
   };
 }
 
+/**
+ * Which commit this githost runs, and since when: its upload's tag and time. Null where no deploy
+ * tagged it. Every Worker of an instance is deployed from one commit, so mcp's is the instance's.
+ */
+function instanceView(
+  version: { readonly tag: string; readonly timestamp: string } | undefined,
+): { commit: string | null; deployed_at: string | null } {
+  const tag = version?.tag ?? "";
+  const at = version === undefined ? NaN : Date.parse(version.timestamp);
+  return {
+    commit: tag === "" ? null : tag,
+    deployed_at: Number.isNaN(at) ? null : new Date(at).toISOString(),
+  };
+}
+
 const whoami: Tool = {
   name: "whoami",
   title: "Who you are",
   description:
-    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); what the credential you're using may do (full, or a fine-grained token's permissions, repositories, refs, paths and end); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget. An agent also gets what it last said it was on (`status`) and the agents around it, each with what it last said: who it answers to, those beside it (made by the same account), and those it made. `send` reaches any of them. Read from the record each time, so it's current after a goal changes or a compaction.",
+    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); what the credential you're using may do (full, or a fine-grained token's permissions, repositories, refs, paths and end); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget; and which commit this githost runs (`githost`: its `commit` and when it was `deployed_at`), so you needn't guess whether a change is live. An agent also gets what it last said it was on (`status`) and the agents around it, each with what it last said: who it answers to, those beside it (made by the same account), and those it made. `send` reaches any of them. Read from the record each time, so it's current after a goal changes or a compaction.",
   inputSchema: object({}, []),
   annotations: { title: "Who you are", ...READ },
   purpose: "profile",
@@ -218,6 +233,7 @@ const whoami: Tool = {
       credential: await credentialView(ctx, ctx.principal, me.grant),
       ...(budget === null ? {} : { budget: budgetView(budget) }),
       ...(account.type === "Bot" ? aroundView(near, named) : {}),
+      githost: instanceView(ctx.bindings.VERSION),
     };
     if (session === null) return toolResult(false, { ...who, session: null });
     const view = sessionView(session, named);
