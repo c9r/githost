@@ -673,6 +673,60 @@ void describe("engine clients", () => {
     assert.deepEqual(holds.holding, [tip2], JSON.stringify(holds));
     assert.equal((await reaches("reaches-2", "main")).status, 400);
 
+    // A clone's cover (cover.rs): one stored pack of what the roots reach, which concat streams and
+    // git takes whole.
+    const cover = `${REPO}/cover-1700000000004-a.pack`;
+    const covered = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "cover-1",
+      job: { kind: "cover", rootsKey, key: cover },
+    });
+    assert.equal(covered.status, 200, await covered.clone().text());
+    const cr = record((await report("cover-1")).result);
+    assert.equal(cr.ok, true, JSON.stringify(cr));
+    assert.equal(cr.kind, "cover");
+    const cv = record(cr.value);
+    assert.equal(cv.key, cover);
+    const stored = await bucket.head(`packs/${cover}`);
+    assert.ok(stored !== null);
+    assert.equal(cv.bytes, stored.size);
+    assert.equal(typeof cv.objects, "number");
+    const coverScope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second, cover],
+      forget: [],
+    };
+    const streamed = await client("concat", {
+      grant: await grant("fetch", coverScope),
+      scope: coverScope,
+      packs: [cover],
+      objects: cv.objects,
+    });
+    assert.equal(streamed.status, 200, await streamed.clone().text());
+    assert.match(
+      indexPack(new Uint8Array(await streamed.arrayBuffer())),
+      /^[0-9a-f]{40}$/,
+    );
+    // Only a key named cover-, new, under the repository's prefix.
+    for (const key of [`${REPO}/other-1.pack`, packKey])
+      assert.equal(
+        (
+          await client("startJob", {
+            grant: job,
+            scope,
+            objects: 0,
+            bytes: 0,
+            job_id: `cover-bad-${key.length}`,
+            job: { kind: "cover", rootsKey, key },
+          })
+        ).status,
+        400,
+      );
+    await bucket.delete(`packs/${cover}`);
+
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {
       grant: job,
@@ -731,6 +785,71 @@ void describe("engine clients", () => {
     assert.equal(failed.ok, false, JSON.stringify(failed));
     assert.equal(typeof failed.error, "string");
     await bucket.delete(`packs/${badRoots}`);
+  });
+
+  void it("takes a mirror job only well formed, and reports one with no Container to push from as failed", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
+    const job = await grant("job", scope, REPO);
+    const reports = await mf.getKVNamespace("REPORTS", "jobs-sink");
+    const key = {
+      key: "r12.k1",
+      name: "MIRROR_KEY",
+      shape: { prefix: "gho_", length: 40, alphabet: "base62" },
+      hosts: ["github.com"],
+    };
+    const mirror = {
+      kind: "mirror",
+      repoId: 12,
+      remote: { host: "github.com", path: "c9r/githost" },
+      refs: [["refs/heads/main", tip2]],
+      key,
+    };
+    const start = (id: string, j: unknown) =>
+      client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: id,
+        job: j,
+      });
+    for (const [why, bad] of [
+      [
+        "a path that isn't owner/name",
+        { ...mirror, remote: { host: "github.com", path: "../x" } },
+      ],
+      [
+        "a name that climbs",
+        { ...mirror, remote: { host: "github.com", path: "c9r/.." } },
+      ],
+      [
+        "a key that doesn't go to the host",
+        { ...mirror, key: { ...key, hosts: ["example.com"] } },
+      ],
+      [
+        "a ref outside heads and tags",
+        { ...mirror, refs: [["refs/pull/1/head", tip2]] },
+      ],
+      ["no refs", { ...mirror, refs: [] }],
+    ] as const) {
+      const res = await start("mirror-bad", bad);
+      assert.equal(res.status, 400, why);
+      await res.body?.cancel();
+    }
+    // Here the engine runs natively: nothing stands between it and the internet, so no key, so no push.
+    const started = await start("mirror-1", mirror);
+    assert.equal(started.status, 200, await started.clone().text());
+    let got: string | null = null;
+    for (let i = 0; i < 200 && got === null; i++) {
+      got = await reports.get("mirror-1", "text");
+      if (got === null) await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(got !== null, "no report for mirror-1");
+    const reported = record(JSON.parse(got));
+    assert.equal(reported.kind, "mirror");
+    const result = record(reported.result);
+    assert.equal(result.ok, false);
+    assert.match(String(result.error), /only from a Container/);
   });
 
   void it("builds a code index as a job, searches it under a code grant, and collects its segments", async () => {

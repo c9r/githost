@@ -23,30 +23,74 @@ interface CallerAct {
 
 const PLAIN: CallerAct = { admin: false, why: null };
 
+/** The account itself, signed in: what it does with its own credential. */
+function selfActor(entity: Account.Val): Audit.Actor {
+  return {
+    by: {
+      kind: entity.type === "Bot" ? "agent" : "user",
+      id: entity.accountId,
+      owner: entity.type === "Bot" ? entity.ownerId : null,
+      chain: [],
+    },
+    through: { kind: "signed-in", id: null, session: null },
+    login: entity.login,
+  };
+}
+
+/**
+ * Who the audit log says acts: the seal's principal; for a raw credential (the account's own, which
+ * the route checks before it acts), this account, signed in; nobody for anonymous work.
+ */
+function actorOf(access: Account.ContextAccess): Audit.Actor {
+  const { caller, context } = access;
+  if (caller.kind === "claims") return Audit.actorOf(caller.opened);
+  if (caller.kind === "anonymous") return Audit.NOBODY;
+  return selfActor(context.entity);
+}
+
+/** An act: who, when, and what else it says. */
+interface ActParams {
+  readonly actor: Audit.Actor;
+  readonly now: number;
+  readonly admin?: boolean | undefined;
+  readonly from?: Audit.From | undefined;
+  /** The act this is part of (a rotation's two halves, another object's). Undefined: a new one. */
+  readonly act?: string | undefined;
+}
+
+/** Run `change` in one transaction with this act in force; its copies queued with it. The one way auth runs an act. */
+function act<T>(
+  context: Account.Context,
+  params: ActParams,
+  change: () => T,
+): T {
+  return AuditSql.act(
+    context.storage,
+    { ...params, homes: homesOf(context) },
+    () => {
+      const result = change();
+      AuditActor.queue(context.sql, params.now);
+      return result;
+    },
+  );
+}
+
 /** Run `change` in one transaction, as the request's caller; its copies queued with it. */
 function byCaller<T>(
   access: Account.ContextAccess,
   now: number,
   change: () => T,
-  act: CallerAct = PLAIN,
+  given: CallerAct = PLAIN,
 ): T {
-  const { context, caller } = access;
-  return AuditSql.act(
-    context.storage,
+  return act(
+    access.context,
     {
-      actor: Audit.actorOf(
-        caller.kind === "claims" ? caller.opened : undefined,
-      ),
-      admin: act.admin,
+      actor: actorOf(access),
       now,
-      from: act.why === null ? undefined : { act: null, why: act.why },
-      homes: homesOf(context),
+      admin: given.admin,
+      from: given.why === null ? undefined : { act: null, why: given.why },
     },
-    () => {
-      const result = change();
-      AuditActor.queue(context.sql, now);
-      return result;
-    },
+    change,
   );
 }
 
@@ -61,28 +105,23 @@ function following<T>(
   change: () => T,
   cause: Audit.Cause | null = null,
 ): T {
-  return AuditSql.act(
-    context.storage,
+  return act(
+    context,
     {
       actor: {
         by: cause?.by ?? null,
         through: cause?.through ?? null,
         login: null,
       },
+      now,
       admin: cause?.admin,
       act: cause?.act,
-      now,
       // What it's part of has the same act id, so there's no other act to name.
       from: { act: null, why },
-      homes: homesOf(context),
     },
-    () => {
-      const result = change();
-      AuditActor.queue(context.sql, now);
-      return result;
-    },
+    change,
   );
 }
 
-export type { CallerAct };
-export { byCaller, following };
+export type { ActParams, CallerAct };
+export { act, actorOf, byCaller, following, selfActor };

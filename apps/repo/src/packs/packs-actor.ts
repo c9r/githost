@@ -22,11 +22,15 @@ import type * as Jobs from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as CheckOps from "./check-ops.ts";
+import * as CoverOps from "./cover-ops.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import type * as Mirror from "../mirror/mirror.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 
 interface PacksReceiveExpireMessage {
   readonly type: "packs/receive-expire";
@@ -53,6 +57,10 @@ type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
   | CheckOps.CheckMessage
+  | CoverOps.CoverMessage
+  | CoverOps.CoverSwapMessage
+  | RemovalOps.RemovalMessage
+  | Mirror.MirrorMessage
   | CollectOps.CollectMessage
   | OrphansOps.OrphansMessage
   | Jobs.CommitsMessage
@@ -163,6 +171,15 @@ async function receivePacksMessage(
       return SearchOps.index(access.context);
     case "packs/check":
       return CheckOps.start(access.context, message);
+    case "packs/cover":
+      return CoverOps.start(access.context, message);
+    case "packs/cover-swap":
+      CoverOps.swap(access.context, message);
+      return;
+    case "packs/removal":
+      return RemovalOps.look(access.context, message);
+    case "packs/mirror":
+      return MirrorOps.start(access.context);
     case "packs/commits":
       return CommitsOps.walk(access.context);
     case "packs/collect":
@@ -333,9 +350,29 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     why: "A code index build, marked by a push to HEAD's branch or a query that found the index behind: ordered against the pack jobs, one at a time. Lost, its mark stays set and the next job's end, push or query sends it again; only the index's freshness waits. Its one call starts the Container job; a failed start is recorded and marked again, never thrown.",
     cost: 1,
   },
+  "packs/mirror": {
+    kind: "may-be-dropped",
+    why: "The mirror's push, wanted when its default branch or a v* tag moves, when it's set up, or when an admin asks: ordered against the pack jobs, one at a time. Lost, its want stays on the mirror's row and the next pack job's end, push or ask sends it again; only the mirror's freshness waits. Two calls: the key as given to the mirror, and the Container job's start; a failed start is recorded and tried again later, never thrown.",
+    cost: 2,
+  },
+  "packs/cover": {
+    kind: "must-not-be-lost",
+    why: "A clone's cover, which full clones wait for: lost, its row stays running until its deadline's packs/cover-swap fails it, and clones asking meanwhile wait on it. Two calls: the roots object's put, then the Container job's start; a failed start ends the cover failed, never thrown.",
+    cost: 2,
+  },
+  "packs/cover-swap": {
+    kind: "must-not-be-lost",
+    why: "A cover's report made the ready cover, or its deadline: lost, the cover stays building and clones wait on it until the next ask finds it past its deadline. No call: one transaction.",
+    cost: 0,
+  },
   "packs/check": {
     kind: "must-not-be-lost",
     why: "An administrator's connectivity check, recorded as the running pack job: lost, its job holds the repository's one job slot until its deadline swap refuses it. Two calls: the roots object's put, then the Container job's start; a failed start ends the job refused, never thrown.",
+    cost: 2,
+  },
+  "packs/removal": {
+    kind: "must-not-be-lost",
+    why: "A removal's look, which an administrator waits for: lost, the removal stays looking and no other can be asked. Two calls: the roots object's put, then the Container job's start; a failed start ends the removal failed, never thrown. Sent again when a pack job it waited for ends.",
     cost: 2,
   },
   "packs/commits": {

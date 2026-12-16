@@ -7,6 +7,7 @@
 // it and those around it are on (around-kit.ts).
 import * as AccountClient from "@githost/auth/account-client";
 import type * as Account from "@githost/auth/account";
+import type * as Agents from "@githost/auth/agents";
 import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
 import { namedByIds, reposByIds, type Named } from "@githost/directory/read";
@@ -128,22 +129,49 @@ async function goalIssue(
 async function credentialView(
   ctx: ToolContext,
   principal: Principal,
+  grant: Agents.GrantView | null,
 ): Promise<Record<string, unknown>> {
   const token = principal.token;
-  if (token === null) return { kind: "full" };
-  const permissions = Object.fromEntries(permissionsOfToken(token));
-  const repos =
-    token.repos === "all" ? null : await reposByIds(ctx.directory, token.repos);
+  const limits = grant?.grant ?? null;
+  // The token's and the grant's repositories, named in one directory read.
+  const ids = [
+    ...(token === null || token.repos === "all" ? [] : token.repos),
+    ...(limits === null || limits.repos === "all" ? [] : limits.repos),
+  ];
+  const named = await reposByIds(ctx.directory, ids);
+  const reposOf = (repos: readonly number[] | "all"): unknown =>
+    repos === "all"
+      ? "all"
+      : repos.flatMap((id) => {
+          const r = named.get(id);
+          return r === undefined ? [] : [r.owner + "/" + r.name];
+        });
+  const own: Record<string, unknown> =
+    token === null
+      ? { kind: "full" }
+      : {
+          kind: "fine-grained",
+          permissions: Object.fromEntries(permissionsOfToken(token)),
+          repositories: reposOf(token.repos),
+          refs: token.refs,
+          paths: token.paths,
+          expires_at: token.expiresAt === null ? null : iso(token.expiresAt),
+        };
+  if (grant === null) return own;
+  // An agent: its grant bounds whatever credential it uses; null is its whole reach.
   return {
-    kind: "fine-grained",
-    permissions,
-    repositories:
-      repos === null
-        ? "all"
-        : [...repos.values()].map((r) => r.owner + "/" + r.name),
-    refs: token.refs,
-    paths: token.paths,
-    expires_at: token.expiresAt === null ? null : iso(token.expiresAt),
+    ...own,
+    grant:
+      limits === null
+        ? null
+        : {
+            permissions: limits.scopes,
+            repositories: reposOf(limits.repos),
+            refs: limits.refs,
+            paths: limits.paths,
+            expires_at:
+              limits.expiresAt === null ? null : iso(limits.expiresAt),
+          },
   };
 }
 
@@ -187,7 +215,7 @@ const whoami: Tool = {
             chain: chain.map((id) => loginOf(named, id)),
           }
         : {}),
-      credential: await credentialView(ctx, ctx.principal),
+      credential: await credentialView(ctx, ctx.principal, me.grant),
       ...(budget === null ? {} : { budget: budgetView(budget) }),
       ...(account.type === "Bot" ? aroundView(near, named) : {}),
     };

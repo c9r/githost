@@ -10,6 +10,7 @@ import type { Env } from "../cloudflare.ts";
 import type { StandIn } from "@githost/directory/read";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type * as Reach from "../tenant/reach/reach.ts";
+import type * as Timeline from "../tenant/timeline/timeline.ts";
 import type * as Inbox from "./inbox.ts";
 
 /** A browser's PushSubscription as a device keeps it (its keys flat). */
@@ -66,6 +67,11 @@ interface InboxTenantPort {
   ): Promise<Reach.TogetherAnswer>;
   /** `POST /reach/members/which` at an organization's Tenant: how a person stands in it, or null. */
   standing(orgId: number, personId: number): Promise<"owner" | "member" | null>;
+  /** `POST /timeline/messages` at an agent's home: keep these in its agents' timelines. */
+  recordMessages(
+    homeId: number,
+    body: Timeline.RecordBody,
+  ): Promise<Timeline.RecordAnswer>;
 }
 
 /** Who stands in for a retired agent, and their Inbox: one subrequest each. */

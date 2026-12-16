@@ -475,6 +475,24 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   [
+    "POST",
+    R_ + "/archived-refs/removals",
+    PIN_ + "/archived-refs/removals",
+    { commit: "9".repeat(40) },
+  ],
+  [
+    "GET",
+    R_ + "/archived-refs/removals/:id",
+    PIN_ + "/archived-refs/removals/1",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/archived-refs/removals/:id/confirm",
+    PIN_ + "/archived-refs/removals/1/confirm",
+    undefined,
+  ],
+  [
     "DELETE",
     R_ + "/archived-refs",
     PIN_ +
@@ -1964,6 +1982,27 @@ const CASES: readonly Case[] = [
   })),
   ...(
     [
+      ["GET", "", undefined],
+      ["PUT", "", { remote: "github.com/c9r/pin", key: "SITE_TOKEN" }],
+      ["DELETE", "", undefined],
+      ["POST", "/push", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route: "/api/repos/:owner/:repo/mirror" + below,
+    name: "a repository's mirror: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin/mirror" + below, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
+  ...(
+    [
       [
         "POST",
         "",
@@ -3236,6 +3275,64 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  ...(
+    [
+      [
+        "/api/v3/users/:agent/timeline",
+        "/api/v3/users/mona/scout/timeline?with=mona",
+      ],
+      [
+        "/api/v3/users/:login/timeline/agents",
+        "/api/v3/users/mona/timeline/agents",
+      ],
+    ] as const
+  ).map(([route, path]): Case => ({
+    method: "GET",
+    route,
+    name: "an agent's timeline: what it was told and did",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual({
+        events: [
+          {
+            id: "m7",
+            at: "2026-12-03T00:00:00.002Z",
+            agent: "mona/scout",
+            kind: "message",
+            direction: "received",
+            from: { login: "acceptance", type: "User" },
+            to: { login: "mona/scout", type: "Bot" },
+            text: "Move the carriers first.",
+            session: null,
+          },
+          {
+            id: "p501.9",
+            at: "2026-12-03T00:00:00.001Z",
+            agent: "mona/scout",
+            kind: "push",
+            repository: "acceptance/pin",
+            ref: "refs/heads/carriers",
+            before: null,
+            after: "a".repeat(40),
+          },
+        ],
+        next: null,
+      });
+      const asked = w.sent.find(
+        (s) => s.to === "tenant" && s.path.startsWith("/timeline"),
+      );
+      // A person's agents together are every agent at their home; an agent's, the ones it made.
+      expect(asked?.path).toContain(
+        path.includes("agents") ? "all=1" : "with=",
+      );
+      return w;
+    },
+  })),
   {
     method: "GET",
     route: "/api/v3/repos/:owner/:repo/agent-statuses",
@@ -3626,6 +3723,8 @@ describe("each route's subrequest bound", () => {
       "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "/api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "/api/repos/:owner/:repo/mirror": 3 + 2,
+      "/api/repos/:owner/:repo/mirror/push": 3 + 2,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -3857,6 +3956,12 @@ describe("each route's subrequest bound", () => {
         3 + Archived.BOUNDS.archivedRefs,
       "GET /api/v3/repos/:owner/:repo/archived-refs/removed":
         3 + Archived.BOUNDS.archivedRemovals,
+      "POST /api/v3/repos/:owner/:repo/archived-refs/removals":
+        3 + Archived.BOUNDS.askRemoval,
+      "GET /api/v3/repos/:owner/:repo/archived-refs/removals/:id":
+        3 + Archived.BOUNDS.removalOf,
+      "POST /api/v3/repos/:owner/:repo/archived-refs/removals/:id/confirm":
+        3 + Archived.BOUNDS.confirmRemoval,
       "DELETE /api/v3/repos/:owner/:repo/archived-refs":
         3 + Archived.BOUNDS.removeArchived,
       "POST /api/v3/repos/:owner/:repo/archived-refs/restore":
@@ -4078,6 +4183,10 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "PUT /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
       "DELETE /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "GET /api/repos/:owner/:repo/mirror": 3 + 2,
+      "PUT /api/repos/:owner/:repo/mirror": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/mirror": 3 + 2,
+      "POST /api/repos/:owner/:repo/mirror/push": 3 + 2,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,

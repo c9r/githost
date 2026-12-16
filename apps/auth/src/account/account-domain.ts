@@ -71,6 +71,7 @@ import * as AccountSql from "./account-sql.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  // Before any aspect whose triggers write to it.
   ...AuditSql.migrations,
   ...AccountSql.migrations,
   ...CredentialSql.migrations,
@@ -666,6 +667,11 @@ class AccountDomain extends DurableObject<Env> {
       budget:
         context.entity.type === "Bot"
           ? await BudgetOps.askShownState(context, access.rid)
+          : null,
+      grant:
+        context.entity.type === "Bot"
+          ? (AgentsSql.selectGrant(context.sql, context.entity.accountId) ??
+            null)
           : null,
     };
     return AccountOps.json(answer);

@@ -38,11 +38,16 @@ import {
   render,
   renderMessage,
   keeper,
+  asSet,
+  down,
+  journaler,
+  type Uncounted,
   resend,
   Nudge,
   STRETCH_MS,
   ASK_EVERY_MS,
   asks,
+  parseSince,
   renderAsk,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
@@ -104,6 +109,8 @@ class Session {
 function host(stub: Stub, session: Session, logs: string[] = []): Host {
   let n = 0;
   return {
+    // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
+    fs: { write: async () => undefined, rename: async () => undefined },
     mcp: {
       async call(server, tool, args) {
         assert.equal(server, "githost");
@@ -1161,6 +1168,16 @@ void describe("the goal", () => {
   });
 });
 
+void test("money in words: a budget as it was set, what's left rounded down", () => {
+  assert.equal(asSet(0.097), "$0.097");
+  assert.equal(asSet(0.1), "$0.10");
+  assert.equal(asSet(12), "$12.00");
+  assert.equal(asSet(0.123456), "$0.123456");
+  assert.equal(down(0.0999), "$0.09");
+  assert.equal(down(0.1), "$0.10");
+  assert.equal(down(-1), "$0.00");
+});
+
 void describe("metering", () => {
   const used = (model: string, input = 1) => ({
     model,
@@ -1299,6 +1316,146 @@ void describe("metering", () => {
     // Sent again by another session: nothing left to send.
     assert.equal(await resend(store, report, "s9", () => at), 0);
     assert.equal(counted.length, 1);
+  });
+
+  void test("stopped from outside before it reported: the runner sends the journal, and every request counts once", async () => {
+    // githost as report_usage is: each turn id counted once, the first time it comes.
+    const counted = new Map<string, Turn>();
+    const githost = async (_session: string, turns: Turn[]) => {
+      for (const t of turns) if (!counted.has(t.turn)) counted.set(t.turn, t);
+      return undefined;
+    };
+    const notes: { session: string; turns: readonly Turn[] }[] = [];
+    const last = () => notes.at(-1);
+    // The report already out when the stop came never answers.
+    let cut = false;
+    const m = new Meter(
+      async (session, turns) => {
+        if (cut) return await new Promise<never>(() => undefined);
+        return await githost(session, turns);
+      },
+      () => "s1",
+      undefined,
+      undefined,
+      undefined,
+      async (session, turns) => {
+        notes.push({ session, turns });
+      },
+    );
+    await m.started();
+    m.add(used("claude-opus-5-5"), undefined);
+    m.add(used("claude-opus-5-5"), undefined);
+    await m.flush();
+    // Reported mid-turn: nothing left to note.
+    assert.deepEqual(last()?.turns, []);
+    m.add(used("claude-opus-5-5"), undefined);
+    m.add(used("claude-haiku-5-5"), undefined);
+    // Noted after each request, under the id the turn will be sent with.
+    assert.equal(last()?.session, "s1");
+    assert.equal(last()?.turns.length, 1);
+    const open = last()?.turns[0]?.turn;
+    cut = true;
+    void m.flush();
+    // The stop comes now: the plugin's last report is lost, and what it noted is all there is.
+    assert.equal(last()?.turns[0]?.turn, open);
+    // The runner, once the session is gone, sends the journal; and a copy of a report that did
+    // land, sent again, counts once.
+    for (const t of last()?.turns ?? []) await githost("s1", [t]);
+    await githost("s1", [...counted.values()]);
+    const requests = [...counted.values()]
+      .flatMap((t) => t.usage)
+      .reduce((sum, u) => sum + u.input_tokens, 0);
+    assert.equal(requests, 4);
+  });
+
+  void test("a turn is in the note under the id it's sent with before it's sent, merged ones too", async () => {
+    let noted: readonly Turn[] = [];
+    let down = true;
+    let sends = 0;
+    const m = new Meter(
+      async (_session, turns) => {
+        if (down) throw new Error("githost is away");
+        sends++;
+        // Whatever goes out is on disk under the same id with the same use, so the runner's copy
+        // of it counts once.
+        for (const t of turns)
+          assert.deepEqual(
+            noted.find((n) => n.turn === t.turn),
+            t,
+          );
+        return undefined;
+      },
+      () => "s1",
+      undefined,
+      undefined,
+      undefined,
+      async (_session, turns) => {
+        noted = turns;
+      },
+    );
+    // Past a report's worth waiting, later turns merge into the one past it.
+    for (let i = 0; i < MAX_TURNS + 5; i++) {
+      m.add(used("claude-opus-5-5"), undefined);
+      await m.completed();
+    }
+    down = false;
+    m.add(used("claude-opus-5-5"), undefined);
+    await m.completed();
+    assert.ok(sends > 0);
+    assert.deepEqual(noted, []);
+  });
+
+  void test("the journal is written whole, beside the file and moved in, the newest note winning", async () => {
+    const files = new Map<string, string>();
+    const writes: string[] = [];
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const $ = {
+      fs: {
+        write: async (path: string, data: string) => {
+          writes.push(path);
+          if (writes.length === 1) await gate;
+          files.set(path, data);
+        },
+        rename: async (from: string, to: string) => {
+          const data = files.get(from);
+          assert.notEqual(data, undefined);
+          files.delete(from);
+          files.set(to, data ?? "");
+        },
+      },
+    };
+    const at = new Date("2026-12-16T09:00:00Z");
+    const { journal, settled } = journaler($, "/s/uncounted.json", () => at);
+    const turn = (id: string): Turn => ({
+      turn: id,
+      state: "working",
+      at: at.toISOString(),
+      usage: [used("claude-opus-5-5")],
+    });
+    void journal("s1", [turn("a")]);
+    // While the first is being written, two more: only the newest is written after it.
+    void journal("s1", [turn("a"), turn("b")]);
+    void journal(
+      "s1",
+      Array.from({ length: MAX_TURNS + 3 }, (_, i) => turn(`t${i}`)),
+    );
+    release?.();
+    await settled();
+    assert.deepEqual(writes, [
+      "/s/uncounted.json.part",
+      "/s/uncounted.json.part",
+    ]);
+    assert.deepEqual([...files.keys()], ["/s/uncounted.json"]);
+    const note = JSON.parse(files.get("/s/uncounted.json") ?? "") as Uncounted;
+    assert.equal(note.session, "s1");
+    // Cut into reports githost takes whole.
+    assert.deepEqual(
+      note.reports.map((r) => r.length),
+      [MAX_TURNS, 3],
+    );
   });
 
   void test("once githost counts a session's turns, its copy on disk goes", async () => {
@@ -1513,6 +1670,10 @@ void describe("the budget", () => {
     assert.equal(await run(0.03), 13);
     assert.ok(g.spent <= 0.4, `spent $${String(g.spent)}`);
     assert.equal(await ask(false), SPENT);
+    // Raised while it waits with a few cents left, which githost never counted as spent: the next
+    // request hears it before it's refused, and goes.
+    g.budget = 1;
+    assert.equal(await ask(false), undefined);
   });
 
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {
@@ -1770,6 +1931,8 @@ void describe("in Claude Code", () => {
       const said: string[] = [];
       const ticks: (() => unknown)[] = [];
       const h: Host = {
+        // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
+        fs: { write: async () => undefined, rename: async () => undefined },
         mcp: {
           call: (_server, tool) =>
             silent.has(tool)
@@ -1996,11 +2159,61 @@ void describe("asking again about the status", () => {
     assert.match(quiet.said[0] ?? "", /haven't said what you're on/);
   });
 
+  void test("a review and a comment name the pull request they're on, never their own ids; a push to a ref that isn't a branch or tag isn't work", () => {
+    const since = parseSince({
+      agent: true,
+      status: SAID,
+      since: [
+        {
+          at: new Date(T0 + 180_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "pulls.review_submitted",
+          number: 3,
+        },
+        {
+          at: new Date(T0 + 120_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "issues.comment_created",
+          number: 3,
+          pull: true,
+        },
+        {
+          at: new Date(T0 + 60_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "issues.comment_created",
+          number: 9,
+        },
+        {
+          at: new Date(T0 + 30_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "refs.pushed",
+          ref: "refs/land/lock",
+          head: "c0df33c",
+        },
+      ],
+      more: false,
+    });
+    assert.notEqual(since, undefined);
+    const lines = renderAsk(since ?? { status: null, since: [], more: false })
+      .split("\n")
+      .filter((l) => l.startsWith("- "));
+    assert.deepEqual(lines, [
+      "- reviewed pull request mona/kiosk#3",
+      "- commented on pull request mona/kiosk#3",
+      "- commented on issue mona/kiosk#9",
+    ]);
+  });
+
   void test("says how many more there were", () => {
     const many = Array.from({ length: 12 }, () => OPENED);
     const text = renderAsk({
       status: null,
-      since: many.map((d) => ({ ...d, ref: undefined, head: undefined })),
+      since: many.map((d) => ({
+        ...d,
+        ref: undefined,
+        head: undefined,
+        pull: false,
+      })),
       more: true,
     });
     assert.match(text, /- and more$/m);

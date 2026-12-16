@@ -10,6 +10,7 @@ import migration0004 from "../../migrations/credential/0004-agents-org.sql";
 import migration0005 from "../../migrations/credential/0005-token-runner.sql";
 import migration0006 from "../../migrations/credential/0006-ending.sql";
 import migration0007 from "../../migrations/credential/0007-made-with.sql";
+import migration0008 from "../../migrations/credential/0008-audit.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Caps from "../caps/caps.ts";
 import * as Credential from "./credential.ts";
@@ -38,6 +39,8 @@ const credentialMigrations: readonly Migration[] = [
     name: "made-with",
     sql: migration0007,
   },
+  // After the audit log's own tables (the Domain's list has them first).
+  { aspect: "credential", version: 8, name: "audit", sql: migration0008 },
 ];
 
 const TOKEN_COLUMNS =

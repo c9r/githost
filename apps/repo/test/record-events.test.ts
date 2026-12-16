@@ -569,6 +569,7 @@ describe("issue files' events", () => {
                       paths: null,
                       content: false,
                       partial: false,
+                      work: false,
                       catches: false,
                       from: "anyone",
                     },

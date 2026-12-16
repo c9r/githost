@@ -8,7 +8,8 @@ import migration0003 from "../../migrations/tree/0003-revoked-by-admin.sql";
 import migration0004 from "../../migrations/tree/0004-rechain.sql";
 import migration0005 from "../../migrations/tree/0005-narrow.sql";
 import migration0006 from "../../migrations/tree/0006-heard.sql";
-import migration0007 from "../../migrations/tree/0007-move.sql";
+import migration0007 from "../../migrations/tree/0007-work.sql";
+import migration0008 from "../../migrations/tree/0008-move.sql";
 import * as Audit from "@githost/lib/audit";
 import * as Agents from "../agents/agents.ts";
 
@@ -20,13 +21,14 @@ const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 4, name: "rechain", sql: migration0004 },
   { aspect: "tree", version: 5, name: "narrow", sql: migration0005 },
   { aspect: "tree", version: 6, name: "heard", sql: migration0006 },
-  { aspect: "tree", version: 7, name: "move", sql: migration0007 },
+  { aspect: "tree", version: 7, name: "work", sql: migration0007 },
+  { aspect: "tree", version: 8, name: "move", sql: migration0008 },
 ];
 
 const STATE_COLUMNS =
   "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
   "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen, " +
-  "narrowAfter, narrowGen, passAfter, passBy, passCause";
+  "narrowAfter, narrowGen, workPending, workAfter, workHanded, passAfter, passBy, passCause";
 
 /** Where a retirement's hand-back stands. */
 type RetirePhase = "children" | "repos";
@@ -51,6 +53,9 @@ type StateRow = {
   rechainGen: number;
   narrowAfter: number | null;
   narrowGen: number;
+  workPending: number;
+  workAfter: string | null;
+  workHanded: number;
   passAfter: number | null;
   passBy: number | null;
   passCause: string | null;
@@ -84,6 +89,12 @@ interface TreeState {
   /** Children past this are still to hear this agent's narrower grant; null when none are. */
   readonly narrowAfter: number | null;
   readonly narrowGen: number;
+  /** A retirement's work is still to hand back, after its repositories. */
+  readonly workPending: boolean;
+  /** Its Inbox's open-work cursor for the next page; null: the first. */
+  readonly workAfter: string | null;
+  /** Assignments, review requests and pull requests handed back so far. */
+  readonly workHanded: number;
   /** Children past this are still to pass up to this stopped agent's creator; null when none are. */
   readonly passAfter: number | null;
   /** Who stopped it, for the moves' record. */
@@ -121,6 +132,9 @@ function fromRow(row: StateRow): TreeState {
     rechainAfter: row.rechainAfter,
     rechainGen: row.rechainGen,
     narrowAfter: row.narrowAfter,
+    workPending: row.workPending === 1,
+    workAfter: row.workAfter,
+    workHanded: row.workHanded,
     narrowGen: row.narrowGen,
     passAfter: row.passAfter,
     passBy: row.passBy,
@@ -311,8 +325,9 @@ function startRetire(sql: SqlStorage): void {
   sql
     .exec(
       "UPDATE TreeState SET retirePhase = 'children', retireAfter = 0, reposCursor = NULL, " +
-        "moved = 0, handed = 0 WHERE id = 1 AND retirePhase IS NULL AND moved = 0 AND handed = 0 " +
-        "RETURNING id",
+        "moved = 0, handed = 0, workPending = 0, workAfter = NULL, workHanded = 0 " +
+        "WHERE id = 1 AND retirePhase IS NULL AND moved = 0 AND handed = 0 AND workPending = 0 " +
+        "AND workHanded = 0 RETURNING id",
     )
     .toArray();
 }
@@ -358,7 +373,10 @@ function advanceRetireChildren(
     .toArray();
 }
 
-/** A page of repositories handed back: the next cursor, `handed` more; done at the last page. */
+/**
+ * A page of repositories handed back: the next cursor, `handed` more; at the last page its work is
+ * handed back next.
+ */
 function advanceRetireRepos(
   sql: SqlStorage,
   page: { readonly next: string | null; readonly handed: number },
@@ -367,9 +385,39 @@ function advanceRetireRepos(
     .exec(
       "UPDATE TreeState SET reposCursor = ?, handed = handed + ?, " +
         "retirePhase = CASE WHEN retirePhase = 'children' THEN 'children' " +
-        "WHEN ? IS NULL THEN NULL ELSE 'repos' END WHERE id = 1 RETURNING id",
+        "WHEN ? IS NULL THEN NULL ELSE 'repos' END, " +
+        "workPending = CASE WHEN retirePhase = 'repos' AND ? IS NULL THEN 1 ELSE workPending END " +
+        "WHERE id = 1 RETURNING id",
       page.next,
       page.handed,
+      page.next,
+      page.next,
+    )
+    .toArray();
+}
+
+/**
+ * A page of work handed back: `handed` more, and, when every repository on it is done, the cursor
+ * past it; the hand-back ends after the last page.
+ */
+function advanceRetireWork(
+  sql: SqlStorage,
+  page: {
+    readonly done: boolean;
+    readonly next: string | null;
+    readonly handed: number;
+  },
+): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET workHanded = workHanded + ?, " +
+        "workAfter = CASE WHEN ? THEN ? ELSE workAfter END, " +
+        "workPending = CASE WHEN ? AND ? IS NULL THEN 0 ELSE workPending END " +
+        "WHERE id = 1 RETURNING id",
+      page.handed,
+      page.done ? 1 : 0,
+      page.next,
+      page.done ? 1 : 0,
       page.next,
     )
     .toArray();
@@ -605,6 +653,7 @@ export {
   advanceRechain,
   advanceRetireChildren,
   advanceRetireRepos,
+  advanceRetireWork,
   clearListed,
   deleteChild,
   insertChild,
