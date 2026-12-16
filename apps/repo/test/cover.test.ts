@@ -303,13 +303,14 @@ describe("a clone's cover", () => {
     await inRepo(951, (c) =>
       CoverOps.start(c, { type: "packs/cover", jobId: base.jobId }),
     );
-    expect(started.map((s) => s.job)).toEqual([
-      {
-        kind: "cover",
-        rootsKey: expect.any(String),
-        key: base.key,
-        index: true,
-      },
+    const withoutRoots = (j: JobRequest["job"] | undefined): object => {
+      if (j?.kind !== "cover") throw new Error("not a cover job");
+      const { rootsKey, ...rest } = j;
+      expect(rootsKey).toMatch(/^r\d+\/\d+-[0-9a-f-]+\.roots$/);
+      return rest;
+    };
+    expect(started.map((s) => withoutRoots(s.job))).toEqual([
+      { kind: "cover", key: base.key, index: true },
     ]);
     await built(951, base.jobId, 20, 2000);
 
@@ -336,9 +337,8 @@ describe("a clone's cover", () => {
     await inRepo(951, (c) =>
       CoverOps.start(c, { type: "packs/cover", jobId: rest.jobId }),
     );
-    expect(started[1]?.job).toEqual({
+    expect(withoutRoots(started[1]?.job)).toEqual({
       kind: "cover",
-      rootsKey: expect.any(String),
       key: rest.key,
       beyond: { key: base.key, tip: MAIN },
     });
