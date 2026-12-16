@@ -317,6 +317,7 @@ async function push(
       scopes: s.scopes,
       hooksRule: s.hooksRule,
       admin: s.admin,
+      choosesDefault: s.choosesDefault,
       countsAs: s.countsAs,
       outcome: outcomeOf(answer),
       hooks,
