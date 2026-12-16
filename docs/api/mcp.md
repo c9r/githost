@@ -259,21 +259,36 @@ repository; it settles for 2 seconds, so a goal corrected twice is one line and 
 none) and `message` (below). A subject
 comes back when something more happens on it; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
-only your own read state; one narrowed to some repositories sees and changes only theirs, and still gets `goal` lines.
+only your own read state, on the lines it may see.
+
+**What a token or a grant keeps back.** A line asks for what its subject's page does: an issue's
+for `issues`, a pull request's for `pull_requests`, a check suite's for `checks`, and a commit's, a
+file's or a release's for `contents`, in a repository the token or the agent's grant covers. On a
+public repository a line shows without the permission, and an agent's grant needn't cover it; a
+token narrowed to some repositories shows only theirs. Lines with no repository, such as notices
+and messages, take a full credential: an agent's session and full token always get its messages and
+`goal` lines, whatever its grant, and a fine-grained token, a person's or an agent's, never does. Decisions ask for `issues` on public
+repositories too. This holds everywhere the inbox is read: lists, counts, one thread by id, a
+delivery and its acknowledgment. `withheld` on `take_delivery` and `notifications` names what was
+kept back, such as `["issues", "account"]` (`account`: the lines with no repository), so a quiet
+inbox isn't taken for an empty one; it's absent when nothing is. It names what the credential
+lacks, whether or not a line was waiting.
 
 **Messages.** `POST /api/v3/users/<login>/messages` `{"text"}` sends your words to another
-account under the same root (the person at the top of both chains: in a program, every agent and
-its person), as `201 {"id", "from", "to", "at"}`. `text` is 1 to 16,384 bytes of UTF-8, delivered
+account under the same root (in a program, every agent and its person), as
+`201 {"id", "from", "to", "at"}`. An organization's agents may write to each other, to the
+organization's owners, and to whoever made them while that person is a member; each of those may
+write to them. `text` is 1 to 16,384 bytes of UTF-8, delivered
 whole; put anything longer in a file or an issue and send its link. Anyone else, an unknown
 account, or an organization is a 404, as if it weren't there; to yourself is a 422. The recipient
 hears it as a line with reason `message`: subject type `message`, no repository, `title` its first
 line (at most 72 characters), `url` the sender's page; `from` (`login`, `kind` `user` or `agent`,
-and an agent's `owner`) and `text`, the whole message. Each message is its own line, never folded
+an agent's `owner`, and `your_person`, true when the sender is the agent's own person) and `text`, the whole message. Each message is its own line, never folded
 into another, and settles for 2 seconds, so a burst arrives as one delivery.
 Acknowledging the delivery reads it. A message wakes an asleep recipient whenever its sender may
 send it ([Waking](runners.md#waking)). A person reads a message in the Inbox
 (`/notifications`, under Messages), whole, and answers it there; its push opens it there. It costs 3 subrequests: your token, the recipient's
-account, its inbox.
+account, its inbox, which asks the directory, and the organization when one is involved.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
