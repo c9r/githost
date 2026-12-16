@@ -781,6 +781,22 @@ async function postRunAction(
   return json({}, 201);
 }
 
+/**
+ * @route POST /api/v3/repos/:owner/:repo/actions/jobs/:job_id/rerun
+ *
+ * GitHub's answer: 201 {}. Its `enable_debug_logging` is read by no runner here, so it's ignored.
+ */
+async function postJobRerun(
+  call: RestCall,
+  owner: string,
+  name: string,
+  jobId: string,
+): Promise<Response> {
+  const { deps } = await writing(call);
+  await Actions.rerunJob(deps, owner, name, jobId);
+  return json({}, 201);
+}
+
 /** @route GET /api/v3/repos/:owner/:repo/check-runs/:check_run_id */
 async function getCheckRun(
   call: RestCall,
@@ -928,6 +944,7 @@ export {
   listRuns,
   listWorkflows,
   postRunAction,
+  postJobRerun,
   getBranch,
   getBranchRules,
   getRuleset,
