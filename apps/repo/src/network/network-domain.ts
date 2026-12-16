@@ -38,7 +38,9 @@ function parseHolding(body: Record<string, unknown>): Network.Holding {
   if (
     !Array.isArray(keys) ||
     keys.length > Network.MAX_LEDGER_KEYS ||
-    !keys.every((k) => typeof k === "string" && Network.ownerOf(k) !== undefined)
+    !keys.every(
+      (k) => typeof k === "string" && Network.ownerOf(k) !== undefined,
+    )
   )
     return contract(
       `keys must be at most ${String(Network.MAX_LEDGER_KEYS)} pack keys`,

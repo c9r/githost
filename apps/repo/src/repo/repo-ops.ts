@@ -8,6 +8,7 @@
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
 import type * as Forks from "../forks/forks.ts";
+import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
@@ -113,7 +114,10 @@ function constructRepo(
     // Its makers' role, in the same batch as its listing: no moment when it's there and they aren't.
     ReplicationOps.recordMakers(context, made, makers, now);
     // A fork's network, borrowed packs and first refs, in the same transaction (forks-ops.ts).
-    if (fork !== null) ForksOps.initFork(context.sql, fork.init, fork.by, now);
+    if (fork !== null) {
+      ForksOps.initFork(context.sql, fork.init, fork.act, now);
+      CiDefaultOps.forked(context.sql, now);
+    }
     if (reservationId !== null)
       PacksActor.enqueueSettleOf(
         context.sql,
@@ -248,12 +252,17 @@ async function editRepo(
           name: after.name,
           visibility: after.visibility,
           defaultBranch: after.defaultBranch,
+          defaultBranchFrom:
+            current.defaultBranch !== after.defaultBranch
+              ? current.defaultBranch
+              : null,
           renamedFrom: current.name !== after.name ? current.name : null,
           visibilityFrom:
             current.visibility !== after.visibility ? current.visibility : null,
         },
       },
       now,
+      { act: ActsSql.put(context.sql, act) },
     );
     // Public no longer: the beacon's kept "public" purged once this commits (repo-actor.ts).
     if (current.visibility === "public" && after.visibility !== "public")
@@ -290,6 +299,7 @@ async function removeRepo(
         payload: { name: current.name },
       },
       now,
+      { act: ActsSql.put(context.sql, act) },
     );
     if (current.visibility === "public") enqueueBeaconPurge(context, now);
     const restorableUntil = now + RESTORE_WINDOW_MS;

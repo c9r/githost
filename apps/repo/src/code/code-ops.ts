@@ -473,6 +473,16 @@ async function answerOf(
 
 type Answer<A extends keyof CodeActions> = Promise<CodeActions[A]["answer"]>;
 
+/**
+ * Whether a search's `fork: "only"` leaves this repository out: it isn't a fork. Asked once the
+ * caller is known to read it, so the answer tells nobody else.
+ */
+function leftOut(call: CodeCall, p: Params): boolean {
+  const fork = optString(p, "fork");
+  if (fork !== undefined && fork !== "only") return fail(422, "fork is only");
+  return fork === "only" && call.context.entity.parentId === null;
+}
+
 /** As GitHub: only the first 1,000 results of a search are served. */
 const SEARCH_MAX_RESULTS = 1000;
 const SEARCH_PER_PAGE = 30;
@@ -500,6 +510,14 @@ async function search(call: CodeCall, p: Params): Answer<"search"> {
       422,
       `only the first ${String(SEARCH_MAX_RESULTS)} search results are available`,
     );
+  if (leftOut(call, p))
+    return {
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+      indexed: null,
+      behind: false,
+    };
   const { context } = call;
   const { manifest, behind } = context.storage.transactionSync(() =>
     SearchOps.ask(context, Date.now()),
@@ -558,6 +576,13 @@ function searchCommits(call: CodeCall, p: Params): Answer<"searchCommits"> {
   const order = optString(p, "order");
   if (order !== undefined && order !== "asc" && order !== "desc")
     return fail(422, "order is asc or desc");
+  if (leftOut(call, p))
+    return Promise.resolve({
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+      indexed: null,
+    });
   const { context } = call;
   const found = context.storage.transactionSync(() =>
     CommitsOps.search(

@@ -1,11 +1,13 @@
 // The credential aspect's routes (routes.ts): verify, web sessions and personal tokens. The edge has
 // checked each caller against its row; these check the rest against the Account's own rows.
 import { HttpError } from "@githost/lib/http-error";
-import type * as Credential from "./credential.ts";
+import * as Credential from "./credential.ts";
 import type * as Account from "../account/account.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as CredentialOps from "./credential-ops.ts";
+import * as EndingOps from "./ending-ops.ts";
+import * as EndingSql from "./ending-sql.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
 const badCredentials = (): HttpError =>
@@ -139,7 +141,7 @@ async function deleteCredentials(
 }
 
 /**
- * GET /tokens: the live tokens, to the account itself, its person owner or an administrator, on a
+ * GET /tokens: the live tokens and those lately ended (`revokedAt`, `expiresAt`), to the account itself, its person owner or an administrator, on a
  * full credential: a narrow one doesn't see the account's other tokens.
  */
 async function getTokens(access: Account.ContextAccess): Promise<Response> {
@@ -178,25 +180,36 @@ async function postTokens(
       AccountOps.requireSignedIn(access);
     await AccountOps.requireSelfOwnerOrAdmin(access);
   }
-  // Who made it: auth issues a new agent's first token for its creator; else the caller.
-  const madeBy =
-    issued === undefined
-      ? (AccountOps.principalOf(access)?.id ?? null)
-      : issued.acting.kind === "for"
-        ? issued.acting.id
-        : null;
   const now = Date.now();
+  if (issued !== undefined) {
+    // A new agent's first token, for its creator.
+    const { madeWith, ...first } = CredentialOps.parseIssueBody(
+      await AccountOps.readJson(request),
+      now,
+    );
+    const madeBy = issued.acting.kind === "for" ? issued.acting.id : null;
+    return AccountOps.json(
+      await CredentialOps.createToken(access.context, first, now, {
+        madeBy,
+        madeWith,
+        // As its body says: whoever asked has worked it out from the token they're on.
+        end: null,
+      }),
+      201,
+    );
+  }
   const body = CredentialOps.parseTokenBody(
     await AccountOps.readJson(request),
     now,
   );
-  if (body.full && issued === undefined)
-    throw CredentialOps.fullIsMadeInASession();
+  if (body.full) throw CredentialOps.fullIsMadeInASession();
   return AccountOps.json(
-    await CredentialOps.createToken(access.context, body, now, {
-      id: madeBy,
-      end: CredentialOps.endGivenBy(access),
-    }),
+    await CredentialOps.createToken(
+      access.context,
+      body,
+      now,
+      CredentialOps.giverOf(access),
+    ),
     201,
   );
 }
@@ -383,6 +396,105 @@ async function postTokenAgent(
   return new Response(null, { status: 204 });
 }
 
+const isTime = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** GET /tokens/ending: the account itself, on a full credential. */
+function getTokensEnding(access: Account.ContextAccess): Response {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  AccountOps.requireSelf(access);
+  return AccountOps.json(EndingOps.list(access.context));
+}
+
+/** DELETE /tokens/ending/:id: an agent's tokens end at another time now (`S(auth, tree)`). 204, known or not. */
+function deleteTokensEnding(
+  access: Account.ContextAccess,
+  id: string,
+): Response {
+  requireForThis(access);
+  EndingSql.deleteEnding(access.context.sql, Number(id));
+  return new Response(null, { status: 204 });
+}
+
+/** PUT /tokens/ending `{agents, expiresAt}`: the person, signed in, carries on agents of their list. 202. */
+async function putTokensEnding(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  AccountOps.requireSignedIn(access);
+  AccountOps.requireSelf(access);
+  const body = await AccountOps.readJson(request);
+  const agents: unknown = AccountOps.isRecord(body) ? body.agents : undefined;
+  if (
+    !AccountOps.isRecord(body) ||
+    !isTime(body.expiresAt) ||
+    !Array.isArray(agents) ||
+    agents.length === 0 ||
+    agents.length > Credential.MAX_ENDING ||
+    !agents.every(isTime)
+  )
+    throw invalid(
+      "Expected {agents, expiresAt}, at most " +
+        String(Credential.MAX_ENDING) +
+        " agents",
+    );
+  EndingOps.carryListed(
+    access.context,
+    { agents, expiresAt: body.expiresAt },
+    Date.now(),
+  );
+  return new Response(null, { status: 202 });
+}
+
+/** PUT /tokens/end `{expiresAt}`: an agent's owner, signed in, carries it on. */
+async function putTokensEnd(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!AccountOps.isRecord(body) || !isTime(body.expiresAt))
+    throw invalid("Expected {expiresAt}");
+  return AccountOps.json(
+    await EndingOps.carryOn(access, { expiresAt: body.expiresAt }),
+  );
+}
+
+/**
+ * POST /tokens/ending `{agentId, login, chain, endsAt, madeAt, usedAt, warning}`: an agent that answers to this account
+ * saying the last of its tokens ends (`S(auth, tree)`). A repeat changes nothing.
+ */
+async function postTokensEnding(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  requireForThis(access);
+  const body = await AccountOps.readJson(request);
+  if (
+    !AccountOps.isRecord(body) ||
+    typeof body.agentId !== "number" ||
+    !Number.isSafeInteger(body.agentId) ||
+    body.agentId <= 0 ||
+    typeof body.login !== "string" ||
+    !Array.isArray(body.chain) ||
+    !body.chain.every(isTime) ||
+    !isTime(body.endsAt) ||
+    !isTime(body.madeAt) ||
+    (body.usedAt !== null && !isTime(body.usedAt)) ||
+    (body.warning !== "week" && body.warning !== "day")
+  )
+    throw invalid(
+      "Expected {agentId, login, chain, endsAt, madeAt, usedAt, warning}",
+    );
+  const { agentId, login, chain, endsAt, madeAt, usedAt, warning } = body;
+  EndingOps.hear(
+    access.context,
+    { agentId, login, chain, endsAt, madeAt, usedAt, warning },
+    Date.now(),
+  );
+  return new Response(null, { status: 204 });
+}
+
 /** A rotation's grant change that its home didn't take: queued already; logged, not answered. */
 function logUndelivered(error: unknown): void {
   console.error("token rotated; its grant change is queued", error);
@@ -401,10 +513,7 @@ async function postTokenRotate(
     access.context,
     tokenId,
     Date.now(),
-    {
-      id: AccountOps.principalOf(access)?.id ?? null,
-      end: CredentialOps.endGivenBy(access),
-    },
+    CredentialOps.giverOf(access),
     AccountOps.isSelf(access) || (await AccountOps.isSiteAdmin(access)),
   );
   // The new token is shown either way: a 503 here would lose it, and the old one is already over.
@@ -428,6 +537,11 @@ export {
   postSessionsOidc,
   postTokenRotate,
   postTokens,
+  deleteTokensEnding,
+  getTokensEnding,
+  postTokensEnding,
+  putTokensEnd,
+  putTokensEnding,
   postTokensFull,
   postTokensMadeBy,
   postVerify,

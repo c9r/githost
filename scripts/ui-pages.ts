@@ -241,6 +241,11 @@ export function shots(s: Seed): Shot[] {
       path: "/settings/tokens?new=1",
     },
     {
+      id: "settings-tokens-ending",
+      title: "Your settings: agents whose tokens end",
+      path: "/settings/tokens/ending",
+    },
+    {
       id: "settings-agents-new",
       title: "Your settings: the new-agent form",
       path: "/settings/agents?new=1",

@@ -79,6 +79,8 @@ interface IssueActingFacts {
   readonly role: Role | null;
   /** The caller's relation, kept on what they write. */
   readonly relation: IssueAuthorRelation;
+  /** A register.ts's hook did it, as this account: it sets no hook off. */
+  readonly mod?: boolean | undefined;
   /** An agent's chain as can() answered it, creator first, ending at a person; absent or [] for a person. */
   readonly chain?: readonly Repo.AccountId[] | undefined;
   /** can()'s `pushes`: false when a token, job or grant lacks contents:write; absent is unknown. */
@@ -596,6 +598,11 @@ interface IssueLists {
   };
 }
 
+/** A page of a subject's reactions, oldest first; with `content`, only that one's. */
+interface IssueReactionsQuery extends Repo.PageParams {
+  readonly content?: IssueReaction | undefined;
+}
+
 /** GET /issues/:n/page's parameters. */
 interface IssuePageParams {
   /** A middle slice of the timeline from this cursor (a window's `headNext` or a slice's `next`). */
@@ -698,6 +705,7 @@ export type {
   IssuePageRead as PageRead,
   IssueLists as Lists,
   IssuePageParams as PageParams,
+  IssueReactionsQuery as ReactionsQuery,
   IssueCounts as Counts,
   IssueList as List,
   IssueLinkFacts as LinkFacts,

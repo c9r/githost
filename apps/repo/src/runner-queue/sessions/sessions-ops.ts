@@ -109,7 +109,12 @@ function reconcile(
   readonly moved: RunnerQueue.QueueSession[];
 } {
   const sql = context.sql;
-  const entity = RunnerSql.seen(sql, now, report.disk_free ?? null);
+  const entity = RunnerSql.seen(
+    sql,
+    now,
+    report.disk_free ?? null,
+    report.budgets,
+  );
   if (entity !== undefined) context.entity = entity;
   SessionsSql.replaceFolders(sql, report.folders, now);
   const stop: string[] = [];

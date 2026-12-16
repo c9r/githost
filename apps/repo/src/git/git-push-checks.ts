@@ -8,11 +8,7 @@ import type {
   TipInfo,
 } from "@githost/engine/contract";
 import type * as Protection from "../protection/protection.ts";
-import {
-  hooksAllowed,
-  pathsAllowed,
-  type PathScope,
-} from "../repo/path-gate.ts";
+import { pathsAllowed, type PathScope } from "../repo/path-gate.ts";
 import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import type { RefusalCode } from "@githost/lib/http-error";
@@ -108,10 +104,8 @@ interface UpdateRefusal {
  * protected ref's force and merge rules hold, and a path-limited writer's branch or tag stays in
  * its scopes (a tag's commit runs CI too, and needn't be on any branch). A new branch or tag at a
  * commit that was a tip here brings nothing in, so it needs no such check; moving one there may
- * undo someone's changes, so it does. `rules`: the repository's protection rules, most specific wins. `admin`: the writer is
- * an admin (protectedPush). `hooksRule`: the writer may not change the hooks here (git-receive.ts hooksRuled),
- * so a push that changes `.githost/` on it may not change `.githost/register.ts`, and fails closed
- * when its paths couldn't be read whole (main's pushhooks judge(), from the engine's same answer).
+ * undo someone's changes, so it does. `rules`: the repository's protection rules, most specific
+ * wins. `admin`: the writer is an admin (protectedPush).
  */
 function updateRefusal(
   c: Command,
@@ -120,7 +114,6 @@ function updateRefusal(
   scopes: readonly PathScope[],
   wasTip: (oid: string) => { readonly ok: boolean },
   admin = false,
-  hooksRule = false,
 ): UpdateRefusal | null {
   const branch = c.ref.startsWith("refs/heads/");
   if (branch && c.new !== ZERO_OID && facts.tips.get(c.new)?.kind !== "commit")
@@ -141,11 +134,6 @@ function updateRefusal(
       ? null
       : pathRefusal(scopes, facts.outside.get(c.ref), wasTip);
     if (refused !== null) return { error: refused, code: "path_limit" };
-  }
-  if (hooksRule && c.new !== ZERO_OID && facts.githost === c.ref) {
-    const ch = facts.changed.get(c.ref) ?? null;
-    const r = hooksAllowed(ch?.paths ?? [], ch !== null && !ch.truncated);
-    if (!r.ok) return { error: r.reason, code: "path_limit" };
   }
   return null;
 }

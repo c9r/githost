@@ -29,7 +29,7 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import { cursorOf, keyOf, limitOf } from "@githost/rest/page";
+import { cursorOf, keyOf, spanOf } from "@githost/rest/page";
 import { onlyFields } from "@githost/rest/body";
 import { json, linkedResponse, pageQueryOf } from "./rest-http.ts";
 import type { Deps } from "@githost/rest/deps";
@@ -330,7 +330,7 @@ async function getRepoTeams(
   name: string,
 ): Promise<Response> {
   const q = pageQueryOf(call.url);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const key = keyOf(q, "id");
   const after = key === undefined ? 0 : Number(key);
   if (!Number.isSafeInteger(after) || after < 0)
@@ -361,7 +361,7 @@ async function getRepoTeams(
     },
     { tenantId: repo.ownerId },
     repo.id,
-    { after, limit },
+    { after, limit, skip },
   );
   const org = { id: repo.ownerId, login: repo.owner };
   const teams = page.teams.map((t) => ({

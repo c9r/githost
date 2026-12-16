@@ -138,7 +138,11 @@ function prepare(
       "not-mergeable",
       "Merge method " + req.method + " is not allowed on this repository",
     );
-  if (req.sha !== undefined && req.sha !== pull.headOid)
+  // The head the caller saw, or that with comments on an issue since: the code they saw either way.
+  if (
+    req.sha !== undefined &&
+    !ProvenanceSql.sameCode(sql, req.sha, pull.headOid)
+  )
     return refused(409, "conflict", HEAD_MOVED);
   return {
     baseRef: pull.baseRef,
@@ -176,8 +180,7 @@ async function pathsRefusal(
   pre: Pick<Prepared, "baseRef" | "head" | "tip">,
   borrowed: readonly string[],
 ): Promise<Merge.Refused | null> {
-  const ref = fullRef(pre.baseRef);
-  if (!gate.needed(ref)) return null;
+  if (!gate.limited) return null;
   let paths: readonly string[] = [];
   let complete = false;
   if (pre.tip !== null) {
@@ -196,7 +199,7 @@ async function pathsRefusal(
       complete = !r.value.paths.truncated;
     }
   }
-  const ok = gate.check(ref, paths, complete);
+  const ok = gate.check(paths, complete);
   return ok.ok ? null : refused(403, "paths", ok.reason);
 }
 
@@ -212,7 +215,7 @@ async function queuePathsRefusal(
 ): Promise<Merge.Refused | null> {
   const { sql, entity } = access.context;
   const pull = PullsSql.selectRow(sql, number);
-  if (pull === undefined || !gate.needed(fullRef(pull.baseRef))) return null;
+  if (pull === undefined || !gate.limited) return null;
   const pre = {
     baseRef: pull.baseRef,
     head: pull.headOid,
@@ -352,9 +355,6 @@ async function mergePull(
     old: pre.tip,
     new: made.oid,
     admin: as.acting.role === "admin",
-    hooksGranted: as.paths.hooksGranted,
-    // A merge reads its paths against the merger's grants and the hooks rule (pathsRefusal).
-    adminOnly: null,
     pack: made.pack === null ? null : key,
     given: made.hooks,
   });
@@ -778,11 +778,8 @@ async function queueGroup(
     ref: baseRef,
     old: ask.onto,
     new: out.oid,
-    // As the enqueuer, never as admin: a change to the hooks never goes through the queue.
+    // As the enqueuer, never as admin: no one pushes past the hooks through the queue.
     admin: false,
-    hooksGranted: false,
-    adminOnly:
-      "a change to .githost/ doesn't go through the merge queue: an admin merges it",
     pack: pack === null ? null : key,
     given: out.hooks ?? null,
   });
@@ -822,8 +819,10 @@ async function queueGroup(
     // The runs are the base's push hooks for this merge, recorded with the group they judged.
     PushHooksWrite.commitWrite(
       access,
-      judged.verdict,
-      // Never a change to the hooks: judged above as no admin's, so this registers nothing.
+      // The group may never land: what it registers is the landing's (queuePrepareLand).
+      judged.verdict === null
+        ? null
+        : { ...judged.verdict, registration: null, registered: false },
       {
         act: Acts.nobody,
         ref: baseRef,
@@ -841,13 +840,21 @@ async function queueGroup(
  * The enqueuer as can() answers now, kept for the landing's apply (the same step, the next
  * transaction): by pull and group head.
  */
-const landing = new Map<string, Issues.Acting>();
+const landing = new Map<
+  string,
+  {
+    readonly acting: Issues.Acting;
+    /** What landing it registers, on the default branch. */
+    readonly hooks: PushHooksWrite.Switch | null;
+  }
+>();
 const landingKey = (ask: QueuePath.LandAsk): string =>
   String(ask.number) + " " + ask.groupHead;
 
 /**
  * A landing's prepare: the enqueuer may still merge into the base (can() pulls:merge, 1) and their
- * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited).
+ * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited), and
+ * what its .githost/ registers on the default branch (the engine 1, the hooks leaf ≤ 1).
  */
 async function queuePrepareLand(
   access: Repo.ContextAccess,
@@ -873,7 +880,18 @@ async function queuePrepareLand(
     });
   }
   const acting = actingOf(access, answer);
-  landing.set(landingKey(ask), acting);
+  const hooks =
+    ask.base === access.context.entity.defaultBranch
+      ? await PushHooksWrite.judgeSwitch(
+          access,
+          ask.base,
+          Date.now(),
+          ask.groupHead,
+        )
+      : null;
+  if (hooks !== null && "refused" in hooks)
+    return { ok: false, refused: "hooks", reason: hooks.refused };
+  landing.set(landingKey(ask), { acting, hooks });
   return { ok: true, acting, bypass: answer.bypass !== null };
 }
 
@@ -888,9 +906,10 @@ function queueApplyLand(
 ): "ok" | "moved" {
   const { sql } = access.context;
   const now = Date.now();
-  const acting = landing.get(landingKey(ask));
+  const kept = landing.get(landingKey(ask));
   landing.delete(landingKey(ask));
-  if (acting === undefined) return "moved";
+  if (kept === undefined) return "moved";
+  const { acting, hooks } = kept;
   const write: Refs.Write = {
     // Their act as queuePrepareLand judged it, named as they are now.
     act: { ...acting.act, login: login ?? acting.act.login },
@@ -923,13 +942,16 @@ function queueApplyLand(
     "push",
     fullRef(ask.base),
   );
+  // Before the push is recorded, as every other landing does: its own `push` hooks hear it.
+  const pull = PullsSql.selectRow(sql, ask.number);
+  if (hooks !== null)
+    PushHooksWrite.commitSwitch(access, hooks, write.act, now, ask.number);
   RefsOps.recordPushed(
     access,
     { ref: fullRef(ask.base), old: ask.groupBase, new: ask.groupHead },
     write,
     now,
   );
-  const pull = PullsSql.selectRow(sql, ask.number);
   PullsOps.recordMerged(access, acting, ask.number, {
     at: now,
     by: ask.enqueuer,

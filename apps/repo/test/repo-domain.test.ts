@@ -93,7 +93,6 @@ function fakes(
             epoch: 1,
             refs: [],
             paths: [],
-            hooks: false,
             countsAs: null,
             grantVersion: null,
             grant: null,
@@ -143,7 +142,7 @@ function fakes(
           };
         },
         teamIds: async () => [],
-        expandTeams: async () => [],
+        expandTeams: async () => ({ members: [], next: null }),
         owns: async (_t, id) => tenant.owners.has(id),
         deliver: async (_t, b) => {
           if (!tenant.up) throw new Error("tenant unreachable");

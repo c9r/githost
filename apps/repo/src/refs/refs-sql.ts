@@ -17,6 +17,7 @@ import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
+import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -52,6 +53,12 @@ const refsMigrations: readonly Migration[] = [
     version: 12,
     name: "commit-written-as",
     sql: migration0012,
+  },
+  {
+    aspect: "refs",
+    version: 13,
+    name: "commit-stands-for",
+    sql: migration0013,
   },
 ];
 
@@ -115,11 +122,22 @@ const TOP = "\u{10FFFF}";
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
   return sql
     .exec<RefRow>(
-      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ?",
+      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",
       q.prefix,
       q.after,
       q.prefix + TOP,
       q.limit,
+      q.skip ?? 0,
+    )
+    .toArray();
+}
+
+/** Which of `names` the repository has, by name: a seek each, however many refs there are. */
+function selectNamed(sql: SqlStorage, names: readonly string[]): Refs.Val[] {
+  return sql
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name IN (SELECT value FROM json_each(?)) ORDER BY name",
+      JSON.stringify(names),
     )
     .toArray();
 }
@@ -155,6 +173,18 @@ function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
   if (first === undefined) return [];
   const second = seek(">", first);
   return second === undefined ? [first] : [first, second];
+}
+
+/** Every object a ref shows its readers: each one's target, and an annotated tag's own object. */
+function selectTargets(sql: SqlStorage): Set<string> {
+  const rows = sql
+    .exec<{ oid: string; peeled: string | null }>(
+      "SELECT oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
+    )
+    .toArray();
+  return new Set(
+    rows.flatMap((r) => (r.peeled === null ? [r.oid] : [r.oid, r.peeled])),
+  );
 }
 
 /** The branches whose tip is `oid`, by name, at most `limit`: a seek of refs_target. */
@@ -386,21 +416,24 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
   const rows =
     "after" in q
       ? sql.exec<RefLogRow>(
-          `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq > ? ORDER BY l.seq LIMIT ?`,
+          `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq > ? ORDER BY l.seq LIMIT ? OFFSET ?`,
           q.after,
           q.limit,
+          q.skip ?? 0,
         )
       : q.ref === undefined
         ? sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ?`,
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
             before,
             q.limit,
+            q.skip ?? 0,
           )
         : sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ?`,
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
             q.ref,
             before,
             q.limit,
+            q.skip ?? 0,
           );
   const page = rows.toArray();
   const acts = ActsSql.selectMany(
@@ -547,15 +580,17 @@ function selectKeptMany(sql: SqlStorage, q: Refs.KeptQuery): Refs.KeptVal[] {
   const rows =
     q.ref === null
       ? sql.exec<KeptRow>(
-          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.seq < ? ORDER BY k.seq DESC LIMIT ? OFFSET ?`,
           before,
           q.limit,
+          q.skip ?? 0,
         )
       : sql.exec<KeptRow>(
-          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.ref = ? AND k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.ref = ? AND k.seq < ? ORDER BY k.seq DESC LIMIT ? OFFSET ?`,
           q.ref,
           before,
           q.limit,
+          q.skip ?? 0,
         );
   return rows.toArray().map((r) => fromKeptRow(sql, r));
 }
@@ -572,6 +607,7 @@ function selectKeptDeleted(
   sql: SqlStorage,
   before: number | null,
   limit: number,
+  skip = 0,
 ): Refs.KeptDeletedPage {
   const rows = sql
     .exec<KeptRow & { readonly live: number }>(
@@ -583,6 +619,7 @@ function selectKeptDeleted(
     .toArray();
   const items: Refs.KeptVal[] = [];
   const seen = new Set<string>();
+  let passed = 0;
   let next: number | null = null;
   for (const r of rows) {
     if (items.length === limit) {
@@ -591,10 +628,13 @@ function selectKeptDeleted(
     }
     if (r.new === ZERO_OID && r.live === 0 && !seen.has(r.ref)) {
       seen.add(r.ref);
+      if (passed++ < skip) continue;
       items.push(fromKeptRow(sql, r));
     }
     next = rows.length === DELETED_SCAN ? r.seq : null;
   }
+  if (skip > 0 && items.length < limit && rows.length === DELETED_SCAN)
+    throw pastCounting();
   return { items, next };
 }
 
@@ -794,8 +834,10 @@ export {
   hasRefs,
   hasBranches,
   selectRefs as selectMany,
+  selectNamed,
   targetsWithPrefix,
   branchesAt,
+  selectTargets,
   selectTips,
   selectKeptOids,
   countRefs as count,

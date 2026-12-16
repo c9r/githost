@@ -182,6 +182,7 @@ function releaseEvent(
       },
     },
     now,
+    "writer",
   );
 }
 
@@ -252,13 +253,18 @@ function settleTag(
       },
     },
     now,
+    "writer",
   );
 }
 
 /** `GET /releases`: newest first by id; drafts and uploading assets only to a caller who may write. */
 async function listReleases(
   access: Repo.ContextAccess,
-  q: { readonly before: number | undefined; readonly limit: number },
+  q: {
+    readonly before: number | undefined;
+    readonly limit: number;
+    readonly skip: number;
+  },
 ): Promise<Repo.Page<Releases.Val>> {
   const drafts = await readerMayWrite(access);
   const items = ReleasesSql.list(access.context.sql, { ...q, drafts });

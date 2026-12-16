@@ -6,6 +6,7 @@
     "./releases": "./src/releases.ts",
     "./forks": "./src/forks.ts",
     "./deps": "./src/deps.ts",
+    "./search": "./src/search.ts",
     "./page": "./src/page.ts",
     "./users": "./src/users.ts",
     "./orgs": "./src/orgs.ts",
