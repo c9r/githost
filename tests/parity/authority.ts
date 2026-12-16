@@ -7111,7 +7111,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:2123",
+      system: "apps/api/src/service.ts:2129",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7147,7 +7147,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/ceilings.ts:7",
       check:
         "GraphQL collab operations (IssueCreate, CommentCreate, IssueClose, PullRequestCreate/Merge/ReviewAdd/AutoMerge, ...) are bounded by per-operation subrequest ceilings and the planner's caps (plan.ts MAX_NODES/MAX_DEPTH/MAX_PAGE/MAX_REPOS), on top of the REST routes' checks.",
-      system: "apps/api/src/routes.ts:25",
+      system: "apps/api/src/routes.ts:29",
       anchor: "const GRAPHQL_SUBREQUESTS = 10;",
       status: "different",
       how: "One bound for every operation in place of main's per-operation ceilings: the plan refuses any query past GRAPHQL_SUBREQUESTS 10 before a call, with main's MAX_NODES, MAX_DEPTH, MAX_PAGE and MAX_REPOS (graphql-plan.ts), and apps/api/test/graphql.test.ts holds every gh text in tests/gh/catalog.json to its plan and the bound by counting calls. Each mutation is the Domain write REST's route makes, with its checks.",
@@ -7531,7 +7531,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:2128",
+      system: "apps/api/src/service.ts:2134",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7580,7 +7580,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:1959",
+      system: "apps/api/src/service.ts:1965",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
