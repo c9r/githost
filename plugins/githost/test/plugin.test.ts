@@ -1657,6 +1657,10 @@ void describe("the budget", () => {
     assert.equal(await run(0.03), 13);
     assert.ok(g.spent <= 0.4, `spent $${String(g.spent)}`);
     assert.equal(await ask(false), SPENT);
+    // Raised while it waits with a few cents left, which githost never counted as spent: the next
+    // request hears it before it's refused, and goes.
+    g.budget = 1;
+    assert.equal(await ask(false), undefined);
   });
 
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {
