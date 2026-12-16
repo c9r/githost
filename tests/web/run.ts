@@ -5644,7 +5644,7 @@ jobs:
       await git(dw, "add", ".");
       await git(dw, "commit", "-qm", "Ask two questions");
       await git(dw, "push", "-q", dremote, "main");
-      const page = "/acceptance/dec/decisions/decisions/ship.md";
+      const page = "/acceptance/dec/decisions/ship.md";
       for (let i = 0; i < 80; i++) {
         const s = await api<{ pending: boolean; decisions: unknown }>(
           "GET",
@@ -5693,7 +5693,8 @@ jobs:
       expect(
         home.html.includes("Decide: Ship on Friday?") &&
           home.html.includes(
-            'href="/acceptance/dec/decisions/decisions/ship.md"',
+            // A decision's link leaves the root's decisions folder out (back-word, 08144c0c2).
+            'href="/acceptance/dec/decisions/ship.md"',
           ),
         "For you lists the open decision asking ada",
       );
@@ -5706,7 +5707,7 @@ jobs:
         await new Promise((ok) => setTimeout(ok, 250));
       }
       expect(
-        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
+        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
           ov,
         ) &&
           ov.includes("friday or monday") &&
@@ -5814,7 +5815,7 @@ jobs:
         name: AGENT_LOGIN("critic"),
         token: critic.token,
       });
-      const font = await cb.get("/acceptance/dec/decisions/decisions/font.md");
+      const font = await cb.get("/acceptance/dec/decisions/font.md");
       expect(
         font.status === 200 &&
           !font.html.includes('name="answer"') &&
