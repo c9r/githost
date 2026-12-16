@@ -2,12 +2,14 @@
 // mark. Only this module writes them.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/runner-queue/outbox/0001-outbox.sql";
+import migration0002 from "../../../migrations/runner-queue/outbox/0002-until.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 import { readKept } from "../stored.ts";
 
 const outboxMigrations: readonly Migration[] = [
   { aspect: "outbox", version: 1, name: "outbox", sql: migration0001 },
+  { aspect: "outbox", version: 2, name: "until", sql: migration0002 },
 ];
 
 /** A move as the outbox holds it, before the runner's id is added on the way out. */
@@ -20,6 +22,8 @@ interface OutboxMove {
   readonly nativeId: string | null;
   readonly workdir: string | null;
   readonly kept: readonly RunnerQueue.KeptWork[] | null;
+  /** Asleep on its owner's Claude limit until then (ms); null otherwise. */
+  readonly until: number | null;
 }
 
 type OutboxRow = {
@@ -31,16 +35,17 @@ type OutboxRow = {
   readonly nativeId: string | null;
   readonly workdir: string | null;
   readonly kept: string | null;
+  readonly until: number | null;
 };
 
 const COLUMNS =
-  "seq, session, agent_id AS agentId, state, why, native_id AS nativeId, workdir, kept";
+  "seq, session, agent_id AS agentId, state, why, native_id AS nativeId, workdir, kept, until";
 
 function insertMove(sql: SqlStorage, move: Omit<OutboxMove, "seq">): number {
   return sql
     .exec<{ readonly seq: number }>(
-      "INSERT INTO outbox (session, agent_id, state, why, native_id, workdir, kept) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+      "INSERT INTO outbox (session, agent_id, state, why, native_id, workdir, kept, until) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
       move.session,
       move.agentId,
       move.state,
@@ -50,6 +55,7 @@ function insertMove(sql: SqlStorage, move: Omit<OutboxMove, "seq">): number {
       move.kept !== null && move.kept.length > 0
         ? JSON.stringify(move.kept)
         : null,
+      move.until,
     )
     .one().seq;
 }

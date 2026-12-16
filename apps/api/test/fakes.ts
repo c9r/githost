@@ -4,9 +4,34 @@
 // what was sent. Every fake callee opens the claim it was sent with lib's committed test keys and
 // refuses one its real route wouldn't take, so the claims api signs are the ones production carries.
 import { env } from "cloudflare:workers";
+import type * as Account from "@githost/auth/account";
+import type * as Agents from "@githost/auth/agents";
+import type * as Caps from "@githost/auth/caps";
+import {
+  CAP_NAMES,
+  DEFAULTS as CAP_DEFAULTS,
+  isCapName,
+} from "@githost/auth/caps";
 import type { Verified } from "@githost/auth/credential";
+import type * as Plan from "@githost/auth/plan";
+import type * as Service from "@githost/auth/service";
+import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
+import { SESSION_FIXTURES } from "@githost/auth/fixtures/session";
+import type * as Credential from "@githost/auth/credential";
+import type { PitrAnswer } from "@githost/lib/pitr";
+import type * as Rate from "@githost/lib/ratelimit";
 import type { State as RateState } from "@githost/lib/ratelimit";
-import type { D1Like } from "@githost/directory/read";
+import type {
+  D1Like,
+  Query,
+  accountsByIdsQuery,
+  accountsByLoginsQuery,
+  agentsByIdsQuery,
+  agentsByLoginsQuery,
+  repoByNameQuery,
+  repoTenantQuery,
+  reposByIdsQuery,
+} from "@githost/directory/read";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -18,10 +43,44 @@ import {
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
-import type { ReclaimState } from "@githost/repo/packs";
+import type { read as codeRead } from "@githost/repo/code-client";
+import type {
+  CheckStarted,
+  CheckState,
+  CodeFailed,
+  CodeReadRequest,
+  ReclaimState,
+  Refused,
+} from "@githost/repo/packs";
 import type * as Refs from "@githost/repo/refs";
 import { COLLAB_FIXTURES } from "../../repo/test/fixtures/collab.ts";
 import type * as Repo from "@githost/repo/repo";
+import type * as Ci from "@githost/repo/ci";
+import type { CheckPage, listArtifacts } from "@githost/repo/ci-client";
+import type * as Protection from "@githost/repo/protection";
+import type * as ExportClient from "@githost/repo/export-client";
+import type * as Forks from "@githost/repo/forks";
+import type * as ImportsClient from "@githost/repo/imports-client";
+import type * as Reads from "@githost/repo/reads";
+import type * as Commits from "@githost/repo/commits";
+import type * as RecordPage from "@githost/repo/record";
+import type * as Said from "@githost/repo/said";
+import type * as Webhooks from "@githost/repo/webhooks";
+import { REACTIONS } from "@githost/repo/issues";
+import type * as Issues from "@githost/repo/issues";
+import type * as Merge from "@githost/repo/merge";
+import type * as MergeQueue from "@githost/repo/merge-queue";
+import type * as Pulls from "@githost/repo/pulls";
+import type * as PullsClient from "@githost/repo/pulls-client";
+import type {
+  Feed,
+  Places,
+  Reach,
+  Timeline,
+  Views,
+  teamGrantBySlug,
+} from "@githost/repo/tenant";
+import type * as Session from "@githost/auth/session";
 import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -413,6 +472,9 @@ function isIssuers(v: unknown): v is IssuerName[] {
   );
 }
 
+/** A body's string field, or "" for anything else. */
+const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
+
 const field = (body: unknown, name: string): unknown =>
   typeof body === "object" && body !== null
     ? Reflect.get(body, name)
@@ -464,6 +526,21 @@ async function fakeVerify(
 function resourceOf(body: unknown): RateState["resource"] {
   const r = field(field(body, "meter"), "resource");
   return r === "graphql" || r === "web" ? r : "core";
+}
+
+/** PUT /rate's caps, as auth sets them: each a number or null, the whole null to clear. */
+function rateCaps(caps: unknown): Rate.Caps | null {
+  if (typeof caps !== "object" || caps === null) return null;
+  const cap = (name: string): number | null => {
+    const v = field(caps, name);
+    return typeof v === "number" ? v : null;
+  };
+  return {
+    core: cap("core"),
+    graphql: cap("graphql"),
+    writesPerMinute: cap("writesPerMinute"),
+    writesPerHour: cap("writesPerHour"),
+  };
 }
 
 /** An account's buckets after a charge: 4,999 of 5,000 left, or refused as `refused` says. */
@@ -547,7 +624,7 @@ async function fakeAcceptanceAgent(s: Sent): Promise<Answer> {
       name,
       accountId: 2 ** 40 + 7,
       token: newToken("a", 2 ** 40 + 7),
-    },
+    } satisfies Service.AcceptanceAgent,
   };
 }
 
@@ -581,10 +658,10 @@ async function fakeSignInLinks(s: Sent): Promise<Answer> {
     return {
       status: 201,
       body: {
-        login,
+        login: String(login),
         url: "http://localhost:7800/signin/link?code=c0de",
         expiresAt: "2026-12-15T00:00:00.000Z",
-      },
+      } satisfies Service.SignInLink,
     };
   }
   if (s.path === "/service/signin/links/nobody")
@@ -621,7 +698,7 @@ async function fakeSignInSettings(s: Sent): Promise<Answer> {
           },
         ],
         providers: [],
-      },
+      } satisfies Service.SignInSettings,
     };
   if (s.path === "/service/signin/invites") {
     const restored = field(s.body, "restored");
@@ -663,13 +740,15 @@ async function fakeIdentityRestore(s: Sent): Promise<Answer> {
       },
     };
   const again = subject === "again";
+  const provider = field(s.body, "provider");
   return {
     status: again ? 200 : 201,
     body: {
-      provider: field(s.body, "provider"),
-      subject,
+      provider:
+        provider === "google" || provider === "oidc" ? provider : "github",
+      subject: String(subject),
       status: again ? "already" : "linked",
-    },
+    } satisfies Service.IdentityRestored,
   };
 }
 
@@ -711,7 +790,7 @@ async function fakeAuth(
             lastUsedAt: 2,
           },
         ],
-      },
+      } satisfies Service.IdentityList,
     };
   if (s.method === "GET" && s.path === "/service/signin/info") {
     const opened = await claimsOr(s, "auth", {
@@ -747,7 +826,10 @@ async function fakeAuth(
       };
     return {
       status: 201,
-      body: { accountId: MADE_ACCOUNT_ID, login: field(s.body, "login") },
+      body: {
+        accountId: MADE_ACCOUNT_ID,
+        login: String(field(s.body, "login")),
+      } satisfies Service.AccountCreated,
     };
   }
   return { status: 404, body: { message: "Not Found" } };
@@ -761,13 +843,17 @@ const SIGN_IN_INFO = {
   claimOpen: false,
   plans: null,
   billing: false,
-};
+} satisfies Service.SignInInfo;
 
 /** The account auth's fake makes. */
 const MADE_ACCOUNT_ID = 701;
 
 /** An agent as the Account fake knows it: `name` under `owner`. */
-const agentKey = (owner: string, ownerId: number, name: string) => ({
+const agentKey = (
+  owner: string,
+  ownerId: number,
+  name: string,
+): Agents.Key => ({
   accountId: 2 ** 40 + 77,
   ownerId,
   name,
@@ -803,7 +889,7 @@ function fakePitr(s: Sent): Answer | undefined {
     body: {
       bookmark: typeof at === "number" ? "at-" + String(at) : "b",
       undo: "undo-b",
-    },
+    } satisfies PitrAnswer,
   };
 }
 
@@ -811,47 +897,44 @@ function fakePitr(s: Sent): Answer | undefined {
 function fakeAdminAccount(s: Sent): Answer | undefined {
   const id = Number(s.name.replace(/^\D+/, ""));
   const agent = id === SCOUT_ID;
+  const account: Account.Val = agent
+    ? {
+        accountId: id,
+        login: "mona/scout",
+        type: "Bot",
+        ownerId: 101,
+        name: "Scout",
+        bio: "",
+        siteAdmin: false,
+        createdAt: 5,
+        revokedAt: null,
+        retiredAt: null,
+      }
+    : {
+        accountId: 101,
+        login: "mona",
+        type: "User",
+        ownerId: null,
+        name: "Mona",
+        bio: "octo",
+        siteAdmin: true,
+        createdAt: 1,
+        revokedAt: null,
+        retiredAt: null,
+      };
   // GET /whoami: the account as GET / gives it, and an agent's current session (s-1).
-  if (s.method === "GET" && s.path === "/whoami") {
-    const account = fakeAdminAccount({ ...s, path: "/" });
+  if (s.method === "GET" && s.path === "/whoami")
     return {
       status: 200,
       body: {
-        account: account?.body,
-        session: agent ? { id: "s-1" } : null,
+        account,
+        session: agent ? { ...SESSION_FIXTURES.start.answer, id: "s-1" } : null,
         budget: null,
-      },
+        grant: null,
+      } satisfies Account.WhoAmI,
     };
-  }
   if (s.method === "GET" && s.path === "/")
-    return {
-      status: 200,
-      body: agent
-        ? {
-            accountId: id,
-            login: "mona/scout",
-            type: "Bot",
-            ownerId: 101,
-            name: "Scout",
-            bio: "",
-            siteAdmin: false,
-            createdAt: 5,
-            revokedAt: null,
-            retiredAt: null,
-          }
-        : {
-            accountId: 101,
-            login: "mona",
-            type: "User",
-            ownerId: null,
-            name: "Mona",
-            bio: "octo",
-            siteAdmin: true,
-            createdAt: 1,
-            revokedAt: null,
-            retiredAt: null,
-          },
-    };
+    return { status: 200, body: account satisfies Account.View };
   if (s.method === "GET" && s.path === "/rate")
     return {
       status: 200,
@@ -862,20 +945,23 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           writesPerMinute: null,
           writesPerHour: null,
         },
-        state: {},
-      },
+        state: rateState(null),
+      } satisfies Rate.View,
     };
   if (s.method === "PUT" && s.path === "/rate")
-    return { status: 200, body: { caps: field(s.body, "caps"), state: {} } };
+    return {
+      status: 200,
+      body: { caps: rateCaps(field(s.body, "caps")), state: rateState(null) },
+    };
   if (s.method === "GET" && s.path === "/caps")
     return { status: 200, body: capsView({}) };
   if (s.method === "PUT" && s.path === "/caps") {
     const caps = field(s.body, "caps");
-    const set: Record<string, number | null> = {};
+    const set: Partial<Record<Caps.Name, number | null>> = {};
     const given: [string, unknown][] =
       typeof caps === "object" && caps !== null ? Object.entries(caps) : [];
     for (const [k, v] of given)
-      if (typeof v === "number" || v === null) set[k] = v;
+      if (isCapName(k) && (typeof v === "number" || v === null)) set[k] = v;
     const reason = field(s.body, "reason");
     return {
       status: 200,
@@ -890,10 +976,10 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         creatorId: 101,
         chain: [101],
         ownerId: 101,
-        retiredAt: null,
+        retired: null,
         cascade: null,
         stopped: null,
-      },
+      } satisfies Agents.Tree,
     };
   if (s.method === "GET" && s.path === "/grant")
     return {
@@ -908,7 +994,15 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           makesRepos: false,
         },
         version: 3,
-      },
+        covers: {
+          scopes: { contents: "write" },
+          repos: [501, 777],
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          makesRepos: false,
+        },
+      } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")
     return {
@@ -932,7 +1026,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           reason: "bought",
           changedAt: 0,
         },
-      },
+      } satisfies Plan.Usage,
     };
   if (s.method === "PUT" && s.path === "/plan")
     return { status: 200, body: { plan: field(s.body, "plan") } };
@@ -941,36 +1035,38 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
 
 /** auth's GET /caps answer, the caps in `set` changed by the world's administrator. */
 function capsView(
-  set: Readonly<Record<string, number | null>>,
+  set: Partial<Readonly<Record<Caps.Name, number | null>>>,
   reason: string | null = null,
-) {
-  const defaults: Readonly<Record<string, number>> = {
-    organizations: 10,
-    agents: 500,
-    tokens: 500,
-    runners: 100,
-    repositories: 1_000,
-    requests: 100_000,
-  };
-  const changes = Object.entries(set).map(([name, cap]) => ({
-    name,
-    cap,
-    byId: 103,
-    byLogin: "ada",
-    reason,
-    at: Date.UTC(2026, 11, 15),
-  }));
+): Caps.View {
+  const changes: Caps.Change[] = CAP_NAMES.flatMap((name) => {
+    const cap = set[name];
+    return cap === undefined
+      ? []
+      : [
+          {
+            name,
+            cap,
+            byId: 103,
+            byLogin: "ada",
+            reason,
+            at: Date.UTC(2026, 11, 15),
+          },
+        ];
+  });
+  const entry = (name: Caps.Name): Caps.Entry => ({
+    cap: set[name] ?? CAP_DEFAULTS[name],
+    default: CAP_DEFAULTS[name],
+    changed: changes.find((c) => c.name === name) ?? null,
+  });
   return {
-    caps: Object.fromEntries(
-      Object.entries(defaults).map(([name, d]) => [
-        name,
-        {
-          cap: set[name] ?? d,
-          default: d,
-          changed: changes.find((c) => c.name === name) ?? null,
-        },
-      ]),
-    ),
+    caps: {
+      organizations: entry("organizations"),
+      agents: entry("agents"),
+      tokens: entry("tokens"),
+      runners: entry("runners"),
+      repositories: entry("repositories"),
+      requests: entry("requests"),
+    },
     changes,
   };
 }
@@ -1004,9 +1100,9 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
-  const token = {
+  const token: Credential.TokenCreated = {
     token: "ghp_agentnew",
-    view: { expiresAt: 2_000_000_000_000 },
+    view: { ...TOKEN_VIEW, expiresAt: 2_000_000_000_000 },
   };
   if (s.method === "POST" && s.path === "/agents")
     return {
@@ -1015,7 +1111,7 @@ function fakeAccount(s: Sent): Answer {
         agent: agentKey("owner", 0, String(field(s.body, "name"))),
         chain: [101],
         token,
-      },
+      } satisfies Agents.Created,
     };
   // The owner's agents, a page by name: scout, made by its owner (an agent asks by creator).
   if (s.method === "GET" && s.path.startsWith("/agents?"))
@@ -1029,14 +1125,14 @@ function fakeAccount(s: Sent): Answer {
             createdAt: Date.UTC(2026, 11, 1),
             creatorId: 101,
             creatorLeft: false,
-            session: { state: "none", since: null },
+            session: { state: "none", since: null, session: null },
             usage: null,
             budget: null,
           },
         ],
         next: null,
         total: 1,
-      },
+      } satisfies Agents.Page,
     };
   const m = /^\/agents\/([^/]+)$/.exec(s.path);
   if (s.method === "GET" && m?.[1] !== undefined)
@@ -1048,11 +1144,15 @@ function fakeAccount(s: Sent): Answer {
       body: {
         accountId: 101,
         login: "mona",
-        name: field(s.body, "name") ?? "",
-        bio: field(s.body, "bio") ?? "",
+        type: "User",
+        ownerId: null,
+        name: textOf(field(s.body, "name")),
+        bio: textOf(field(s.body, "bio")),
         siteAdmin: field(s.body, "siteAdmin") === true,
         createdAt: 0,
-      },
+        revokedAt: null,
+        retiredAt: null,
+      } satisfies Account.Val,
     };
   if (s.method === "POST" && s.path === "/tokens/full")
     return {
@@ -1060,15 +1160,15 @@ function fakeAccount(s: Sent): Answer {
       body: {
         token: "ghp_impersonated1",
         view: {
+          ...TOKEN_VIEW,
           accountId: 0,
           tokenId: "t1",
-          kind: "p",
           name: String(field(s.body, "name")),
           full: true,
           createdAt: 1_700_000_000_000,
           expiresAt: 1_707_776_000_000,
         },
-      },
+      } satisfies Credential.TokenCreated,
     };
   if (s.method === "POST" && s.path === "/tokens")
     return {
@@ -1076,14 +1176,14 @@ function fakeAccount(s: Sent): Answer {
       body: {
         token: "ghp_impersonated1",
         view: {
+          ...TOKEN_VIEW,
           accountId: 0,
           tokenId: "t1",
-          kind: "pat",
           name: String(field(s.body, "name")),
           full: true,
           createdAt: 1_700_000_000_000,
         },
-      },
+      } satisfies Credential.TokenCreated,
     };
   // A restored agent's grant, set once by a site administrator: agent 2^40+2 has one set already.
   if (s.method === "PUT" && s.path === "/grant") {
@@ -1095,7 +1195,10 @@ function fakeAccount(s: Sent): Answer {
           message: "This agent's grant is set; its owner changes it",
         },
       };
-    return { status: 200, body: { version: 1, grant: field(s.body, "grant") } };
+    return {
+      status: 200,
+      body: { version: 1, grant: grantOf(field(s.body, "grant")) },
+    };
   }
   // A site administrator's agent rebuilt from a backup, at its owner (S(api, admin) in tests'
   // claims): `taken` is a name held; the report says what the body asked.
@@ -1114,32 +1217,129 @@ function fakeAccount(s: Sent): Answer {
         token: field(s.body, "token") === true ? token : null,
         report: {
           creator: field(s.body, "creator") === null ? "none" : "ok",
-          grant: grant === null ? "none" : grant,
+          grant: grant === "pending" || grant === "empty" ? grant : "none",
         },
-      },
+      } satisfies Agents.Rebuilt,
     };
   }
   if (s.method === "POST" && s.path === "/revoke")
-    return { status: 200, body: { started: true } };
+    return {
+      status: 200,
+      body: {
+        accountId: Number(s.name.replace(/^\D+/, "")),
+        revokedAt: 1_700_000_000_000,
+      } satisfies Agents.Revoked,
+    };
   if (s.method === "POST" && s.path === "/retire")
     return { status: 204, body: null };
   if (s.method === "POST" && s.path === "/tokens/replace")
     return {
       status: 201,
-      body: { agent: agentKey("acceptance", 1, "w"), token },
+      body: {
+        agent: agentKey("acceptance", 1, "w"),
+        token,
+      } satisfies Agents.Replaced,
     };
   if (s.method === "POST" && s.path === "/restore")
     return {
       status: 200,
-      body: { agent: agentKey("acceptance", 1, "w"), token },
+      body: {
+        agent: agentKey("acceptance", 1, "w"),
+        token,
+      } satisfies Agents.Restored,
     };
   return NOT_FOUND;
+}
+
+/** A fine-grained token's view, as auth's contract fixture gives it; each answer changes what it shows. */
+const TOKEN_VIEW: Credential.View =
+  CREDENTIAL_FIXTURES.makeAFineGrainedToken.answer.view;
+
+/** PUT /grant's grant, as auth stores it: null is none; anything else is read field by field. */
+function grantOf(v: unknown): Agents.Grant | null {
+  if (typeof v !== "object" || v === null) return null;
+  const list = <T>(x: unknown, each: (e: unknown) => e is T): T[] | null =>
+    Array.isArray(x) && x.every(each) ? x : null;
+  const isNumber = (e: unknown): e is number => typeof e === "number";
+  const isString = (e: unknown): e is string => typeof e === "string";
+  const scopes = field(v, "scopes");
+  const expiresAt = field(v, "expiresAt");
+  return {
+    scopes:
+      typeof scopes === "object" && scopes !== null
+        ? Object.fromEntries(
+            Object.entries(scopes).filter(
+              (e): e is [string, "read" | "write"] =>
+                e[1] === "read" || e[1] === "write",
+            ),
+          )
+        : {},
+    repos:
+      field(v, "repos") === "all"
+        ? "all"
+        : (list(field(v, "repos"), isNumber) ?? []),
+    refs: list(field(v, "refs"), isString),
+    paths: list(field(v, "paths"), isString),
+    expiresAt: typeof expiresAt === "number" ? expiresAt : null,
+    makesRepos: field(v, "makesRepos") === true,
+  };
+}
+
+/** A body's `owner` as repo's create routes take it, `{id}`: its id, or 0 for anything else. */
+function ownerIdOf(owner: unknown): number {
+  const id = field(owner, "id");
+  return typeof id === "number" ? id : 0;
+}
+
+/** A member's role as asked: an owner, or a member for anything else. */
+const memberRoleOf = (v: unknown): Reach.MemberRole =>
+  v === "owner" ? "owner" : "member";
+
+/** A repository role as asked, or read for anything else. */
+function repoRoleOf(v: unknown): Reach.Role {
+  return v === "triage" || v === "write" || v === "maintain" || v === "admin"
+    ? v
+    : "read";
+}
+
+/** A grant's limit (refs or paths) as asked: `kept` when left out, null lifting it. */
+function limitOf(
+  v: unknown,
+  kept: readonly string[] | null,
+): readonly string[] | null {
+  if (v === undefined) return kept;
+  return Array.isArray(v) ? v.filter((e) => typeof e === "string") : null;
+}
+
+/** POST /reach/invitations's answer to `asked`: invitation 12, made by mona. */
+function invitationOf(asked: unknown): Reach.Invitation {
+  const repoId = field(asked, "repoId");
+  const inviteeId = field(asked, "inviteeId");
+  const role = field(asked, "role");
+  return {
+    kind: field(asked, "kind") === "org" ? "org" : "repo",
+    repoId: typeof repoId === "number" ? repoId : null,
+    inviteeId: typeof inviteeId === "number" ? inviteeId : 0,
+    role: role === "owner" || role === "member" ? role : repoRoleOf(role),
+    refs: limitOf(field(asked, "refs"), null),
+    paths: limitOf(field(asked, "paths"), null),
+    inviteId: 12,
+    invitedBy: 101,
+    createdAt: 1_700_000_000_000,
+    expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+  };
 }
 
 /** What a fake answers for a route it doesn't have. */
 const NOT_FOUND: Answer = { status: 404, body: { message: "Not Found" } };
 
 // ---- repo ----
+
+/** RepoService's answer to POST /code/:action for action `A`, as repo's code client reads it. */
+type CodeAnswer<A extends CodeReadRequest["action"]> = Extract<
+  Awaited<ReturnType<typeof codeRead<A>>>,
+  { ok: true }
+>;
 
 /** The repository repo's fake makes. */
 const NEW_REPO_ID = 601;
@@ -1189,11 +1389,15 @@ function fakeCode(s: Sent): Answer | undefined {
               object: { sha: "c".repeat(40), type: "commit" },
               signature: null,
             },
-          },
+          } satisfies CodeAnswer<"gitTag">,
         }
       : {
           status: 200,
-          body: { ok: false, status: 404, value: { error: "Not Found" } },
+          body: {
+            ok: false,
+            status: 404,
+            value: { error: "Not Found" },
+          } satisfies CodeFailed,
         };
   if (action === "log") {
     const after = field(params, "after");
@@ -1203,7 +1407,10 @@ function fakeCode(s: Sent): Answer | undefined {
       typeof after === "string" ? all.findIndex((c) => c.oid === after) + 1 : 0;
     return {
       status: 200,
-      body: { ok: true, value: all.slice(from, from + limit) },
+      body: {
+        ok: true,
+        value: all.slice(from, from + limit),
+      } satisfies CodeAnswer<"log">,
     };
   }
   if (action === "contents")
@@ -1222,7 +1429,7 @@ function fakeCode(s: Sent): Answer | undefined {
           ref: "refs/heads/main",
           commit: "c".repeat(40),
         },
-      },
+      } satisfies CodeAnswer<"contents">,
     };
   if (action === "readme")
     return {
@@ -1233,10 +1440,14 @@ function fakeCode(s: Sent): Answer | undefined {
           html: "<h1>Kiosk</h1>",
           truncated: false,
           path: "README.md",
+          name: "README.md",
+          oid: "a".repeat(40),
+          size: 8,
+          markup: "markdown",
           ref: "refs/heads/main",
           commit: "c".repeat(40),
         },
-      },
+      } satisfies CodeAnswer<"readme">,
     };
   if (action === "archive")
     return {
@@ -1265,7 +1476,11 @@ function fakeCode(s: Sent): Answer | undefined {
   }
   return {
     status: 200,
-    body: { ok: false, status: 404, value: { error: "not found" } },
+    body: {
+      ok: false,
+      status: 404,
+      value: { error: "not found" },
+    } satisfies CodeFailed,
   };
 }
 
@@ -1275,7 +1490,15 @@ function runningAnswer(s: Sent, job: number, rest: string): Answer | undefined {
     case "POST ":
       return { status: 200, body: { asked: s.method + " " + s.path } };
     case "POST /log":
-      return { status: 200, body: { id: job, log: "stored" } };
+      return {
+        status: 200,
+        body: {
+          ...checkRun("a".repeat(40), "test"),
+          checkId: job,
+          kind: "job",
+          log: "stored",
+        } satisfies Ci.CheckVal,
+      };
     case "POST /log/parts/0":
       return { status: 204, body: null };
     case "PUT /summary":
@@ -1378,7 +1601,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         ],
         cursor: "older",
         tail: null,
-      },
+      } satisfies Reads.EventsAnswer,
     };
   }
   // A pull request's files and commits (POST /code/diff and /code/compare with `pull`): 31 files
@@ -1388,20 +1611,23 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     s.path === "/code/diff" &&
     field(s.body, "pull") !== undefined
   ) {
-    const params = (field(s.body, "params") ?? {}) as Record<string, unknown>;
-    const page = Number(params["page"] ?? 1);
-    const perPage = Number(params["perPage"] ?? 100);
-    const all = Array.from({ length: 31 }, (_, i) => ({
-      path: "f" + String(i).padStart(2, "0"),
-      oldPath: null,
-      status: "modified",
-      additions: 1,
-      deletions: 1,
-      changes: 2,
-      binary: false,
-      patch: "@@ -1 +1 @@\n-x\n+y",
-      sha: "d".repeat(40),
-    }));
+    const params = field(s.body, "params");
+    const page = Number(field(params, "page") ?? 1);
+    const perPage = Number(field(params, "perPage") ?? 100);
+    const all = Array.from(
+      { length: 31 },
+      (_, i): CodeAnswer<"diff">["value"]["files"][number] => ({
+        path: "f" + String(i).padStart(2, "0"),
+        oldPath: null,
+        status: "modified",
+        additions: 1,
+        deletions: 1,
+        changes: 2,
+        binary: false,
+        patch: "@@ -1 +1 @@\n-x\n+y",
+        sha: "d".repeat(40),
+      }),
+    );
     return {
       status: 200,
       body: {
@@ -1411,7 +1637,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           files: all.slice((page - 1) * perPage, page * perPage),
           totalFiles: all.length,
         },
-      },
+      } satisfies CodeAnswer<"diff">,
     };
   }
   if (
@@ -1422,6 +1648,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
     const commit = (oid: string, parents: string[]) => ({
       oid,
+      tree: "d".repeat(40),
       parents,
       author: sig,
       committer: sig,
@@ -1454,7 +1681,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           filesTruncated: false,
           totalFiles: null,
         },
-      },
+      } satisfies CodeAnswer<"compare">,
     };
   }
   // A pull request as text (POST /code/rawdiff with `pull`): pull 5's diff, streamed with its head's
@@ -1468,7 +1695,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           ok: false,
           status: 406,
           value: { error: "too_large", files: 301, maxFiles: 300 },
-        },
+        } satisfies CodeFailed,
       };
     return {
       status: 200,
@@ -1482,12 +1709,20 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (s.method === "GET" && s.path.startsWith("/reads/search?"))
     return {
       status: 200,
-      body: { repos: [], cursor: null, total: { count: 0, capped: false } },
+      body: {
+        repos: [],
+        cursor: null,
+        total: { count: 0, capped: false },
+      } satisfies Reads.SearchAnswer,
     };
   if (s.method === "GET" && s.path.startsWith("/reads/reviews?"))
     return {
       status: 200,
-      body: { reviews: [], cursor: null, total: { count: 0, capped: false } },
+      body: {
+        reviews: [],
+        cursor: null,
+        total: { count: 0, capped: false },
+      } satisfies Reads.ReviewsAnswer,
     };
   if (s.method === "POST" && s.path === "/code/searchCommits")
     return {
@@ -1500,12 +1735,18 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           items: [],
           indexed: "c".repeat(40),
         },
-      },
+      } satisfies CodeAnswer<"searchCommits">,
     };
   // The code index's status: acceptance/hidden is one the caller can't read.
   if (s.method === "POST" && s.path === "/code/searchIndex")
     return JSON.stringify(s.body).includes('"name":"hidden"')
-      ? { status: 200, body: { ok: false, status: 404, message: "not found" } }
+      ? {
+          status: 200,
+          body: {
+            refused: "not-found",
+            message: "not found",
+          } satisfies Refused,
+        }
       : {
           status: 200,
           body: {
@@ -1518,7 +1759,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
               bytes: 150,
               stats: null,
             },
-          },
+          } satisfies CodeAnswer<"searchIndex">,
         };
   if (s.method === "POST" && s.path === "/code/search")
     return {
@@ -1532,7 +1773,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           indexed: "c".repeat(40),
           behind: false,
         },
-      },
+      } satisfies CodeAnswer<"search">,
     };
   const code = fakeCode(s);
   if (code !== undefined) return code;
@@ -1540,7 +1781,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   // reads it.
   if (s.method === "POST" && s.path === "/reads/readable") {
     const ids = field(s.body, "ids");
-    const pin = {
+    const pin: Reads.ReadableAnswer["found"][number]["repo"] = {
       repoId: 501,
       name: "pin",
       ownerId: 1,
@@ -1567,7 +1808,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           )
             ? [{ asked: "acceptance/pin", repo: pin }]
             : [],
-      },
+      } satisfies Reads.ReadableAnswer,
     };
   }
   // A running job's calls about itself, on its report claims: answered once they are that job's.
@@ -1615,7 +1856,13 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     if (s.method === "POST" && /^\/imports\/[^/]+\/[^/]+$/.test(s.path))
       return {
         status: 201,
-        body: { id, size: 4, partSize: 64 << 20, parts: 1, direct: false },
+        body: {
+          id,
+          size: 4,
+          partSize: 64 << 20,
+          parts: 1,
+          direct: false,
+        } satisfies Awaited<ReturnType<typeof ImportsClient.start>>,
       };
     if (s.method === "GET" && s.path.endsWith("/parts/1"))
       return {
@@ -1626,7 +1873,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         },
       };
     if (s.method === "PUT" && s.path.endsWith("/parts/1"))
-      return { status: 200, body: { partNumber: 1, etag: "e1" } };
+      return {
+        status: 200,
+        body: { partNumber: 1, etag: "e1" } satisfies Awaited<
+          ReturnType<typeof ImportsClient.putPart>
+        >,
+      };
     if (s.method === "POST" && s.path.endsWith("/complete"))
       return {
         status: 409,
@@ -1638,19 +1890,44 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (s.path.startsWith("/export/")) {
     const exporting = await exportClaimsOr(s);
     if (isAnswer(exporting)) return exporting;
-    const id = "00000000-0000-4000-8000-000000000002";
-    if (s.method === "POST") return { status: 201, body: { id, format: 2 } };
+    // The pin's snapshot: one table, one pack, nothing removed.
+    const manifest: Awaited<ReturnType<typeof ExportClient.start>> = {
+      format: 2,
+      id: "00000000-0000-4000-8000-000000000002",
+      repo: {
+        id: 501,
+        full_name: "acceptance/pin",
+        visibility: "public",
+        default_branch: "main",
+      },
+      exported_at: "2026-12-15T00:00:00.000Z",
+      migrations: [],
+      tables: [{ name: "refs", columns: ["name"], rows: 1, ids: {} }],
+      packs: [{ key: "{key}/p.pack", r2: "r501/p.pack", bytes: 4, objects: 1 }],
+      prefixes: [],
+      not_exported: {},
+    };
+    if (s.method === "POST") return { status: 201, body: manifest };
     if (s.method === "DELETE") return { status: 200, body: {} };
     if (s.path.includes("/tables/"))
       return {
         status: 200,
-        body: { columns: ["name"], rows: [["main"]], next: null },
+        body: {
+          columns: ["name"],
+          rows: [["main"]],
+          next: null,
+        } satisfies Awaited<ReturnType<typeof ExportClient.page>>,
       };
     if (/\/objects(\?|$)/.test(s.path))
-      return { status: 200, body: { objects: [], cursor: null } };
+      return {
+        status: 200,
+        body: { objects: [], cursor: null } satisfies Awaited<
+          ReturnType<typeof ExportClient.objects>
+        >,
+      };
     if (/\/object(\?|$)/.test(s.path))
       return { status: 200, body: null, text: "PACK" };
-    return { status: 200, body: { id, format: 2 } };
+    return { status: 200, body: manifest };
   }
   // Restore, on S(api, export) on the caller's seal (or S(api, admin)): each answer as RepoService's.
   if (s.path.startsWith("/restore/")) {
@@ -1670,11 +1947,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       status: 202,
       body: {
         repoId: 501,
-        name: field(s.body, "name"),
-        owner: field(s.body, "owner"),
+        name: textOf(field(s.body, "name")),
+        owner: { id: ownerIdOf(field(s.body, "owner")) },
         parentId: 501,
         networkId: 501,
-      },
+      } satisfies Forks.Created,
     };
   }
   if (s.method !== "POST" || s.path !== "/repos")
@@ -1684,7 +1961,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (!isAnswer(creating))
     return {
       status: 201,
-      body: { repoId: 501, name: field(s.body, "name"), owner: { id: 1 } },
+      body: {
+        repoId: 501,
+        name: textOf(field(s.body, "name")),
+        owner: { id: 1 },
+      } satisfies Repo.Created,
     };
   // The acceptance administrator's, or a site administrator's for a restore.
   const restoring = await claimsOr(s, "repo", EXPORT_ADMIN);
@@ -1702,7 +1983,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     return { status: 409, body: { type: "restorable", message: "restore it" } };
   return {
     status: 201,
-    body: { repoId: NEW_REPO_ID, name, owner: field(s.body, "owner") },
+    body: {
+      repoId: NEW_REPO_ID,
+      name: textOf(name),
+      owner: { id: ownerIdOf(field(s.body, "owner")) },
+    } satisfies Repo.Created,
   };
 }
 
@@ -1716,7 +2001,10 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
   if (s.method === "POST" && s.path === "/reach/members/which") {
     const ids = field(s.body, "ids");
     return Array.isArray(ids) && ids.includes(102)
-      ? { status: 200, body: { members: [102], owners: [] } }
+      ? {
+          status: 200,
+          body: { members: [102], owners: [] } satisfies Reach.WhichAnswer,
+        }
       : NOT_FOUND;
   }
   if (s.method === "GET" && s.path.startsWith("/reach/members?"))
@@ -1727,7 +2015,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: null,
         cursor: null,
         total: 1,
-      },
+      } satisfies Reach.MembersAnswer,
     };
   const restored = /^\/reach\/members\/(\d+)\/restore$/.exec(s.path);
   if (s.method === "PUT" && restored !== null)
@@ -1735,9 +2023,9 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
       status: 200,
       body: {
         accountId: Number(restored[1]),
-        role: field(s.body, "role"),
+        role: memberRoleOf(field(s.body, "role")),
         state: "active",
-      },
+      } satisfies Reach.Member,
     };
   if (s.method === "GET" && s.path.startsWith("/reach/teams?"))
     return {
@@ -1746,7 +2034,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         teams: [{ teamId: 7, slug: "core", name: "Core", members: 1 }],
         next: null,
         total: 1,
-      },
+      } satisfies Reach.TeamsAnswer,
     };
   if (s.method === "POST" && s.path === "/reach/teams/which") {
     const slugs = field(s.body, "slugs");
@@ -1759,7 +2047,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
           (Array.isArray(ids) && ids.includes(7))
             ? [{ slug: "core", teamId: 7, name: "Core" }]
             : [],
-      },
+      } satisfies Reach.TeamsWhichAnswer,
     };
   }
   if (s.method === "POST" && s.path === "/reach/teams")
@@ -1767,10 +2055,10 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
       status: 201,
       body: {
         teamId: 8,
-        slug: field(s.body, "slug"),
-        name: field(s.body, "name"),
+        slug: textOf(field(s.body, "slug")),
+        name: textOf(field(s.body, "name")),
         members: 0,
-      },
+      } satisfies Reach.Team,
     };
   // GitHub's PUT /orgs/:org/memberships/:username: an invitation for someone not yet a member.
   const put = /^\/reach\/members\/(\d+)$/.exec(s.path);
@@ -1779,9 +2067,9 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
       status: 200,
       body: {
         accountId: Number(put[1]),
-        role: field(s.body, "role"),
+        role: memberRoleOf(field(s.body, "role")),
         state: "pending",
-      },
+      } satisfies Reach.Member,
     };
   if (s.method === "GET" && s.path.startsWith("/reach/team-slugs/core/repos"))
     return {
@@ -1801,10 +2089,16 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
           },
         ],
         next: 501,
-      },
+      } satisfies Reach.TeamReposAnswer,
     };
   if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
-    return { status: 200, body: { accountIds: [101], next: null } };
+    return {
+      status: 200,
+      body: {
+        accountIds: [101],
+        next: null,
+      } satisfies Reach.TeamMembersAnswer,
+    };
   if (s.method === "DELETE" && s.path === "/reach/teams/7")
     return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.
@@ -1851,8 +2145,18 @@ async function fakeTenant(
             lastPushAt: Date.UTC(2026, 11, 2),
             repos: 2,
             shared: [],
+            sharedMore: false,
+            // Asleep after a failed turn, with Claude Code's words.
+            now: {
+              session: "s-1",
+              moment: "failed",
+              why: "turn",
+              until: null,
+              detail: "API Error: 529 overloaded",
+              at: Date.UTC(2026, 11, 3),
+            },
           })),
-      },
+      } satisfies Feed.AgentsAnswer,
     };
   // What an agent said, was told, pushed and had done to it (timeline-ops.ts): mona/scout's, one of each.
   if (s.path.startsWith("/timeline")) {
@@ -1874,6 +2178,8 @@ async function fakeTenant(
             toKind: "agent",
             text: "Move the carriers first.",
             session: null,
+            steering: true,
+            heard: { at: at + 3, session: "s-1" },
           },
           {
             id: "p501.9",
@@ -1913,7 +2219,10 @@ async function fakeTenant(
         ],
         next: null,
         retainedSince: 0,
-      },
+        // One agent's whole read counts its unheard notes (timeline-ops.ts).
+        unheard:
+          s.path.includes("accountId=") && !s.path.includes("with=") ? 1 : null,
+      } satisfies Timeline.Page,
     };
   }
   // What agents said they were on (statuses-ops.ts): mona/scout's one status.
@@ -1926,13 +2235,25 @@ async function fakeTenant(
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       assuming: ["One server runs it; I haven't checked."],
-      answered: [
-        { n: 1, at: Date.UTC(2026, 11, 3), path: "decisions/one-server.md" },
-      ],
+      answered: [{ n: 1, at: Date.UTC(2026, 11, 3) }],
       removed: null,
+      sessionNow: {
+        moment: "waiting",
+        why: "limit",
+        until: Date.UTC(2026, 11, 3, 1),
+        at: Date.UTC(2026, 11, 3),
+      },
+      agentNow: null,
     };
     if (s.method === "DELETE") return { status: 204, body: null };
-    if (s.method === "POST") return { status: 201, body: said };
+    if (s.method === "POST")
+      return {
+        status: 201,
+        body: {
+          ...said,
+          dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
+        },
+      };
     return {
       status: 200,
       body: s.path.startsWith("/statuses/latest")
@@ -1976,7 +2297,7 @@ async function fakeTenant(
         body: {
           team: { teamId: 3, slug: "core", name: "Core", members: 2 },
           role: "write",
-        },
+        } satisfies Awaited<ReturnType<typeof teamGrantBySlug>>,
       };
     return { status: 204, body: null };
   }
@@ -1987,7 +2308,10 @@ async function fakeTenant(
   )
     return {
       status: 200,
-      body: { accountIds: [SCOUT_ID, 2 ** 40 + 999_999], next: null },
+      body: {
+        accountIds: [SCOUT_ID, 2 ** 40 + 999_999],
+        next: null,
+      } satisfies Reach.ShutOutAnswer,
     };
   // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
   const direct = /^\/reach\/repos\/\d+\/grants(\?.*)?$/.exec(s.path);
@@ -2000,7 +2324,7 @@ async function fakeTenant(
               { accountId: 101, role: "admin", refs: null, paths: null },
             ],
             next: null,
-          },
+          } satisfies Reach.GrantsAnswer,
         }
       : {
           status: 200,
@@ -2015,7 +2339,7 @@ async function fakeTenant(
               { accountId: 9999, role: "read", refs: null, paths: null },
             ],
             next: 9999,
-          },
+          } satisfies Reach.GrantsAnswer,
         };
   // A repository's teams, two to the page: core (write), then docs (read).
   const teams = /^\/reach\/repos\/\d+\/teams(\?.*)?$/.exec(s.path);
@@ -2035,7 +2359,7 @@ async function fakeTenant(
               },
             ],
             next: null,
-          },
+          } satisfies Reach.RepoTeamsAnswer,
         }
       : {
           status: 200,
@@ -2050,7 +2374,7 @@ async function fakeTenant(
               },
             ],
             next: 3,
-          },
+          } satisfies Reach.RepoTeamsAnswer,
         };
   }
   const grant = /^\/reach\/access\/\d+\/(\d+)$/.exec(s.path);
@@ -2069,10 +2393,13 @@ async function fakeTenant(
           status: 200,
           // One already granted holds a limit on refs, which a change leaving it out keeps.
           body: {
-            refs: granted.includes(id) ? ["refs/heads/bot/**"] : null,
-            paths: null,
-            ...(s.body as object),
-          },
+            role: repoRoleOf(field(s.body, "role")),
+            refs: limitOf(
+              field(s.body, "refs"),
+              granted.includes(id) ? ["refs/heads/bot/**"] : null,
+            ),
+            paths: limitOf(field(s.body, "paths"), null),
+          } satisfies Reach.GrantPut,
         };
   }
   if (s.method === "DELETE" && grant !== null)
@@ -2088,13 +2415,7 @@ async function fakeTenant(
   if (s.method === "POST" && s.path === "/reach/invitations")
     return {
       status: 201,
-      body: {
-        ...(s.body as object),
-        inviteId: 12,
-        invitedBy: 101,
-        createdAt: 1_700_000_000_000,
-        expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
-      },
+      body: invitationOf(s.body) satisfies Reach.Invitation,
     };
   // The person's received invitations at their home, and the inviting Tenant's accept and decline.
   if (s.method === "GET" && s.path.startsWith("/views/invitations"))
@@ -2131,17 +2452,20 @@ async function fakeTenant(
           },
         ],
         cursor: null,
-      },
+      } satisfies Views.ReceivedAnswer,
     };
   // The orgs the person's home reads from: acceptance, as a member.
   if (s.method === "GET" && s.path === "/views/sources")
     return {
       status: 200,
-      body: { sources: [{ sourceId: 1, role: "member", lastSeq: 0 }] },
+      body: {
+        sources: [{ sourceId: 1, sig: null, epoch: 0, role: "member" }],
+        total: 1,
+      } satisfies Views.SourcesAnswer,
     };
   // A Tenant's open invitations: the org's to hubot, and pin's (501) to hubot.
   if (s.method === "GET" && s.path.startsWith("/reach/invitations?")) {
-    const all = [
+    const all: Reach.InvitationListed[] = [
       {
         inviteId: 13,
         kind: "org",
@@ -2176,21 +2500,23 @@ async function fakeTenant(
         invitations: all.filter((i) => kind === null || i.kind === kind),
         more: false,
         omitted: false,
-      },
+      } satisfies Reach.InvitationsAnswer,
     };
   }
   if (s.method === "POST" && s.path === "/reach/invitations/13/accept")
     return {
       status: 200,
-      body: { accountId: 102, role: "owner", state: "active" },
+      body: {
+        accountId: 102,
+        role: "owner",
+        state: "active",
+      } satisfies Reach.Member,
     };
   if (s.method === "DELETE" && s.path === "/reach/invitations/13")
     return { status: 204, body: null };
+  // A repository invitation accepted: the grant is made, and there is no membership to answer.
   if (s.method === "POST" && s.path === "/reach/invitations/12/accept")
-    return {
-      status: 200,
-      body: { accountId: 102, role: "member", state: "active" },
-    };
+    return { status: 204, body: null };
   if (s.method === "DELETE" && s.path === "/reach/invitations/12")
     return { status: 204, body: null };
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
@@ -2242,14 +2568,57 @@ const REPO_VIEW: Repo.View = {
   usage: null,
 };
 
+/** PATCH /'s answer: REPO_VIEW's repository with what `asked` changes, as the Repo edits it. */
+function editedRepo(asked: unknown): Repo.Val {
+  const was = REPO_VIEW.repo;
+  const text = (name: string, kept: string): string => {
+    const v = field(asked, name);
+    return typeof v === "string" ? v : kept;
+  };
+  const textOrNull = (name: string, kept: string | null): string | null => {
+    const v = field(asked, name);
+    return typeof v === "string" || v === null ? v : kept;
+  };
+  const visibility = field(asked, "visibility");
+  const settings = field(asked, "settings");
+  const flag = (name: keyof Repo.Settings): boolean => {
+    const v = field(settings, name);
+    return typeof v === "boolean" ? v : was.settings[name];
+  };
+  return {
+    ...was,
+    name: text("name", was.name),
+    description: textOrNull("description", was.description),
+    homepage: textOrNull("homepage", was.homepage),
+    defaultBranch: text("defaultBranch", was.defaultBranch),
+    visibility:
+      visibility === "public" ||
+      visibility === "private" ||
+      visibility === "internal"
+        ? visibility
+        : was.visibility,
+    settings: {
+      hasIssues: flag("hasIssues"),
+      hasProjects: flag("hasProjects"),
+      hasWiki: flag("hasWiki"),
+      archived: flag("archived"),
+      allowMergeCommit: flag("allowMergeCommit"),
+      allowSquashMerge: flag("allowSquashMerge"),
+      allowRebaseMerge: flag("allowRebaseMerge"),
+      allowAutoMerge: flag("allowAutoMerge"),
+      deleteBranchOnMerge: flag("deleteBranchOnMerge"),
+    },
+  };
+}
+
 /** A record page as the Repo object answers it: one branch listed of two, one project. */
-const RECORD_COMMIT = {
+const RECORD_COMMIT: RecordPage.Commit = {
   sha: "a".repeat(40),
   subject: "Plan the header",
   at: Date.UTC(2026, 11, 3),
   author: { accountId: 101, name: "Mona" },
 };
-const RECORD_SUMMARY = {
+const RECORD_SUMMARY: RecordPage.Summary = {
   pending: false,
   computedAt: Date.UTC(2026, 11, 3),
   config: {
@@ -2284,7 +2653,6 @@ const RECORD_SUMMARY = {
   branchesTotal: 2,
   branchesTruncated: true,
   activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "" }],
-  forYou: [],
   project: null,
   projects: [],
   projectsTotal: 0,
@@ -2297,7 +2665,7 @@ const RECORD_SUMMARY = {
 
 /** The Repo's projects list: the root and one project below it, a page with more past it. */
 /** A check's answer as repo's GET /packs/check/:id gives it once the check has ended. */
-const CHECKED = {
+const CHECKED: Omit<Extract<CheckState, { objects: number }>, "id"> = {
   objects: 7,
   roots: 1,
   missing_total: 1,
@@ -2307,7 +2675,7 @@ const CHECKED = {
 
 /** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
 /** A payer's places as its Tenant answers them. */
-const PLACES_STATE = {
+const PLACES_STATE: Places.State = {
   job: { places: 20, taken: 3, waiting: 1 },
   session: { places: 20, taken: 0, waiting: 0 },
 };
@@ -2335,11 +2703,12 @@ const RECLAIM_STATE: ReclaimState = {
   why: "next rewrites r7/1700000000000-a.pack: it holds unreachable bytes",
 };
 
-const RECORD_PROJECTS = {
+const RECORD_PROJECTS: RecordPage.ProjectList = {
   projects: [
     {
       path: "",
       name: "pin",
+      title: null,
       parent: null,
       statusPath: "STATUS.md",
       statusLine: null,
@@ -2352,6 +2721,7 @@ const RECORD_PROJECTS = {
     {
       path: "web",
       name: "web",
+      title: null,
       parent: "",
       statusPath: "web/STATUS.md",
       statusLine: "Shipping the header.",
@@ -2380,16 +2750,16 @@ async function fakeRepo(
     return hidden ? NOT_FOUND : { status: 200, body: REPO_VIEW };
   // The repository edited (the row as edited) or deleted, as the Repo answers them.
   if (s.method === "PATCH" && s.path === "/")
-    return {
-      status: 200,
-      body: { ...REPO_VIEW.repo, ...(s.body as Record<string, unknown>) },
-    };
+    return { status: 200, body: editedRepo(s.body) };
   if (s.method === "DELETE" && s.path === "/")
     return { status: 204, body: null };
   // What agents said about its issues (statuses-ops.ts).
   if (s.path.startsWith("/statuses")) {
     if (s.method === "POST")
-      return { status: 201, body: { visibility: "public" } };
+      return {
+        status: 201,
+        body: { visibility: "public" } satisfies Said.Readers,
+      };
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
       status: 200,
@@ -2408,11 +2778,18 @@ async function fakeRepo(
           },
         ],
         next: 4,
-      },
+      } satisfies Said.List,
     };
   }
   if (s.method === "GET" && s.path === "/issues/7")
-    return { status: 200, body: { number: 7, title: "Write the plan" } };
+    return {
+      status: 200,
+      body: {
+        ...COLLAB_FIXTURES.aPersonOpensAnIssue.answer,
+        number: 7,
+        title: "Write the plan",
+      } satisfies Issues.Val,
+    };
   if (
     s.method === "GET" &&
     (s.path === "/record" || s.path.startsWith("/record?"))
@@ -2429,7 +2806,23 @@ async function fakeRepo(
       ? NOT_FOUND
       : {
           status: 200,
-          body: { project: "", source: "issues/schema.yaml", text: "" },
+          body: {
+            project: "",
+            source: "issues/schema.yaml",
+            text: "",
+            writeTo: "issues",
+            state: {
+              key: "state",
+              values: ["open", "closed"],
+              closed: "closed",
+            },
+            rank: "rank",
+            parent: "parent",
+            due: "due",
+            start: "start",
+            sums: [],
+            warnings: [],
+          } satisfies RecordPage.Schema,
         };
   if (s.method === "GET" && s.path.startsWith("/record/counts"))
     return {
@@ -2441,7 +2834,7 @@ async function fakeRepo(
         keys_complete: true,
         issues_complete: true,
         pending: false,
-      },
+      } satisfies RecordPage.ValueCounts,
     };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
@@ -2453,11 +2846,20 @@ async function fakeRepo(
     return { status: 202, body: RECLAIM_STATE };
   // An administrator's connectivity check: started, then read by id (`done` has ended).
   if (s.method === "POST" && s.path === "/packs/check")
-    return { status: 202, body: { id: "c-1", running: true } };
+    return {
+      status: 202,
+      body: { id: "c-1", running: true } satisfies CheckStarted,
+    };
   if (s.method === "GET" && s.path === "/packs/check/c-1")
-    return { status: 202, body: { id: "c-1", running: true } };
+    return {
+      status: 202,
+      body: { id: "c-1", running: true } satisfies CheckState,
+    };
   if (s.method === "GET" && s.path === "/packs/check/done")
-    return { status: 200, body: { id: "done", ...CHECKED } };
+    return {
+      status: 200,
+      body: { id: "done", ...CHECKED } satisfies CheckState,
+    };
   // An administrator's expiry: what repo's route answers, the cutoff echoed.
   if (s.method === "POST" && s.path === "/refs/kept/expire") {
     const before = field(s.body, "before");
@@ -2466,7 +2868,7 @@ async function fakeRepo(
       body: {
         before: new Date(typeof before === "number" ? before : 0).toISOString(),
         kept: 2,
-      },
+      } satisfies Refs.KeptExpired,
     };
   }
   const pulls = fakePulls(s);
@@ -2482,9 +2884,9 @@ async function fakeRepo(
       status: 200,
       body: {
         mergeType: "none",
-        branch: field(s.body, "branch"),
+        branch: textOf(field(s.body, "branch")),
         parentId: 501,
-      },
+      } satisfies Forks.MergedUpstream,
     };
   // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
   if (s.method === "GET" && path === "/forks")
@@ -2501,7 +2903,7 @@ async function fakeRepo(
           },
         ],
         next: null,
-      },
+      } satisfies Forks.List,
     };
   // The ref log's pages (acceptance's whole-log format is answered elsewhere).
   if (
@@ -2525,10 +2927,11 @@ async function fakeRepo(
             chain: [],
             at: 0,
             kept: false,
+            replaced: false,
           },
         ],
         next: "6",
-      },
+      } satisfies Repo.Page<Repo.RefUpdate>,
     };
   if (s.method === "GET" && path === "/refs/kept/removed")
     return {
@@ -2545,10 +2948,10 @@ async function fakeRepo(
           },
         ],
         next: null,
-      },
+      } satisfies Repo.Page<Refs.KeptRemoval>,
     };
   if (s.method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(path))
-    return { status: 202, body: { removed: 1 } };
+    return { status: 202, body: { removed: 1 } satisfies Refs.KeptRemoved };
   if (s.method === "GET" && path === "/refs/kept")
     return {
       status: 200,
@@ -2567,7 +2970,7 @@ async function fakeRepo(
           },
         ],
         next: null,
-      },
+      } satisfies Repo.Page<Refs.KeptVal>,
     };
   // DELETE /refs?ref=: refs/heads/topic exists; any other ref doesn't.
   if (s.method === "DELETE" && path === "/refs") {
@@ -2575,7 +2978,7 @@ async function fakeRepo(
     return ref === "refs/heads/topic"
       ? {
           status: 200,
-          body: { ref, oid: "c".repeat(40), kept: 42 },
+          body: { ref, oid: "c".repeat(40), kept: 42 } satisfies Refs.Deleted,
         }
       : {
           status: 422,
@@ -2585,7 +2988,10 @@ async function fakeRepo(
   if (s.method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(path))
     return {
       status: 200,
-      body: { ref: field(s.body, "ref"), oid: "c".repeat(40) },
+      body: {
+        ref: textOf(field(s.body, "ref")),
+        oid: "c".repeat(40),
+      } satisfies Refs.KeptRestored,
     };
   // A commit (commits-http.ts): a path named gone.md isn't there; changed.md changed since its base.
   if (s.method === "POST" && s.path === "/commits") {
@@ -2613,7 +3019,7 @@ async function fakeRepo(
         tree: "d".repeat(40),
         old: "a".repeat(40),
         blobs: Object.fromEntries(paths.map((p) => [p, "b".repeat(40)])),
-      },
+      } satisfies Commits.Committed,
     };
   }
   const issues = fakeIssues(s);
@@ -2627,7 +3033,7 @@ function fakeWebhooks(s: Sent): Answer | undefined {
   if (!path.startsWith("/webhooks")) return undefined;
   const asked: unknown = s.body;
   const url = field(asked, "url");
-  const hook = {
+  const hook: Webhooks.Val = {
     repoId: 501,
     webhookId: 1,
     name: "web",
@@ -2644,7 +3050,7 @@ function fakeWebhooks(s: Sent): Answer | undefined {
     updatedAt: 0,
     version: "1",
   };
-  const summary = {
+  const summary: Webhooks.DeliverySummary = {
     repoId: 501,
     deliveryId: 1,
     guid: "0b1c2d3e-0000-4000-8000-000000000001",
@@ -2671,7 +3077,13 @@ function fakeWebhooks(s: Sent): Answer | undefined {
       : { status: 200, body: hook };
   if (path === "/webhooks/1/pings") return { status: 204, body: null };
   if (path === "/webhooks/1/deliveries")
-    return { status: 200, body: { items: [summary], next: "1" } };
+    return {
+      status: 200,
+      body: {
+        items: [summary],
+        next: "1",
+      } satisfies Repo.Page<Webhooks.DeliverySummary>,
+    };
   if (path === "/webhooks/1/deliveries/1")
     return {
       status: 200,
@@ -2684,72 +3096,87 @@ function fakeWebhooks(s: Sent): Answer | undefined {
         },
         response: { headers: {}, payload: "ok", cut: null },
         redeliverable: true,
-      },
+      } satisfies Webhooks.DeliveryVal,
     };
   if (path === "/webhooks/1/deliveries/1/attempts")
     return { status: 202, body: {} };
   return NOT_FOUND;
 }
 
+/** Who writes the fake's CI: the person. */
+const CI_CREATOR = { accountId: 101, ownerId: null };
+
+/** Check run 3 at `headOid`, named `name`, as the Repo answers it: completed, passing. */
+function checkRun(headOid: string, name: string): Ci.CheckVal {
+  return {
+    repoId: 501,
+    checkId: 3,
+    version: "1",
+    kind: "check",
+    runId: null,
+    attempt: null,
+    suiteId: 2,
+    key: null,
+    needs: [],
+    headOid,
+    headBranch: null,
+    name,
+    status: "completed",
+    conclusion: "success",
+    steps: [],
+    startedAt: null,
+    completedAt: null,
+    creator: CI_CREATOR,
+    detailsUrl: null,
+    externalId: null,
+    output: {
+      title: null,
+      summary: null,
+      text: null,
+      annotations: 0,
+      annotationsDropped: 0,
+    },
+    log: "none",
+    annotationsExpiredAt: null,
+    logExpiresAt: null,
+    logParts: 0,
+    workflowName: null,
+    runEvent: null,
+    summaryBytes: null,
+    waitsFor: null,
+    createdAt: 0,
+    updatedAt: 0,
+  };
+}
+
+/** A status's state as asked, or pending for anything else. */
+function statusState(v: unknown): Ci.StatusVal["state"] {
+  return v === "error" || v === "failure" || v === "success" ? v : "pending";
+}
+
 /** A Repo's check runs, statuses, protection rules and CI log retention, its writer the person. */
 function fakeCi(s: Sent): Answer | undefined {
-  const asked = (s.body ?? {}) as Record<string, unknown>;
-  const creator = { accountId: 101, ownerId: null };
+  const creator = CI_CREATOR;
   const listed = /^\/ci\/commits\/([0-9a-f]+)\/checks(\?|$)/.exec(s.path);
-  if (s.method === "GET" && listed !== null) {
-    const one = fakeCi({
-      ...s,
-      method: "POST",
-      path: "/ci/checks",
-      body: { headOid: listed[1], name: "test" },
-    });
-    return { status: 200, body: { items: [one?.body], next: "3", total: 2 } };
-  }
+  if (s.method === "GET" && listed !== null)
+    return {
+      status: 200,
+      body: {
+        items: [checkRun(listed[1] ?? "", "test")],
+        next: "3",
+        total: 2,
+      } satisfies CheckPage,
+    };
   if (s.method === "POST" && s.path === "/ci/checks")
     return {
       status: 201,
-      body: {
-        repoId: 501,
-        checkId: 3,
-        version: "1",
-        kind: "check",
-        runId: null,
-        attempt: null,
-        suiteId: 2,
-        key: null,
-        needs: [],
-        headOid: asked["headOid"],
-        headBranch: null,
-        name: asked["name"],
-        status: "completed",
-        conclusion: "success",
-        steps: [],
-        startedAt: null,
-        completedAt: null,
-        creator,
-        detailsUrl: null,
-        externalId: null,
-        output: {
-          title: null,
-          summary: null,
-          text: null,
-          annotations: 0,
-          annotationsDropped: 0,
-        },
-        log: "none",
-        annotationsExpiredAt: null,
-        logExpiresAt: null,
-        logParts: 0,
-        workflowName: null,
-        runEvent: null,
-        summaryBytes: null,
-        waitsFor: null,
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      body: checkRun(
+        textOf(field(s.body, "headOid")),
+        textOf(field(s.body, "name")),
+      ),
     };
   // Suite 5 at commit a…a, by the person: one failing check of two.
-  const suite = {
+  const suite: Ci.SuiteVal = {
     repoId: 501,
     suiteId: 5,
     headOid: "a".repeat(40),
@@ -2773,22 +3200,25 @@ function fakeCi(s: Sent): Answer | undefined {
       body: s.path.includes("a".repeat(40)) ? [suite] : [],
     };
   // Workflow 3 (ci.yml) and its run 8, attempt 1.
-  const workflow = {
+  const workflow: Ci.WorkflowVal = {
     repoId: 501,
     workflowId: 3,
     path: ".github/workflows/ci.yml",
     name: "CI",
     state: "active",
+    canStart: true,
+    unsupportedEvents: [],
     createdAt: 1000,
     updatedAt: 2000,
   };
-  const run = {
+  const run: Ci.RunVal = {
     repoId: 501,
     runId: 8,
     version: "1",
     workflowId: 3,
     workflowPath: ".github/workflows/ci.yml",
     workflowName: "CI",
+    workflowState: "active",
     runNumber: 1,
     attempt: 1,
     title: "a change",
@@ -2804,33 +3234,53 @@ function fakeCi(s: Sent): Answer | undefined {
     noSecrets: null,
     approved: null,
     dispatch: null,
+    pulls: [],
     createdAt: 1000,
     updatedAt: 2000,
     startedAt: 1000,
   };
   if (s.method === "GET" && s.path.startsWith("/ci/workflows")) {
     if (/^\/ci\/workflows\/3\/runs/.test(s.path))
-      return { status: 200, body: { items: [run], next: null, total: 1 } };
+      return {
+        status: 200,
+        body: { items: [run], next: null, total: 1 } satisfies Ci.RunsPage,
+      };
     if (s.path.startsWith("/ci/workflows/3"))
       return { status: 200, body: workflow };
     if (/^\/ci\/workflows(\?|$)/.test(s.path))
-      return { status: 200, body: { items: [workflow], next: null, total: 1 } };
+      return {
+        status: 200,
+        body: {
+          items: [workflow],
+          next: null,
+          total: 1,
+        } satisfies Ci.WorkflowsPage,
+      };
   }
   if (s.method === "GET" && /^\/ci\/runs(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [run], next: null, total: 1 } };
+    return {
+      status: 200,
+      body: { items: [run], next: null, total: 1 } satisfies Ci.RunsPage,
+    };
   if (s.method === "GET" && s.path === "/ci/runs/8")
     return { status: 200, body: run };
   if (
     s.method === "GET" &&
     /^\/ci\/runs\/8(\/attempts\/\d+)?\/jobs/.test(s.path)
   )
-    return { status: 200, body: { items: [], next: null, total: 0 } };
+    return {
+      status: 200,
+      body: { items: [], next: null, total: 0 } satisfies Ci.JobsPage,
+    };
   if (
     s.method === "POST" &&
     (/^\/ci\/runs\/8\/(rerun|rerun-failed-jobs|approve)$/.test(s.path) ||
       s.path === "/ci/jobs/7/rerun")
   )
-    return { status: 200, body: { runId: 8, attempt: 2, dispatchId: "d-8" } };
+    return {
+      status: 200,
+      body: { runId: 8, attempt: 2, dispatchId: "d-8" } satisfies Ci.Rerun,
+    };
   if (s.method === "POST" && s.path === "/ci/runs/8/cancel")
     return { status: 202, body: run };
   // Job 7, running, its log live in three parts; any other id is a check run, not a job.
@@ -2875,7 +3325,7 @@ function fakeCi(s: Sent): Answer | undefined {
         waitsFor: null,
         createdAt: 1000,
         updatedAt: 1000,
-      },
+      } satisfies Ci.CheckVal,
     };
   if (s.method === "GET" && s.path.startsWith("/ci/jobs/7/log/live")) {
     const after = Number(
@@ -2890,7 +3340,7 @@ function fakeCi(s: Sent): Answer | undefined {
         parts: 3,
         next: 3,
         text: ["one\n", "two\n", "three\n"].slice(after).join(""),
-      },
+      } satisfies Ci.LiveLog,
     };
   }
   // A check run's annotations: check run 3 has one, past which it's the last page.
@@ -2920,7 +3370,7 @@ function fakeCi(s: Sent): Answer | undefined {
         headOid: "e".repeat(40),
         total: 1,
         dropped: 0,
-      },
+      } satisfies Ci.CheckAnnotations,
     };
   if (s.method === "GET" && /^\/ci\/checks\/\d+\/annotations/.test(s.path))
     return {
@@ -2934,27 +3384,28 @@ function fakeCi(s: Sent): Answer | undefined {
         repoId: 501,
         statusId: 4,
         oid: s.path.slice("/ci/statuses/".length),
-        context: asked["context"] ?? "default",
-        state: asked["state"],
+        context: textOf(field(s.body, "context") ?? "default"),
+        state: statusState(field(s.body, "state")),
         description: null,
         targetUrl: null,
         creator,
         createdAt: 0,
         updatedAt: 0,
-      },
+      } satisfies Ci.StatusVal,
     };
   // Check run 3 at commit a…a, read or moved on; suite 5's check runs are it.
-  const check = (): unknown =>
-    fakeCi({
-      ...s,
-      method: "POST",
-      path: "/ci/checks",
-      body: { headOid: "a".repeat(40), name: "test" },
-    })?.body;
+  const check = (): Ci.CheckVal => checkRun("a".repeat(40), "test");
   if ((s.method === "GET" || s.method === "PATCH") && s.path === "/ci/checks/3")
     return { status: 200, body: check() };
   if (s.method === "GET" && s.path.startsWith("/ci/suites/5/checks"))
-    return { status: 200, body: { items: [check()], next: null, total: 1 } };
+    return {
+      status: 200,
+      body: {
+        items: [check()],
+        next: null,
+        total: 1,
+      } satisfies Ci.SuiteChecks,
+    };
   // A commit's statuses: one, `ci`, passing.
   const commit =
     /^\/ci\/commits\/([0-9a-f]{40})\/(annotations|status|statuses|rollup)(\?|$)/.exec(
@@ -2962,7 +3413,7 @@ function fakeCi(s: Sent): Answer | undefined {
     );
   if (s.method === "GET" && commit !== null) {
     const oid = commit[1] ?? "";
-    const status = {
+    const status: Ci.StatusVal = {
       repoId: 501,
       statusId: 4,
       oid,
@@ -2976,7 +3427,15 @@ function fakeCi(s: Sent): Answer | undefined {
     };
     switch (commit[2]) {
       case "annotations":
-        return { status: 200, body: { oid, items: [], total: 0, dropped: 0 } };
+        return {
+          status: 200,
+          body: {
+            oid,
+            items: [],
+            total: 0,
+            dropped: 0,
+          } satisfies Ci.CommitAnnotations,
+        };
       case "status":
         return {
           status: 200,
@@ -2986,10 +3445,16 @@ function fakeCi(s: Sent): Answer | undefined {
             state: "success",
             statuses: [status],
             totalCount: 1,
-          },
+          } satisfies Ci.CombinedStatus,
         };
       case "statuses":
-        return { status: 200, body: { items: [status], next: null } };
+        return {
+          status: 200,
+          body: {
+            items: [status],
+            next: null,
+          } satisfies Repo.Page<Ci.StatusVal>,
+        };
       default:
         return {
           status: 200,
@@ -3002,7 +3467,7 @@ function fakeCi(s: Sent): Answer | undefined {
             checks: [check()],
             statuses: [status],
             next: null,
-          },
+          } satisfies Ci.Rollup,
         };
     }
   }
@@ -3017,11 +3482,11 @@ function fakeCi(s: Sent): Answer | undefined {
           failing: 0,
           pending: 0,
         },
-      ],
+      ] satisfies Ci.CommitState[],
     };
   // Actions caches, as the Repo answers them: one entry, 3, keyed npm-linux.
   if (s.path.startsWith("/ci/caches")) {
-    const entry = {
+    const entry: Ci.CacheEntry = {
       id: 3,
       ref: "refs/heads/main",
       key: "npm-linux",
@@ -3033,28 +3498,42 @@ function fakeCi(s: Sent): Answer | undefined {
     if (s.path === "/ci/caches/usage")
       return {
         status: 200,
-        body: { activeCachesSizeInBytes: 4, activeCachesCount: 1 },
+        body: {
+          activeCachesSizeInBytes: 4,
+          activeCachesCount: 1,
+        } satisfies Ci.CacheUsage,
       };
     if (s.path === "/ci/caches/policy")
       return {
         status: 200,
-        body: { maxBytes: s.method === "PUT" ? 5 * 1024 ** 3 : 10 * 1024 ** 3 },
+        body: {
+          maxBytes: s.method === "PUT" ? 5 * 1024 ** 3 : 10 * 1024 ** 3,
+        } satisfies Ci.CachePolicy,
       };
     if (s.method === "DELETE")
-      return { status: 200, body: { deleted: [entry], remaining: 0 } };
-    return { status: 200, body: { totalCount: 1, caches: [entry] } };
+      return {
+        status: 200,
+        body: { deleted: [entry], remaining: 0 } satisfies Ci.CachesDeleted,
+      };
+    return {
+      status: 200,
+      body: { totalCount: 1, caches: [entry] } satisfies Ci.Caches,
+    };
   }
   // Actions secrets and variables, as the Repo answers them: TOKEN exists, a PUT of NEW makes one.
   if (s.path.startsWith("/ci/secrets")) {
     if (s.path === "/ci/secrets/public-key")
-      return { status: 200, body: { keyId: "1234", key: "a2V5" } };
+      return {
+        status: 200,
+        body: { keyId: "1234", key: "a2V5" } satisfies Ci.SecretsKey,
+      };
     if (s.path.startsWith("/ci/secrets?"))
       return {
         status: 200,
         body: {
           totalCount: 1,
           secrets: [{ name: "TOKEN", createdAt: 0, updatedAt: 1000 }],
-        },
+        } satisfies Ci.Secrets,
       };
     if (s.method === "PUT")
       return s.path.endsWith("/NEW")
@@ -3063,7 +3542,11 @@ function fakeCi(s: Sent): Answer | undefined {
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
       status: 200,
-      body: { name: "TOKEN", createdAt: 0, updatedAt: 1000 },
+      body: {
+        name: "TOKEN",
+        createdAt: 0,
+        updatedAt: 1000,
+      } satisfies Ci.SecretVal,
     };
   }
   if (s.path.startsWith("/ci/variables")) {
@@ -3075,12 +3558,17 @@ function fakeCi(s: Sent): Answer | undefined {
           variables: [
             { name: "REGION", value: "eu", createdAt: 0, updatedAt: 0 },
           ],
-        },
+        } satisfies Ci.Variables,
       };
     if (s.method === "GET")
       return {
         status: 200,
-        body: { name: "REGION", value: "eu", createdAt: 0, updatedAt: 0 },
+        body: {
+          name: "REGION",
+          value: "eu",
+          createdAt: 0,
+          updatedAt: 0,
+        } satisfies Ci.VariableVal,
       };
     return s.method === "POST"
       ? { status: 201, body: {} }
@@ -3090,10 +3578,7 @@ function fakeCi(s: Sent): Answer | undefined {
   if (s.path.startsWith("/ci/running/"))
     return { status: 200, body: { asked: s.method + " " + s.path } };
   // A workflow_dispatch: taken, at the branch asked.
-  if (
-    (s.path === "/ci/workflows/dispatches" && s.method === "POST") ||
-    (s.path === "/ci/workflows/enabled" && s.method === "PUT")
-  )
+  if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
     return {
       status: 201,
       body: {
@@ -3101,11 +3586,14 @@ function fakeCi(s: Sent): Answer | undefined {
         workflow: ".github/workflows/ci.yml",
         ref: "refs/heads/main",
         sha: "a".repeat(40),
-      },
+      } satisfies Ci.WorkflowDispatched,
     };
+  // A workflow turned on or off: the workflow as it now is.
+  if (s.path === "/ci/workflows/enabled" && s.method === "PUT")
+    return { status: 200, body: workflow };
   // Artifacts: one ready artifact, 12, of run 8.
   if (s.path.startsWith("/ci/artifacts")) {
-    const one = {
+    const one: Ci.ArtifactVal = {
       repoId: 501,
       artifactId: 12,
       runId: 8,
@@ -3123,16 +3611,21 @@ function fakeCi(s: Sent): Answer | undefined {
     };
     if (s.method === "DELETE") return { status: 204, body: null };
     if (s.path === "/ci/artifacts/12") return { status: 200, body: one };
-    return { status: 200, body: { total: 1, artifacts: [one] } };
+    return {
+      status: 200,
+      body: { total: 1, artifacts: [one] } satisfies Awaited<
+        ReturnType<typeof listArtifacts>
+      >,
+    };
   }
   // The CI log retention: 30 days set; a PUT answers the days asked, as the Repo would.
   if (s.path === "/ci/retention")
     return {
       status: 200,
       body: {
-        days: s.method === "PUT" ? asked["days"] : 30,
+        days: s.method === "PUT" ? Number(field(s.body, "days")) : 30,
         maxDays: 90,
-      },
+      } satisfies Ci.LogRetention,
     };
   if (s.path.startsWith("/protection/")) {
     if (s.method === "DELETE") return { status: 200, body: {} };
@@ -3158,7 +3651,7 @@ function fakeCi(s: Sent): Answer | undefined {
         migrated: false,
         updatedBy: 101,
         updatedAt: 0,
-      },
+      } satisfies Protection.Val,
     };
   }
   return undefined;
@@ -3170,13 +3663,22 @@ function fakePulls(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0] ?? "";
   const person = { accountId: 101, ownerId: null };
   if (s.method === "GET" && /^\/commits\/[0-9a-f]{40}\/pulls$/.test(path))
-    return { status: 200, body: { items: [pull] } };
+    return {
+      status: 200,
+      body: { items: [pull] } satisfies Awaited<
+        ReturnType<typeof PullsClient.commitPulls>
+      >,
+    };
   if (s.method === "GET" && path === "/pulls")
     return {
       status: 200,
-      body: { items: [pull], next: null, counts: { open: 1, closed: 0 } },
+      body: {
+        items: [{ ...pull, queue: null, checks: null }],
+        next: null,
+        counts: { open: 1, closed: 0 },
+      } satisfies Issues.List<Pulls.Listed>,
     };
-  if (/^\/pulls\/\d+$/.test(path))
+  if (s.method === "GET" && /^\/pulls\/\d+$/.test(path))
     return {
       status: 200,
       body: {
@@ -3185,24 +3687,39 @@ function fakePulls(s: Sent): Answer | undefined {
         queue: null,
         queueEntry: null,
         queueRequired: false,
-      },
+      } satisfies Pulls.Val,
     };
+  // A pull edited: the pull as stored.
+  if (/^\/pulls\/\d+$/.test(path))
+    return { status: 200, body: pull satisfies Pulls.Stored };
   // The merge box: an unprotected base, nothing in the way.
   if (s.method === "GET" && /^\/pulls\/\d+\/merge$/.test(path))
     return {
       status: 200,
       body: {
-        gate: { mergeableState: "clean", blockers: [], bypassed: [] },
+        ...COLLAB_FIXTURES.anyoneReadsTheMergeBox.answer,
+        gate: {
+          ...COLLAB_FIXTURES.anyoneReadsTheMergeBox.answer.gate,
+          mergeableState: "clean",
+          blockers: [],
+          bypassed: [],
+        },
         allowed: ["merge", "squash", "rebase"],
         autoMerge: null,
         canMerge: true,
         canAutoMerge: true,
-      },
+      } satisfies Merge.MergeBox,
     };
   if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))
     return {
       status: 200,
-      body: { ok: true, oid: "f".repeat(40), method: "squash", merged: true },
+      body: {
+        ok: true,
+        oid: "f".repeat(40),
+        method: "squash",
+        merged: true,
+        bypass: null,
+      } satisfies Merge.Done,
     };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))
     return {
@@ -3210,14 +3727,17 @@ function fakePulls(s: Sent): Answer | undefined {
       body: {
         items: [{ ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person }],
         next: null,
-      },
+      } satisfies Repo.Page<Pulls.ReviewVal>,
     };
   if (s.method === "POST" && /^\/pulls\/\d+\/reviews$/.test(path))
     return {
       status: 201,
-      body: { ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person },
+      body: {
+        ...COLLAB_FIXTURES.theOwnerApproves.answer,
+        author: person,
+      } satisfies Pulls.ReviewVal,
     };
-  const line = {
+  const line: Pulls.ReviewCommentVal = {
     repoId: 501,
     commentId: 7,
     pull: 5,
@@ -3243,17 +3763,29 @@ function fakePulls(s: Sent): Answer | undefined {
   };
   if (/^\/pulls\/\d+\/comments$/.test(path))
     return s.method === "GET"
-      ? { status: 200, body: { items: [line], next: null } }
-      : { status: 201, body: { ...line, commentId: 8 } };
+      ? {
+          status: 200,
+          body: {
+            items: [line],
+            next: null,
+          } satisfies Repo.Page<Pulls.ReviewCommentVal>,
+        }
+      : {
+          status: 201,
+          body: { ...line, commentId: 8 } satisfies Pulls.ReviewCommentVal,
+        };
   // A review by id (3 is the owner's), its comments, the repository's comments, one comment (7),
   // and a thread (7, line 7 its only comment); any other id is the Repo's 404.
-  const review = { ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person };
+  const review: Pulls.ReviewVal = {
+    ...COLLAB_FIXTURES.theOwnerApproves.answer,
+    author: person,
+  };
   const missing = {
     status: 404,
     body: { type: "not-found", message: "not found" },
   };
   // The caller's own pending review, 4, with draft 7.
-  const pending = {
+  const pending: Pulls.ReviewVal = {
     ...review,
     reviewId: 4,
     state: "PENDING",
@@ -3261,12 +3793,22 @@ function fakePulls(s: Sent): Answer | undefined {
     submittedAt: null,
   };
   // The draft names a team, which shares the review's one limit of teams with its summary.
-  const drafts = {
+  const drafts: Pulls.PendingReviewVal = {
     review: pending,
-    comments: [{ ...line, reviewId: 4, body: "Why? @acceptance/drafted" }],
+    comments: [
+      {
+        commentId: 7,
+        path: "a",
+        body: "Why? @acceptance/drafted",
+        line: 1,
+        side: "RIGHT",
+        diffHunk: "",
+        commitOid: "e".repeat(40),
+      },
+    ],
   };
   const ok = (body: unknown): Answer => ({ status: 200, body });
-  const thread = {
+  const thread: Pulls.ReviewThreadVal = {
     threadId: 7,
     pull: 5,
     path: "a",
@@ -3281,63 +3823,91 @@ function fakePulls(s: Sent): Answer | undefined {
   if (/^\/pulls\/\d+\/reviews\/pending\/comments$/.test(path))
     return { status: 201, body: drafts };
   if (/^\/pulls\/\d+\/reviews\/pending\/events$/.test(path))
-    return ok({ ...review, reviewId: 4, body: field(s.body, "body") ?? "" });
+    return ok({
+      ...review,
+      reviewId: 4,
+      body: textOf(field(s.body, "body")),
+    } satisfies Pulls.ReviewVal);
   if (/^\/pulls\/\d+\/reviews\/3\/dismissals$/.test(path))
-    return ok({ ...review, reviewId: 3, state: "DISMISSED" });
+    return ok({
+      ...review,
+      reviewId: 3,
+      state: "DISMISSED",
+    } satisfies Pulls.ReviewVal);
   if (/^\/pulls\/\d+\/reviews\/\d+$/.test(path)) {
     if (path.endsWith("/reviews/4")) return ok(pending);
     if (!path.endsWith("/reviews/3")) return missing;
     return ok({
       ...review,
       reviewId: 3,
-      ...(s.method === "PUT" ? { body: field(s.body, "body") } : {}),
-    });
+      body: s.method === "PUT" ? textOf(field(s.body, "body")) : review.body,
+    } satisfies Pulls.ReviewVal);
   }
   if (/^\/pulls\/\d+\/suggestions$/.test(path))
     return {
       status: 201,
       body: {
         sha: "f".repeat(40),
-        applied: field(s.body, "comments"),
+        applied: numbersOf(field(s.body, "comments")),
         revision: 2,
-      },
+      } satisfies Awaited<ReturnType<typeof PullsClient.applySuggestions>>,
     };
   if (/^\/pulls\/\d+\/auto-merge$/.test(path))
     return s.method === "PUT"
-      ? ok({ ...Object(s.body), by: person, at: 0 })
+      ? ok(autoMergeOf(s.body, person) satisfies Pulls.AutoMerge)
       : { status: 204, body: null };
-  const reaction = {
+  const reaction: Issues.ReactionVal = {
     subject: "review-comment",
     subjectId: 7,
     account: 101,
-    content: field(s.body, "content") ?? "heart",
+    content: reactionOf(field(s.body, "content")),
     at: 1_700_000_000_000,
   };
   if (path === "/pulls/comments/7/reactions")
     return s.method === "GET"
-      ? ok({ items: ofContent(s.path, [reaction]), next: null })
+      ? ok({
+          items: ofContent(s.path, [reaction]),
+          next: null,
+        } satisfies Repo.Page<Issues.ReactionVal>)
       : { status: 201, body: reaction };
   if (/^\/pulls\/comments\/7\/(reactions\/[^/]+|resolution)$/.test(path))
     return { status: 204, body: null };
   if (s.method === "PATCH" && path === "/pulls/comments/7")
-    return ok({ ...line, body: field(s.body, "body") });
+    return ok({
+      ...line,
+      body: textOf(field(s.body, "body")),
+    } satisfies Pulls.ReviewCommentVal);
   if (s.method === "DELETE" && path === "/pulls/comments/7")
     return { status: 204, body: null };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+\/comments$/.test(path))
     return {
       status: 200,
-      body: { items: [{ ...line, reviewId: 3 }], next: "7" },
+      body: {
+        items: [{ ...line, reviewId: 3 }],
+        next: "7",
+      } satisfies Repo.Page<Pulls.ReviewCommentVal>,
     };
   if (s.method === "GET" && path === "/pulls/comments")
-    return { status: 200, body: { items: [line], next: null } };
+    return {
+      status: 200,
+      body: {
+        items: [line],
+        next: null,
+      } satisfies Repo.Page<Pulls.ReviewCommentVal>,
+    };
   if (s.method === "GET" && /^\/pulls\/comments\/\d+$/.test(path))
     return path === "/pulls/comments/7" ? { status: 200, body: line } : missing;
   if (s.method === "GET" && /^\/pulls\/\d+\/threads$/.test(path))
-    return ok({ items: [thread], next: null });
+    return ok({
+      items: [thread],
+      next: null,
+    } satisfies Repo.Page<Pulls.ReviewThreadVal>);
   if (s.method === "GET" && /^\/pulls\/\d+\/threads\/\d+$/.test(path))
     return path.endsWith("/threads/7") ? ok(thread) : missing;
-  const entry = {
+  const entry: MergeQueue.EntryVal = {
     number: 5,
+    title: pull.issue.title,
+    author: pull.issue.author,
     base: "refs/heads/main",
     position: 1,
     state: "QUEUED",
@@ -3355,9 +3925,36 @@ function fakePulls(s: Sent): Answer | undefined {
   if (s.method === "GET" && path === "/merge-queue")
     return {
       status: 200,
-      body: { base: "refs/heads/main", configuration: null, entries: [entry] },
+      body: {
+        base: "refs/heads/main",
+        configuration: null,
+        entries: [entry],
+      } satisfies MergeQueue.QueueVal,
     };
   return undefined;
+}
+
+/** A reaction's content as asked, or a heart for anything else. */
+function reactionOf(v: unknown): Issues.Reaction {
+  return REACTIONS.find((r) => r === v) ?? "heart";
+}
+
+/** A body's list of numbers (suggestions' comment ids), the numbers among it. */
+function numbersOf(v: unknown): number[] {
+  return Array.isArray(v) ? v.filter((e) => typeof e === "number") : [];
+}
+
+/** PUT /pulls/:n/auto-merge's answer to `asked`: enabled by `by`, its method and message as asked. */
+function autoMergeOf(asked: unknown, by: Repo.Actor): Pulls.AutoMerge {
+  const method = field(asked, "method");
+  const title = field(asked, "commitTitle");
+  const message = field(asked, "commitMessage");
+  return {
+    enabledBy: by,
+    method: method === "squash" || method === "rebase" ? method : "merge",
+    commitTitle: typeof title === "string" ? title : null,
+    commitMessage: typeof message === "string" ? message : null,
+  };
 }
 
 /** The Repo's own filter: the reactions of `?content=`, or all of them. */
@@ -3373,27 +3970,37 @@ function ofContent<T extends { readonly content: unknown }>(
 
 /** A Repo's issues, comments, reactions, labels and milestones, as the collab fixtures answer. */
 function fakeIssues(s: Sent): Answer | undefined {
-  const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
-  const body = (s.body ?? {}) as Record<string, unknown>;
+  const issue: Issues.Val = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
+  const state = field(s.body, "state");
   if (s.method === "POST" && s.path === "/issues")
-    return { status: 201, body: issue };
+    return {
+      status: 201,
+      body: {
+        ...issue,
+        kept: "no-files",
+        refused: null,
+      } satisfies Issues.Opened,
+    };
   if (/^\/issues\/\d+$/.test(s.path))
     return {
       status: 200,
-      body:
-        s.method === "GET"
-          ? issue
-          : { ...issue, state: body["state"] ?? issue.state },
+      body: {
+        ...issue,
+        state: state === "open" || state === "closed" ? state : issue.state,
+      } satisfies Issues.Val,
     };
   if (s.method === "GET" && /^\/issues\/\d+\/comments(\?|$)/.test(s.path))
     return {
       status: 200,
-      body: { items: [COLLAB_FIXTURES.anAgentComments.answer], next: null },
+      body: {
+        items: [COLLAB_FIXTURES.anAgentComments.answer],
+        next: null,
+      } satisfies Repo.Page<Issues.CommentVal>,
     };
   if (s.method === "POST" && /^\/issues\/\d+\/comments$/.test(s.path))
     return { status: 201, body: COLLAB_FIXTURES.anAgentComments.answer };
-  const comment = COLLAB_FIXTURES.anAgentComments.answer;
-  const label = {
+  const comment: Issues.CommentVal = COLLAB_FIXTURES.anAgentComments.answer;
+  const label: Issues.LabelVal = {
     repoId: 501,
     labelId: 9,
     name: "bug",
@@ -3401,7 +4008,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     description: null,
     isDefault: true,
   };
-  const milestone = {
+  const milestone: Issues.MilestoneVal = {
     repoId: 501,
     number: 1,
     title: "v1",
@@ -3415,7 +4022,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     updatedAt: 0,
     closedAt: null,
   };
-  const event = {
+  const event: Issues.EventVal = {
     eventId: 4,
     issue: 1,
     actor: { accountId: 101, ownerId: null },
@@ -3430,32 +4037,45 @@ function fakeIssues(s: Sent): Answer | undefined {
         items: [issue],
         next: null,
         counts: { open: 1, closed: 0 },
-      },
+      } satisfies Issues.List<Issues.Val>,
     };
   if (s.method === "GET" && /^\/issues\/comments(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [comment], next: "1" } };
+    return {
+      status: 200,
+      body: {
+        items: [comment],
+        next: "1",
+      } satisfies Repo.Page<Issues.CommentVal>,
+    };
   if (/^\/issues\/comments\/\d+$/.test(s.path))
     return s.method === "DELETE"
       ? { status: 204, body: null }
       : {
           status: 200,
-          body:
-            s.method === "PATCH" ? { ...comment, body: body["body"] } : comment,
+          body: {
+            ...comment,
+            body:
+              s.method === "PATCH"
+                ? textOf(field(s.body, "body"))
+                : comment.body,
+          } satisfies Issues.CommentVal,
         };
+  // An issue's or a comment's reactions: a heart and a rocket, by mona.
+  const subject = s.path.includes("/comments/") ? "issue-comment" : "issue";
   if (s.method === "GET" && /\/reactions(\?|$)/.test(s.path))
     return {
       status: 200,
       body: {
         items: ofContent(s.path, [
           {
-            subject: "issue",
+            subject,
             subjectId: 1,
             account: 101,
             content: "heart",
             at: 1_700_000_000_000,
           },
           {
-            subject: "issue",
+            subject,
             subjectId: 1,
             account: 101,
             content: "rocket",
@@ -3463,17 +4083,41 @@ function fakeIssues(s: Sent): Answer | undefined {
           },
         ]),
         next: null,
-      },
+      } satisfies Repo.Page<Issues.ReactionVal>,
     };
   if (s.method === "DELETE" && /\/reactions\/[^/]+$/.test(s.path))
     return { status: 204, body: null };
   if (/^\/issues\/\d+\/labels(\/[^/]+)?$/.test(s.path))
-    return { status: 200, body: { ...issue, labels: [label] } };
+    return {
+      status: 200,
+      body: { ...issue, labels: [label] } satisfies Issues.Val,
+    };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
+  if (s.method === "GET" && /^\/issues\/\d+\/sub_issues(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        items: [{ ...issue, number: 2, parent: 1 }],
+        next: null,
+      } satisfies Repo.Page<Issues.Val>,
+    };
+  if (
+    /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: {
+        ...issue,
+        subIssues: { total: 1, completed: 0 },
+      } satisfies Issues.Val,
+    };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [event], next: null } };
+    return {
+      status: 200,
+      body: { items: [event], next: null } satisfies Repo.Page<Issues.EventVal>,
+    };
   if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))
     return {
       status: 200,
@@ -3482,7 +4126,7 @@ function fakeIssues(s: Sent): Answer | undefined {
           { kind: "comment", comment },
           { kind: "event", event },
           // Mentioned by a pull request here, then by an issue in another repository.
-          ...[501, 900].map((repoId, i) => ({
+          ...[501, 900].map((repoId, i): Issues.TimelineItem => ({
             kind: "event",
             event: {
               ...event,
@@ -3518,10 +4162,23 @@ function fakeIssues(s: Sent): Answer | undefined {
           },
         ],
         next: null,
-      },
+      } satisfies Repo.Page<Issues.TimelineItem>,
     };
+  // A picker's labels and milestones (?q=) answer with their total; a list's, a page.
+  const picking = new URLSearchParams(s.path.split("?")[1] ?? "").has("q");
   if (s.method === "GET" && /^\/labels(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [label], next: "bug" } };
+    return {
+      status: 200,
+      body: picking
+        ? ({
+            items: [label],
+            total: 1,
+          } satisfies Issues.Picker<Issues.LabelVal>)
+        : ({
+            items: [label],
+            next: "bug",
+          } satisfies Repo.Page<Issues.LabelVal>),
+    };
   if (s.method === "GET" && s.path.startsWith("/labels/"))
     return s.path === "/labels/bug"
       ? { status: 200, body: label }
@@ -3529,24 +4186,39 @@ function fakeIssues(s: Sent): Answer | undefined {
   if (s.method === "DELETE" && s.path.startsWith("/labels/"))
     return { status: 204, body: null };
   if (s.method === "GET" && /^\/milestones(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [milestone], next: null } };
+    return {
+      status: 200,
+      body: picking
+        ? ({
+            items: [milestone],
+            total: 1,
+          } satisfies Issues.Picker<Issues.MilestoneVal>)
+        : ({
+            items: [milestone],
+            next: null,
+          } satisfies Repo.Page<Issues.MilestoneVal>),
+    };
   if (/^\/milestones\/\d+$/.test(s.path))
     return s.method === "DELETE"
       ? { status: 204, body: null }
       : {
           status: 200,
-          body: { ...milestone, state: body["state"] ?? milestone.state },
+          body: {
+            ...milestone,
+            state:
+              state === "open" || state === "closed" ? state : milestone.state,
+          } satisfies Issues.MilestoneVal,
         };
   if (s.method === "POST" && s.path.endsWith("/reactions"))
     return {
       status: 201,
       body: {
-        subject: s.path.includes("/comments/") ? "issue-comment" : "issue",
+        subject,
         subjectId: 1,
         account: 101,
-        content: body["content"],
+        content: reactionOf(field(s.body, "content")),
         at: 1_700_000_000_000,
-      },
+      } satisfies Issues.ReactionVal,
     };
   if (s.method === "PUT" && s.path.startsWith("/labels/"))
     return {
@@ -3558,7 +4230,7 @@ function fakeIssues(s: Sent): Answer | undefined {
         color: "ededed",
         description: null,
         isDefault: false,
-      },
+      } satisfies Issues.LabelVal,
     };
   if (s.method === "POST" && s.path === "/milestones")
     return {
@@ -3566,7 +4238,7 @@ function fakeIssues(s: Sent): Answer | undefined {
       body: {
         repoId: 501,
         number: 1,
-        title: body["title"],
+        title: textOf(field(s.body, "title")),
         description: null,
         dueOn: null,
         state: "open",
@@ -3576,7 +4248,7 @@ function fakeIssues(s: Sent): Answer | undefined {
         createdAt: 0,
         updatedAt: 0,
         closedAt: null,
-      },
+      } satisfies Issues.MilestoneVal,
     };
   return undefined;
 }
@@ -3613,6 +4285,8 @@ const DIRECTORY = {
     { id: 2 ** 40 + 1025, owner_id: 101, name: "scout" },
     // The acceptance org's own agent: its owners set its caps.
     { id: 2 ** 40 + 2049, owner_id: 1, name: "deployer" },
+    // An agent of the person's that was retired: read as it was left, written to never.
+    { id: 2 ** 40 + 1026, owner_id: 101, name: "gone", retired_at: 7 },
   ],
   repos: [{ id: 501, owner_id: 1, name: "pin" }],
 } as const;
@@ -3624,7 +4298,13 @@ const SCOUT_ID = DIRECTORY.agents[2].id;
 type D1SessionLike = ReturnType<D1Like["withSession"]>;
 type D1StatementLike = ReturnType<D1SessionLike["prepare"]>;
 
-function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
+/** The row a directory query's statement answers, as its typed query says. */
+type RowOf<F extends (...args: never[]) => Query<unknown[]>> =
+  ReturnType<F> extends Query<(infer R)[]> ? R : never;
+
+function accountRow(
+  a: (typeof DIRECTORY.accounts)[number],
+): RowOf<typeof accountsByIdsQuery> {
   return {
     id: a.id,
     login: a.login,
@@ -3637,7 +4317,9 @@ function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
   };
 }
 
-function agentRow(g: (typeof DIRECTORY.agents)[number]) {
+function agentRow(
+  g: (typeof DIRECTORY.agents)[number],
+): RowOf<typeof agentsByIdsQuery> {
   const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
   return {
     id: g.id,
@@ -3645,7 +4327,26 @@ function agentRow(g: (typeof DIRECTORY.agents)[number]) {
     owner: owner?.login ?? "",
     owner_type: owner?.type ?? "User",
     name: g.name,
-    retired_at: null,
+    retired_at: "retired_at" in g ? g.retired_at : null,
+    revoked: 0,
+    created_at: 1,
+  };
+}
+
+/** A repository's row as the directory's reads by id and by name answer it. */
+function repoRow(
+  r: FakeRepoRow,
+  owner: (typeof DIRECTORY.accounts)[number],
+): RowOf<typeof reposByIdsQuery> {
+  return {
+    id: r.id,
+    owner_id: r.owner_id,
+    owner: owner.login,
+    owner_type: owner.type,
+    name: r.name,
+    created_at: 1,
+    login_v: 0,
+    redirected: 0,
   };
 }
 
@@ -3679,24 +4380,13 @@ function directoryRows(
   if (sql.includes("FROM repo_tenants WHERE id = ?"))
     return repos
       .filter((r) => r.id === params[0])
-      .map((r) => ({ tenant: r.owner_id }));
+      .map((r): RowOf<typeof repoTenantQuery> => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)
-        ? [
-            {
-              id: r.id,
-              owner_id: r.owner_id,
-              owner: o.login,
-              owner_type: o.type,
-              name: r.name,
-              created_at: 1,
-              login_v: 0,
-              redirected: 0,
-            },
-          ]
+        ? [repoRow(r, o) satisfies RowOf<typeof repoByNameQuery>]
         : [];
     });
   }
@@ -3707,20 +4397,7 @@ function directoryRows(
     const ids = jsonParam(params);
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
-      return o !== undefined && ids.includes(r.id)
-        ? [
-            {
-              id: r.id,
-              owner_id: r.owner_id,
-              owner: o.login,
-              owner_type: o.type,
-              name: r.name,
-              created_at: 1,
-              login_v: 0,
-              redirected: 0,
-            },
-          ]
-        : [];
+      return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
     });
   }
   if (sql.includes("FROM json_each(?) p"))
@@ -3730,8 +4407,16 @@ function directoryRows(
       const name: unknown = pair[1];
       return DIRECTORY.agents.flatMap((g) => {
         const row = agentRow(g);
-        return row.owner === owner && g.name === name
-          ? [{ ...row, asked: row.owner + "/" + g.name }]
+        const live = !sql.includes("g.retired_at IS NULL");
+        return row.owner === owner &&
+          g.name === name &&
+          (live || row.retired_at === null)
+          ? [
+              {
+                ...row,
+                asked: row.owner + "/" + g.name,
+              } satisfies RowOf<typeof agentsByLoginsQuery>,
+            ]
           : [];
       });
     });
@@ -3739,11 +4424,44 @@ function directoryRows(
     const asked = jsonParam(params).map(lc);
     return DIRECTORY.accounts
       .filter((a) => asked.includes(a.login))
-      .map((a) => ({ ...accountRow(a), asked: a.login }));
+      .map((a): RowOf<typeof accountsByLoginsQuery> => ({
+        ...accountRow(a),
+        asked: a.login,
+      }));
   }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
+  }
+  // The accounts export (exportAccounts): accounts and live owned agents ("owner/name") by login
+  // after the first param, up to the second. Before the agents' lookup by id, which it also matches.
+  if (sql.includes("FROM accounts WHERE login_lc > ?1 UNION ALL")) {
+    const [after, n] = params;
+    const agents = DIRECTORY.agents.map((g) => {
+      const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
+      const login = `${owner?.login ?? ""}/${g.name}`;
+      return {
+        id: g.id,
+        login,
+        type: "Bot",
+        created_at: 1,
+        creator_id: null,
+        revoked: 0,
+        retired_at: null,
+        login_v: 0,
+        login_lc: login,
+      };
+    });
+    return [
+      ...DIRECTORY.accounts.map((a) => ({
+        ...accountRow(a),
+        login_lc: a.login,
+      })),
+      ...agents,
+    ]
+      .sort((a, b) => (a.login < b.login ? -1 : 1))
+      .filter((a) => a.login > String(after))
+      .slice(0, Number(n));
   }
   if (sql.includes("FROM agents g JOIN accounts a ON a.id = g.owner_id")) {
     const ids = jsonParam(params);
@@ -3765,17 +4483,6 @@ function directoryRows(
         name: r.name,
         created_at: 1,
       }));
-  }
-  // The accounts export (exportAccounts), by login after the first param, up to the second.
-  if (
-    sql.includes("FROM accounts WHERE login_lc > ? ORDER BY login_lc LIMIT ?")
-  ) {
-    const [after, n] = params;
-    return [...DIRECTORY.accounts]
-      .sort((a, b) => (a.login < b.login ? -1 : 1))
-      .filter((a) => a.login > String(after))
-      .slice(0, Number(n))
-      .map((a) => ({ ...accountRow(a), login_lc: a.login }));
   }
   throw new Error("the fake directory doesn't answer: " + sql);
 }
@@ -3840,6 +4547,7 @@ interface FakeWorld {
   readonly accounts: Readonly<Record<AccountName, FakeAccount>>;
   readonly sent: Sent[];
   readonly anon: FakeLimiter;
+  readonly verify: FakeLimiter;
   readonly credentials: FakeLimiter;
   /** Every subrequest made: the calls the fakes received and the limiters' charges. */
   subrequests(): number;
@@ -3855,6 +4563,8 @@ interface FakeOptions {
   /** ACCEPTANCE_TOKEN; the pool's by default. */
   readonly acceptanceToken?: string | undefined;
   readonly anonAllow?: number | undefined;
+  /** What VerifyLimiter allows each key: credentials checked from one address. */
+  readonly verifyAllow?: number | undefined;
   /** People who already hold a direct grant on the repository (the Tenant changes theirs at once). */
   readonly granted?: readonly number[] | undefined;
   /** Whether the Repo hides the repository from the caller (its GET / answers 404). */
@@ -3900,7 +4610,7 @@ interface FakeReach {
   } | null;
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
-  readonly roles: Readonly<Record<number, string>>;
+  readonly roles: Readonly<Record<number, Reach.Role>>;
   /** The branches a direct grant keeps an account's writes to; one not named has no limit. */
   readonly refs?: Readonly<Record<number, readonly string[]>> | undefined;
   /** What scout's own grant limits it to; undefined: nothing. */
@@ -3941,7 +4651,7 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       session: reach.session,
       exhausted: reach.exhausted,
       manage: viewer === 101,
-    },
+    } satisfies Session.Reach,
   };
 }
 
@@ -3950,7 +4660,12 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
  * mona (101) is its only member, an owner, and on its one team, core (3); anyone else is outside
  * and gets the 404 requireInside answers. undefined for any other call.
  */
-const ORG_TEAM = { teamId: 3, slug: "core", name: "Core", members: 1 };
+const ORG_TEAM: Reach.Team = {
+  teamId: 3,
+  slug: "core",
+  name: "Core",
+  members: 1,
+};
 
 async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
   const [path, search] = s.path.split("?");
@@ -3973,7 +4688,10 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
     const asked = Array.isArray(ids) ? ids : [];
     return {
       status: 200,
-      body: { members: [], owners: asked.filter((x) => x === 101) },
+      body: {
+        members: [],
+        owners: asked.filter((x) => x === 101),
+      } satisfies Reach.WhichAnswer,
     };
   }
   if (bySlug !== null) {
@@ -3984,11 +4702,17 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
       body: {
         team: ORG_TEAM,
         onTeam: account === null ? null : account === "101",
-      },
+      } satisfies Reach.TeamNamedAnswer,
     };
   }
   return teamMembers?.[1] === String(ORG_TEAM.teamId)
-    ? { status: 200, body: { accountIds: [101], next: null } }
+    ? {
+        status: 200,
+        body: {
+          accountIds: [101],
+          next: null,
+        } satisfies Reach.TeamMembersAnswer,
+      }
     : NOT_FOUND;
 }
 
@@ -4014,12 +4738,13 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
           },
         ];
   });
-  return { status: 200, body: { roles } };
+  return { status: 200, body: { roles } satisfies Reach.RolesAnswer };
 }
 
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const sent: Sent[] = [];
   const anon = new FakeLimiter(options.anonAllow);
+  const verify = new FakeLimiter(options.verifyAllow);
   const credentials = new FakeLimiter();
   const accounts = newAccounts();
   const known = Object.values(accounts);
@@ -4110,6 +4835,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       directory: fakeDirectory(sent, options.repos ?? []),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
+      VerifyLimiter: verify,
       SERVICE_KEYS: env.SERVICE_KEYS,
       ACCEPTANCE_TOKEN: options.acceptanceToken ?? env.ACCEPTANCE_TOKEN,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
@@ -4121,8 +4847,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     },
     sent,
     anon,
+    verify,
     credentials,
-    subrequests: () => sent.length + anon.keys.length + credentials.keys.length,
+    subrequests: () =>
+      sent.length +
+      anon.keys.length +
+      verify.keys.length +
+      credentials.keys.length,
     writes: () =>
       sent.filter(
         (s) =>

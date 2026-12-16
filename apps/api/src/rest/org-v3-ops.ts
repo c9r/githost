@@ -10,6 +10,10 @@
 //   DELETE /orgs/:org/teams/:team_slug/memberships/:u       → 204                (owners)
 //   GET    /orgs/:org/teams/:team_slug/repos                → the team's repos   (members)
 //   GET    /orgs/:org/plan                                  → plan and usage     (members)
+//   GET    /orgs/:org/issue-types                           → its issue types    (anyone)
+//   POST   /orgs/:org/issue-types {name, is_enabled, …}     → 200 the type       (owners)
+//   PUT    /orgs/:org/issue-types/:id {name, is_enabled, …} → the type, replaced (owners)
+//   DELETE /orgs/:org/issue-types/:id                       → 204                (owners)
 //   PATCH  /orgs/:org/agents/:name {rate_limit}             → {login, rate_limit} (owners)
 //
 // Each is the caller's own seal at the Domain that decides: the org's Tenant for membership and
@@ -28,6 +32,7 @@ import {
   agentsByLoginsQuery,
   batch,
 } from "@githost/directory/read";
+import { issueTypeShape } from "@githost/github-shapes/issues";
 import {
   orgMembershipShape,
   teamMembershipShape,
@@ -64,6 +69,10 @@ const BOUNDS = {
   putTeamMembership: 3,
   teamRepos: Orgs.BOUNDS.orgTeamRepos,
   orgPlan: 2,
+  issueTypes: 2,
+  postIssueType: 2,
+  putIssueType: 2,
+  deleteIssueType: 2,
   patchOrgAgent: 2,
   orgAgents: Agents.BOUNDS.listOrgAgents,
   orgInvitations: Invitations.BOUNDS.orgInvitations,
@@ -477,6 +486,95 @@ async function getOrgPlan(call: RestCall, orgLogin: string): Promise<Response> {
   }
 }
 
+/** An issue type's id from the path: 404 for anything that can't be one. */
+const typeIdOf = (raw: string): number =>
+  /^[1-9]\d{0,15}$/.test(raw) ? Number(raw) : notFound();
+
+/** GitHub's issue type body, as the Tenant saves it: 422 naming what's wrong. */
+async function issueTypeSave(
+  call: RestCall,
+): Promise<TenantClient.IssueTypes.Save> {
+  const save = TenantClient.IssueTypes.saveOf(await bodyOf(call.request));
+  return "wrong" in save ? unprocessable(save.wrong) : save;
+}
+
+/**
+ * Anyone the org answers reads them, since a public repository's issues show their type.
+ *
+ * @route GET /api/v3/orgs/:org/issue-types
+ */
+async function getIssueTypes(
+  call: RestCall,
+  orgLogin: string,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  const org = await orgNamed(deps, orgLogin);
+  const types = await TenantClient.issueTypes(deps.tenant, {
+    tenantId: org.id,
+  });
+  return json(types.map((t) => issueTypeShape(org.login, t)));
+}
+
+/**
+ * The org's owners; at most 25, names unique without regard to case (422).
+ *
+ * @route POST /api/v3/orgs/:org/issue-types
+ */
+async function postIssueType(
+  call: RestCall,
+  orgLogin: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const save = await issueTypeSave(call);
+  const org = await orgNamed(deps, orgLogin);
+  const made = await TenantClient.createIssueType(
+    deps.tenant,
+    { tenantId: org.id },
+    save,
+  );
+  return json(issueTypeShape(org.login, made));
+}
+
+/**
+ * Replaced whole, as GitHub's PUT is (the org's owners).
+ *
+ * @route PUT /api/v3/orgs/:org/issue-types/:issue_type_id
+ */
+async function putIssueType(
+  call: RestCall,
+  orgLogin: string,
+  rawId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const typeId = typeIdOf(rawId);
+  const save = await issueTypeSave(call);
+  const org = await orgNamed(deps, orgLogin);
+  const saved = await TenantClient.putIssueType(
+    deps.tenant,
+    { tenantId: org.id },
+    typeId,
+    save,
+  );
+  return json(issueTypeShape(org.login, saved));
+}
+
+/**
+ * The issues of that type are left with none (the org's owners).
+ *
+ * @route DELETE /api/v3/orgs/:org/issue-types/:issue_type_id
+ */
+async function deleteIssueType(
+  call: RestCall,
+  orgLogin: string,
+  rawId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const typeId = typeIdOf(rawId);
+  const org = await orgNamed(deps, orgLogin);
+  await TenantClient.deleteIssueType(deps.tenant, { tenantId: org.id }, typeId);
+  return new Response(null, { status: 204 });
+}
+
 /** @route GET /api/v3/orgs/:org/agents */
 async function getOrgAgents(
   call: RestCall,
@@ -656,6 +754,10 @@ export {
   deleteTeam,
   deleteTeamMembership,
   getOrgPlan,
+  getIssueTypes,
+  postIssueType,
+  putIssueType,
+  deleteIssueType,
   getTeamRepos,
   patchOrg,
   patchOrgAgent,

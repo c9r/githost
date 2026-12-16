@@ -111,7 +111,7 @@ function say(
   access: Tenant.ContextAccess,
   def: Status.Def,
   now: number,
-): Status.Val {
+): Status.Said {
   const p = TenantAuth.principalOf(access);
   if (p.kind !== "agent")
     throw new HttpError({

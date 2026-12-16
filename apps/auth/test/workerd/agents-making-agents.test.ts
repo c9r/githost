@@ -450,6 +450,19 @@ describe("the tree below an agent", () => {
       ["worker", 2, 1],
       ["helper", 3, 0],
     ]);
+    // Its person may start every one of them; an agent, those below it.
+    expect(
+      [field(all.body, "agents")].flat().map((g) => field(g, "mayStart")),
+    ).not.toContain(false);
+    const below = await send(
+      ACCOUNTS.person,
+      await verified(worker.id, worker.token),
+      "GET",
+      "/agents?tree=1&under=" + String(worker.id),
+    );
+    expect(
+      [field(below.body, "agents")].flat().map((g) => field(g, "mayStart")),
+    ).toEqual([true]);
     // Its maker retired and the worker not yet moved up: the worker is a root, never in neither place.
     await within(ACCOUNTS.person, (context) =>
       context.sql.exec(
@@ -890,8 +903,39 @@ describe("the budget an agent is made with", () => {
         .map((s) => s.method + " " + s.path)
         .filter((s) => s === "PUT /retired"),
     ).toEqual(["PUT /retired"]);
-    // $1.50 came back, and the helper, the lead's now, has its dollar.
-    expect(await stateOf(maker.id)).toMatchObject({
+    // Its tree says who retired it and what it gave back: $3 less its helper's $1 and the $0.50 spent.
+    const tree = await send(
+      worker.id,
+      await verified(maker.id, maker.token),
+      "GET",
+      "/tree",
+    );
+    expect(tree.status).toBe(200);
+    expect(tree.body).toMatchObject({
+      retired: { by: "mona/lead", returned: 1_500_000 },
+    });
+    // The maker's ledger says it: $1.50 back, and against the row before, $0.50 the worker spent.
+    const page = await send(
+      maker.id,
+      await verified(maker.id, maker.token),
+      "GET",
+      "/budget",
+    );
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({
+      ledger: [
+        {
+          kind: "returned",
+          amount: 1_500_000,
+          spent: 500_000,
+          before: { spent: 0, allotted: 3_000_000 },
+        },
+        { kind: "allot", before: { allotted: 0 } },
+        { kind: "set", amount: 5_000_000, before: null },
+      ],
+    });
+    // $1.50 came back, $0.50 was spent, and the helper, the lead's now, holds its dollar.
+    expect(await within(maker.id, BudgetOps.stateOf)).toMatchObject({
       budget: 5_000_000,
       spent: 1_500_000,
       allotted: 0,
