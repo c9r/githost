@@ -195,12 +195,15 @@ async function keyEgress(
       search: url.search,
       add: {
         ...KeySwap.swapped(request.headers, egress.standIns, values),
-        // Ask for gzip only, nothing we can't undo, and `send` keeps the answer encoded
-        // (encodeResponseBody: "manual"). So a content-encoding that comes back means the body really is
-        // still compressed — measured on Cloudflare: with "identity" the edge decodes and, in production,
-        // strips the header, but locally keeps it stale, which hidden.ts can't tell from a readable answer.
-        // Asking for gzip and keeping it raw makes the two the same, and the key is found under the gzip.
-        "accept-encoding": "gzip",
+        // Ask for the answer plain, and `send` keeps it as the origin sent it (encodeResponseBody: "manual").
+        // Measured on Cloudflare: almost every service honors identity, so the answer arrives plain and
+        // passes through with its length — ranges, HEAD and a trickling stream kept. A service that
+        // compresses anyway: in production the edge decodes it to honor identity (plain, header stripped);
+        // locally `manual` leaves it raw with a true header, which hidden.ts undoes. Either way a
+        // content-encoding that reaches the scrubber means the body really is still compressed (something
+        // nothing could decode), never a readable answer wearing a stale label. Asking for gzip instead
+        // would make the ordinary answer the compressed one and lose the length and ranges with it.
+        "accept-encoding": "identity",
       },
       using: "key " + keys.join(" "),
       // Taken out below, in one pass and without changing the answer's length.
