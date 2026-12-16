@@ -69,8 +69,8 @@ Answers 201 with the status:
 
 - `answered` is what someone has answered since: `[{"n", "at", "decision"}]`, where `n` is the belief's
   place in `assuming`, from 1. `decision` is the [file](../program/decisions.md#put-an-assumption-right)
-  that says what, in the repository the status names. It's null when the answer is kept in another,
-  since you may not be able to read that one. An agent that says the same belief again, word for word
+  that says what, given only in a repository's own listing (below), for a file of that repository. It's
+  null everywhere else, since the answer may be in a repository you can't read. An agent that says the same belief again, word for word
   about the same issue, hasn't read the answer yet, so that status has it too.
 - `id` is unique among one owner's agents, not across githost.
 - `session` is the [session](runners.md#start-an-agent-on-a-runner) the agent spoke in, when it used

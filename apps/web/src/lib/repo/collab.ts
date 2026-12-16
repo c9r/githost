@@ -530,6 +530,25 @@ export function sourceRepoIds(
   return [...ids].slice(0, ReadsClient.MAX_READABLE);
 }
 
+/** Of `repos` (owner/name, at most MAX_READABLE), those the viewer reads, lowercase: one call, none for none. */
+export async function readsNamed(
+  s: Services,
+  repos: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (repos.length === 0) return new Set();
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("repo reads readable");
+    const { reads } = await s.rest(on);
+    return ReadsClient.readable(reads, {
+      names: repos.map((r) => ({
+        owner: r.slice(0, r.indexOf("/")),
+        name: r.slice(r.indexOf("/") + 1),
+      })),
+    });
+  });
+  return new Set(answer.found.map((f) => f.asked.toLowerCase()));
+}
+
 /**
  * Which of `ids` the viewer reads now, each by its current `owner/name`: one readable read, none
  * for none. A repository they can't read is absent exactly as one that's gone (cross-repo-titles).

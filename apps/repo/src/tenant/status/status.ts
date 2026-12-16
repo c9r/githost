@@ -43,17 +43,17 @@ interface StatusRemovedFrom extends StatusRemoved {
 }
 
 /**
- * A guess of this status that someone answered, and where the answer is. Never its words, which are
- * for those who read that repository: the Tenant can't judge that, and a path can hold words too. So
- * `path` and who answered are given only for the repository the status itself named, and null for
- * any other.
+ * A guess of this status that someone answered, and which repository holds the answer. Never its
+ * words, nor the file's path, which can hold some: those are for whoever reads that repository, and
+ * the Tenant can't judge that its reader does. The repository says them (answers' `about`).
  */
 interface StatusAnswered extends Guesses.Mark {
   /** The repository holding the answer. */
   readonly repoId: number;
-  /** The decision file there. */
-  readonly path: string | null;
-  /** Whoever answered; null too when the commit's author has no account. */
+  /**
+   * Whoever answered, when that's the repository the status named and githost knows. A front shows it
+   * only to someone who reads the repository.
+   */
   readonly byId: number | null;
 }
 
@@ -67,7 +67,7 @@ interface StatusAnsweredFrom {
   readonly n: number;
   readonly answer: {
     readonly at: number;
-    readonly path: string;
+    /** Whoever pushed it here, as githost saw; null when that isn't known. */
     readonly byId: number | null;
   } | null;
 }

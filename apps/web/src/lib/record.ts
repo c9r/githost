@@ -408,6 +408,8 @@ export type Heard = {
     } | null;
     /** Their pull request or issue, when it's in another repository; null otherwise. */
     elsewhere: { repo: string; number: number } | null;
+    /** It's in a repository this viewer can't read: which, and why, aren't given. */
+    unseen: boolean;
     /** Who passed it on, and why, in their words; null when githost told them. */
     by: { login: string; kind: "agent" | "user" } | null;
     why: string | null;

@@ -9,6 +9,7 @@ import {
   decisionOf,
   decisionPeople,
   heardOf,
+  reposElsewhere,
 } from "../src/lib/repo/decision.ts";
 
 const AUTHOR = 7;
@@ -116,6 +117,7 @@ test("heardOf keeps one entry for each account: what each was told about, and wh
       replies: [{ replyId: 1, accountId: AGENT, text: "I looked.", at: 3 }],
     },
     who,
+    new Set(),
   );
   assert.equal(heard.length, 1);
   assert.equal(heard[0]?.login, "builder-7");
@@ -127,4 +129,32 @@ test("heardOf keeps one entry for each account: what each was told about, and wh
     ],
   );
   assert.deepEqual(heard[0]?.replies, [{ at: 3, text: "I looked." }]);
+});
+
+test("heardOf names work in another repository only to a viewer who reads it", () => {
+  const after = {
+    told: [
+      {
+        toldId: 1,
+        accountId: AGENT,
+        number: 12,
+        repo: "Acme/Secret",
+        why: "It reads the file.",
+        byId: AUTHOR,
+        reached: true,
+        at: 1,
+        work: null,
+      },
+    ],
+    replies: [],
+  };
+  assert.deepEqual(reposElsewhere(after, 100), ["acme/secret"]);
+  const [reader] = heardOf(after, who, new Set(["acme/secret"]));
+  assert.deepEqual(reader?.told[0]?.elsewhere, {
+    repo: "Acme/Secret",
+    number: 12,
+  });
+  const [other] = heardOf(after, who, new Set());
+  assert.equal(other?.told[0]?.unseen, true);
+  assert.doesNotMatch(JSON.stringify(other), /Secret|12|reads the file/);
 });

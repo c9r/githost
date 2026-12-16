@@ -22,6 +22,7 @@ import * as AnswersClient from "@githost/repo/answers-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as CommitsClient from "@githost/repo/commits-client";
 import type * as Record_ from "@githost/repo/record";
+import { MAX_READABLE, readable } from "@githost/repo/reads";
 import * as RecordClient from "@githost/repo/record-client";
 import { ANSWER_REQUEST } from "@githost/rest/notifications";
 import { CODE_PURPOSE, readText } from "./code-tools.ts";
@@ -171,6 +172,41 @@ async function readDecision(
   return c;
 }
 
+const READS_PURPOSE = "reads";
+
+/**
+ * Of the other repositories an answer was passed on to, those the caller reads, by lowercase name
+ * (1 call, none for none): their names, and why the answer reaches them, are for their readers.
+ */
+async function readableElsewhere(
+  ctx: ToolContext,
+  c: Record_.Conversation,
+): Promise<ReadonlySet<string>> {
+  const repos = [
+    ...new Set(
+      (c.after?.told ?? []).flatMap((t) =>
+        t.repo === null ? [] : [t.repo.toLowerCase()],
+      ),
+    ),
+  ].slice(0, MAX_READABLE);
+  if (repos.length === 0) return new Set();
+  const answer = await ctx.call(
+    "repo",
+    (token) =>
+      readable(
+        { RepoService: ctx.bindings.RepoService, token },
+        {
+          names: repos.map((r) => ({
+            owner: r.slice(0, r.indexOf("/")),
+            name: r.slice(r.indexOf("/") + 1),
+          })),
+        },
+      ),
+    READS_PURPOSE,
+  );
+  return new Set(answer.found.map((f) => f.asked.toLowerCase()));
+}
+
 const isConversation = (
   x: Record_.Conversation | ToolResult,
 ): x is Record_.Conversation => "file" in x;
@@ -179,12 +215,13 @@ const decision: Tool = {
   name: "decision",
   title: "A decision",
   description:
-    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`), and what they said back (`replies`); for something an agent was assuming, whose it was (`assumed_by`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones.",
+    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`; `unseen` marks work in a repository you can't read), and what they said back (`replies`); for something an agent was assuming, whose it was (`assumed_by`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones.",
   inputSchema: object({ repo: S.repo, path: DECISION_PATH }, ["repo", "path"]),
   annotations: { title: "A decision", ...READ },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the file, the names.
-  bound: 3,
+  otherPurposes: [READS_PURPOSE],
+  // The directory batch, the file, the names, and which other repositories it reached they read.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -202,6 +239,7 @@ const decision: Tool = {
       s === null || s.author.accountId === null ? [] : [s.author.accountId],
     );
     const pusher = facts.decided?.pushedBy?.accountId;
+    const reads = await readableElsewhere(ctx, c);
     const named = await namedByIds(ctx.directory, [
       ...new Set([
         ...ids,
@@ -242,22 +280,31 @@ const decision: Tool = {
       assumed_by: first(f.front["assumed_by"]) ?? null,
       // Feedback waits on the asker while the decision is open.
       feedback: decided === null ? whoOf(facts.feedback, named) : null,
-      told: (c.after?.told ?? []).map((t) => ({
-        login: loginOf(named, t.accountId),
-        at: iso(t.at),
-        /** The pull request or issue it may reach; null for whoever asked. */
-        number: t.number,
-        /** The repository it's in, when it isn't this one. */
-        ...(t.repo === null ? {} : { repo: t.repo }),
-        ...(t.work === null
-          ? {}
-          : { title: t.work.title, state: t.work.state }),
-        /** Passed on by them, in their words; null when githost told them. */
-        by: loginOf(named, t.byId),
-        why: t.why,
-        /** False: the agent is retired, so nobody was there to tell. */
-        reached: t.reached,
-      })),
+      told: (c.after?.told ?? []).map((t) => {
+        const who = {
+          login: loginOf(named, t.accountId),
+          at: iso(t.at),
+          /** Passed on by them; null when githost told them. */
+          by: loginOf(named, t.byId),
+          /** False: the agent is retired, so nobody was there to tell. */
+          reached: t.reached,
+        };
+        // Work in a repository the caller can't read: that they were told, and nothing of it.
+        if (t.repo !== null && !reads.has(t.repo.toLowerCase()))
+          return { ...who, number: null, why: null, unseen: true };
+        return {
+          ...who,
+          /** The pull request or issue it may reach; null for whoever asked. */
+          number: t.number,
+          /** The repository it's in, when it isn't this one. */
+          ...(t.repo === null ? {} : { repo: t.repo }),
+          ...(t.work === null
+            ? {}
+            : { title: t.work.title, state: t.work.state }),
+          /** In the words of whoever passed it on. */
+          why: t.why,
+        };
+      }),
       replies: (c.after?.replies ?? []).map((x) => ({
         login: loginOf(named, x.accountId),
         at: iso(x.at),
@@ -645,18 +692,23 @@ async function workIn(
 
 /**
  * Say on the work itself that an answer may reach it. The answer's own words stay where they were
- * given: that repository may be read by people who can't read this one. False when it couldn't be written.
+ * given, for that repository may be read by people who can't read this one; so does the link, which
+ * names this one and the question, unless anyone can read it (`page`). False when it couldn't be
+ * written.
  */
 async function commentThere(
   ctx: ToolContext,
   work: WorkElsewhere,
-  page: string,
+  page: string | null,
   why: string,
 ): Promise<boolean> {
   try {
     await ctx.call("repo", (token) =>
       IssuesClient.commentOn(collab(ctx, token), work.repoId, work.number, {
-        body: "[An answer](" + page + ") may reach here: " + why,
+        body:
+          (page === null
+            ? "Something this may rest on has been answered: "
+            : "[An answer](" + page + ") may reach here: ") + why,
         mentions: [],
       }),
     );
@@ -684,7 +736,7 @@ const tellAboutDecision: Tool = {
       in: {
         type: "string",
         description:
-          "With a number: the repository it's in, owner/name, when that isn't the decision's. The comment left there links to the answer and gives your reason, without the answer's words, since others may read it.",
+          "With a number: the repository it's in, owner/name, when that isn't the decision's. The comment left there gives your reason without the answer's words, and links to the answer only when its repository is public.",
       },
       agent: {
         type: "string",
@@ -700,7 +752,7 @@ const tellAboutDecision: Tool = {
         type: "string",
         maxLength: WHY_MAX,
         description:
-          "Why it may reach their work, in your words: what in it rests on the old understanding. Don't restate the answer; it goes with this.",
+          "Why it may reach their work, in your words: what in it rests on the old understanding. Don't restate the answer; it goes with this. Whoever reads their repository reads this too, so leave out anything only this one's readers should know.",
       },
     },
     ["repo", "path", "why"],
@@ -752,7 +804,7 @@ const tellAboutDecision: Tool = {
     const commented =
       work === null || done.how === "already"
         ? null
-        : await commentThere(ctx, work, page, why);
+        : await commentThere(ctx, work, done.open ? page : null, why);
     return toolResult(
       false,
       {

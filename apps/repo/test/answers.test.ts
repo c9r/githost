@@ -156,8 +156,18 @@ describe("answers: passing one on", () => {
         after: AnswersOps.after(access.context.sql, { path: PATH }),
       };
     });
-    expect(out.told).toEqual({ how: "told", accountId: OTHER, number: 1 });
-    expect(out.again).toEqual({ how: "already", accountId: OTHER, number: 1 });
+    expect(out.told).toEqual({
+      how: "told",
+      accountId: OTHER,
+      number: 1,
+      open: true,
+    });
+    expect(out.again).toEqual({
+      how: "already",
+      accountId: OTHER,
+      number: 1,
+      open: true,
+    });
     expect(out.comment).toEqual([
       {
         body:
@@ -193,7 +203,7 @@ describe("answers: passing one on", () => {
       return { told, heard: heard(access, after).map((h) => h.to) };
     });
     expect(out).toEqual({
-      told: { how: "told", accountId: OTHER, number: null },
+      told: { how: "told", accountId: OTHER, number: null, open: true },
       heard: ["inbox:" + String(OTHER)],
     });
   });
@@ -217,7 +227,12 @@ describe("answers: passing one on", () => {
         unnamed: thrown(() => pass(access, { repo: "acme/code" })).status,
       };
     });
-    expect(out.told).toEqual({ how: "told", accountId: OTHER, number: 1 });
+    expect(out.told).toEqual({
+      how: "told",
+      accountId: OTHER,
+      number: 1,
+      open: true,
+    });
     expect([out.here, out.again, out.comments]).toEqual(["told", "already", 1]);
     expect(out.heard[0]).toContain("acme/code");
     expect(out.after?.[1]).toMatchObject({
@@ -263,7 +278,7 @@ describe("answers: passing one on", () => {
       };
     });
     expect(out).toEqual({
-      told: { how: "gone", accountId: OTHER, number: 1 },
+      told: { how: "gone", accountId: OTHER, number: 1, open: true },
       heard: [],
       comments: 1,
       reached: [true, false],
@@ -451,10 +466,12 @@ describe("answers: something an agent was assuming", () => {
       return { calls, asked, after, marked, gone: here() };
     });
     const answer = { at: T0, path: PATH, byId: PERSON };
+    // The agent's home hears when and from whom, never where: a path can hold the answer's words.
+    const told = { at: T0, byId: PERSON };
     expect(out).toEqual({
       calls: [
-        [OWNER, 41, 2, answer],
-        [OWNER, 41, 2, answer],
+        [OWNER, 41, 2, told],
+        [OWNER, 41, 2, told],
         [OWNER, 41, 2, null],
       ],
       asked: 1,

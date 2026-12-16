@@ -24,6 +24,7 @@ import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as AnswersOps from "../src/answers/answers-ops.ts";
+import * as AnswersActor from "../src/answers/answers-actor.ts";
 import * as AnswersSql from "../src/answers/answers-sql.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
@@ -2144,13 +2145,28 @@ describe("record: the board, similar issues, and decision files", () => {
       known: true,
       changed_by: dave,
     };
-    const run = (retired: boolean) =>
+    /** `pusher`: who githost saw push the deciding commit, whatever author it names. */
+    const run = (
+      retired: boolean,
+      pusher: number | null = 13,
+      authoredBy = dave,
+    ) =>
       withCollab(async (plain) => {
         const checked: (readonly number[])[] = [];
         const access = withEngine(
           plain,
           scripted(
-            [full(A, index(A, [])), full(B, index(B, [file], "diff"))],
+            [
+              full(A, index(A, [])),
+              full(
+                B,
+                index(
+                  B,
+                  [{ ...file, decided_by: authoredBy, changed_by: authoredBy }],
+                  "diff",
+                ),
+              ),
+            ],
             [],
           ),
           (_owner, names) =>
@@ -2172,6 +2188,13 @@ describe("record: the board, similar issues, and decision files", () => {
           },
         );
         push(access, ZERO, A, T0);
+        if (pusher !== null)
+          access.context.sql.exec(
+            "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind) VALUES (?, ?, NULL, 1, ?, 'user')",
+            B,
+            pusher,
+            T0,
+          );
         for (let i = 0; i < 2; i += 1) await RecordOps.compute(access, T0 + i);
         return {
           checked,
@@ -2194,10 +2217,110 @@ describe("record: the board, similar issues, and decision files", () => {
     expect(working.about).toMatchObject([
       { said: front.decided, byId: 13, told: 1, replied: 0 },
     ]);
+    // Whoever pushed it gave it. An author is only a name a commit carries, so one naming the agent
+    // itself doesn't keep the answer from it.
+    const forged = await run(
+      false,
+      44,
+      commit(B, SECOND, String(wren) + "+acme/wren@noreply.127.0.0.1"),
+    );
+    expect(forged.tell.flat()).toContainEqual(working.tell.flat()[0]);
+    expect(forged.about).toMatchObject([{ byId: 44, told: 1 }]);
+    // Pushed by the agent: it knows, whoever the commit says wrote it.
+    expect((await run(false, wren)).tell.flat()).toEqual([]);
+    expect((await run(false, null)).about).toMatchObject([
+      { byId: null, told: 1 },
+    ]);
     const retired = await run(true);
     expect(retired.tell.flat()).toEqual([]);
     expect(retired.told).toMatchObject([{ accountId: wren, reached: false }]);
     expect(retired.about).toMatchObject([{ told: 0 }]);
+  });
+
+  it("an answer a rebuild of the index finds changed reaches whom it would have, once, and a first build tells nobody", async () => {
+    const wren = 2 ** 40 + 5;
+    const C = "c".repeat(40);
+    const dave = commit(C, SECOND, "13+dave@noreply.127.0.0.1");
+    const file = (decided?: string): CodeRecordFile => ({
+      path: "decisions/nobody-calls-v1-wren-41-2.md",
+      project: "",
+      kind: "decision",
+      title: "Nobody outside calls v1",
+      front: {
+        assumed_by: "acme/wren",
+        status: "41.2",
+        for: "dave",
+        ...(decided === undefined ? {} : { decided }),
+      },
+      oid: B,
+      body: "",
+      body_truncated: false,
+      asked_by: dave,
+      decided_by: decided === undefined ? null : dave,
+      known: true,
+      changed_by: dave,
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [file("Old news.")])),
+            full(B, index(B, [file("Our phone app calls v1.")])),
+            full(C, index(C, [])),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: { login: "acme", organization: true },
+            ids: new Map(
+              names.flatMap((n): [string, number][] =>
+                n === "acme/wren" ? [[n, wren]] : n === "dave" ? [[n, 13]] : [],
+              ),
+            ),
+          }),
+      );
+      const { sql } = access.context;
+      const late = (): AnswersActor.Message[] =>
+        sql
+          .exec<{ payload: string }>("SELECT payload FROM actor_queue")
+          .toArray()
+          .map((r) => JSON.parse(r.payload) as AnswersActor.Message)
+          .filter((m) => m.type === "answers/late");
+      const tells = (): number =>
+        sql
+          .exec("SELECT 1 FROM repo_events WHERE type = 'record.file_changed'")
+          .toArray().length;
+      const at = (): unknown =>
+        AnswersSql.selectAbout(sql, ["acme/wren#41.2"]).map((a) => [
+          a.said,
+          a.told,
+        ]);
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const first = late().length;
+      push(access, A, B, T0 + 1);
+      await RecordOps.compute(access, T0 + 1);
+      const queued = late();
+      for (const m of [...queued, ...queued])
+        await AnswersActor.receive(access, m);
+      const heard = [tells(), at()];
+      push(access, B, C, T0 + 2);
+      await RecordOps.compute(access, T0 + 2);
+      return { first, queued, heard, gone: at() };
+    });
+    expect(out).toEqual({
+      first: 0,
+      queued: [
+        {
+          type: "answers/late",
+          path: "decisions/nobody-calls-v1-wren-41-2.md",
+        },
+      ],
+      heard: [1, [["Our phone app calls v1.", 1]]],
+      gone: [],
+    });
   });
 
   it("a decision an agent asks for is delivered as an agent's, though the commit names no owner", async () => {

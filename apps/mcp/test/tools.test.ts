@@ -681,7 +681,12 @@ function repoAnswer(s: Sent): Answer {
   if (s.path === "/answers/tell")
     return {
       status: 200,
-      body: { how: "told", accountId: SCOUT, number: at(s.body, "number") },
+      body: {
+        how: "told",
+        accountId: SCOUT,
+        number: at(s.body, "number"),
+        open: true,
+      },
     };
   if (s.path === "/answers/reply") return { status: 201, body: {} };
   if (s.path === "/commits" && s.method === "POST")
@@ -3201,6 +3206,56 @@ describe("the decision tools", () => {
     expect(at(out, "asked_by", "login")).toBe("mona");
   });
 
+  it("decision says someone was told about work in a repository you can't read, and nothing of which or why", async () => {
+    const told = {
+      toldId: 1,
+      accountId: SCOUT,
+      number: 4,
+      why: "It opens the file.",
+      byId: 101,
+      reached: true,
+      at: Date.UTC(2026, 11, 3),
+      work: null,
+    };
+    const w = fakeWorld({
+      repo: (s) => {
+        const a = repoAnswer(s);
+        return s.path.startsWith("/record/file") && typeof a.body === "object"
+          ? {
+              ...a,
+              body: {
+                ...a.body,
+                after: {
+                  told: [
+                    { ...told, repo: "Mona/Kiosk" },
+                    { ...told, toldId: 2, repo: "acme/secret" },
+                  ],
+                  replies: [],
+                },
+              },
+            }
+          : a;
+      },
+      reads: answerFor,
+    });
+    const r = await callTool(w, w.accounts.person.token, "decision", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "told")).toMatchObject([
+      { repo: "Mona/Kiosk", number: 4, why: told.why },
+      { login: "mona/scout", number: null, why: null, unseen: true },
+    ]);
+    expect(JSON.stringify(r.body)).not.toContain("acme/secret");
+    expect(sent(w).find((c) => c.to === "reads")?.body).toEqual({
+      names: [
+        { owner: "mona", name: "kiosk" },
+        { owner: "acme", name: "secret" },
+      ],
+    });
+  });
+
   it("ask_decision commits the file as new (base null), front matter and sections", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     await callTool(w, w.accounts.agent.token, "ask_decision", {
@@ -3385,6 +3440,26 @@ describe("the decision tools", () => {
     });
     expect(String(at(sent(w2)[2]?.body, "body"))).toMatch(
       /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
+    );
+    // From a repository not everyone reads, the comment names neither it nor the question.
+    const w3 = fakeWorld({
+      repo: (s) =>
+        s.path === "/answers/tell"
+          ? {
+              status: 200,
+              body: { how: "told", accountId: SCOUT, number: 7, open: false },
+            }
+          : repoAnswer(s),
+    });
+    await callTool(w3, w3.accounts.agent.token, "tell_about_decision", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      why: "It ships on Friday.",
+      number: 7,
+      in: "hubot/kiosk",
+    });
+    expect(at(sent(w3)[2]?.body, "body")).toBe(
+      "Something this may rest on has been answered: It ships on Friday.",
     );
     for (const args of [{}, { number: 9, agent: "mona/scout" }])
       expect(at((await tell(args)).body, "result", "isError")).toBe(true);

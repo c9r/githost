@@ -33,6 +33,15 @@ const COLUMNS =
   "seq, home_id AS homeId, status_id AS statusId, agent_id AS agentId, at, text, " +
   "issue_number AS number, issue_path AS path, assuming, answered, removed_by AS removedBy, removed_at AS removedAt";
 
+/** Every mark kept on its guesses; readers are given the newest of each. */
+const marksOf = (row: SaidRow): Said.Answered[] =>
+  JSON.parse(row.answered) as Said.Answered[];
+
+const guessedOf = (row: SaidRow): Guesses.Guessed<Said.Answered> => ({
+  assuming: fromRow(row).assuming,
+  marks: marksOf(row),
+});
+
 function fromRow(row: SaidRow): Said.Val {
   const assuming: unknown = JSON.parse(row.assuming);
   return {
@@ -50,7 +59,7 @@ function fromRow(row: SaidRow): Said.Val {
     assuming: Array.isArray(assuming)
       ? assuming.filter((a): a is string => typeof a === "string")
       : [],
-    answered: JSON.parse(row.answered) as Said.Answered[],
+    answered: Guesses.newestMarks(marksOf(row)),
     removed:
       row.removedBy === null || row.removedAt === null
         ? null
@@ -69,24 +78,27 @@ const issueColumns = (issue: Said.Issue | null) =>
 const ASSUMING_ON =
   "agent_id = ? AND issue_number IS ? AND issue_path IS ? AND assuming <> '[]'";
 
-/** The last an agent said on an issue that was assuming something. */
+/** Statuses looked back through for the last one that said a guess. */
+const LOOK_BACK = 20;
+
+/** The last statuses an agent said on an issue that were assuming something, newest first. */
 function selectLastAssuming(
   sql: SqlStorage,
   agentId: number,
   issue: Said.Issue,
-): Said.Val | undefined {
-  const row = sql
+): SaidRow[] {
+  return sql
     .exec<SaidRow>(
       "SELECT " +
         COLUMNS +
-        " FROM said WHERE " +
+        " FROM said INDEXED BY said_assuming WHERE " +
         ASSUMING_ON +
-        " ORDER BY seq DESC LIMIT 1",
+        " ORDER BY seq DESC LIMIT " +
+        String(LOOK_BACK),
       agentId,
       ...issueColumns(issue),
     )
-    .toArray()[0];
-  return row === undefined ? undefined : fromRow(row);
+    .toArray();
 }
 
 /** A guess repeated after it was answered: statuses marked, at most. */
@@ -104,13 +116,12 @@ function markAnswered(
   elsewhere: boolean,
 ): void {
   const words = status.assuming[n - 1];
-  if (words === undefined) return;
   const belief = { status: status.statusId, n };
   const rows = sql
     .exec<SaidRow>(
       "SELECT " +
         COLUMNS +
-        " FROM said WHERE " +
+        " FROM said INDEXED BY said_assuming WHERE " +
         ASSUMING_ON +
         " AND seq >= (SELECT seq FROM said WHERE home_id = ? AND status_id = ?) " +
         "ORDER BY seq LIMIT " +
@@ -121,23 +132,25 @@ function markAnswered(
       status.statusId,
     )
     .toArray();
-  for (const row of rows) {
-    const s = fromRow(row);
-    const answered =
-      answer === null
-        ? s.answered.filter(
-            (m) =>
-              m.belief.status !== belief.status ||
-              m.belief.n !== belief.n ||
-              (m.path === null) !== elsewhere,
-          )
-        : Guesses.withMark(s, words, { n, belief, ...answer });
+  for (const row of rows)
     sql.exec(
       "UPDATE said SET answered = ? WHERE seq = ?",
-      JSON.stringify(answered),
+      JSON.stringify(
+        answer === null
+          ? Guesses.withoutMark(
+              marksOf(row),
+              belief,
+              (m) => (m.path === null) === elsewhere,
+            )
+          : Guesses.withMark(
+              guessedOf(row),
+              words,
+              { n, belief, ...answer },
+              (a, b) => (a.path === null) === (b.path === null),
+            ),
+      ),
       row.seq,
     );
-  }
 }
 
 /**
@@ -151,7 +164,7 @@ function insert(sql: SqlStorage, agentId: number, def: Said.Def): void {
       ? []
       : Guesses.carriedMarks(
           def.assuming,
-          selectLastAssuming(sql, agentId, def.issue),
+          selectLastAssuming(sql, agentId, def.issue).map(guessedOf),
         );
   sql.exec(
     "UPDATE said SET newest = 0 WHERE agent_id = ? AND newest = 1",

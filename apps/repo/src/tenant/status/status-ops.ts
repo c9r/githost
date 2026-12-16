@@ -11,8 +11,8 @@
 // A status that names an issue is also read by whoever reads that repository, from the copy the
 // front delivers there (said/). Removing one empties the words in both places.
 //
-// Only remove() and answeredFrom() make a call (1 each). The await comes before the write, which a
-// repeat makes again.
+// Only remove() and answeredFrom() make a call (1 each). Either can be asked again: the second
+// time does what the first didn't.
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as SaidClient from "../../said/said-client.ts";
@@ -95,15 +95,15 @@ function parseAnswered(body: Json): Status.AnsweredFrom {
   if (isInt(repoId) && isInt(agentId) && isInt(n)) {
     const guess = { repoId, agentId, n };
     if (answer === null) return { ...guess, answer };
-    if (isObject(answer) && isInt(answer.at) && isStr(answer.path)) {
-      const { at, path, byId } = answer;
+    if (isObject(answer) && isInt(answer.at)) {
+      const { at, byId } = answer;
       return {
         ...guess,
-        answer: { at, path, byId: isInt(byId) ? byId : null },
+        answer: { at, byId: isInt(byId) ? byId : null },
       };
     }
   }
-  throw invalid("repoId, agentId, n, and answer: {at, path, byId} or null");
+  throw invalid("repoId, agentId, n, and answer: {at, byId} or null");
 }
 
 /** `POST /statuses`: the agent acting says what it's on, at its own home. */
@@ -323,11 +323,37 @@ function removeFrom(
 }
 
 /**
+ * Whether a repository's word counts about an agent's guess: a decision file there can name any
+ * agent's. It's the one whose issue the status named, or one this Tenant owns, or the answer is from
+ * someone the agent answers to, as githost saw them push it. One that answered before is heard
+ * taking it back.
+ */
+function counts(
+  context: Tenant.Context,
+  status: Status.Val,
+  from: Status.AnsweredFrom,
+): boolean {
+  const { sql, entity } = context;
+  if (
+    status.issue?.repoId === from.repoId ||
+    DirectorySql.selectRepo(sql, from.repoId) !== undefined
+  )
+    return true;
+  if (from.answer === null) return true;
+  const { byId } = from.answer;
+  return (
+    byId !== null &&
+    (byId === entity.tenantId ||
+      (DirectorySql.selectChain(sql, status.agentId) ?? []).includes(byId))
+  );
+}
+
+/**
  * `PUT /statuses/:id/answered` from a repository: the answer it holds to one of the status's guesses,
- * or none any more. A commit there can name any agent's guess, so only a repository whose word counts
- * for the agent is heard: the one whose issue the status named, or one this Tenant owns. 404
- * otherwise, as for a status that isn't here. The repository whose issue it named hears it first (1),
- * unless it's the one saying so.
+ * or none any more. 404 where its word doesn't count (counts), as for a status that isn't here. The
+ * repository whose issue the status named is told too (1), unless it's the one saying so: that an
+ * answer is held elsewhere, and when. A repeat tells it again, so a failure there is mended by asking
+ * again.
  */
 async function answeredFrom(
   context: Tenant.Context,
@@ -336,32 +362,43 @@ async function answeredFrom(
 ): Promise<void> {
   const { sql, entity } = context;
   const status = StatusSql.select(sql, id);
-  if (status === undefined || status.agentId !== from.agentId) throw notFound();
-  const issueRepoId = status.issue?.repoId ?? null;
   if (
-    issueRepoId !== from.repoId &&
-    DirectorySql.selectRepo(sql, from.repoId) === undefined
+    status === undefined ||
+    status.agentId !== from.agentId ||
+    !counts(context, status, from)
   )
     throw notFound();
-  if (issueRepoId !== null && issueRepoId !== from.repoId) {
-    const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
-      sub: { kind: "service", purpose: "status", anonymous: true },
-      rid: crypto.randomUUID(),
-    });
-    try {
-      await SaidClient.answeredFromHome(
-        { RepoDomain: context.env.RepoDomain, token },
-        issueRepoId,
-        { homeId: entity.tenantId, statusId: id },
-        { agentId: from.agentId, n: from.n, at: from.answer?.at ?? null },
-      );
-    } catch (error) {
-      if (!(error instanceof HttpError && error.status === 404)) throw error;
-    }
-  }
   context.storage.transactionSync(() => {
     StatusSql.markAnswered(sql, status, from);
   });
+  const issueRepoId = status.issue?.repoId ?? null;
+  if (issueRepoId === null || issueRepoId === from.repoId) return;
+  const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose: "status", anonymous: true },
+    rid: crypto.randomUUID(),
+  });
+  try {
+    await SaidClient.answeredFromHome(
+      { RepoDomain: context.env.RepoDomain, token },
+      issueRepoId,
+      { homeId: entity.tenantId, statusId: id },
+      {
+        agentId: from.agentId,
+        n: from.n,
+        // A removed status keeps no marks: what its repeats say is the answer just given.
+        at:
+          status.removed !== null
+            ? (from.answer?.at ?? null)
+            : StatusSql.answeredElsewhere(
+                sql,
+                { status: id, n: from.n },
+                issueRepoId,
+              ),
+      },
+    );
+  } catch (error) {
+    if (!(error instanceof HttpError && error.status === 404)) throw error;
+  }
 }
 
 export {

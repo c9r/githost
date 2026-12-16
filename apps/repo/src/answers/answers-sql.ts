@@ -36,6 +36,13 @@ function selectAnswer(
     .toArray()[0];
 }
 
+/** Every answer kept, as it stands: as many as there are decision files that were answered. */
+function selectAll(sql: SqlStorage): Answers.Val[] {
+  return sql
+    .exec<AnswerRow>("SELECT " + ANSWER_COLUMNS + " FROM answers")
+    .toArray();
+}
+
 /** Put an answer in: the first version, or one past the version it replaces. */
 function putAnswer(
   sql: SqlStorage,
@@ -272,6 +279,7 @@ function insertReply(
 
 export {
   selectAbout,
+  selectAll,
   selectAnswering,
   selectOpenPulls,
   answersMigrations as migrations,

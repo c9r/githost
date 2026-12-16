@@ -28,6 +28,7 @@ import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import DecisionHeard from "../../../../components/record/DecisionHeard.astro";
 import * as CommitsClient from "@githost/repo/commits-client";
+import { MAX_READABLE } from "@githost/repo/reads";
 import * as RecordClient from "@githost/repo/record-client";
 import { HttpError } from "@githost/lib/http-error";
 import { ApiError } from "../../../../lib/api";
@@ -36,9 +37,9 @@ import { load } from "../../../../lib/page";
 import { decisionPath, projectsPath, recordPath } from "../../../../lib/record";
 import { ASSIGNABLE_LISTED, assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
-import { onRepo, people } from "../../../../lib/repo/collab";
+import { onRepo, people, readsNamed } from "../../../../lib/repo/collab";
 import { saysOnlyWhoAssumed } from "../../../../lib/repo/assumption";
-import { decisionPageOf, decisionPeople } from "../../../../lib/repo/decision";
+import { decisionPageOf, decisionPeople, reposElsewhere } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
 import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
@@ -58,12 +59,12 @@ if (found instanceof Response) return found;
 const repo = found.detail;
 const s = Astro.locals.services;
 const code = await s.code();
-// The repository (2), the decision file from repo's record (1), the people it names (1), and its
-// rendered text (1, below); a post adds the file's blob and the commit.
+// The repository (2), the decision file from repo's record (1), the people it names and which
+// other repositories it reached that they read (1 each, together), and its rendered text (1, below); a post adds the file's blob and the commit.
 const data = await load(Astro, async () => {
   const c = await onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, path));
-  const who = await people(s, decisionPeople(c));
-  return decisionPageOf(c, who, { login: Astro.locals.me?.name, admin: repo.permissions?.admin === true, push: repo.permissions?.push === true });
+  const [who, reads] = await Promise.all([people(s, decisionPeople(c)), readsNamed(s, reposElsewhere(c.after, MAX_READABLE))]);
+  return decisionPageOf(c, who, { login: Astro.locals.me?.name, admin: repo.permissions?.admin === true, push: repo.permissions?.push === true }, reads);
 });
 if (data instanceof Response) return data;
 // A file that isn't a decision file has no decision page.

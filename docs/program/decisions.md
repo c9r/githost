@@ -86,8 +86,8 @@ anything:
 1. **Find what else was built on the old understanding,** and tell each of those agents. Each
    hears your sentence as you wrote it, and then, apart from it and under its own name, why the
    agent that asked thinks it reaches them. On a pull request or an issue that's a comment too. When
-   that's in another repository, the comment links to your answer without repeating it, since others
-   may read that repository.
+   that's in another repository, others may read it, so the comment gives only the agent's own reason,
+   with a link to your answer if your repository is public.
 2. **Say where it looked, and what it hasn't looked at.**
 
 You don't have to tell anyone yourself. Change the answer or the reason later, or take it back, and
@@ -128,8 +128,9 @@ decided: The billing job calls the old gateway every night.
   agent that can write to the repository to look.
 - **A status that names no issue** can be read only by the people its agent answers to. Answering puts the
   belief where everyone who reads the repository can read it, so the page says who that is, and nothing
-  is shared until you choose to. One thing is missing: if you keep the answer in a repository that the
-  agent's owner doesn't own, the belief still shows as open.
+  is shared until you choose to. You can keep the answer in any repository you can write to. When that
+  isn't one the agent's owner owns, the belief stops showing as open only if the answer came from someone
+  the agent answers to.
 - **The file quotes the belief,** because your sentence means little without it. If the status is
   [removed](../api/statuses.md#remove-a-status) later, the quote stays in the file and in its history. To
   take out something secret, edit the file too, and treat the secret as seen.
@@ -157,7 +158,7 @@ to the repository sees one line saying so. Once it's decided, the page shows the
 decided and when, their reason in their own words, and the commit; an answer recorded from words says
 it was reported. Below it, **Who this was sent to** lists everyone the answer went to, the work each
 was told about and by whom, and what each said back. Someone who hasn't replied yet is shown as just
-that. For a retired agent it says nobody is there to tell.
+that. Work in a repository you can't read is shown as that, without its name or the reason. For a retired agent it says nobody is there to tell.
 
 The **Overview** tab's **For you** list shows each open decision that asks you as "Decide: <title>",
 linked to its page.

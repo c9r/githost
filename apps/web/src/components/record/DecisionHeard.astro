@@ -32,6 +32,7 @@ const { repo, heard, decider, belief = false } = Astro.props;
           <p class="small muted dh-told">
             {t.work !== null && <><a href={t.work.isPull ? pullPath(repo, t.work.number) : issuePath(repo, t.work.number)}>{t.work.title} #{t.work.number}</a> ({t.work.state}). </>}
             {t.elsewhere !== null && <><a href={issuePath(t.elsewhere.repo, t.elsewhere.number)}>{t.elsewhere.repo}#{t.elsewhere.number}</a>. </>}
+            {t.unseen && <>Work in a repository you can't see. </>}
             {!t.reached ? "This agent is retired, so nobody is there to tell."
             : t.by === null && h.login === decider ? <>Asked, and wrote the answer down <Time at={t.at} />.</>
             : t.by === null ? <>{t.why === null ? belief ? "Was assuming this. Sent" : "Asked this. Sent" : "Sent"} <Time at={t.at} />.</>

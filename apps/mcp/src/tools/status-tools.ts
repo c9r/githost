@@ -286,7 +286,8 @@ interface Answered {
   readonly answered: readonly {
     readonly n: number;
     readonly at: number;
-    readonly path: string | null;
+    /** Where the answer is here; null when it's in another repository, absent from the agent's home. */
+    readonly path?: string | null | undefined;
   }[];
 }
 
@@ -301,7 +302,9 @@ const answeredOf = (s: Answered & { readonly assuming: readonly string[] }) =>
         answered: s.answered.map((a) => ({
           assuming: s.assuming[a.n - 1],
           at: iso(a.at),
-          ...(a.path === null ? {} : { decision: a.path }),
+          ...(a.path === null || a.path === undefined
+            ? {}
+            : { decision: a.path }),
         })),
       };
 
