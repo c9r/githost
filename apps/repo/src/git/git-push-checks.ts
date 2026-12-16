@@ -10,7 +10,7 @@ import type {
 import type * as Protection from "../protection/protection.ts";
 import { pathsAllowed, type PathScope } from "../repo/path-gate.ts";
 import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
-import { ZERO_OID } from "../refs/refs.ts";
+import { ENDED, ZERO_OID } from "../refs/refs.ts";
 import type { RefusalCode } from "@githost/lib/http-error";
 import type { Command } from "../packs/packs.ts";
 import type * as Refs from "../refs/refs.ts";
@@ -54,6 +54,9 @@ function skippedRules(
   bypassed: boolean,
   admin: boolean,
 ): string[] {
+  // Ended work an administrator moved (can's only bypass there): audited as that, not a rule's.
+  if (bypassed && c.ref.startsWith(ENDED) && c.old !== ZERO_OID)
+    return ["ended_work"];
   const skipped = bypassed ? ["pull_request"] : [];
   const rule = mostSpecific(normalizePattern(c.ref), rules);
   if (
