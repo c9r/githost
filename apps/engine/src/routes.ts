@@ -226,11 +226,32 @@ const EGRESS_ROUTES: readonly Route[] = EGRESS_PATHS.map(
   }),
 );
 
+/** RunnerEgress (runner-egress.ts): a runner Container's calls out, one to the public origin each. */
+const RUNNER_EGRESS_PATHS: readonly (readonly [Method, string])[] = [
+  ["GET", "/api/runner/ci/dispatches/*"],
+  ["POST", "/api/runner/ci/dispatches/*"],
+  ["PUT", "/api/runner/ci/dispatches/*"],
+  ["POST", "/:owner/:repo/git-upload-pack"],
+];
+const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
+  ([method, path]): Route => ({
+    aspect: "runner-egress",
+    method,
+    path,
+    // Decided where it's sent, by the bearer it carries: here only the dispatch's own path passes.
+    accepts: [],
+    subrequests: 1,
+    summary:
+      "Passed on to the public origin: the dispatch's own reports, and its checkout.",
+  }),
+);
+
 const ENGINE_ROUTES: readonly Route[] = [
   ...SERVICE_ROUTES,
   ...DOMAIN_ROUTES,
   ...RUNNER_ROUTES,
   ...EGRESS_ROUTES,
+  ...RUNNER_EGRESS_ROUTES,
 ];
 
 /** The engine's `limits.subrequests`: its worst route. */

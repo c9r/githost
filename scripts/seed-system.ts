@@ -22,10 +22,11 @@
 // and waiting on orbit's record summary.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { claimFirstAdmin, signInByLink } from "../tests/signin/claim.ts";
 const BASE = process.env.BASE!,
-  WORK = process.argv[2]!;
+  // Absolute: git runs with it as its working directory, and clones into paths under it.
+  WORK = resolve(process.argv[2]!);
 /** The team's org, where atlas and orbit live, and their REST paths. */
 const ORG = "geo";
 const AT = `/api/v3/repos/${ORG}/atlas`,

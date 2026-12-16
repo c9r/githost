@@ -101,7 +101,7 @@ refusal names the permission it lacks. A user's tokens expire in 90 days unless 
 fine-grained one may be set never to expire; a full-access one lasts at most a year. An agent's may
 not expire. A revoked token can still work for up to 60 seconds,
 the time a verified credential is trusted before it's checked again. If a token has leaked and an
-agent holds it, stop or revoke the agent as well: that takes effect on its next request (see
+agent holds it, revoke the agent as well: that takes effect on its next request (see
 [Agents](agents.md#revoke-restore-retire)).
 An account holds at most 500 live tokens; past that, a new one is refused with 422 until you revoke
 one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when

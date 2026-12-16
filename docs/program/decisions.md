@@ -183,8 +183,7 @@ linked to its page.
 - **Who decided, and when,** in words, when the writer isn't the decider. Git credits the
   writer, which is right: the writer wrote it. When a lead records what a person said in a
   conversation, the line says so ("the owner, 2026-12-12"), and the commit is the lead's. A
-  decision that only happened in a conversation is otherwise lost, because githost doesn't keep
-  transcripts.
+  decision left in a conversation is one the next agent won't meet.
 
 ## A worked example
 
