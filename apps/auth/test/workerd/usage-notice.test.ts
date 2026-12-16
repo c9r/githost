@@ -55,6 +55,31 @@ describe("usage notices", () => {
     );
   });
 
+  it("records each crossing of the plan's storage, in bytes for people", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const message: Inbound.UsageNoticeMessage = {
+      kind: "usage-notice",
+      tenantId: ACCOUNTS.person,
+      metric: "storage",
+      period: "2026-12",
+      level: 80,
+      used: 820_000_000,
+      included: 1_000_000_000,
+      plan: "Free",
+      at: Date.UTC(2026, 11, 15),
+    };
+    const before = await titles();
+    await usageNoticeOne(env, message);
+    await usageNoticeOne(env, message);
+    // Under, and over again the same month.
+    await usageNoticeOne(env, { ...message, at: message.at + 60_000 });
+    const after = await titles();
+    expect(after.length).toBe(before.length + 2);
+    expect(after[0]).toMatch(
+      /: storage 820 MB of 1 GB \(82%\) on the Free plan\.$/,
+    );
+  });
+
   it("refuses another Tenant's crossing at this account", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     const token = await signService({

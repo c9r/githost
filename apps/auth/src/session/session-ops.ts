@@ -1540,11 +1540,16 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
     throw notFound();
   const tree = AgentsSql.selectTree(context.sql, agent.accountId);
   const chain = tree?.chain ?? [];
+  const grant = AgentsSql.selectGrant(context.sql, agent.accountId)?.grant;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   return {
     ownerId: agent.ownerId,
     creatorId: tree?.creatorId ?? null,
     chain,
+    grant:
+      grant === undefined || grant === null
+        ? null
+        : { repos: grant.repos, refs: grant.refs, paths: grant.paths },
     session: live === undefined ? null : { state: live.state, goal: live.goal },
     exhausted:
       (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,

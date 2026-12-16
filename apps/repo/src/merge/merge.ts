@@ -3,6 +3,7 @@
 // Ported from the gateway's pulls/gate.ts, owners.ts and automerge.ts, with people as account ids
 // and teams as team ids. The merge itself is plat-actors' MergePath (engine, hooks, ref update),
 // which runs this aspect's gate first and PullsOps.recordMerged after.
+import type { PlanLimit } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -213,6 +214,8 @@ interface MergeRefused {
   readonly conflicts?: readonly string[] | undefined;
   /** How many paths conflict. */
   readonly conflictCount?: number | undefined;
+  /** The payer's plan refused it: its numbers. */
+  readonly planLimit?: PlanLimit | undefined;
 }
 
 /**

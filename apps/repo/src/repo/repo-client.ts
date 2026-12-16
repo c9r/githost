@@ -45,6 +45,15 @@ async function restoreRepo(
 }
 
 /**
+ * `POST /purge`: a deleted repository gone for good before its window ends. Its owner or an owner of
+ * its organization only, signed in: 403 `sign-in-required` for an agent or a token. 409 for one that
+ * isn't deleted. 202; its name and its storage are freed when the purge's parts finish.
+ */
+async function purgeRepo(access: CollabAccess, repoId: number): Promise<void> {
+  await callRepo(access, repoId, "POST", "/purge");
+}
+
+/**
  * `POST /transfer`: a new owner (a front's admin transfer, or auth's `retire` hand-back to an agent's
  * owner). Applied only while the owner is still `from` and `generation` is newer, so a repeat is a
  * no-op answered with the row as it stands. One subrequest.
@@ -98,4 +107,5 @@ export {
   editRepo as edit,
   deleteRepo as remove,
   restoreRepo as restore,
+  purgeRepo as purge,
 };
