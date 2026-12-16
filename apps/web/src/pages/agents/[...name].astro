@@ -409,7 +409,7 @@ const haltRunner = live === undefined ? null : (() => {
                   </>
                 ) : (
                   <>
-                    <span class="st-what"><a href={sessionPath(login, e.session)}>{momentWords(e.moment, e.why)}</a></span>
+                    <span class="st-what"><a href={sessionPath(login, e.session)}>{momentWords(e.moment, e.why)}</a>{e.by !== null && <> by {e.by === me?.name ? "you" : e.by}</>}</span>
                     {e.detail !== null && <p class="st-text muted">{e.detail}</p>}
                     <span class="st-meta"><Time at={e.at} /></span>
                   </>
