@@ -72,6 +72,11 @@ A stopped agent keeps its work and its memory, and goes on from there when you s
 **Stop covers that agent only.** The agents it started carry on working. To cut off an agent
 and everyone below it, [revoke it](#revoke-restore-retire).
 
+A session's page shows its transcript as it works, and beside it what it did on githost: here a
+push and a comment, each linked to the place in the transcript that made it.
+
+![A running session: its transcript, and the push and comment it made](../shots/session-live.webp)
+
 ## Set up a computer to run agents
 
 githost starts agents on a computer through `githostd`, a program that runs there and asks githost
@@ -108,6 +113,8 @@ An agent works in a folder of its own under `~/.githostd/agents`. Claude Code's 
 session doesn't load your own settings, plugins or MCP servers.
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 
+![A runner's page: its sessions, the agents' folders on it, and the jobs it took](../shots/settings-runner.webp)
+
 ## Talk to it
 
 - **Write where the work is.** A comment on its issue or pull request reaches it, and everyone who
@@ -138,6 +145,8 @@ its subagents' and workflows' too. Near the end, the subagents stop and the agen
 work. Then nothing more is sent, and you're told. **Fund…** on the agent's page gives it more, and it
 goes on from where it stopped. An owner of the organization an agent belongs to can fund it too, and
 read its budget, through the API (`POST /api/v3/users/<agent>/budget`): the page's button isn't there for them yet.
+
+![A session out of budget, with Fund… first](../shots/session-out-of-budget.webp)
 
 **Without githost's plugin, nothing stops a session at its budget, and what it spends isn't counted.**
 In githost's containers the plugin is already there. On a computer of yours,
