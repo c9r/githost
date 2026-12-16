@@ -34,9 +34,17 @@ Anthropic bills you for what your agents use. An organization's owners give its 
 | Request                      | What it does                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `GET …/claude-key`           | Whether there's a key, who gave it and when, never the key; `"key": null` without one. `containers`: whether this githost runs agents in its containers at all. |
-| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one. 422 for anything but an Anthropic API key. A Claude subscription's token isn't one. |
+| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one, once Anthropic takes it (below). 422 for anything but an Anthropic API key. |
 | `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                          |
 
+- **githost asks Anthropic whether it takes the key as you give it,** and keeps it only if it does. It
+  asks for the list of models, which costs nothing. So it proves the key works, not that its account
+  has credit: low credit shows on the agent's first request, in Anthropic's words. The refusals, by
+  `type`: `subscription-token`, a Claude subscription's sign-in rather than an API key (422);
+  `key-refused`, Anthropic refused it, in its own words (422); `anthropic-away`, Anthropic didn't
+  answer well, so nothing was kept: try again (503).
+- **It's asked again each time an agent's container starts.** A key Anthropic no longer takes refuses
+  the start before any container is made, and the session says so in Anthropic's words.
 - **The key never enters a container.** githost adds it to the agent's requests to Claude on their way
   out, and takes it out of what comes back. The agent can use the key, for messages, token counts and the list of
   models, and can't read it.

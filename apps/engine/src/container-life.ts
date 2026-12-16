@@ -133,6 +133,9 @@ class ContainerLife {
     }
     // Nothing it does would work, so it isn't started, and the person is told why.
     if (!spend.may) return { kind: "refused", message: spend.message };
+    const refusedKey = await AgentGithost.keyRefused(ports.githost, spend);
+    if (refusedKey !== undefined)
+      return { kind: "refused", message: refusedKey };
     const failed = before?.failed ?? null;
     const record = {
       of,
