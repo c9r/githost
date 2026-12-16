@@ -2062,6 +2062,8 @@ describe("record: the board, similar issues, and decision files", () => {
               actor: { accountId: 7, ownerId: 13 },
               role: "write",
               relation: "collaborator",
+              countsAs: null,
+              refs: [],
             },
             {
               path: "decisions/where.md",
