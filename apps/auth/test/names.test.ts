@@ -48,7 +48,7 @@ void describe("logins", () => {
     // the person's route, never read as an agent `ana/<what>`.
     for (const what of [
       "sessions statuses timeline tokens retire repository_invitations adopt stop budget usage",
-      "messages reach repos site_admin followers starred",
+      "messages reach repos site_admin reassign followers starred",
     ]
       .join(" ")
       .split(" "))
