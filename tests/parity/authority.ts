@@ -1848,7 +1848,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:301",
       check:
         "A push is refused once the owner's storage is past the plan's refusal point, and its pack may add only the bytes left.",
-      system: "apps/repo/src/git/git-receive.ts:405",
+      system: "apps/repo/src/git/git-receive.ts:422",
       anchor:
         'report: refusedAll(req.commands, refused, "atomic push failed"),',
       status: "same",
@@ -3107,7 +3107,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:879",
+      system: "apps/repo/src/inbox/inbox-domain.ts:887",
       anchor: "...DecisionsSql.list(",
       status: "same",
       how: "",
@@ -3131,7 +3131,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:808",
+      system: "apps/repo/src/inbox/inbox-domain.ts:816",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3663,7 +3663,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:949",
+      system: "apps/repo/src/inbox/inbox-domain.ts:957",
       anchor: "watches.filter((w) => reaches(scope, w.repoId)),",
       status: "same",
       how: "",
@@ -3675,7 +3675,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1025",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1033",
       anchor: "mutes.filter((m) => muteShown(scope, m)),",
       status: "same",
       how: "",
@@ -5491,7 +5491,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:767",
       check:
         "PUT /pulls/:n/merge refuses a merged (405), closed (405) or draft (405) pull, and a sha that isn't the head (409).",
-      system: "apps/repo/src/merge/merge-path.ts:197",
+      system: "apps/repo/src/merge/merge-path.ts:144",
       anchor: 'if (pull.mergedAt !== null || issue.state !== "open")',
       status: "different",
       how: "Merged/closed 405 and sha 409 at merge-path.ts:111,119; draft is a gate blocker in UNSKIPPABLE (merge-gate.ts:67,142) that no bypass skips, so a draft never merges: as strong.",
@@ -5670,7 +5670,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:778",
       check:
         "PUT /pulls/:n/merge with a sha other than the current head is refused 409 (the caller merges what they reviewed).",
-      system: "apps/repo/src/merge/merge-path.ts:208",
+      system: "apps/repo/src/merge/merge-path.ts:155",
       anchor: "!ProvenanceSql.sameCode(sql, req.sha, pull.headOid)",
       status: "different",
       how: "A head that gained only issue or decision commits since `sha` still merges: the caller saw its code, and the merge carries those words, which no reviewer approved (step one, projects-ux).",
@@ -5694,7 +5694,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:183",
       check:
         "A merge by a path-limited caller (or a non-admin into the default branch, the hooks rule) reads the change's paths (≤10,000; truncated fails closed) and refuses 403 when any lies outside their path grants or touches .githost/register.ts; a missing base fails closed.",
-      system: "apps/repo/src/merge/merge-path.ts:399",
+      system: "apps/repo/src/merge/merge-path.ts:405",
       anchor:
         "const paths = await pathsRefusal(access, as.paths, pre, borrowed);",
       status: "same",
@@ -5719,7 +5719,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:234",
       check:
         "PUT /merge refuses 405 with every blocker when the protection gate (evaluated for the merger) has any unbypassed blocker.",
-      system: "apps/repo/src/merge/merge-path.ts:394",
+      system: "apps/repo/src/merge/merge-path.ts:400",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5731,7 +5731,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1833",
       check:
         "The gate is evaluated again inside the transaction that moves the base, together with the base-tip CAS (stale → 409) and head-unchanged check.",
-      system: "apps/repo/src/merge/merge-path.ts:394",
+      system: "apps/repo/src/merge/merge-path.ts:400",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5743,7 +5743,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:309",
       check:
         "An engine conflict refuses the merge 405 with conflicts; an engine that made a merge commit for a squash/rebase request is refused 422.",
-      system: "apps/repo/src/merge/merge-path.ts:610",
+      system: "apps/repo/src/merge/merge-path.ts:616",
       anchor: "if (out.conflicts.length > 0 && out.pack === undefined)",
       status: "same",
       how: "",
@@ -5755,7 +5755,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:322",
       check:
         "A merge (PUT /merge and auto-merge) is judged by the repository's push hooks as a push of the merged tip by the merger (judgeWrite); a refusal 422s and deletes the pack.",
-      system: "apps/repo/src/merge/merge-path.ts:471",
+      system: "apps/repo/src/merge/merge-path.ts:477",
       anchor: "PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Judged by the merger from the change lists the engine's merge answered with (one call), before the transaction; a refusal is 422 `hooks` and the receive ends, its pack garbage. merge/auto turns auto-merge off with the hook's lines.",
@@ -5984,7 +5984,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: "apps/repo/src/merge/merge-path.ts:681",
+      system: "apps/repo/src/merge/merge-path.ts:687",
       anchor:
         "if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))",
       status: "same",
@@ -6139,7 +6139,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:495",
       check:
         "Landing a queue entry re-authorizes the enqueuer now (can(pulls:merge) on the base, fresh teams) and re-checks their path grants over the change; a refusal removes the entry (BRANCH_PROTECTIONS).",
-      system: "apps/repo/src/merge/merge-path.ts:1104",
+      system: "apps/repo/src/merge/merge-path.ts:1110",
       anchor: "async function queuePrepareLand(",
       status: "same",
       how: "queuePrepareLand re-asks can(pulls:merge) on the base as the enqueuer now (canStill, fresh teams) and their path grants over the change (queuePathsRefusal); a refusal is the verdict that removes the entry with BRANCH_PROTECTIONS (merge-queue-ops.ts land). The queue's path is wired (domainPath).",
@@ -6163,7 +6163,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:592",
       check:
         "A queue group's build is judged by push hooks as the enqueuer, never as admin, and a .githost/ change through the queue is refused (adminOnly).",
-      system: "apps/repo/src/merge/merge-path.ts:862",
+      system: "apps/repo/src/merge/merge-path.ts:868",
       anchor: "async function queueGroup(",
       status: "different",
       how: "queueGroup judges the base moving to the group with the push hooks (PushHooksWrite.judgeWrite) as the enqueuer, never as admin; a refusal removes the entry (BRANCH_PROTECTIONS). A .githost/ change goes through the queue and is registered as it lands: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -6428,7 +6428,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:166",
       check:
         "Every conversation, column and project commit runs the caller's path check over all edited paths: path grants (a token's, a grant's or an ancestor's paths) and, on the default branch, .githost/register.ts only for an admin (auth/can.ts:441).",
-      system: "apps/repo/src/commits/commits-ops.ts:374",
+      system: "apps/repo/src/commits/commits-ops.ts:389",
       anchor: 'code: paths.code ?? "path_limit",',
       status: "different",
       how: "commitFiles runs answer.paths.check on every edit: path-limited callers are checked exactly as in main. The hooks are no admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -6610,7 +6610,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5437",
       check:
         "Every conversation, column and project commit (conversationCommit to commitFiles) has at most 100 edited files and at most 1 MiB of content (repo.ts:5443).",
-      system: "apps/repo/src/commits/commits-ops.ts:173",
+      system: "apps/repo/src/commits/commits-ops.ts:188",
       anchor: "if (req.edits.length > Commits.MAX_EDITS)",
       status: "same",
       how: "",
@@ -6622,7 +6622,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5458",
       check:
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
-      system: "apps/repo/src/commits/commits-ops.ts:546",
+      system: "apps/repo/src/commits/commits-ops.ts:561",
       anchor: ": await PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Same since rev-git's hooks-wire: record, schema, column and project commits all go through CommitsOps.commitFiles, which judges each as a push of it by the caller (PushHooksWrite.judgeWrite, main's judgeWrite), refusing with a 422 and the hooks' lines when a hook refuses; the runs and any registration land in the ref's transaction (commitWrite). Merges are judged in merge-path.ts (A-473).",
@@ -7130,10 +7130,10 @@ export const area: Area = {
       main: "apps/gateway/src/ceilings.ts:13",
       check:
         "A Repo DO invocation (collab RPCs among them) may make at most 32 subrequests (enforced in serve/tests, counted in production).",
-      system: "apps/repo/src/routes.ts:132",
-      anchor: "const SUBREQUEST_CEILING = 17;",
+      system: "apps/repo/src/routes.ts:143",
+      anchor: "const SUBREQUEST_CEILING = 100;",
       status: "different",
-      how: "Each Repo route declares its subrequests and the max is held to SUBREQUEST_CEILING 17 (routes.ts), checked by tests; a tighter bound, checked where main's was.",
+      how: "Each Repo route declares a fixed count of subrequests with its bound stated beside it, and the contract test holds every one under SUBREQUEST_CEILING 100 (1% of Workers Paid's 10,000); a route above main's 32 is /git/receive at 31 now and clone-follow's /git/fetch later, each bounded by a constant (git's 100 MB body, the flight's PARTS_MAX), never by repository size. The Worker's limits.subrequests is set to the max (resources.ts), so production enforces the count.",
       owner: "collab-port",
     },
     {

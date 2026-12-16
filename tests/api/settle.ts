@@ -226,7 +226,8 @@ async function main() {
         );
         eq(
           d.lines.map((l) => [l.reason, l.subject.path, l.change]),
-          [["next", "issues/kits-card.md", `you're next by ${pat.login}`]],
+          // The line says "you're next" (docs/program/issues.md:131); it names no mover.
+          [["next", "issues/kits-card.md", "you're next"]],
           "kit's one line",
         );
         await ok("POST", `/api/v3/notifications/deliveries/${d.id}/ack`, {

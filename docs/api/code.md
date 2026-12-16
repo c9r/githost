@@ -39,6 +39,9 @@ written. Without `base`, the branch must still be at `expect`. Refused with 422:
 aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
 delete of a missing file, other modes; 413 past 1 MiB. Permission and branch protection are a
 push's (a new branch's, with `from`). Larger changes and merges are git's.
+Asked again after its answer was lost, when every file is already as asked, it writes nothing and
+answers `200 {"commit", "old", "files", "already": true}`: `commit` is the tip that holds them
+(maybe another's commit, so its `message` isn't given), and `old` the same.
 
 **A new branch: `from`.** With `from` (a branch name, plain or `refs/heads/…`, or a commit id) and
 `branch` naming a branch that doesn't exist, the commit starts `branch` at `from`: its parent is

@@ -12,7 +12,6 @@ import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type * as Inbox from "../src/inbox/inbox.ts";
-import { HttpError } from "@githost/lib/http-error";
 import type {
   DurableObjectState,
   DurableObjectStub,
@@ -29,7 +28,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type {
   CodeAction,
   CodeActions,
-  Granted,
+  CodeGranted,
   ImportRequest,
   ImportResult,
   PathsOutside,
@@ -45,6 +44,8 @@ import {
   sealExpiry,
 } from "@githost/lib/claims";
 import { updateRefusal } from "../src/git/git-push-checks.ts";
+import { received } from "../src/git/git-service.ts";
+import type { ReceiveStarted } from "../src/git/git.ts";
 import {
   MAX_PUSH_BYTES,
   MAX_REF_UPDATES,
@@ -243,7 +244,7 @@ async function repository(
       engine: {
         ...noEngine,
         code<T>(
-          granted: Granted,
+          granted: CodeGranted,
           action: CodeAction,
           params: Engine.Params,
         ): Promise<Engine.Answer<T>> {
@@ -388,6 +389,7 @@ function fakeEngine(
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         importPack: unused,
@@ -401,6 +403,7 @@ function fakeEngine(
       },
       service: { concat: unused },
       reader: {
+        follow: async () => "unknown" as const,
         uploadPack: () => Promise.reject(new Error("not a reader call")),
       },
     },
@@ -438,6 +441,21 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
     start(c) {
       c.enqueue(encoder.encode(text));
       c.close();
+    },
+  });
+}
+
+/** `text` in chunks of `size`, as git's chunked body comes. */
+function chunked(text: string, size: number): ReadableStream<Uint8Array> {
+  const bytes = encoder.encode(text);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (at >= bytes.byteLength) c.close();
+      else {
+        c.enqueue(bytes.slice(at, at + size));
+        at += size;
+      }
     },
   });
 }
@@ -490,6 +508,11 @@ describe("RepoService POST /git/receive", () => {
   // push-via-r2.md: a pack past MAX_DIRECT (256 KiB) is written to R2 at the receive's key before
   // the engine sees it, and every call of the engine after that can be made again.
   const LARGE = "P".repeat(300 * 1024);
+  // Past a 5 MiB part, and every 8 bytes its own (its offset in base 36): a byte lost, doubled or
+  // moved, at the prefix MAX_DIRECT read or at a part's edge, shows in the compare.
+  const PATTERNED = Array.from({ length: (6 * 1024 * 1024) / 8 }, (_, i) =>
+    i.toString(36).padStart(8, "0"),
+  ).join("");
 
   it("writes a large pack to R2 first, and the engine reads it from there", async () => {
     const r = await repository("private");
@@ -504,7 +527,7 @@ describe("RepoService POST /git/receive", () => {
         [],
         null,
         undefined,
-        LARGE,
+        PATTERNED,
       ),
     ).toEqual({
       report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
@@ -515,7 +538,10 @@ describe("RepoService POST /git/receive", () => {
       pack: "",
     });
     const key = call?.head.key ?? "";
-    expect(await (await env.packs.get(`packs/${key}`))?.text()).toBe(LARGE);
+    expect(
+      (await (await env.packs.get(`packs/${key}`))?.text()) === PATTERNED,
+      "the R2 object is the pack, byte for byte",
+    ).toBe(true);
     expect(
       await sql(r.repoId, (s) => ({
         packs: PacksSql.select(s).map((p) => p.key),
@@ -523,6 +549,95 @@ describe("RepoService POST /git/receive", () => {
       })),
     ).toEqual({ packs: [key], garbage: [] });
     await env.packs.delete(`packs/${key}`);
+  });
+
+  it("sends a small push of no declared length (githost.ai's edge drops it) straight to the engine", async () => {
+    const r = await repository("private");
+    const { engine, calls } = fakeEngine((h) => stored(h));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+      false,
+      [],
+      null,
+    );
+    expect({ stored: calls[0]?.head.stored, pack: calls[0]?.pack }).toEqual({
+      stored: false,
+      pack: "PACK the pushed objects",
+    });
+    expect(
+      await sql(r.repoId, (s) =>
+        s.exec("SELECT upload_id FROM receives").toArray(),
+      ),
+    ).toEqual([]);
+  });
+
+  // A deploy's changeover: for minutes, a RepoService and its RepoDomain can run different code.
+  const startBody = (staged: boolean): string =>
+    JSON.stringify({
+      commands: [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      atomic: false,
+      declared: null,
+      hooksOption: null,
+      ...(staged ? { staged } : {}),
+    });
+  const started = async (
+    repoId: number,
+    body: string,
+  ): Promise<Extract<ReceiveStarted, { started: unknown }>["started"]> => {
+    const res = await domain(repoId).fetch("https://repo/git/receive/start", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + (await pushClaim(OWNER)),
+        "content-type": "application/json",
+      },
+      body,
+    });
+    expect(res.status).toBe(200);
+    const answer = await res.json<ReceiveStarted>();
+    if (!("started" in answer)) throw new Error(JSON.stringify(answer));
+    return answer.started;
+  };
+
+  it("makes a staged push's upload at start for a RepoService from before the stage route", async () => {
+    const r = await repository("private");
+    const s = await started(r.repoId, startBody(true));
+    expect(typeof s.uploadId).toBe("string");
+    expect(
+      await sql(r.repoId, (q) =>
+        q
+          .exec<{ upload_id: string }>("SELECT upload_id FROM receives")
+          .toArray(),
+      ),
+    ).toEqual([{ upload_id: s.uploadId }]);
+    // A newer RepoService's start makes none; its stage does, once.
+    const t = await started(r.repoId, startBody(false));
+    expect(t.uploadId).toBeNull();
+    await env.packs
+      .resumeMultipartUpload(`packs/${s.engine.key}`, s.uploadId ?? "")
+      .abort();
+  });
+
+  it("pipes a large pack to the engine once when its RepoDomain has no stage route", async () => {
+    const r = await repository("private");
+    const s = await started(r.repoId, startBody(false));
+    const { engine, calls } = fakeEngine((h) => stored(h));
+    const answer = await received(
+      env,
+      engine,
+      s.engine,
+      () => Promise.resolve("unknown" as const),
+      chunked(PATTERNED, 64 * 1024),
+    );
+    expect(answer).toMatchObject({ staged: false, stored: true });
+    expect(calls.map((c) => c.head.stored)).toEqual([false]);
+    expect(
+      calls[0]?.pack === PATTERNED,
+      "the engine got the pack, byte for byte",
+    ).toBe(true);
+    expect(await env.packs.head(`packs/${s.engine.key}`)).toBeNull();
   });
 
   it("garbages a large pack the engine refused, which is in R2 whatever it answered", async () => {
@@ -4012,6 +4127,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         receivePack: unused,
@@ -4022,6 +4138,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
       },
       service: { concat: unused },
       reader: {
+        follow: async () => "unknown" as const,
         uploadPack: () => Promise.reject(new Error("not a reader call")),
       },
     },

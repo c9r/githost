@@ -9,6 +9,7 @@
 // the seal carries their digest, so the seal's size is fixed and no list meets a header's limit.
 // Every route verifies the seal and the digest before anything else.
 
+import { PART_MAX_BYTES } from "./flight-bounds.ts";
 import type {
   DurableObjectNamespace,
   Fetcher,
@@ -290,6 +291,11 @@ export interface UploadPackHead extends Granted {
   /** The wants repo couldn't vouch for, checked before any is served (main.rs upload_pack). */
   readable?: Readable;
   /**
+   * The pack goes to R2 as a flight, which the caller follows (`x-githost-follow: 1`,
+   * clone-via-r2.md); absent or false, it streams in the answer.
+   */
+  follow?: boolean | undefined;
+  /**
    * The objects the listed packs hold: a reader's admission weighs the build by it
    * (engine-reader.ts). Absent, the build weighs its base alone.
    */
@@ -311,7 +317,68 @@ export type UploadPackResult =
       pack: ReadableStream<Uint8Array>;
       /** 0: no side-band; 1: side-band; 2: side-band-64k. */
       sideband: 0 | 1 | 2;
+    }
+  | {
+      /**
+       * The pack goes to R2 as the engine builds it, in parts, and the caller follows it there
+       * (program clone-via-r2.md): the answer ends after the protocol lines, so a reset of the
+       * Durable Object between cuts nothing a client is reading.
+       */
+      kind: "flight";
+      /** The git-encoded protocol lines before the pack. */
+      lines: Uint8Array;
+      sideband: 0 | 1 | 2;
+      flight: FlightPlan;
     };
+
+/** A flight's parts as the engine plans them (`x-githost-flight`, `x-githost-flight-plan`). */
+export interface FlightPlan {
+  /** 64 lowercase hex characters: its parts are `flights/<repo>/<hash>/<n>` in the packs bucket. */
+  hash: string;
+  /** Part 0's size, small so the first pack bytes leave early. */
+  part0: number;
+  /** The planned size of each part after it. */
+  size: number;
+  /** The planned number of parts; a pack past its estimate may take more, up to PARTS_MAX (flight-bounds.ts). */
+  count: number;
+}
+
+/**
+ * One line of a flight's follow (`POST /flight/follow`, NDJSON), from the engine's own registry:
+ * part `stored` is in R2; bytes written so far; the pack ended at `total` bytes over `parts`, with
+ * its trailer (the pack's SHA-1, hex); all of a small pack, base64, when it ended within part 0
+ * (then nothing is in R2); it failed, saying why; or `{}`, a keepalive every 5 s, so a cut
+ * shows as silence.
+ */
+export type FlightEvent =
+  | { stored: number }
+  | {
+      progress: {
+        /** Objects the build has counted so far (eng-flight /3); most of a large clone's wait. */
+        counted?: number | undefined;
+        written: number;
+      };
+    }
+  | { done: true; total: number; trailer: string; parts: number }
+  | { inline: string; total: number; trailer: string }
+  | { failed: true; reason: string }
+  | Record<string, never>;
+
+/**
+ * Part n's size in a flight's plan: part 0 small; then `size` up to the planned count; past the
+ * estimate, each part twice the one before, up to PART_MAX_BYTES. The last part holds the rest.
+ */
+export function flightPartSize(plan: FlightPlan, n: number): number {
+  if (n === 0) return plan.part0;
+  if (n < plan.count) return plan.size;
+  return Math.min(plan.size * 2 ** (n - plan.count + 1), PART_MAX_BYTES);
+}
+
+/** What a follow asks: the flight, and the first part not yet seen stored. */
+export interface FollowRequest {
+  hash: string;
+  from: number;
+}
 
 /**
  * POST /code/:action: a read the Container answers from the repository's packs. The actions and
@@ -350,7 +417,16 @@ export type CodeAction =
   | "tree-commits"
   | "push-hooks"
   | "search";
-export interface CodeRequest extends Granted {
+/** A grant for code reads, with the packs it fills only on a miss (CodeRequest's `lazy`). */
+export interface CodeGranted extends Granted {
+  /**
+   * Of the scope's `keys`, the hidden packs (repo's packsFor): filled only if the read names an
+   * object the others lack (code.rs view_for). Empty when none may be left out.
+   */
+  readonly lazy: readonly string[];
+}
+
+export interface CodeRequest extends CodeGranted {
   action: CodeAction;
   /**
    * The action's own parameters, as today's body has them less `repo` and `packs`, which the
@@ -2047,6 +2123,13 @@ export interface EngineReaderClient {
     request: ReadableStream<Uint8Array> | Uint8Array,
     lastChoice: boolean,
   ): Promise<UploadPackResult & Forgotten>;
+  /** POST /flight/follow on the reader that built it; "unknown" when its engine has no such flight. */
+  follow(
+    access: ReaderAccess,
+    reader: string,
+    head: UploadPackHead,
+    req: FollowRequest,
+  ): Promise<ReadableStream<Uint8Array> | "unknown">;
 }
 
 /** repo's access to EngineService. */
@@ -2070,6 +2153,15 @@ export interface EngineDomainClient {
     head: UploadPackHead,
     request: ReadableStream<Uint8Array>,
   ): Promise<UploadPackResult & Forgotten>;
+  /**
+   * POST /flight/follow: the flight's events as NDJSON (FlightEvent), under the same grant as the
+   * upload-pack that answered it; "unknown" when the engine has no such flight (404).
+   */
+  follow(
+    access: DomainAccess,
+    head: UploadPackHead,
+    req: FollowRequest,
+  ): Promise<ReadableStream<Uint8Array> | "unknown">;
   /** POST /code/:action. */
   code(access: DomainAccess, req: CodeRequest): Promise<CodeResult>;
   /** A code search; an HttpError 422 when the engine can't read the query. */

@@ -77,6 +77,12 @@ async function createProject(
     );
   const dir = req.parent === "" ? slug : req.parent + "/" + slug;
   const path = dir + "/" + status;
+  const taken = (): never =>
+    refuse(
+      409,
+      "conflict",
+      dir + " already holds a status file (" + path + ")",
+    );
   try {
     const made = await CommitsOps.commitFiles(access, answer, {
       ...(onto === null
@@ -94,6 +100,9 @@ async function createProject(
         },
       ],
     });
+    // commitFiles answers a commit whose files are all already as asked with the tip (a retry of
+    // one it made): here that is a project started before with the same name, not a new one.
+    if (made.already === true) taken();
     return { path, commit: made.commit, branch: onto, pull: null };
   } catch (e) {
     if (
@@ -102,11 +111,7 @@ async function createProject(
       e.message.startsWith("changed since you read it:") &&
       e.message.includes(path)
     )
-      refuse(
-        409,
-        "conflict",
-        dir + " already holds a status file (" + path + ")",
-      );
+      taken();
     throw e;
   }
 }
