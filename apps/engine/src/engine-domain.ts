@@ -1433,13 +1433,26 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c === undefined) return this.standIn(path, size, headers, body);
     // Past the running class's limits (its disk, by bytes): stop it once no call is using it, and
     // this call starts the class that holds the repository.
+    // A Container started before EngineDomain kept its kid: on the ring's first, since no rotation
+    // switches before the release that keeps it is deployed.
+    if (c.running && this.ctx.storage.kv.get("container-kid") === undefined) {
+      const first = kidOf(engineSecrets(this.env.SERVICE_KEYS)[0]);
+      if (first !== undefined) this.ctx.storage.kv.put("container-kid", first);
+    }
     if (c.running && outgrown(this.running(), size)) this.stop(c);
     // Started on a key a rotation has since switched from: start it again on the ring's first at the
     // first moment no call is open, which cuts nothing, long before retire (6 h on). One still on the
     // retired key never had such a moment: it's stopped as an outgrown one is, its calls drained
     // first (STOP_WAIT_MS), since nothing can call it otherwise.
     else if (c.running && this.containerKeyRetired()) this.stop(c);
-    else if (c.running && this.containerKeyOld() && this.quiesce.idle())
+    else if (
+      c.running &&
+      this.containerKeyOld() &&
+      this.quiesce.idle() &&
+      // A polled job (check, reaches, index) runs between calls: wait for it, as the memory
+      // restart does, rather than drop it and its disk.
+      this.jobRecords().length === 0
+    )
       this.stop(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
@@ -1461,7 +1474,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       // A stop that cut this call (STOP_WAIT_MS passed: an outgrown class, or a key a rotation
       // retired): the engine is starting again, so the caller is told to try again, not a 500.
       // A response already streaming when it's cut can't change its status, and ends short.
-      const cut = this.stopping !== null;
+      const cut = this.isStopping();
       this.ended();
       if (cut)
         throw new HttpError({
@@ -1521,6 +1534,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       ...now,
       objects: Math.max(needs, now.objects ?? 0),
     });
+  }
+
+  /** Whether a stop is under way: read fresh, as one may begin while a call awaits. */
+  private isStopping(): boolean {
+    return this.stopping !== null;
   }
 
   /** Whether the running Container was started on a key no longer in the engine's ring. */
