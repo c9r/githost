@@ -33,6 +33,7 @@ What githost keeps, for how long, and what happens to what you delete. One rule 
 | Activity: what happened across your repositories | 90 days. What it describes stays in the repository. |
 | Closed and merged pull requests in lists across repositories | 90 days after their last change. The repository's own list always shows them. |
 | Webhook deliveries | 30 days, and at most the last 500 for each webhook. |
+| A repository's own log of events, which webhook deliveries are sent again from | 30 days. |
 | Notifications | 152 days after their last update, read or not. |
 | Revoked and expired tokens, in the list of your tokens | 90 days after they ended. They stop working when they end. |
 
@@ -44,5 +45,8 @@ Each repository's issues, pull requests, reviews, CI results and history of even
 database of its own, which Cloudflare limits to 10 GB. Git's own data, logs and files are stored
 elsewhere and don't count toward it.
 
-**Nothing moves old rows out of that database yet, and nothing warns you as it fills.** Events, check
-results and annotations are kept forever.
+A push adds about 2 KB. Site administrators are notified at each 2 GB a repository's database passes.
+At 10 GB, nothing more can be written to the repository.
+
+**Nothing moves old CI results out of that database yet.** Check results and annotations are kept
+forever.
