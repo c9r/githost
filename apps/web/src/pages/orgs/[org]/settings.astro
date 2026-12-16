@@ -203,6 +203,16 @@ const soleOwner = owners === 1;
       </div>
     </section>
 
+    <section class="set-sec" aria-labelledby="org-types-h">
+      <h2 id="org-types-h">Issue types</h2>
+      <div class="set-sheet">
+        <div class="set-row">
+          <div class="set-row-main"><p class="set-row-d">The kinds of issue every {o.login} repository can use, such as Bug, Task or Feature.</p></div>
+          <div class="set-row-side"><Button href={`/orgs/${encodeURIComponent(o.login)}/settings/issue-types`} icon="issue-opened">Issue types</Button></div>
+        </div>
+      </div>
+    </section>
+
     <section class="set-sec" aria-labelledby="org-audit-h">
       <h2 id="org-audit-h">Audit log</h2>
       <div class="set-sheet">
