@@ -184,6 +184,9 @@ function confirm(
         type: "conflict",
         message: "Another removal is under way: try again once it has ended",
       });
+    if (removal.commit === null) throw new Error("removal without a commit");
+    // A root from now on (REMOVAL_ROOTS), so reclaim keeps it stored while the rounds let go of what
+    // holds it.
     PacksSql.confirmRemoval(sql, id, by, now);
     send(sql, id, now);
     const confirmed = state(sql, id);
@@ -320,6 +323,7 @@ function fail(
     `packs: removal ${String(id)} of r${String(context.entity.repoId)} failed: ${reason}`,
   );
   PacksSql.endJob(context.sql, jobId, "refused", reason);
+  // A confirmed removal's commit is no root any more: what holds it stays, and it with them.
   PacksSql.setRemovalState(context.sql, id, "failed", reason);
   ReclaimOps.afterJob(context.sql, now);
   SearchOps.afterJob(context.sql, now);
@@ -455,7 +459,8 @@ function state(sql: SqlStorage, id: number): Removal.State | undefined {
  * counting (sent at once) when nothing is in the way; the count's leaves `counting`, as ready or
  * failed. The job's answer stays on its row.
  */
-function swapped(sql: SqlStorage, jobId: string, now: number): void {
+function swapped(context: Repo.Context, jobId: string, now: number): void {
+  const { sql } = context;
   const removal = PacksSql.selectRemovalUnderWay(sql);
   if (removal === undefined || removal.jobId !== jobId) return;
   const answer = answerOf(sql, jobId);
@@ -468,6 +473,9 @@ function swapped(sql: SqlStorage, jobId: string, now: number): void {
         sql,
         removal.id,
         "failed",
+        answer.ok
+          ? stillStored(sql, context.entity.repoId)
+          : answer.reason,
       );
     return;
   }
@@ -513,6 +521,19 @@ function swapped(sql: SqlStorage, jobId: string, now: number): void {
   }
 }
 
+/**
+ * Why a commit is still stored once it was released and reclaim settled. Reclaim rewrites only
+ * this repository's own packs: in a fork, the commit may be in a pack it borrows from the
+ * repository it was forked from, where removing it is what removes it here (rev-engine).
+ */
+function stillStored(sql: SqlStorage, repoId: number): string {
+  const own = storageKey(repoId) + "/";
+  const borrows = PacksSql.select(sql).some((p) => !p.key.startsWith(own));
+  return borrows
+    ? "still stored: this repository borrows packs from the one it was forked from, which may hold it; removing it there removes it here"
+    : "still stored after reclaim settled: something kept it";
+}
+
 /** How many oids a stop's reason names. */
 const NAMED_IN_REASON = 5;
 
@@ -539,8 +560,13 @@ function round(
       `${String(answer.broken_total)} roots have history that isn't all stored, so whether they hold it can't be known: ${someOf(answer.broken, answer.broken_total)}`,
     );
   if (answer.holding_total === 0) {
-    // A root that appeared during the round (a branch pushed) may hold it: look again first.
+    // A root that appeared during the round (a branch pushed) may hold it: look again first, within
+    // the rounds' bound (rev-engine), as pushes may land every round.
     if (PacksSql.selectRootMoved(sql, ReclaimOps.STAYING_QUERIES)) {
+      if (removal.rounds >= MAX_ROUNDS)
+        return stop(
+          `Roots kept moving for ${String(MAX_ROUNDS)} rounds, so whether something new holds it couldn't be settled: try again when pushes are quieter`,
+        );
       PacksSql.setRemovalState(sql, removal.id, "confirmed", null);
       send(sql, removal.id, now);
       return;

@@ -550,6 +550,11 @@ describe("removing a commit for good: confirming", () => {
         letGo: 3,
       });
       expect(
+        c.sql
+          .toArray(),
+      ).toEqual([
+      ]);
+      expect(
         PacksSql.isRoot(c.sql, ReclaimOps.ROOT_QUERIES, commit),
         "no root any more",
       ).toBe(false);
@@ -681,6 +686,10 @@ describe("removing a commit for good: confirming", () => {
         c.sql.exec("SELECT seq FROM kept_tips").toArray(),
         "nothing is let go of in a round that stops",
       ).toEqual([{ seq: 1 }]);
+      expect(
+        PacksSql.isRoot(c.sql, ReclaimOps.ROOT_QUERIES, commit),
+        "and the commit is no root of its own any more",
+      ).toBe(false);
       // Stopped is over: another can be asked.
       expect(RemovalOps.ask(c, oid(8), ADMIN, Date.now()).state).toBe(
         "looking",

@@ -88,8 +88,8 @@ type RemovalState =
       readonly letGo: number;
     }
   /**
-   * Gone: once reclaim settled, the engine found it in no listed
-   * pack. Copies a clone made earlier still holds are beyond this repository.
+   * Gone from this repository: once reclaim settled, the engine found it in none of its listed packs. Not wiped everywhere: a clone made earlier still has it, and a
+   * fork that borrows a pack it was in keeps that pack, and serves it, until the fork lets go of it.
    */
   | {
       readonly id: number;
