@@ -3393,7 +3393,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Save a key, or change the one of that name: {value, or encrypted_value and key_id sealed to actions/secrets/public-key as gh seals one; where: {hosts, headers, calls?} (a new key's, or another); about?}. Secrets:write, from a person signed in or on a token they made signed in, never an agent's. 201 Keys.View when new, else 200; 422 for a value that doesn't open, and a new host or header takes the value again: directory repoByName (1), the Repo (1).",
+      "Save a key, or change the one of that name: {value, or encrypted_value and key_id sealed to actions/secrets/public-key as gh seals one; where: {hosts, headers, calls (null for any)} (a new key's, or another); about?}. Secrets:write, from a person signed in or on a token they made signed in, never an agent's. 201 Keys.View when new, else 200; 422 for a value that doesn't open, and a new host or header takes the value again: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",

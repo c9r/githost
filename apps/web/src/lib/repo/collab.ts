@@ -222,6 +222,11 @@ export function userOf(named: Names, id: number): User {
 const iso = (ms: number): string => new Date(ms).toISOString();
 const isoOrNull = (ms: number | null): string | null =>
   ms === null ? null : iso(ms);
+/**
+ * When an issue or comment was written, or null where nobody knows yet: an issue file whose adding
+ * commit the record hasn't found (its time is 0), shown as nothing rather than as 1970.
+ */
+const writtenAt = (ms: number): string | null => (ms === 0 ? null : iso(ms));
 
 export function labelOf(l: Issues.LabelVal): Label {
   return {
@@ -445,8 +450,8 @@ export function subjectOf(i: Issues.Val, who: People): Subject {
       kind: author.type === "Bot" ? "agent" : "user",
       pushed_by: null,
     },
-    created: iso(i.createdAt),
-    updated: iso(i.updatedAt),
+    created: writtenAt(i.createdAt),
+    updated: writtenAt(i.updatedAt),
     comments: i.comments,
     due: null,
     past_due: false,
@@ -626,8 +631,8 @@ export function commentOf(
     ...(html === undefined ? {} : { body_html: html }),
     user,
     actor: user,
-    created_at: iso(c.createdAt),
-    updated_at: iso(c.updatedAt ?? c.createdAt),
+    created_at: writtenAt(c.createdAt),
+    updated_at: writtenAt(c.updatedAt ?? c.createdAt),
     reactions: reactionsOf(c.reactions),
     event: "commented",
   };
@@ -845,7 +850,7 @@ export function issueOf(
     comments: i.comments,
     ...(i.isPull ? { pull_request: { merged_at: isoOrNull(i.mergedAt) } } : {}),
     closed_at: isoOrNull(i.closedAt),
-    created_at: iso(i.createdAt),
+    created_at: writtenAt(i.createdAt),
     updated_at: iso(i.updatedAt),
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
     reactions: reactionsOf(i.reactions),

@@ -121,7 +121,8 @@ address. These routes do by name what the repository's Keys page does, so a prog
 
 - `GET …/keys/:name`: the key. It never shows the value.
 - `PUT …/keys/:name`: saves the key, or changes the one with that name. The body is
-  `{value, where: {hosts, headers, calls?}, about?}`. Instead of `value`, you can send `encrypted_value` and
+  `{value, where: {hosts, headers, calls}, about?}`. `calls` is required: name the calls it may go with, or
+  send `null` for any call. Since any call is the widest choice, it has to be said, not left out. Instead of `value`, you can send `encrypted_value` and
   `key_id`, sealed to `GET /api/v3/repos/:owner/:repo/actions/secrets/public-key` the way `gh secret set`
   seals a secret. The answer is 201 for a new key and 200 for a change. A value that doesn't open with that key
   is a 422 and isn't kept. To send a key to a new host or header, include the value again.
