@@ -201,9 +201,19 @@ pub enum BinOp {
     Ge,
 }
 
+/// GitHub's limits on one expression: its characters, and how deep it nests.
+const MAX_LENGTH: usize = 21_000;
+const MAX_DEPTH: usize = 50;
+/// The most operators and property reads in one, which the tree they make nests by.
+const MAX_OPS: usize = 250;
+/// The longest text an expression or a template may make.
+const MAX_TEXT: usize = 4 << 20;
+
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
+    depth: usize,
+    ops: usize,
 }
 
 const FUNCTIONS: &[(&str, usize, usize)] = &[
@@ -238,16 +248,28 @@ impl Parser {
             false
         }
     }
+    /// One more operator, so that no expression's tree outgrows the stack that walks it.
+    fn op(&mut self) -> Result<(), ExprError> {
+        self.ops += 1;
+        if self.ops > MAX_OPS { err(format!("an expression has at most {MAX_OPS} operators")) } else { Ok(()) }
+    }
     fn or(&mut self) -> Result<Expr, ExprError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return err(format!("an expression nests at most {MAX_DEPTH} deep"));
+        }
         let mut l = self.and()?;
         while self.eat(&Tok::Or) {
+            self.op()?;
             l = Expr::Bin(Box::new(l), BinOp::Or, Box::new(self.and()?));
         }
+        self.depth -= 1;
         Ok(l)
     }
     fn and(&mut self) -> Result<Expr, ExprError> {
         let mut l = self.eq()?;
         while self.eat(&Tok::And) {
+            self.op()?;
             l = Expr::Bin(Box::new(l), BinOp::And, Box::new(self.eq()?));
         }
         Ok(l)
@@ -261,6 +283,7 @@ impl Parser {
                 _ => return Ok(l),
             };
             self.pos += 1;
+            self.op()?;
             l = Expr::Bin(Box::new(l), op, Box::new(self.cmp()?));
         }
     }
@@ -275,11 +298,13 @@ impl Parser {
                 _ => return Ok(l),
             };
             self.pos += 1;
+            self.op()?;
             l = Expr::Bin(Box::new(l), op, Box::new(self.unary()?));
         }
     }
     fn unary(&mut self) -> Result<Expr, ExprError> {
         if self.eat(&Tok::Not) {
+            self.op()?;
             return Ok(Expr::Not(Box::new(self.unary()?)));
         }
         self.postfix()
@@ -287,6 +312,9 @@ impl Parser {
     fn postfix(&mut self) -> Result<Expr, ExprError> {
         let mut e = self.primary()?;
         loop {
+            if matches!(self.peek(), Some(Tok::Dot | Tok::LBracket)) {
+                self.op()?;
+            }
             if self.eat(&Tok::Dot) {
                 match self.next() {
                     Some(Tok::Ident(p)) => e = Expr::Prop(Box::new(e), p),
@@ -358,11 +386,14 @@ impl Parser {
 }
 
 pub fn parse(src: &str) -> Result<Expr, ExprError> {
+    if src.len() > MAX_LENGTH {
+        return err(format!("an expression has at most {MAX_LENGTH} characters"));
+    }
     let toks = lex(src)?;
     if toks.is_empty() {
         return err("empty expression");
     }
-    let mut p = Parser { toks, pos: 0 };
+    let mut p = Parser { toks, pos: 0, depth: 0, ops: 0 };
     let e = p.or()?;
     if p.pos < p.toks.len() {
         return err(format!("unexpected {:?} after the expression", p.toks[p.pos]));
@@ -631,7 +662,16 @@ fn call(name: &str, args: &[Expr], scope: &Scope) -> Result<Value, ExprError> {
         "join" => {
             let sep = a.get(1).map(to_string).unwrap_or_else(|| ",".into());
             match &a[0] {
-                Value::Array(items) => Value::String(items.iter().map(to_string).collect::<Vec<_>>().join(&sep)),
+                Value::Array(items) => {
+                    let mut out = String::new();
+                    for (i, v) in items.iter().enumerate() {
+                        if i > 0 {
+                            out.push_str(&sep);
+                        }
+                        add(&mut out, &to_string(v))?;
+                    }
+                    Value::String(out)
+                }
                 v => Value::String(to_string(v)),
             }
         }
@@ -649,6 +689,15 @@ fn call(name: &str, args: &[Expr], scope: &Scope) -> Result<Value, ExprError> {
         }
         _ => return err(format!("unknown function {name}()")),
     })
+}
+
+/// `more` after `out`, within MAX_TEXT: a short expression can ask for any amount.
+fn add(out: &mut String, more: &str) -> Result<(), ExprError> {
+    if out.len() + more.len() > MAX_TEXT {
+        return err(format!("an expression's text is at most {} MiB", MAX_TEXT >> 20));
+    }
+    out.push_str(more);
+    Ok(())
 }
 
 fn format(fmt: &str, args: &[Value]) -> Result<String, ExprError> {
@@ -670,7 +719,7 @@ fn format(fmt: &str, args: &[Value]) -> Result<String, ExprError> {
                 let n: String = c[i + 1..end].iter().collect();
                 let n: usize = n.trim().parse().map_err(|_| ExprError(format!("format: invalid placeholder {{{n}}} in {fmt:?}")))?;
                 let v = args.get(n).ok_or_else(|| ExprError(format!("format: {{{n}}} but only {} arguments", args.len())))?;
-                out.push_str(&to_string(v));
+                add(&mut out, &to_string(v))?;
                 i = end + 1;
             }
             '}' => return err(format!("format: unmatched '}}' in {fmt:?}")),
@@ -715,7 +764,7 @@ pub fn template(s: &str) -> Result<Vec<Part>, ExprError> {
             i += 1;
         }
         let end = end.ok_or_else(|| ExprError("'${{' without a closing '}}'".into()))?;
-        let e = parse(&body[..end]).map_err(|e| ExprError(format!("in ${{{{{}}}}}: {e}", &body[..end])))?;
+        let e = parse(&body[..end]).map_err(|e| ExprError(format!("in ${{{{{}}}}}: {e}", shown(&body[..end]))))?;
         parts.push(Part::Expr(e));
         rest = &body[end + 2..];
     }
@@ -723,6 +772,15 @@ pub fn template(s: &str) -> Result<Vec<Part>, ExprError> {
         parts.push(Part::Text(rest.to_string()));
     }
     Ok(parts)
+}
+
+/// An expression as an error quotes it: its start, when it's long.
+fn shown(src: &str) -> String {
+    let mut out: String = src.chars().take(200).collect();
+    if out.len() < src.len() {
+        out.push('…');
+    }
+    out
 }
 
 pub fn has_template(s: &str) -> bool {
@@ -739,8 +797,8 @@ pub fn eval_template(s: &str, scope: &Scope) -> Result<Value, ExprError> {
     let mut out = String::new();
     for p in parts {
         match p {
-            Part::Text(t) => out.push_str(&t),
-            Part::Expr(e) => out.push_str(&to_string(&e.eval(scope)?)),
+            Part::Text(t) => add(&mut out, &t)?,
+            Part::Expr(e) => add(&mut out, &to_string(&e.eval(scope)?))?,
         }
     }
     Ok(Value::String(out))
@@ -801,6 +859,25 @@ pub fn parse_condition(s: &str) -> Result<Expr, ExprError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hostile_expressions_are_refused() {
+        let refused = |src: String, why: &str| {
+            let e = parse(&src).and_then(|e| e.eval(&Scope::default())).unwrap_err().0;
+            assert!(e.contains(why), "{e}");
+        };
+        refused("(".repeat(20_000), "deep");
+        refused("!".repeat(20_000) + "1", "operators");
+        refused("1".to_string() + &"||1".repeat(5_000), "operators");
+        refused("github".to_string() + &".a".repeat(5_000), "operators");
+        refused("1".repeat(30_000), "characters");
+        refused("format('{0}{0}{0}{0}{0}{0}{0}{0}{0}{0}',".repeat(9) + "'xxxxxxxxxx'" + &")".repeat(9), "MiB");
+        refused("join(fromJSON('[1,2,3,4,5,6,7,8,9]'), format('{0}{0}{0}{0}{0}{0}{0}{0}{0}{0}',".to_string() + &"format('{0}{0}{0}{0}{0}{0}{0}{0}{0}{0}',".repeat(5) + "'x'" + &")".repeat(7), "MiB");
+        // The most allowed is walked in the stack a thread has (2 MiB), in this build too.
+        let most = "1==".repeat(MAX_OPS) + &"(".repeat(49) + "1" + &")".repeat(49);
+        let walk = std::thread::Builder::new().stack_size(2 << 20).spawn(move || parse(&most).unwrap().eval(&Scope::default()).is_ok());
+        assert!(walk.unwrap().join().unwrap());
+    }
     use serde_json::json;
 
     fn scope() -> Scope {

@@ -1407,6 +1407,52 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
     });
   });
 
+  it("reads and sets how much runs at once for an account, jobs and sessions apart", async () => {
+    const w = fakeWorld();
+    const PLACES = "/api/v3/admin/accounts/mona/places";
+    const auth = "Bearer " + w.accounts.admin.token;
+    const asked = () => w.sent.filter((s) => s.path === "/places");
+    const got = await call(w, "GET", PLACES, { auth });
+    expect(got.body).toEqual({
+      account: "mona",
+      jobs: { places: 20, taken: 3, waiting: 1 },
+      sessions: { places: 20, taken: 0, waiting: 0 },
+    });
+    const read = asked()[0];
+    if (read === undefined) throw new Error("no call");
+    expect(await claimAt(read, "repo")).toEqual({
+      iss: "api",
+      purpose: "places",
+      acting: "for",
+    });
+    const set = await call(w, "PUT", PLACES, {
+      auth,
+      body: { jobs: 100, sessions: null },
+    });
+    expect(set.status).toBe(200);
+    expect(asked().map((s) => [s.method, s.body])).toEqual([
+      ["GET", null],
+      ["PUT", { kind: "job", places: 100 }],
+      ["PUT", { kind: "session", places: null }],
+    ]);
+    // Neither is set when one is wrong.
+    for (const body of [
+      {},
+      { jobs: 100, sessions: -1 },
+      { jobs: 10_001 },
+      { jobs: "100" },
+    ])
+      expect([
+        body,
+        (await call(w, "PUT", PLACES, { auth, body })).status,
+      ]).toEqual([body, 422]);
+    for (const who of ["person", "agent"] as const) {
+      const other = "Bearer " + w.accounts[who].token;
+      expect((await call(w, "GET", PLACES, { auth: other })).status).toBe(404);
+    }
+    expect(asked()).toHaveLength(3);
+  });
+
   it("sets rate caps, and refuses a malformed one before asking", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;

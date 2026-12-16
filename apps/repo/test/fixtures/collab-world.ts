@@ -46,7 +46,8 @@ import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { repo } from "./repo-values.ts";
 import { noEngine } from "./engine-fake.ts";
-import { NO_RUNNER } from "./runner-fake.ts";
+import { NO_JOBS } from "./jobs-fake.ts";
+import { NO_PLANNER } from "./planner-fake.ts";
 import { NO_BEACON } from "./beacon-fake.ts";
 import { NO_CROSS_REFS } from "./cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./webhooks-fake.ts";
@@ -91,13 +92,15 @@ const ports: Repo.Ports = {
   crossRefs: NO_CROSS_REFS,
   webhooks: NO_WEBHOOKS,
   forks: unusedForks,
-  runner: NO_RUNNER,
+  jobs: NO_JOBS,
+  planner: NO_PLANNER,
   tenant: {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
     roles: () => Promise.reject(new Error("no roles batch here")),
     grant: () => Promise.reject(new Error("no grant reads here")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     chargeCi: () => Promise.resolve(),
+    places: () => Promise.reject(new Error("no places here")),
     admitCi: () => Promise.resolve({ ok: true as const }),
     settle: () => Promise.reject(new Error("collab ops never settle")),
     usage: () =>
