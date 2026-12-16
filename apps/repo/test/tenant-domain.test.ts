@@ -930,6 +930,37 @@ describe("membership", () => {
     await gone.text();
   });
 
+  it("ends what someone reads of the agents they made there when they leave, though they stay in the chain", async () => {
+    await deliver(t(), { kind: "account", id: A.orgAgent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.orgAgent,
+        chain: [A.member],
+      },
+    ]);
+    const reads = async (who: Account): Promise<number[]> =>
+      Promise.all(
+        ["/views/activity", "/views/repos"].map(async (path) => {
+          const answer = await call(
+            t(),
+            "GET",
+            path + "?accountId=" + String(A.orgAgent),
+            as(who),
+          );
+          await answer.text();
+          return answer.status;
+        }),
+      );
+    expect(await reads("member")).toEqual([200, 200]);
+    await ok(t(), "DELETE", "/reach/members/" + String(A.member), as("person"));
+    expect(await reads("member")).toEqual([404, 404]);
+    // The organization's owner and the agent itself still do.
+    expect(await reads("person")).toEqual([200, 200]);
+    expect(await reads("orgAgent")).toEqual([200, 200]);
+  });
+
   it("lists a team's repositories by id with its role, to the org's members only", async () => {
     await ok(t(), "POST", "/reach/teams", as("person"), {
       slug: "docs",
