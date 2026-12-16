@@ -12,6 +12,8 @@
 //!     boundary. One container per dispatch, and the runner (root) runs each job as
 //!     a user of its own, so a job can't read the runner's memory, environment or files, or
 //!     another job's. Refused if the runner isn't root, since it couldn't drop jobs to their users.
+//!   - GITHOST_RUNNER_ISOLATION=job: the container is one job's own, and nothing in it is kept from
+//!     that job. It runs as `runner`, who may `sudo`, as on GitHub's machines.
 //!   - GITHOST_RUNNER_ALLOW_UNISOLATED=1: the process group, rlimits and the clean environment
 //!     are all there is, and every job's log says that it isn't isolated.
 
@@ -28,6 +30,9 @@ pub enum Kind {
     /// No OS sandbox (why), in a container of its own per dispatch: each job runs as its own user
     /// (GITHOST_RUNNER_ISOLATION=container, the Container image's setting; the runner is root).
     Container(String),
+    /// A container that is one job's own (GITHOST_RUNNER_ISOLATION=job): the job is `runner`, who can
+    /// become root. Whatever is in the container, it may take.
+    Own,
     /// No OS sandbox, and why; jobs are refused.
     Refused(String),
     SandboxExec,
@@ -44,6 +49,13 @@ pub enum Fallback {
     /// GITHOST_RUNNER_ISOLATION=container: the container is the boundary; each job its own user.
     Container,
 }
+
+/// `runner` in the image: who a job is in a container of its own.
+pub const RUNNER_UID: u32 = 1001;
+/// That user's home in the system's own list. It leads to the job's HOME, because ssh reads it there.
+pub const RUNNER_HOME: &str = "/home/runner";
+/// Where setup actions keep the tools they install, in the image: GitHub's path.
+pub const TOOL_CACHE: &str = "/opt/hostedtoolcache";
 
 /// The first user id jobs run as in a container; each job of the dispatch gets the next one.
 pub const JOB_UID_BASE: u32 = 20_000;
@@ -147,6 +159,22 @@ impl Sandbox {
         Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: false, job_users: false }
     }
 
+    /// One job's own container. The runner is root there, to make the job's directory and then be `runner`.
+    pub fn own(root: bool) -> Sandbox {
+        if !root {
+            return Sandbox::refused("GITHOST_RUNNER_ISOLATION=job needs the runner to start as root, in its image");
+        }
+        Sandbox { kind: Kind::Own, allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true, job_users: true }
+    }
+
+    /// The user the next job runs as, where jobs aren't the runner's own user.
+    pub fn job_uid(&self) -> Option<u32> {
+        match self.kind {
+            Kind::Own => Some(RUNNER_UID),
+            _ => self.job_users.then(next_job_uid),
+        }
+    }
+
     /// Why this runner runs no jobs, when it has no sandbox and wasn't told to run them unisolated.
     pub fn refusal(&self) -> Option<String> {
         match &self.kind {
@@ -175,6 +203,7 @@ impl Sandbox {
             Kind::Container(why) => format!(
                 "the container ({why}; GITHOST_RUNNER_ISOLATION=container): one container per dispatch, each job as a user of its own, so it can't read the runner's memory, environment or files, or another job's; jobs of one dispatch share the container's network and /tmp"
             ),
+            Kind::Own => "this container is the job's own: steps run as `runner`, who can use sudo".into(),
             Kind::SandboxExec => format!(
                 "macOS sandbox-exec: writes only inside the job directory{}, no reads of home directories or runner data, network {}",
                 self.shared(),
@@ -252,7 +281,7 @@ impl Sandbox {
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let root_s = root.to_string_lossy().to_string();
         match &self.kind {
-            Kind::None(_) | Kind::Container(_) => argv,
+            Kind::None(_) | Kind::Container(_) | Kind::Own => argv,
             // Never runs a job (dispatches are refused first); if anything asked, it fails.
             Kind::Refused(_) => vec!["/bin/sh".into(), "-c".into(), "echo 'githost-runner: no sandbox; jobs are refused' >&2; exit 1".into()],
             Kind::SandboxExec => {
@@ -330,6 +359,13 @@ pub struct Limits {
     pub processes: Option<u64>,
 }
 
+impl Limits {
+    /// In a container of the job's own: its disk is the limit on files, and open files are GitHub's.
+    pub fn own() -> Limits {
+        Limits { file_bytes: 1 << 40, open_files: 65_536, ..Limits::default() }
+    }
+}
+
 impl Default for Limits {
     fn default() -> Limits {
         Limits { cpu_secs: 6 * 3600, file_bytes: 8 << 30, open_files: 4096, address_space: None, processes: None }
@@ -362,6 +398,12 @@ fn as_user(cmd: &mut Command, uid: u32) {
 fn drop_to(uid: u32) -> io::Result<()> {
     unsafe {
         if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(uid as libc::gid_t) != 0 || libc::setuid(uid as libc::uid_t) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // A job that shares its container can't be raised by a setuid program, such as the image's sudo.
+        // `runner` has its container to itself, and may sudo.
+        #[cfg(target_os = "linux")]
+        if uid != RUNNER_UID && libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
             return Err(io::Error::last_os_error());
         }
     }

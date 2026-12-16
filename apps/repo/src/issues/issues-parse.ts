@@ -259,6 +259,7 @@ function parseIssueOpen(body: unknown): {
     create: {
       title: str(b["title"], "title"),
       body: optStr(b["body"], "body"),
+      project: optStr(b["project"], "project")?.replace(/^\/+|\/+$/g, ""),
       labels: optStrs(b["labels"], "labels"),
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),

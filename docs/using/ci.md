@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
 jobs:
   test:
-    runs-on: ubuntu-latest   # recorded; every job runs on githost's runner
+    runs-on: ubuntu-latest   # githost's runner is x86 Linux; anything else is refused
     steps:
       - uses: actions/checkout@v4
       - run: ./scripts/test.sh
@@ -163,11 +163,11 @@ twin can't both be given.
 | Key | Supported | Notes |
 |---|---|---|
 | `name` | yes | May use `matrix`, `github`, `inputs`. |
-| `runs-on` | recorded | Required (as on GitHub), shown in the log, not matched: every job runs on the githost runner. |
+| `runs-on` | x86 Linux only | Required (as on GitHub). `ubuntu-latest`, Ubuntu in any other version or size, and `githost` all mean githost's one runner, and the log's `Machine:` line says which system and how many CPUs the job got. A job that asks for anything else (macOS, Windows, ARM, `self-hosted`, a runner group, a label githost doesn't know) fails before its first step and says why. |
 | `needs` | yes | A string or list. Unknown jobs and cycles are errors. |
 | `if` | yes | Implicitly `success() && (...)` unless it calls a status function. |
 | `strategy.matrix` | yes | Lists, `include`, `exclude`, or one `${{ }}` (e.g. `fromJSON(inputs.m)`). At most 256 combinations. |
-| `strategy.fail-fast` | yes | Default true: a failed combination cancels its siblings. |
+| `strategy.fail-fast` | yes | Default true: a failed combination cancels its siblings, unless it has `continue-on-error`. One refused for its `runs-on` cancels them only if the workflow writes `fail-fast: true`. |
 | `strategy.max-parallel` | yes | |
 | `timeout-minutes` | yes | Default 360. Fractions work. Exceeding it ends the job with conclusion `timed_out`. |
 | `continue-on-error` | yes | The job still concludes `failure`, but jobs that need it see `success`. |
@@ -411,6 +411,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
+  GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
+  changes are already on the default branch is fine, and so is a new tag or branch at any commit
+  that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
@@ -557,7 +561,8 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 
 ### Differences from GitHub, in short
 
-- One kind of runner: `runs-on` is recorded, not matched.
+- One kind of runner, x86 Linux: a job whose `runs-on` asks for another system or processor, or for a
+  label githost doesn't know, fails and says so.
 - `actions/checkout`, `actions/upload-artifact`, `actions/download-artifact` and `actions/cache` are
   built in; other actions come from github.com. Not built yet: `sudo`, reusable workflows,
   `container:`, `services:` and Docker actions.
@@ -677,7 +682,7 @@ branch here (a writer can) and open the pull request from that.
 a push to `refs/for/<branch>`. When it changes something outside their folders, none of its runs gets
 secrets, since its jobs would run that change. One that stays inside them runs as their branch would.
 
-### Approval for runs from forks
+### Runs that wait for approval
 
 As GitHub does by default, **a pull request from a fork whose author can't write here waits for
 approval** before anything runs. The runner reads the workflow files and registers the runs, but
@@ -693,8 +698,8 @@ starts and no secrets or token go out.
   more often than needed.
 - **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
-  run then goes to the runner and runs as its next attempt, still as a fork's run: no secrets, a
-  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving it again gets 409 while it
+  run then goes to the runner and runs as its next attempt, with no secrets and a read-only
+  `GITHUB_TOKEN`. Its re-runs stay that way. Readers get 403 and outsiders 404; approving it again gets 409 while it
   waits to start, and 403 after.
 - **What counts as a fork**: a pull request whose head is in another repository, as collab's
   `pull_request` events say (`pull_request.head.repo` with `fork: true`, or another `full_name`).

@@ -339,12 +339,17 @@ const openIssue: Tool = {
   name: "open_issue",
   title: "Open an issue",
   description:
-    "Opens an issue as you, with its assignees and labels (a new label name makes the label). @mentions in the body notify who they name.",
+    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. @mentions in the body notify who they name.",
   inputSchema: object(
     {
       repo: S.repo,
       title: { type: "string" },
       markdown: S.markdown,
+      project: {
+        type: "string",
+        description:
+          "Where issues are files, the project it belongs to, by its folder's path; the repository's own issues when left out.",
+      },
       assignees: S.logins("Who works on it"),
       labels: S.labels,
     },
@@ -378,6 +383,7 @@ const openIssue: Tool = {
       IssuesClient.open(collab(ctx, token), repoId, {
         title,
         body,
+        project: str(a, "project"),
         labels,
         assignees: assignees === undefined ? undefined : ids,
         ...mentionsAmong(names, body, full),
@@ -386,7 +392,7 @@ const openIssue: Tool = {
     const url = pageOf(ctx, names, opened.number, false);
     return toolResult(
       false,
-      { number: opened.number, url },
+      { number: opened.number, url, ...fileView(opened.file) },
       "opened #" + String(opened.number),
     );
   },
@@ -559,7 +565,7 @@ const comment: Tool = {
   name: "comment",
   title: "Comment on an issue",
   description:
-    "Adds a comment as you to an issue or a pull request's conversation. With `in_reply_to`, it answers a comment on a line of a pull request, in its thread; `resolve: true` also settles the thread, for the pull request's author or someone who can write there. @mentions notify who they name.",
+    "Adds a comment as you to an issue or a pull request's conversation. With `in_reply_to`, it answers a comment on a line of a pull request, in its thread; `resolve: true` also settles the thread, for the pull request's author or someone who can write there. @mentions notify who they name. Where the issue is a file, so is your comment, and deleting it later leaves it in the repository's history and every clone: never put a secret in one.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -678,7 +684,8 @@ const editComment: Tool = {
 const deleteComment: Tool = {
   name: "delete_comment",
   title: "Delete a comment",
-  description: "Deletes a comment as you.",
+  description:
+    "Deletes a comment as you. A comment in a file leaves the page, not the repository's history.",
   inputSchema: object({ repo: S.repo, comment: S.comment }, [
     "repo",
     "comment",

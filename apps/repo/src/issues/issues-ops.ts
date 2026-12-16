@@ -173,6 +173,7 @@ function emit(
       teamMentions,
     },
     now,
+    acting?.role ?? null,
   );
 }
 
@@ -519,6 +520,18 @@ interface IssueOpen {
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
+/** What any new issue needs, in a file or here: issues turned on, a title, and text within bounds. */
+function checkOpen(
+  context: Repo.Context,
+  create: Issues.Create,
+): { readonly title: string; readonly body: string } {
+  const title = checkTitle(create.title);
+  const body = checkBody(create.body ?? "");
+  if (!context.entity.settings.hasIssues)
+    forbidden("issues are turned off for this repository");
+  return { title, body };
+}
+
 /**
  * POST /issues. Labels, assignees and a milestone are set only for a caller with triage; others'
  * are dropped silently, as GitHub does.
@@ -531,10 +544,7 @@ function openIssue(
 ): Issues.Val {
   const { context } = access;
   const { create } = open;
-  const title = checkTitle(create.title);
-  const body = checkBody(create.body ?? "");
-  if (!context.entity.settings.hasIssues)
-    forbidden("issues are turned off for this repository");
+  const { title, body } = checkOpen(context, create);
   return context.storage.transactionSync(() => {
     const number = IssuesSql.allocateNumber(context.sql, "issue", null, now);
     IssuesSql.insert(context.sql, {
@@ -969,6 +979,8 @@ interface CommentPost {
   readonly mentions: readonly Repo.AccountId[];
   /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
   readonly reach?: Issues.ReachChoices;
+  /** Every agent it tells hears it at its next pause, and none wakes for it: a hook's. */
+  readonly waits?: boolean;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
@@ -1023,7 +1035,12 @@ function commentOn(
         issue: post.number,
         isPull: row.isPull !== 0,
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
-        ...(told === undefined ? {} : { reach: told }),
+        // One "send" for everyone when it waits, whomever it mentions.
+        ...(post.waits === true
+          ? { reach: "send" }
+          : told === undefined
+            ? {}
+            : { reach: told }),
       },
       now,
       post.mentions,
@@ -2094,6 +2111,7 @@ export type {
   StateChange,
 };
 export {
+  checkOpen,
   mayReachNow,
   openIssue,
   editIssue,
