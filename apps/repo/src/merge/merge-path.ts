@@ -808,6 +808,8 @@ async function queueGroup(
           agent: String(by),
           cut: null,
           merged: null,
+          // Its base reaches it at the landing; dropped before, nothing does.
+          stray: [out.oid],
         },
         PacksSql.UNCOUNTED,
         at,

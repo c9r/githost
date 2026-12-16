@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { excessOf, type Limits } from "../src/grant.ts";
+import { excessOf, excessOfToken, type Limits } from "../src/grant.ts";
 
 const held: Limits = {
   scopes: { contents: "write", issues: "read" },
@@ -63,6 +63,16 @@ void describe("what a grant allows beyond another", () => {
         expiresAt: null,
       }),
       ["repos: all", "refs: every", "paths: every", "expiresAt: later"],
+    );
+  });
+
+  void it("holds a grant to a token whenever either ends, and to everything else it lists", () => {
+    const token = { ...held, expiresAt: 1 };
+    assert.deepEqual(excessOfToken(token, held), []);
+    assert.deepEqual(excessOfToken(token, { ...held, expiresAt: null }), []);
+    assert.deepEqual(
+      excessOfToken(token, { ...held, repos: "all", expiresAt: null }),
+      ["repos: all"],
     );
   });
 

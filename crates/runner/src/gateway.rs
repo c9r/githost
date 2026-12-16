@@ -309,6 +309,8 @@ pub trait Gateway: Send + Sync {
     fn cache_lookup(&self, repo: &str, job_id: u64, keys: &[String], version: &str) -> Res<Option<CacheHit>>;
     /// Stream cache entry `id`'s archive into `dest`.
     fn cache_download(&self, repo: &str, job_id: u64, id: u64, dest: &std::path::Path) -> Res<u64>;
+    /// Cache entry `id`'s archive, as it comes.
+    fn cache_read(&self, repo: &str, job_id: u64, id: u64) -> Res<Box<dyn std::io::Read + Send>>;
     /// Reserve an entry of `size` bytes in this job's own scope (refused: the gateway's reason).
     fn cache_reserve(&self, repo: &str, job_id: u64, key: &str, version: &str, size: u64) -> Res<CacheReserved>;
     fn cache_part(&self, repo: &str, job_id: u64, id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart>;
@@ -717,6 +719,12 @@ impl Gateway for Http {
             let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
             std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)
         })
+    }
+
+    fn cache_read(&self, _repo: &str, job_id: u64, id: u64) -> Res<Box<dyn std::io::Read + Send>> {
+        let url = self.ci(&format!("jobs/{job_id}/caches/{id}"));
+        let body = self.retry("reading the cache", || Ok(self.agent.get(&url).header("authorization", &self.bearer()).call()?.into_body()))?;
+        Ok(Box::new(body.into_reader()))
     }
 
     fn cache_reserve(&self, _repo: &str, job_id: u64, key: &str, version: &str, size: u64) -> Res<CacheReserved> {

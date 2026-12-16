@@ -18,7 +18,7 @@
 //      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
 //      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>)
-//   5. build every Worker, then deploy them, leaves first by the production bindings
+//   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
 //
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
@@ -44,6 +44,7 @@ import {
   type WorkerResources,
 } from "../config/resources.ts";
 import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
+import { buildWasm, lock } from "./build.ts";
 import { buildAndPush } from "./selfhost/build-image.ts";
 import {
   authProfile,
@@ -757,6 +758,18 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 // Every Worker is built before anything is uploaded, so one that doesn't build leaves the instance
 // as it was.
 step("Build every Worker for the instance");
+// The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
+// earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
+const unlock = await lock();
+try {
+  await buildWasm();
+} catch (e) {
+  fail(
+    `the wasm modules didn't build (Rust's stable toolchain with the wasm32-unknown-unknown target builds them): ${(e as Error).message}`,
+  );
+} finally {
+  unlock();
+}
 for (const role of order) {
   const r = await run(["build", "--mode", "production"], {
     cwd: roleDir(role),

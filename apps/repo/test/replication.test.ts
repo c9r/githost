@@ -20,6 +20,7 @@ import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -83,6 +84,7 @@ async function withRepo<T>(
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...RefsSql.migrations,
+        ...PacksSql.migrations,
         ...StoredSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
@@ -417,6 +419,48 @@ describe("replication: recording", () => {
       lastPush: { accountId: OWNER, ref: "refs/tags/v1" },
       pushedAt: T0 + 3,
     });
+  });
+
+  it("clears a pack's stray tip when a ref reaches it, but not for a merge queue group's own ref", async () => {
+    const G = "9".repeat(40);
+    const zero = "0".repeat(40);
+    const out = await withRepo((access) => {
+      const { sql } = access.context;
+      PacksSql.insert(
+        sql,
+        {
+          key: "r1/group.pack",
+          objects: 1,
+          bytes: 100,
+          agent: "x",
+          cut: null,
+          merged: null,
+          stray: [G],
+        },
+        PacksSql.UNCOUNTED,
+        T0,
+      );
+      const after = (name: string): readonly string[] | undefined => {
+        RefsOps.apply(
+          access,
+          [{ name, old: zero, new: G, forced: false }],
+          {
+            act: actOf(OWNER),
+            reason: "queue",
+            session: null,
+          },
+          T0 + 1,
+          true,
+        );
+        return PacksSql.select(sql)[0]?.stray;
+      };
+      return {
+        group: after("refs/heads/gh-readonly-queue/main/pr-2-" + G),
+        landed: after("refs/tags/landed"),
+      };
+    });
+    // The group's ref goes with the group, and may go before it lands.
+    expect(out).toEqual({ group: [G], landed: undefined });
   });
 
   it("carries the row's last push and refs, leaving out review refs and writes that aren't pushes", async () => {

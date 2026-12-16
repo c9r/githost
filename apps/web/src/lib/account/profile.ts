@@ -581,6 +581,7 @@ export async function agentProfile(
           { events: feedRead.events, cursor: feedRead.cursor, tail: null },
           { cursor: feedAt, after: null, wait: 0, limit: PROFILE_EVENTS },
         );
+  const left = tree.stopped?.reason === "creator_left" ? tree.stopped : null;
   const narrowed = tree.narrowed ?? [];
   const sessions = list?.sessions ?? [];
   const ledger = tab === "sessions" ? (budget?.ledger ?? []) : [];
@@ -588,7 +589,7 @@ export async function agentProfile(
     ...eventIds(kept),
     ...chain,
     ...(tree.creatorId === null ? [] : [tree.creatorId]),
-    ...(tree.stopped === null ? [] : [tree.stopped.orgId]),
+    ...(left === null ? [] : [left.orgId]),
     ...narrowed.map((n) => n.byId),
     ...sessions.flatMap(sessionIds),
     ...ledger.flatMap((e) => [
@@ -637,8 +638,7 @@ export async function agentProfile(
     siteAdmin: account.siteAdmin,
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
-    stopped:
-      tree.stopped === null ? null : { org: loginOf(tree.stopped.orgId) },
+    stopped: left === null ? null : { org: loginOf(left.orgId) },
     cascade: tree.cascade,
     narrowed: narrowed.map((n) => {
       const name = repo(n.repoId);
@@ -793,7 +793,8 @@ export async function agentAct(
           role: null,
           // A renew ends its live session and starts afresh in its folder, on its runner.
           fresh: act.kind === "renew",
-          resume: false,
+          // Starting a stopped agent goes on from where it was.
+          resume: act.kind === "start",
         }),
       );
       return { resumed: false, session: started.id };
