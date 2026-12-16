@@ -48,10 +48,21 @@ async function restoreRepo(
 /**
  * `POST /purge`: a deleted repository gone for good before its window ends. Its owner or an owner of
  * its organization only, signed in: 403 `sign-in-required` for an agent or a token. 409 for one that
- * isn't deleted. 202; its name and its storage are freed when the purge's parts finish.
+ * isn't deleted, and for one not named `name` when that's given (what its caller confirmed). 202; its
+ * name and its storage are freed when the purge's parts finish.
  */
-async function purgeRepo(access: CollabAccess, repoId: number): Promise<void> {
-  await callRepo(access, repoId, "POST", "/purge");
+async function purgeRepo(
+  access: CollabAccess,
+  repoId: number,
+  name?: string,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "POST",
+    "/purge",
+    name === undefined ? undefined : { name },
+  );
 }
 
 /**
@@ -99,7 +110,8 @@ async function forgetRoles(
   await callRepo(access, repoId, "POST", "/roles/forget");
 }
 
-async function stopAgent(
+/** `GET /agent-work/:agentId` (S(repo, agent-work)): the merges it set to happen by themselves there, and its unfinished runs. */
+async function agentWorkOf(
   access: CollabAccess,
   repoId: number,
   agentId: number,

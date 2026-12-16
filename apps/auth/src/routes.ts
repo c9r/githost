@@ -642,9 +642,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 9,
+    subrequests: 16,
     summary:
-      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A stopped agent's is started by whoever may undo the stop (403 stopped), which lifts it and reaches its home Tenant (1): the owner's /runners/pick (1), which keeps a computer to whoever registered it and its list, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and a role's guide is read from its program on the starter's seal (the directory 1, the Repo's GET /record/guide 1; 422 no-role). A refused enqueue is undone here.",
+      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A suspended agent isn't started (409 suspended): its suspension is lifted first (DELETE /stop). The owner's /runners/pick (1), which keeps a computer to whoever registered it and its list. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and whether the starter may have a role's guide is asked on their seal (the directory 1, the Repo's GET /record/guide/check 1, which reads no file; 422 no-role). Recorded as starting and answered 202, `pending` the guide and the runner: the agent's own queue reads the guide and queues RunnerQueue's job (session/prepare), and a start it can't finish within ten minutes, or that's refused for good, ends `failed: …`. The same start asked again by the same caller while its session is live answers it, 200; another is 409 busy. An agent with no budget of its own isn't started while the one it spends from is spent (POST /budget/below/ask there, 1, and 1 for each it's passed on to).",
   },
   {
     aspect: "session",
@@ -695,9 +695,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 3,
+    subrequests: 10,
     summary:
-      "Wake the agent's asleep session now (mayRun, an administrator's check 1): RunnerQueue's wake. Renew is POST /session with `fresh`.",
+      "Wake the agent's asleep session now (mayRun, an administrator's check 1): RunnerQueue's wake. Not while it's out of money: nor while the budget above it that it spends from is spent (POST /budget/below/ask there, 1, and 1 for each it's passed on to). Renew is POST /session with `fresh`.",
   },
   {
     aspect: "session",
@@ -759,6 +759,19 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 6,
     summary:
       "Since when the agent has been revoked, retired, stopped or out of budget, for its owner's runner.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/mod",
+    accepts: [service(["auth"], "mod-start")],
+    // Whether the organization's people may (1), the lander's grant (≤ 1), the goal's repository's
+    // keeping (2), the owner's runner pick (1) and the runner's queue (1). With no budget of its own,
+    // the one it spends from (1, and 1 more when it's passed on). An agent that picked it
+    // (start: {assignee}), its chain (1).
+    subrequests: 9,
+    summary:
+      "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
   },
   {
     aspect: "session",
@@ -910,6 +923,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At the budget an agent below spends from (auth `budget`, for that agent): what its calls cost, each entry once however often it's sent, or who to ask instead as POST /budget/below/ask answers. With `letGo`, this budget let the call go, and takes its cost though the agent has a share of its own by now. Who hears that it's spent or running low hears it from this account's queue.",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/land",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
+    summary:
+      "Money from another budget (auth `budget`): a share handed to this agent, or one given out from here coming back, when it was lowered, retired or never made. Once by its entry's id, however often it's sent. Or `ask`: the budget it goes to instead, when this account spends from another's.",
+  },
+  {
+    aspect: "budget",
+    method: "PUT",
+    path: "/budget/children/:id",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 13,
+    summary:
+      "The agent itself hands some of the budget it spends from to an agent it made, or to any of its organization's not above it when it has agents: write. That one judges it (POST /budget/fundable, 1 and 3 there), the budget writes it out, at most what's left (POST /budget/give, 1, and 1 for each it's passed on to), and it lands (POST /budget/land, the same). Should the answer be lost, the budget sends it on from its queue. Short of it, nothing moves and what's left is answered.",
   },
   {
     aspect: "budget",
@@ -1110,6 +1141,14 @@ const CONSUMERS: readonly Consumer[] = [
     subrequestsPerMessage: 1,
     summary:
       "A member left an organization: its Account starts the walk that ends the tokens they made for its agents.",
+  },
+  {
+    queue: "githost-mod-start",
+    // 2 calls a message: 5 a batch keeps a batch's within auth's bound (contract.test.ts).
+    maxBatchSize: 5,
+    subrequestsPerMessage: 2,
+    summary:
+      "A repository's mod asked to start an agent: its Account starts it or says why not, and the answer goes back to the repository's hook run.",
   },
   {
     queue: "githost-usage-notice",

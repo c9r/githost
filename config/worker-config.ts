@@ -246,7 +246,13 @@ export function workerConfig(
               : {}),
             workersDev: false,
             previewUrls: false,
-            observability: { enabled: true },
+            // Workers Logs, without Cloudflare's invocation logs: those carry each request's headers,
+            // and so every caller's token and cookie. What a Worker logs itself never holds one. Set
+            // on each deploy, so the dashboard can't leave it on.
+            observability: {
+              enabled: true,
+              logs: { enabled: true, invocationLogs: false },
+            },
           }
         : {}),
     },

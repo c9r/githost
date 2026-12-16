@@ -2216,8 +2216,21 @@ export class RepoDomain {
     if (this.empty) return emptyRepo(request);
     if (this.notes) return notesRepo(request);
     if (this.legacy) return legacyRepo(request);
-    // A deleted repository answers only its restore: old-notes comes back; retired's delete is
-    // still settling.
+    // A deleted repository answers only its restore and its purge: old-notes comes back, or goes
+    // for good; retired's delete is still settling, and as an org's it's refused to an administrator
+    // who isn't an owner.
+    if (this.deleted !== null && new URL(request.url).pathname === "/purge")
+      return request.method !== "POST"
+        ? json({ type: "not-found", message: "Not Found" }, 404)
+        : this.deleted === "r11"
+          ? new Response(null, { status: 202 })
+          : json(
+              {
+                type: "forbidden",
+                message: "only an owner deletes it for good",
+              },
+              403,
+            );
     if (this.deleted !== null)
       return new URL(request.url).pathname === "/restore" &&
         request.method === "POST"
