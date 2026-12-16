@@ -346,7 +346,10 @@ describe("a clone's cover", () => {
           .exec("SELECT reason FROM pack_garbage WHERE key = ?", key)
           .toArray(),
       ).toEqual([
-        { reason: "a cover dropped: a ref moved away from what it holds" },
+        {
+          reason:
+            "a cover dropped: a ref moved away from what it holds: refs/heads/base forced",
+        },
       ]);
       expect(CoverSql.selectCoverBuilding(c.sql)?.jobId).not.toBe(jobId);
     });
