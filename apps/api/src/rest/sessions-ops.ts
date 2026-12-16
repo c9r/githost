@@ -5,6 +5,8 @@
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
+//   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
+//   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
 //   POST  /api/v3/users/:agent/sessions/:id/usage       {turns}: the agent's own report
@@ -487,6 +489,33 @@ async function stop(
   return json({ id, state: "stopping" }, 202);
 }
 
+/**
+ * Stop the agent, with a session or without one, or lift its stop. auth decides who may.
+ *
+ * @route POST /api/v3/users/:agent/stop
+ * @route DELETE /api/v3/users/:agent/stop
+ */
+async function stopRoute(call: RestCall, login: string): Promise<Response> {
+  const m = call.request.method;
+  if (m !== "POST" && m !== "DELETE") throw notAllowed();
+  const r = await resolve(call, login, true);
+  if (m === "DELETE") {
+    await SessionClient.liftStop(access(call, r), ref(r));
+    return new Response(null, { status: 204 });
+  }
+  const { stopped, session } = await SessionClient.stopAgent(
+    access(call, r),
+    ref(r),
+  );
+  return json(
+    {
+      stopped: { reason: "stopped", by: stopped.by, at: iso(stopped.at) },
+      session,
+    },
+    202,
+  );
+}
+
 async function wake(
   call: RestCall,
   login: string,
@@ -813,4 +842,11 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
-export { budgetOut, budgetRoute, ownUsage, sessionsRoute, usageRoute };
+export {
+  budgetOut,
+  budgetRoute,
+  ownUsage,
+  sessionsRoute,
+  stopRoute,
+  usageRoute,
+};

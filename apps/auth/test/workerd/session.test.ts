@@ -36,6 +36,8 @@ import * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionQueue from "../../src/session/session-queue.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import type * as Stop from "../../src/stop/stop.ts";
+import * as StopOps from "../../src/stop/stop-ops.ts";
 import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
 import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -44,12 +46,15 @@ import {
   type Account as FixtureAccount,
 } from "../fixtures/fixture.ts";
 import {
+  construct,
   makeWorld,
   principalSeal,
+  rawToken,
   runnerSeal,
   sentTo,
   serviceSeal,
   setChain,
+  setMembers,
   stubOf,
   storeRunner,
 } from "./replay.ts";
@@ -663,6 +668,215 @@ describe("stopping", () => {
   });
 });
 
+describe("a stopped agent", () => {
+  /** The stop in the seal a token is exchanged for: undefined while it isn't stopped. */
+  const sealedStop = async (token: string): Promise<unknown> => {
+    const verified = await call(AGENT, token, "POST", "/verify", {
+      aud: ["auth"],
+      rid: "test",
+      meter: null,
+    });
+    expect(verified.status).toBe(200);
+    return (await principalIn(text(verified.body, "seal"))).stopped;
+  };
+  /** The stop its home was last told, with the grant. */
+  const toldHome = async (): Promise<unknown> => {
+    const told = (
+      await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+    ).flatMap((s) => {
+      const events = field(s.body, "events");
+      const list: readonly unknown[] = Array.isArray(events) ? events : [];
+      return list.filter((e) => field(e, "type") === "account/grant");
+    });
+    return field(told.at(-1), "stopped");
+  };
+  const as = async (
+    who: FixtureAccount,
+    method: string,
+    path: string,
+    body: unknown = null,
+  ): Promise<{ status: number; body: unknown }> =>
+    await call(AGENT, await seal(who), method, path, body);
+  const stoppedIn = async (): Promise<unknown> =>
+    field((await as("person", "GET", "/tree")).body, "stopped");
+
+  it("is stopped by every token of its own, and works again with the same ones once it's started", async () => {
+    await world();
+    const own = await rawToken("agent", "personal", "agent");
+    expect(await sealedStop(own)).toBeUndefined();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const stop = await as("person", "PUT", "/stop");
+    expect(stop.status).toBe(200);
+    const by = { by: "mona", at: anyNumber };
+    expect(stop.body).toEqual({
+      stopped: by,
+      session: { id, state: "stopping" },
+    });
+    expect(await sealedStop(own)).toEqual(by);
+    expect(await toldHome()).toEqual(by);
+    expect(await stoppedIn()).toEqual({ reason: "stopped", ...by });
+    const held = text(
+      (
+        await call(
+          AGENT,
+          await runnerSeal("r1", "person"),
+          "GET",
+          "/session/token?session=" + id,
+          null,
+        )
+      ).body,
+      "token",
+    );
+    expect(await sealedStop(held)).toEqual(by);
+    // Its session gone, it's still stopped.
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    expect(await sealedStop(own)).toEqual(by);
+
+    const again = await started({ resume: true });
+    expect(field((await jobs()).at(-1), "spec", "kind")).toBe("resume");
+    expect(await sealedStop(own)).toBeUndefined();
+    expect(await toldHome()).toBeNull();
+    expect(await stoppedIn()).toBeNull();
+    expect(await newest()).toMatchObject({ id: again, state: "starting" });
+  });
+
+  it("needs no session: one working outside githost is stopped, and let work again without starting one", async () => {
+    await world();
+    const own = await rawToken("agent", "personal", "agent");
+    expect((await as("person", "DELETE", "/session")).status).toBe(404);
+    expect(await sealedStop(own)).toBeUndefined();
+    const stop = await as("person", "PUT", "/stop");
+    expect(stop.body).toMatchObject({ session: null });
+    expect(await jobs()).toEqual([]);
+    expect(await sealedStop(own)).toEqual({ by: "mona", at: anyNumber });
+    expect((await as("person", "DELETE", "/stop")).status).toBe(204);
+    expect(await sealedStop(own)).toBeUndefined();
+    expect(await toldHome()).toBeNull();
+    expect((await as("person", "DELETE", "/stop")).status).toBe(204);
+  });
+
+  it("stays stopped when the start that would lift it is refused, or another stop comes meanwhile", async () => {
+    await world();
+    const own = await rawToken("agent", "personal", "agent");
+    await as("person", "PUT", "/stop");
+    const first = await sealedStop(own);
+    await nextEnqueue({ refuse: "revoked" });
+    expect((await start()).status).toBe(422);
+    expect(await sealedStop(own)).toEqual(first);
+    await inAccount(AGENT, (c) => {
+      const before = StopOps.markOf(c);
+      const admin: Stop.Standing = {
+        id: ACCOUNTS.admin,
+        login: "hubot",
+        rank: "owner",
+      };
+      StopOps.putStop(c, admin, Date.now() + 1);
+      expect(() => StopOps.requireSameStop(c, before)).toThrow(
+        /hubot stopped it while it was starting/,
+      );
+    });
+  });
+
+  it("isn't stopped by a renewal, though its old session is stopping", async () => {
+    await world();
+    const own = await rawToken("agent", "personal", "agent");
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await started({ fresh: true });
+    expect(await sealedStop(own)).toBeUndefined();
+    expect(await stoppedIn()).toBeNull();
+  });
+
+  it("is started again only by whoever stopped it, or someone level with them or above", async () => {
+    await world();
+    await setChain("agent", ["stranger", "admin", "person"]);
+    const agent = (id: number): Stop.Standing => ({
+      id,
+      login: "a" + String(id),
+      rank: "agent",
+    });
+    const near = agent(ACCOUNTS.stranger);
+    const far = agent(ACCOUNTS.admin);
+    const gone = agent(7);
+    const person: Stop.Standing = { id: 1, login: "mona", rank: "person" };
+    const other: Stop.Standing = { id: 2, login: "ines", rank: "person" };
+    const owner: Stop.Standing = { id: 3, login: "olga", rank: "owner" };
+    // Who stopped it, and who may start it again.
+    const rows: readonly [Stop.Standing, readonly Stop.Standing[]][] = [
+      [gone, [near, far, person, other, owner]],
+      [near, [near, far, person, other, owner]],
+      [far, [far, person, other, owner]],
+      [person, [person, other, owner]],
+      [owner, [owner]],
+    ];
+    await inAccount(AGENT, (c) => {
+      for (const [by, may] of rows)
+        for (const who of [near, far, person, other, owner]) {
+          const mark: Stop.Mark = { at: 1, by };
+          const lift = (): void => {
+            StopOps.requireMayLift(c, who, mark);
+          };
+          const name = who.login + " after " + by.login;
+          if (may.includes(who)) expect(lift, name).not.toThrow();
+          else expect(lift, name).toThrow(/can start it again/);
+        }
+      // A stop by someone above takes over; one by anyone else leaves it as it was.
+      expect(StopOps.putStop(c, far, 1)).toBe(true);
+      expect(StopOps.putStop(c, near, 2)).toBe(false);
+      expect(StopOps.putStop(c, person, 3)).toBe(true);
+      expect(StopOps.putStop(c, other, 4)).toBe(false);
+      expect(StopOps.putStop(c, far, 5)).toBe(false);
+      expect(StopOps.putStop(c, owner, 6)).toBe(true);
+      expect(StopOps.factOf(c)).toEqual({ at: 6, by: "olga" });
+    });
+  });
+
+  it("of an organization: an owner's stop waits for an owner, and a maker who left can neither stop nor start it", async () => {
+    await world();
+    expect((await construct("stranger")).status).toBe(201);
+    // Headed by someone other than the account that owns it, as an organization's is.
+    await setChain("agent", ["stranger"]);
+    await setMembers("person", ["admin"], ["admin", "stranger"]);
+    expect((await as("admin", "PUT", "/stop")).status).toBe(200);
+    for (const [method, path, body] of [
+      ["POST", "/session", startBody()],
+      ["DELETE", "/stop", null],
+    ] as const) {
+      const refused = await as("stranger", method, path, body);
+      expect(refused.status, path).toBe(403);
+      expect(refused.body).toMatchObject({
+        type: "stopped",
+        message: matching(/an owner of its organization/),
+      });
+    }
+    expect((await as("admin", "DELETE", "/stop")).status).toBe(204);
+    expect((await as("stranger", "PUT", "/stop")).status).toBe(200);
+    expect((await as("stranger", "DELETE", "/stop")).status).toBe(204);
+
+    await setMembers("person", ["admin"], ["admin"]);
+    for (const [method, path, body] of [
+      ["PUT", "/stop", null],
+      ["DELETE", "/stop", null],
+      ["DELETE", "/session", null],
+      ["POST", "/session", startBody()],
+    ] as const)
+      expect((await as("stranger", method, path, body)).status, path).toBe(404);
+  });
+
+  it("can't start itself again, nor can a fine-grained token of its owner's", async () => {
+    await world();
+    await as("person", "PUT", "/stop");
+    expect((await as("agent", "DELETE", "/stop")).status).not.toBe(204);
+    const narrow = await principalSeal("person", "fine-grained");
+    for (const method of ["PUT", "DELETE"])
+      expect((await call(AGENT, narrow, method, "/stop", null)).status).toBe(
+        403,
+      );
+    expect(await stoppedIn()).toMatchObject({ reason: "stopped" });
+  });
+});
+
 describe("a stop that never finishes", () => {
   it("keeps the session's tokens an hour from when it began stopping; a stop past that ends it", async () => {
     await world();
@@ -1187,11 +1401,18 @@ describe("the wake check", () => {
     });
     expect(await answered(AGENT)).toMatchObject({ wake: true, ask: null });
     expect(await newest()).toMatchObject({ wokenBy: AGENT });
-    const funded = (spent: number): Promise<void> =>
-      inAccount(AGENT, (c) => {
-      });
+    // With no limit, what it has spent changes nothing.
+    await inAccount(AGENT, (c) => {
+      Money.spent(c, 5);
+    });
+    expect(await answered(ACCOUNTS.stranger)).toEqual({
+      wake: false,
+      why: "not-trusted",
+    });
     // With one, whoever did it; and nothing else a stranger does.
-    await funded(0);
+    await inAccount(AGENT, (c) => {
+      Money.given(c, 1);
+    });
     expect(await answered(ACCOUNTS.stranger)).toMatchObject({
       wake: true,
       ask: null,
@@ -1204,7 +1425,9 @@ describe("the wake check", () => {
         asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
       }),
     ).toEqual({ wake: false, why: "not-trusted" });
-    await funded(1);
+    await inAccount(AGENT, (c) => {
+      Money.spent(c, 1);
+    });
     expect(await answered(ACCOUNTS.stranger)).toEqual({
       wake: false,
       why: "budget",
@@ -1295,7 +1518,10 @@ describe("a session's token", () => {
     ).toBe(204);
 
     const after = await verified();
-    expect((await principalIn(after)).stopped).toEqual({ at: anyNumber });
+    expect((await principalIn(after)).stopped).toEqual({
+      at: anyNumber,
+      by: "mona",
+    });
     // Reading is as before.
     expect((await call(AGENT, after, "GET", "/session", null)).status).toBe(
       200,
@@ -2128,7 +2354,7 @@ describe("each route's calls, within its row", () => {
   it("a site administrator in the chain, no longer a member: the owner's Tenant, its own Account's check, then the owner's pick, the home and the runner", async () => {
     await world();
     // The worst a guard asks: the chain's membership (1), then the administrator's check (1).
-    await setChain("agent", ["admin", "person"]);
+    await setChain("agent", ["admin"]);
     const repo = await site({ days: null });
     const admin = await seal("admin");
     const self = "a" + String(ACCOUNTS.admin);
@@ -2150,7 +2376,8 @@ describe("each route's calls, within its row", () => {
           ).id;
         },
         // The goal's repository: its id from the directory (not a Domain's call), then its Repo.
-        [home, self, "r" + String(SITE), owner, runner],
+        // It's stopped (below), so its home hears the start before its runner.
+        [home, self, "r" + String(SITE), owner, home, runner],
       ],
       [
         "PUT /session/goal",
@@ -2181,10 +2408,35 @@ describe("each route's calls, within its row", () => {
       ],
       [
         "DELETE /session",
-        (a) => SessionOps.stopSession(a, Date.now()),
+        async (a) => {
+          await SessionOps.stopAgent(a, {
+            now: Date.now(),
+            sessionOnly: true,
+          });
+        },
+        [home, self, home, runner],
+      ],
+      [
+        "DELETE /stop",
+        (a) => SessionOps.liftStop(a, Date.now()),
+        [home, self, home],
+      ],
+      [
+        "PUT /stop",
+        async (a) => {
+          await SessionOps.stopAgent(a, {
+            now: Date.now(),
+            sessionOnly: false,
+          });
+        },
         [home, self, home, runner],
       ],
     ];
+    const stop = await counted(admin, async (a) => {
+      await SessionOps.stopAgent(a, { now: Date.now(), sessionOnly: false });
+    });
+    // No session yet, so no runner to tell.
+    expect(stop).toEqual([home, self, home]);
     for (const [key, run, expected] of runs) {
       if (key === "PUT /session/goal") await move(moveOf(id, 1, "asleep"));
       const calls = await counted(admin, run);
