@@ -389,7 +389,9 @@ async function agentRoutes(
         : json(
             JSON.stringify(
               record(fixture.trees)[
-                asked.has("under") ? `${at.name}:${asked.get("under") ?? ""}` : at.name
+                asked.has("under")
+                  ? `${at.name}:${asked.get("under") ?? ""}`
+                  : at.name
               ] ?? { agents: [], next: null },
             ),
           );

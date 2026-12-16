@@ -68,7 +68,8 @@ export function nest<T extends { readonly depth: number }>(
     (open.at(-1)?.below ?? roots).push(done);
   };
   for (const row of rows) {
-    while (open.length > 0 && open.at(-1)!.row.depth >= row.depth) close(open.pop()!);
+    while (open.length > 0 && open.at(-1)!.row.depth >= row.depth)
+      close(open.pop()!);
     open.push({ row, below: [] });
   }
   while (open.length > 0) close(open.pop()!);
@@ -93,7 +94,10 @@ export async function treePage(
     s.withSeal(async (on) => {
       s.budget.spend("auth agents tree");
       return AgentsClient.agentTree(
-        { AccountDomain: (await s.env()).AccountDomain, token: on ?? undefined },
+        {
+          AccountDomain: (await s.env()).AccountDomain,
+          token: on ?? undefined,
+        },
         { accountId: owner.id },
         { under, depth: TREE_DEPTH, after: cursor, limit: TREE_PAGE },
       );
