@@ -769,3 +769,226 @@ describe("runs of code that isn't the repository's own", () => {
     });
   });
 });
+
+describe("a job and the agent that set its run going", () => {
+  const AGENT = 2 ** 40 + 7;
+  const agent = { accountId: AGENT, ownerId: person.accountId };
+  const why = (w: World) =>
+    withAccess(w, ({ context }) =>
+      Promise.resolve(
+        context.sql
+          .exec<{ title: string; message: string }>(
+            "SELECT title, message FROM ci_annotations",
+          )
+          .toArray(),
+      ),
+    );
+  /** An agent's push, whose second job waits for the first, with both reading a secret. */
+  async function agentPushed(): Promise<World> {
+    const w = await world();
+    w.files = [
+      workflow({
+        jobs: {
+          build: { secrets: ["ONE"] },
+          deploy: { needs: ["build"], secrets: ["ONE"] },
+        },
+      }),
+    ];
+    await withAccess(w, async ({ context }) => {
+      await CiSecretsOps.putSecret(context, "ONE", { value: "first" }, 1);
+    });
+    await pushed(w, "refs/heads/main", ZERO, A, agent);
+    return w;
+  }
+
+  it("is cancelled before it has a secret, saying who stopped the agent, and runs when a person re-runs it", async () => {
+    const w = await agentPushed();
+    w.homes.set(AGENT, { stopped: { at: Date.now(), by: "octo" } });
+    await drive(w);
+    expect(w.started).toEqual([]);
+    expect(w.stopped).toEqual([]);
+    const run = await runNow(w);
+    expect(run).toMatchObject({
+      status: "completed",
+      conclusion: "cancelled",
+    });
+    expect(await why(w)).toEqual([
+      {
+        title: "Not started",
+        message: expect.stringMatching(
+          /^octo stopped the agent that started this run at .*, so this job was cancelled before it was given any secrets\. Someone who may write here can re-run it\.$/,
+        ) as string,
+      },
+    ]);
+    // A re-run is whoever's asked for it: the agent isn't asked about.
+    const reads = w.homeReads.length;
+    expect(await rerun(w, run.runId, { kind: "all" })).toMatchObject({
+      runId: run.runId,
+    });
+    await drive(w);
+    expect(w.started.map((j) => [j.key, j.secrets])).toEqual([
+      ["build", { ONE: "first" }],
+    ]);
+    expect(w.homeReads).toHaveLength(reads);
+  });
+
+  it("is cancelled when the agent is stopped between the run's jobs, and still when it has begun again since", async () => {
+    for (const home of [
+      { stopped: { at: Date.now(), by: "octo" } },
+      { resumedAt: Date.now() + 60_000 },
+    ]) {
+      const w = await agentPushed();
+      await drive(w);
+      const build = w.started[0]?.jobId ?? 0;
+      await says(w, build, { status: "in_progress" });
+      w.homes.set(AGENT, home);
+      // The build was done by then: its last report is that, and stands.
+      const last = { status: "completed", conclusion: "success" };
+      expect((await says(w, build, last)).status).toBe(200);
+      expect((await jobsNow(w))["build"]?.conclusion).toBe("success");
+      await drive(w);
+      expect(w.started.map((j) => j.key)).toEqual(["build"]);
+      expect((await jobsNow(w))["deploy"]).toMatchObject({
+        status: "completed",
+        conclusion: "cancelled",
+        phase: "over",
+      });
+    }
+  });
+
+  it("ends, already running, at its next report after the stop, and its container is stopped without being given longer", async () => {
+    const w = await agentPushed();
+    await drive(w);
+    const build = w.started[0]?.jobId ?? 0;
+    const reported = async (): Promise<unknown> =>
+      (await says(w, build, { status: "in_progress" })).json();
+    const t0 = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: t0 });
+    try {
+      // A runner reports every 30 seconds (crates/runner, Config.heartbeat); the stop lands just after one.
+      expect(await reported()).toEqual({ cancel: false });
+      const stoppedAt = t0 + 1000;
+      w.homes.set(AGENT, { stopped: { at: stoppedAt, by: "octo" } });
+      vi.setSystemTime(t0 + 30_000);
+      expect(await reported()).toEqual({ cancel: true });
+      const [ended, next] = await shown(w);
+      expect((ended?.completedAt ?? 0) - stoppedAt).toBeLessThanOrEqual(30_000);
+      expect((await jobsNow(w))["build"]).toMatchObject({
+        status: "completed",
+        conclusion: "cancelled",
+        phase: "stopping",
+      });
+      // At that same moment the pump is due: the container's stopped, and never asked to wind down.
+      await drive(w);
+      expect([w.stopped, w.cancelled]).toEqual([[build], []]);
+      expect(await runNow(w)).toMatchObject({
+        status: "completed",
+        conclusion: "cancelled",
+      });
+      expect(next?.startedAt).toBeNull();
+      expect(w.started.map((j) => j.key)).toEqual(["build"]);
+      expect((await why(w))[0]).toEqual({
+        title: "Stopped",
+        message: expect.stringMatching(
+          /^octo stopped the agent that started this run at .*, so this job was cancelled\. Someone who may write here can re-run it\.$/,
+        ) as string,
+      });
+      // It's over: its runner's next report is refused, as any job's that isn't running.
+      const late = await says(w, build, { status: "in_progress" });
+      expect(late.status).toBe(403);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("goes on for 5 minutes while the agent's home doesn't answer, then ends saying that", async () => {
+    const w = await agentPushed();
+    await drive(w);
+    const build = w.started[0]?.jobId ?? 0;
+    const reported = async (): Promise<unknown> =>
+      (await says(w, build, { status: "in_progress" })).json();
+    const t0 = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: t0 });
+    try {
+      w.homes.set(AGENT, null);
+      expect(await reported()).toEqual({ cancel: false });
+      vi.setSystemTime(t0 + 4 * 60_000);
+      expect(await reported()).toEqual({ cancel: false });
+      // An answer in between starts the five minutes again.
+      w.homes.delete(AGENT);
+      expect(await reported()).toEqual({ cancel: false });
+      w.homes.set(AGENT, null);
+      vi.setSystemTime(t0 + 6 * 60_000);
+      expect(await reported()).toEqual({ cancel: false });
+      vi.setSystemTime(t0 + 11 * 60_000);
+      expect(await reported()).toEqual({ cancel: true });
+      expect((await why(w))[0]?.message).toMatch(
+        /^For 5 minutes githost couldn't learn whether the agent that started this run was stopped, so this job was cancelled\./,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the end it reports itself, and a person's job is asked about nobody", async () => {
+    const w = await agentPushed();
+    await drive(w);
+    const build = w.started[0]?.jobId ?? 0;
+    w.homes.set(AGENT, { stopped: { at: Date.now(), by: "octo" } });
+    const last = { status: "completed", conclusion: "success" };
+    expect((await says(w, build, last)).status).toBe(200);
+    expect((await jobsNow(w))["build"]?.conclusion).toBe("success");
+    const mine = await world();
+    mine.files = [workflow({ jobs: { build: {} } })];
+    await pushed(mine, "refs/heads/main", ZERO, A);
+    await drive(mine);
+    const id = mine.started[0]?.jobId ?? 0;
+    const said = await says(mine, id, { status: "in_progress" });
+    expect(await said.json()).toEqual({ cancel: false });
+    expect(mine.homeReads).toEqual([]);
+  });
+
+  it("goes on when the agent retired after it set the run going", async () => {
+    const w = await agentPushed();
+    w.homes.set(AGENT, {
+      grant: {
+        scopes: {},
+        repos: [],
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        makesRepos: false,
+      },
+      retiredAt: Date.now() + 60_000,
+    });
+    await drive(w);
+    expect(w.started.map((j) => j.key)).toEqual(["build"]);
+    const build = w.started[0]?.jobId ?? 0;
+    const said = await says(w, build, { status: "in_progress" });
+    expect(await said.json()).toEqual({ cancel: false });
+  });
+
+  it("waits while the agent's home doesn't answer, and fails after 6 hours with that as the reason", async () => {
+    const w = await agentPushed();
+    w.homes.set(AGENT, null);
+    const t0 = Date.now();
+    await drive(w, t0);
+    expect(w.started).toEqual([]);
+    expect((await jobsNow(w))["build"]).toMatchObject({
+      status: "queued",
+      phase: "starting",
+    });
+    await drive(w, t0 + 7 * 3600_000);
+    expect(w.started).toEqual([]);
+    expect((await why(w))[0]?.message).toMatch(
+      /^githost couldn't get this job ready to start in 6 hours \(last: whether the agent that started this run may go on: /,
+    );
+    // One that answers in time starts as it would have.
+    const late = await agentPushed();
+    late.homes.set(AGENT, null);
+    await drive(late, t0);
+    late.homes.delete(AGENT);
+    await drive(late, t0 + 60 * 60_000);
+    expect(late.started.map((j) => j.key)).toEqual(["build"]);
+  });
+});

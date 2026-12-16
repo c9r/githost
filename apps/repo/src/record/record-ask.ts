@@ -8,6 +8,7 @@ import { yamlValue } from "@githost/lib/front-matter";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordText from "./record-text.ts";
+import * as RecordOps from "./record-ops.ts";
 import * as RecordWrites from "./record-writes.ts";
 import type * as Record_ from "./record.ts";
 
@@ -136,6 +137,9 @@ async function ask(
     own ?? "Ask: " + title,
     [{ path, content: new TextEncoder().encode(text), base: null }],
   );
+  // Read into the record before this answers, so the question is there for whoever looks now.
+  if (writer.branch === access.context.entity.defaultBranch)
+    await RecordOps.settle(access, now);
   return { path, commit: done.commit };
 }
 

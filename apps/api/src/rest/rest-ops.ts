@@ -545,6 +545,27 @@ async function getRateLimit(call: RestCall): Promise<Response> {
   return json(rateLimitBody(rate));
 }
 
+/**
+ * @route GET /api/v3
+ * The API's root, as GitHub's: where its main resources are. gh reads it for the credential's
+ * headers (`gh auth status`), so it authenticates and charges as any read does.
+ */
+async function getRoot(call: RestCall): Promise<Response> {
+  await callerOf(call, READ_METER);
+  const api = call.url.origin + "/api/v3";
+  return json({
+    current_user_url: api + "/user",
+    current_user_repositories_url:
+      api + "/user/repos{?type,page,per_page,sort}",
+    issues_url: api + "/issues",
+    notifications_url: api + "/notifications",
+    organization_url: api + "/orgs/{org}",
+    rate_limit_url: api + "/rate_limit",
+    repository_url: api + "/repos/{owner}/{repo}",
+    user_url: api + "/users/{user}",
+  });
+}
+
 /** @route GET /api/v3/repositories/:id */
 async function getRepoById(call: RestCall, id: string): Promise<Response> {
   const n = Number(id);
@@ -581,6 +602,7 @@ export {
   getOrgTeams,
   getRepo,
   getRateLimit,
+  getRoot,
   getRepoById,
   getUser,
   getViewer,
