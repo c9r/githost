@@ -111,7 +111,7 @@ type AskedDecisions = {
   items: {
     repo: string;      // the repository's API name, as it's called now
     path: string;
-    page: string;      // the decision's page: <origin>/<owner>/<repo>/decisions/<path>
+    page: string;      // the decision's page: <origin>/<owner>/<repo>/decisions/<path>, less a root decisions/
     kind: "file";
     project: string; title: string;
     askedBy: { accountId: number | null; name: string } | null;
