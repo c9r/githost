@@ -24,7 +24,7 @@ import {
   type RefusalCode,
 } from "@githost/lib/http-error";
 import { ENDED, isEnded } from "../refs/refs.ts";
-import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -45,7 +45,9 @@ import {
 } from "./actions.ts";
 import {
   JOB_SCOPE,
+  heldScope,
   pathGate,
+  type HeldBy,
   type PathGate,
   type PathScope,
 } from "./path-gate.ts";
@@ -221,7 +223,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
     case "job":
       return { ...NO_ONE, kind: "job" };
     case "runner":
-    case "dispatch":
+    case "report":
     case "packs":
       return NO_ONE;
   }
@@ -272,25 +274,6 @@ async function factsOf(
       latest: null,
     };
   }
-  // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
-  // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
-  // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
-  if (c?.kind === "dispatch")
-    return {
-      ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiDispatchSql.isLive(
-          access.context.sql,
-          { dispatchId: c.dispatch },
-          Date.now(),
-        )
-          ? "read"
-          : null,
-      reach: null,
-      grant: null,
-      latest: null,
-    };
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
@@ -694,6 +677,9 @@ function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {
 }
 
 /** The caller's path limits, each named for the refusal. */
+/** What a narrowed credential needs to change some paths (path-gate.ts heldScope). */
+const HELD: readonly HeldBy[] = ["workflows", "administration"];
+
 function pathScopes(f: CanFacts): PathScope[] {
   const out: PathScope[] = [];
   const me = f.subject.login ?? "this caller";
@@ -709,6 +695,15 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  // Workflows and hooks run with the repository's secrets, and .githost/config is its policy: a
+  // narrowed credential changes them only with workflows: write and administration: write, as
+  // GitHub's fine-grained tokens change workflows and rulesets.
+  for (const permission of HELD) {
+    if (f.token !== null && f.token.scopes[permission] !== "write")
+      out.push(heldScope(permission, "this token", "token"));
+    if (f.grant !== null && f.grant.scopes[permission] !== "write")
+      out.push(heldScope(permission, `${me}'s agent grant`, "grant"));
+  }
   if (f.jobPerms !== null) out.push(JOB_SCOPE);
   if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;

@@ -81,10 +81,10 @@ function pathRefusal(
   scopes: readonly PathScope[],
   check: PathsOutside | undefined,
   wasTip: (oid: string) => { readonly ok: boolean },
-): string | null {
+): UpdateRefusal | null {
   if (check === undefined || check.unknown === true) {
     const r = pathsAllowed(scopes, [], false);
-    return r.ok ? null : r.reason;
+    return r.ok ? null : { error: r.reason, code: r.code ?? "path_limit" };
   }
   const first = check.outside?.[0];
   if (first === undefined) {
@@ -95,18 +95,23 @@ function pathRefusal(
       scopes.every((s) => s.needs !== undefined)
     )
       return null;
-    return (
-      "this starts from " +
-      excused.base.slice(0, 7) +
-      ", a commit in the default branch's history that was never a branch's tip here, and takes " +
-      excused.path +
-      " from it, which is outside the paths you may change: rebase onto the default branch's latest commit and push again"
-    );
+    return {
+      error:
+        "this starts from " +
+        excused.base.slice(0, 7) +
+        ", a commit in the default branch's history that was never a branch's tip here, and takes " +
+        excused.path +
+        " from it, which is outside the paths you may change: rebase onto the default branch's latest commit and push again",
+      code: "path_limit",
+    };
   }
   const r = pathsAllowed(scopes, [first], true);
   if (r.ok) return null;
   const more = (check.count ?? 1) - 1;
-  return more > 0 ? `${r.reason} (and ${String(more)} more)` : r.reason;
+  return {
+    error: more > 0 ? `${r.reason} (and ${String(more)} more)` : r.reason,
+    code: r.code ?? "path_limit",
+  };
 }
 
 /** What the engine said about a push, by ref and by tip: what the checks read. */
@@ -160,7 +165,7 @@ function updateRefusal(
     const refused = there
       ? null
       : pathRefusal(scopes, facts.outside.get(c.ref), wasTip);
-    if (refused !== null) return { error: refused, code: "path_limit" };
+    if (refused !== null) return refused;
   }
   return null;
 }

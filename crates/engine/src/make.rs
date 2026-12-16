@@ -173,7 +173,7 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown:
                 return refused("base_tree is not a valid tree");
             };
             names.push(t.id);
-            gix::objs::Tree::try_from(t.decode()?)?
+            gix::objs::Tree::from(t.decode()?)
         }
     };
     let mut kinds: HashMap<ObjectId, Option<Kind>> = HashMap::new();

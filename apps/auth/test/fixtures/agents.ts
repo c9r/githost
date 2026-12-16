@@ -109,6 +109,36 @@ const list = {
   match: ["next", "total"],
 } satisfies Fixture<null, Agents.Page>;
 
+const tree = {
+  name: "a person lists their agents as a tree, each with its depth and how many it made",
+  method: "GET",
+  route: "/agents",
+  path: "/agents?tree=1&depth=2",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    agents: [
+      {
+        key: agentKey,
+        displayName: "scout",
+        createdAt: 0,
+        creatorId: ACCOUNTS.person,
+        creatorLeft: false,
+        session: { state: "none", since: null, session: null },
+        usage: null,
+        budget: null,
+        goal: null,
+        depth: 1,
+        children: 0,
+      },
+    ],
+    next: null,
+  },
+  match: ["next"],
+} satisfies Fixture<null, Agents.TreePage>;
+
 const retire = {
   name: "an agent's person owner retires it",
   method: "POST",
@@ -172,6 +202,7 @@ const narrow = {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     },
     version: 1,
   },
@@ -198,6 +229,7 @@ const making = {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     },
     budget: null,
   },
@@ -266,6 +298,7 @@ const narrowed: Agents.Grant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 const narrowGrant = {
@@ -322,6 +355,7 @@ const treeNear = {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       },
       version: 0,
     },
@@ -429,6 +463,7 @@ const AGENTS_FIXTURES = {
   createElsewhere,
   rebuild,
   list,
+  tree,
   retire,
   child,
   making,

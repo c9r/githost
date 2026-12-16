@@ -118,14 +118,15 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/branches/index.astro": 4,
   "[owner]/[repo]/settings/branches/[...pattern].astro": 8, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design); a save, its one PUT of the rule
   "[owner]/[repo]/settings/index.astro": 6,
-  "[owner]/[repo]/settings/keys/index.astro": 7, // the keys, whether workflows have secrets and the names, plus the shell's and page's fixed calls
+  "[owner]/[repo]/settings/keys/index.astro": 8, // the keys, whether workflows have secrets, agents' asks and the names, plus the shell's and page's fixed calls
+  "[owner]/[repo]/settings/keys/asks/[id].astro": 9, // the keys, workflow secrets, the asks and the names (keysList), plus the shell's; answering or declining one more
   "[owner]/[repo]/settings/keys/new.astro": 6, // a save, and the list once more when its name is taken
   "[owner]/[repo]/settings/keys/[number].astro": 10, // the key and its names; giving it, the agent by login and the write; and once that's refused, the agents to choose from and their names
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 6,
   "[owner]/[repo]/tree.astro": 14, // the root lists who is added directly (+1); at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
   "activity.astro": 5,
-  "agents/[...name].astro": 16, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
+  "agents/[...name].astro": 18, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger; on the overview what a stop put down, and, stopped, the agents it started (+2)
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
   "agents/[...name]/sessions/[id].astro": 9,
   "agents/assumption.astro": 7, // the agent's owner, the status at its home, the agent's name, the repositories it's in, which of them the viewer writes to, plus the shell's 2

@@ -141,6 +141,8 @@ const KIND: Record<string, string | undefined> = {
   OrganizationInvitation: "Invitation",
 };
 const numberOf = Inbox.numberOf;
+/** What the subject is: a record file with no number is a decision, not an issue. */
+const kindOf = (t: (typeof threads)[number]) => (Inbox.decisionPathOf(t.subject) !== null ? "Decision" : KIND[t.subject.type]);
 const link = Inbox.pageOf;
 const REASON: Record<string, string> = {
   author: "author",
@@ -323,15 +325,15 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
               <ul class="nt-rows">
                 {list.map((t) => (
                   <li class:list={["thread", { unread: t.unread }]}>
-                    <span class="nt-kind" title={KIND[t.subject.type]}>
-                      <Icon name={ICON[t.subject.type] ?? "bell"} />
+                    <span class="nt-kind" title={kindOf(t)}>
+                      <Icon name={Inbox.decisionPathOf(t.subject) !== null ? "law" : (ICON[t.subject.type] ?? "bell")} />
                     </span>
                     <div class="nt-body">
                       <a class="title" href={link(t)}>
                         {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
                       </a>
                       <p class="meta">
-                        <span>{KIND[t.subject.type] ?? "Notification"}{numberOf(t) !== null ? ` #${numberOf(t)}` : ""}</span>
+                        <span>{kindOf(t) ?? "Notification"}{numberOf(t) !== null ? ` #${numberOf(t)}` : ""}</span>
                         <span class="nt-dot">{t.summary ?? REASON[t.reason] ?? t.reason}</span>
                         {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} /></span>}
                         <span class="nt-dot"><Time at={updatedAt(t)} /></span>

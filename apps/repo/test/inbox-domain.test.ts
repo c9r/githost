@@ -725,6 +725,66 @@ describe("the Inbox's edge", () => {
     await stranger.text();
   });
 
+  it("tells a message's sender when it was read, its session having taken it in, and tells no one else", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const name = await fresh("agent");
+    const sent = (await ok(name, "POST", "/messages", as("person"), {
+      text: "Stop after the parser lands.",
+      repoId: null,
+    })) as Inbox.MessageAnswer;
+    const path = "/messages/" + sent.messageId;
+    // Sent, not yet read: before it settles, and once offered but not yet taken in.
+    const before = (await ok(
+      name,
+      "GET",
+      path,
+      as("person"),
+    )) as Inbox.MessageState;
+    expect(before).toMatchObject({ messageId: sent.messageId, readAt: null });
+    expect(typeof before.sentAt).toBe("number");
+    await settle(name);
+    expect(await ok(name, "GET", path, as("person"))).toMatchObject({
+      readAt: null,
+    });
+    const taken = (await ok(name, "POST", "/deliveries/take", as("agent"))) as {
+      delivery: { deliveryId: string };
+    };
+    expect(await ok(name, "GET", path, as("person"))).toMatchObject({
+      readAt: null,
+    });
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + taken.delivery.deliveryId + "/ack",
+      as("agent"),
+    );
+    const read = (await ok(
+      name,
+      "GET",
+      path,
+      as("person"),
+    )) as Inbox.MessageState;
+    expect(read.readAt).not.toBe(null);
+    expect(read.readAt ?? 0).toBeGreaterThanOrEqual(before.sentAt);
+    // The recipient may ask too; a stranger, and an id that isn't here, are told nothing.
+    expect(await ok(name, "GET", path, as("agent"))).toEqual(read);
+    for (const [who, p] of [
+      ["stranger", path],
+      ["person", "/messages/0123456789abcdef"],
+      ["person", "/messages/not-an-id"],
+    ] as const) {
+      const res = await call(name, "GET", p, as(who));
+      expect(res.status).toBe(404);
+      await res.text();
+    }
+  });
+
   it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     await addAccount(env.directory, { id: A.member, login: LOGINS.member });
@@ -2760,6 +2820,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     });
 
     fake.grant = limited({ metadata: "read", contents: "write" });
@@ -2832,6 +2893,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     expect(await unread(name, "agent")).toBe(0);
     await deliver(name, delivery(1, { event: "n1", repo: closed }));
@@ -2853,6 +2915,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     await ok(name, "POST", "/deliveries/take", as("agent"));
     await deliver(name, delivery(1, { event: "w1", repo: closed }));

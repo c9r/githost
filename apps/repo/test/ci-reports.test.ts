@@ -1,0 +1,334 @@
+// What a running job says of itself: its state, its steps and annotations, and how its run stands for it.
+import { runInDurableObject } from "cloudflare:test";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import { importIssuerKeys, openClaims } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { describe, expect, it } from "vitest";
+import * as CiChargeOps from "../src/ci/ci-charge-ops.ts";
+import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
+import { allows } from "../src/repo/can.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import {
+  drive,
+  eventTypes,
+  registered,
+  reportSeal,
+  runNow,
+  says,
+  sendCharges,
+  withAccess,
+  world,
+} from "./fixtures/ci-world.ts";
+import { TEST_KEYS } from "./keys.ts";
+
+describe("a job's reports", () => {
+  it("rolls a run up from its jobs: worst first, skipped when all were, else in progress once any left the queue", () => {
+    const done = (conclusion: string | null) => ({
+      status: "completed" as const,
+      conclusion: conclusion as "success",
+    });
+    expect(CiJobsOps.rollup([])).toEqual({
+      status: "queued",
+      conclusion: null,
+    });
+    expect(
+      CiJobsOps.rollup([
+        { status: "in_progress", conclusion: null },
+        { status: "queued", conclusion: null },
+      ]),
+    ).toEqual({ status: "in_progress", conclusion: null });
+    expect(CiJobsOps.rollup([done("success"), done("skipped")])).toEqual(
+      done("success"),
+    );
+    expect(CiJobsOps.rollup([done("skipped"), done("skipped")])).toEqual(
+      done("skipped"),
+    );
+    expect(CiJobsOps.rollup([done("cancelled"), done("failure")])).toEqual(
+      done("failure"),
+    );
+    expect(CiJobsOps.rollup([done("timed_out"), done("cancelled")])).toEqual(
+      done("timed_out"),
+    );
+    expect(
+      CiJobsOps.rollup([done("failure"), done("action_required")]),
+    ).toEqual(done("action_required"));
+  });
+
+  it("starts a job with its own token, completes it, and settles the run, with its events", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const keys = await importIssuerKeys(
+      TEST_KEYS.principalPublic,
+      TEST_KEYS.servicePublic,
+    );
+    const claimsOf = async (jobId: number) =>
+      (
+        await openClaims(
+          w.started.find((j) => j.jobId === jobId)?.githubToken ?? "",
+          { keys, self: "api", now: Date.now() },
+        )
+      ).claims;
+    // Its permissions as asked, capped: no `packages`, no `issues: maybe`.
+    const token = await claimsOf(r.build);
+    expect(token).toEqual({
+      kind: "job",
+      repoId: w.repoId,
+      run: r.runId,
+      job: r.build,
+      attempt: 1,
+      perms: { contents: "write" },
+    });
+    const started = await says(w, r.build, {
+      status: "in_progress",
+      steps: [{ number: 1, name: "Set up job", status: "in_progress" }],
+    });
+    expect(started.status, await started.clone().text()).toBe(200);
+    // The token went with the job: no report's answer carries one.
+    expect(await started.json()).toEqual({ cancel: false });
+    expect(await runNow(w)).toMatchObject({
+      status: "in_progress",
+      conclusion: null,
+    });
+    // Its token writes here while the job runs, and nothing once it completes.
+    const tokenWrites = (): Promise<true | number> =>
+      runInDurableObject(w.stub, async (instance: RepoDomain) => {
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no repository");
+        try {
+          await allows(
+            { context, claims: token, iss: "repo" },
+            "contents:write",
+          );
+          return true;
+        } catch (e) {
+          if (e instanceof HttpError) return e.status;
+          throw e;
+        }
+      });
+    expect(await tokenWrites()).toBe(true);
+    await says(w, r.test, { status: "in_progress" });
+    const steps = [
+      {
+        number: 1,
+        name: "Set up job",
+        status: "completed",
+        conclusion: "success",
+      },
+    ];
+    const done = await says(w, r.build, {
+      status: "completed",
+      conclusion: "success",
+      steps,
+    });
+    expect(await done.json()).toEqual({ cancel: false });
+    expect(await tokenWrites()).toBe(404);
+    const job = await withAccess(w, (a) =>
+      CiRunsSql.selectJob(a.context.sql, w.repoId, r.build),
+    );
+    expect(job).toMatchObject({
+      status: "completed",
+      conclusion: "success",
+      steps,
+    });
+    expect(job?.completedAt).not.toBeNull();
+    expect(await runNow(w)).toMatchObject({ status: "in_progress" });
+    // Nothing is charged while the attempt runs.
+    expect(await sendCharges(w)).toEqual([]);
+    // The last job completes without a conclusion: it failed, and so did the run.
+    await says(w, r.test, { status: "completed" });
+    expect(await runNow(w)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+    // The finished attempt charges its payer once: each job that ran, a minute at least.
+    expect(await sendCharges(w)).toHaveLength(1);
+    expect(w.charges).toEqual([
+      {
+        chargeKey: CiChargeOps.chargeKey(w.repoId, r.runId, 1),
+        period: CiChargeOps.periodOf(Date.now()),
+        seconds: 120,
+      },
+    ]);
+    // A finished job stays finished: a late report is refused and changes nothing.
+    expect((await says(w, r.test, { status: "in_progress" })).status).toBe(403);
+    await drive(w);
+    expect(await runNow(w)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+    expect(await eventTypes(w)).toEqual([
+      "runs.requested",
+      "jobs.queued",
+      "checks.created",
+      "jobs.queued",
+      "checks.created",
+      "jobs.in_progress",
+      "runs.in_progress",
+      "jobs.in_progress",
+      "jobs.completed",
+      "checks.completed",
+      "jobs.completed",
+      "checks.completed",
+      "runs.completed",
+      "suites.completed",
+    ]);
+  });
+
+  it("keeps a report's annotations on the job's check run, and refuses a report with a bad one whole", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const error = {
+      path: "src/lib.rs",
+      startLine: 3,
+      endLine: 3,
+      startColumn: 5,
+      endColumn: 9,
+      level: "failure",
+      title: "E,1",
+      message: "bad thing",
+    };
+    const ok = await says(w, r.build, {
+      status: "in_progress",
+      annotations: [
+        {
+          path: ".github",
+          startLine: 1,
+          endLine: 1,
+          level: "warning",
+          message: "no file",
+        },
+        error,
+      ],
+    });
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    const bad = await says(w, r.build, {
+      status: "completed",
+      conclusion: "success",
+      annotations: [{ ...error, startLine: 0 }],
+    });
+    expect(bad.status).toBe(422);
+    const stored = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) => ({
+        list: CiSql.selectAnnotations(
+          state.storage.sql,
+          w.repoId,
+          r.build,
+          0,
+          10,
+        ),
+        job: CiSql.selectCheck(state.storage.sql, w.repoId, r.build),
+      }),
+    );
+    expect(
+      stored.list.map((a) => [a.path, a.level, a.startColumn, a.title]),
+    ).toEqual([
+      [".github", "warning", null, null],
+      ["src/lib.rs", "failure", 5, "E,1"],
+    ]);
+    // The refused report changed nothing: the job still runs.
+    expect(stored.job?.status).toBe("in_progress");
+  });
+
+  it("takes a running job's calls on its own claims, about itself alone, until its last report", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const ask = (
+      path: string,
+      seal: string | null,
+      body: unknown = {},
+      method = "POST",
+    ) =>
+      w.stub.fetch("https://repo/ci" + path, {
+        method,
+        headers: seal === null ? {} : { authorization: "Bearer " + seal },
+        ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+      });
+    const going = { status: "in_progress" };
+    expect((await ask(r.path, null, going)).status).toBe(401);
+    expect((await ask(r.path, r.seal, going)).status).toBe(200);
+    expect((await ask(r.path + "/log", r.seal)).status).toBe(200);
+    const kept = await ask(
+      r.path + "/runs/" + String(r.runId) + "/artifacts",
+      r.seal,
+      undefined,
+      "GET",
+    );
+    expect(await kept.json()).toEqual({ artifacts: [] });
+
+    // Another job, of its own run even, or of another repository: neither way round.
+    const test = "/running/" + String(r.test);
+    expect((await ask(test, r.seal, going)).status).toBe(403);
+    expect((await ask(r.path, await reportSeal(w, r.test), going)).status).toBe(
+      403,
+    );
+    expect(
+      (await ask(r.path, await reportSeal(w, r.build, w.repoId + 1), going))
+        .status,
+    ).toBe(403);
+    // Its claims decide nothing about what runs, and are no one's on any other route.
+    for (const [path, method] of [
+      ["/runs/" + String(r.runId) + "/cancel", "POST"],
+      ["/runs/" + String(r.runId) + "/approve", "POST"],
+      ["/runs/" + String(r.runId) + "/rerun", "POST"],
+      ["/places/free", "POST"],
+      ["/secrets", "GET"],
+    ] as const)
+      expect((await ask(path, r.seal, {}, method)).status, path).toBe(401);
+    // Nor does its own GITHUB_TOKEN open its path.
+    const token = w.started.find((j) => j.jobId === r.build)?.githubToken ?? "";
+    expect((await ask(r.path, token, going)).status).toBe(403);
+
+    // The last report ends them; its run goes on with the other job.
+    const ended = await ask(r.path, r.seal, {
+      status: "completed",
+      conclusion: "success",
+    });
+    expect(ended.status).toBe(200);
+    for (const path of ["", "/log", "/log/stored", "/artifacts"])
+      expect((await ask(r.path + path, r.seal, going)).status, path).toBe(403);
+    expect((await ask(test, await reportSeal(w, r.test), going)).status).toBe(
+      200,
+    );
+    expect((await runNow(w)).status).toBe("in_progress");
+
+    // And a re-run past its attempt ends the rest's.
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_runs SET attempt = 2 WHERE run_id = ?",
+        r.runId,
+      ),
+    );
+    expect((await ask(test, await reportSeal(w, r.test), going)).status).toBe(
+      403,
+    );
+  });
+
+  it("refuses a report it can't read, and leaves the job as it was", async () => {
+    const w = await world();
+    const r = await registered(w);
+    for (const bad of [
+      { status: "running" },
+      { status: "completed", conclusion: "great" },
+      {
+        status: "in_progress",
+        steps: [{ number: 0, name: "x", status: "queued" }],
+      },
+      { status: "in_progress", startedAt: "yesterday" },
+    ])
+      expect((await says(w, r.build, bad)).status).toBe(400);
+    expect(
+      (
+        await withAccess(w, (a) =>
+          CiRunsSql.selectJob(a.context.sql, w.repoId, r.build),
+        )
+      )?.status,
+    ).toBe("queued");
+    expect((await says(w, 999_999, { status: "in_progress" })).status).toBe(
+      403,
+    );
+  });
+});

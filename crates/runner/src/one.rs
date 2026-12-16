@@ -3,16 +3,58 @@
 //! other job. It registers nothing, waits for nothing, and reports only itself; its last report
 //! carries its outputs, for the repository to decide what runs next.
 
-use crate::dispatch::Shared;
-use crate::gateway::{Gateway, Http, JobStatus};
+use crate::gateway::{Annotation, Gateway, JobStatus};
 use crate::git::Objects;
-use crate::job::{self, Plan, RunEnv};
+use crate::job::{self, Config, Plan, RunEnv};
 use crate::workflow;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+/// Limits how many jobs run at once on a machine that runs many.
+pub struct Slots {
+    free: Mutex<usize>,
+    cv: Condvar,
+}
+
+impl Slots {
+    pub fn new(n: usize) -> Arc<Slots> {
+        Arc::new(Slots { free: Mutex::new(n.max(1)), cv: Condvar::new() })
+    }
+    /// Take a slot, calling `waiting` every `every` while none is free: a job waiting its turn
+    /// still reports, or githost ends it as one whose runner went quiet (10 minutes).
+    fn take_reporting(&self, every: Duration, mut waiting: impl FnMut()) {
+        let mut f = self.free.lock().unwrap();
+        let mut last = Instant::now();
+        while *f == 0 {
+            f = self.cv.wait_timeout(f, every).unwrap().0;
+            if *f == 0 && last.elapsed() >= every {
+                drop(f);
+                waiting();
+                last = Instant::now();
+                f = self.free.lock().unwrap();
+            }
+        }
+        *f -= 1;
+    }
+    fn give(&self) {
+        *self.free.lock().unwrap() += 1;
+        self.cv.notify_one();
+    }
+}
+
+/// What every job here is run with.
+pub struct Shared {
+    pub cfg: Arc<Config>,
+    /// githost's address.
+    pub gateway: String,
+    pub slots: Arc<Slots>,
+    /// Cancel flags of the jobs here, by `<repoId>/<jobId>`.
+    pub jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
 
 /// `POST /job`.
 #[derive(Debug, Clone, Deserialize)]
@@ -52,6 +94,13 @@ pub struct JobReq {
     pub all_secrets: bool,
     #[serde(default)]
     pub github_token: Option<String>,
+    /// Saved keys the workflow names that its own secrets have too (repo's), said in the log.
+    #[serde(default)]
+    pub shadowed: Vec<String>,
+    /// The job was given every saved key the repository has for it: its workflow reads `secrets` without
+    /// naming which (repo's pump, which asked for them all).
+    #[serde(default)]
+    pub every_key: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -99,28 +148,28 @@ pub fn take(sh: &Shared, j: &JobReq) -> Arc<AtomicBool> {
 }
 
 /// Run a job that was taken (`take`) to its end. Whatever goes wrong is the job's result, and in its log.
-pub fn run(sh: &Arc<Shared>, gw: &Http, j: JobReq, flag: Arc<AtomicBool>) {
+pub fn run(sh: &Shared, j: JobReq, flag: Arc<AtomicBool>) {
     let id = j.id();
-    let gw: Arc<dyn Gateway> = Arc::new(gw.for_job(&j.report_token, &j.repo_id, j.job_id));
+    let gw = Arc::new(Gateway::new(&sh.gateway, &j.report_token, &j.repo_id, j.job_id));
     // On a machine that runs many jobs, this one waits for its turn and says that it does. A
     // Container has only this one.
-    sh.slots.take_reporting(sh.cfg.heartbeat, || report(gw.as_ref(), &j, "queued", None));
+    sh.slots.take_reporting(sh.cfg.heartbeat, || report(&gw, &j, "queued", None, vec![]));
     let objects = sh.cfg.data.join("jobs").join(job::sanitize(&id));
-    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match prepare(sh, &gw, &j, &objects, &flag) {
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match prepare(sh, &gw, &j, &objects) {
         Ok((env, plan)) => {
             job::run(&env, &plan, j.job_id, Value::Object(j.needs.clone()), flag.clone());
         }
-        Err(why) => fail(gw.as_ref(), &j, &why),
+        Err(why) => fail(&gw, &j, &why),
     }));
     if done.is_err() {
-        fail(gw.as_ref(), &j, "githost's runner failed while it ran this job. That's a fault in githost, not in your workflow.");
+        fail(&gw, &j, "githost's runner failed while it ran this job. That's a fault in githost, not in your workflow.");
     }
     sh.slots.give();
     std::fs::remove_dir_all(&objects).ok();
     sh.jobs.lock().unwrap().remove(&id);
 }
 
-fn prepare(sh: &Shared, gw: &Arc<dyn Gateway>, j: &JobReq, objects: &std::path::Path, flag: &Arc<AtomicBool>) -> Result<(RunEnv, Plan), String> {
+fn prepare(sh: &Shared, gw: &Arc<Gateway>, j: &JobReq, objects: &std::path::Path) -> Result<(RunEnv, Plan), String> {
     if let Some(why) = sh.cfg.sandbox.refusal() {
         return Err(why);
     }
@@ -135,7 +184,6 @@ fn prepare(sh: &Shared, gw: &Arc<dyn Gateway>, j: &JobReq, objects: &std::path::
         repo: j.repo.clone(),
         store: Arc::new(Objects::new(gw.git_base(&j.repo), credential, objects.to_path_buf())),
         token: j.github_token.clone(),
-        reports_outputs: true,
         all_secrets: j.all_secrets,
         sha,
         branch: j.branch.clone(),
@@ -144,26 +192,45 @@ fn prepare(sh: &Shared, gw: &Arc<dyn Gateway>, j: &JobReq, objects: &std::path::
         inputs: j.inputs.clone(),
         secrets: j.secrets.clone(),
         vars: Value::Object(j.vars.clone()),
-        cancel: flag.clone(),
+        shadowed: j.shadowed.clone(),
+        every_key: j.every_key,
     };
-    let plan = Plan { key: j.key.clone(), name: j.name.clone(), job: at, matrix: j.matrix.clone(), strategy: j.strategy.clone(), needs: Vec::new(), error: None };
+    let plan = Plan { key: j.key.clone(), name: j.name.clone(), job: at, matrix: j.matrix.clone(), strategy: j.strategy.clone() };
     Ok((env, plan))
 }
 
-fn report(gw: &dyn Gateway, j: &JobReq, status: &str, conclusion: Option<&str>) {
+fn report(gw: &Gateway, j: &JobReq, status: &str, conclusion: Option<&str>, annotations: Vec<Annotation>) {
     let end = conclusion.map(|_| job::now());
-    let st = JobStatus { status: status.into(), conclusion: conclusion.map(str::to_string), started_at: end.clone(), completed_at: end, steps: vec![], annotations: vec![], annotations_dropped: 0, outputs: conclusion.map(|_| Map::new()) };
-    if let Err(e) = gw.job_status(&j.repo, j.job_id, &st) {
+    let st = JobStatus { status: status.into(), conclusion: conclusion.map(str::to_string), started_at: end.clone(), completed_at: end, steps: vec![], annotations, annotations_dropped: 0, outputs: conclusion.map(|_| Map::new()) };
+    if let Err(e) = gw.job_status(&st) {
         eprintln!("runner: job {}: {e}", j.job_id);
     }
 }
 
 /// End the job failed before any step, its log saying why. The log goes first: the report ends the
 /// credential both are sent with.
-fn fail(gw: &dyn Gateway, j: &JobReq, why: &str) {
+fn fail(gw: &Gateway, j: &JobReq, why: &str) {
     let log: String = why.lines().map(|l| format!("{} ##[error]{l}\n", job::now())).collect();
-    if let Err(e) = gw.log_whole(&j.repo, j.job_id, log.as_bytes()) {
+    if let Err(e) = gw.log_whole(log.as_bytes()) {
         eprintln!("runner: job {}: {e}", j.job_id);
     }
-    report(gw, j, "completed", Some("failure"));
+    report(gw, j, "completed", Some("failure"), vec![Annotation::failure(why)]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_waiting_for_a_slot_keeps_reporting() {
+        let slots = Slots::new(1);
+        slots.take_reporting(Duration::from_millis(20), || panic!("a free slot doesn't wait"));
+        let (s2, calls) = (slots.clone(), Arc::new(Mutex::new(0)));
+        let c2 = calls.clone();
+        let t = std::thread::spawn(move || s2.take_reporting(Duration::from_millis(20), || *c2.lock().unwrap() += 1));
+        std::thread::sleep(Duration::from_millis(150));
+        slots.give();
+        t.join().unwrap();
+        assert!(*calls.lock().unwrap() >= 3, "reported {} times", calls.lock().unwrap());
+    }
 }

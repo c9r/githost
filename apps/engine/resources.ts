@@ -32,8 +32,17 @@ export const resources: ResourcesOf = (mode) => ({
             buildContext: "../..",
           },
           {
+            // Retired (runner-domain.ts): kept, as it was, for the one release that ends it.
             name: "githost-runner",
             className: "RunnerDomain",
+            key: "runner",
+            dockerfile: "../../crates/runner/Dockerfile",
+            buildContext: "../..",
+          },
+          {
+            // One for each CI job (job-domain.ts).
+            name: "githost-job",
+            className: "JobDomain",
             key: "runner",
             dockerfile: "../../crates/runner/Dockerfile",
             buildContext: "../..",
@@ -47,7 +56,7 @@ export const resources: ResourcesOf = (mode) => ({
           },
         ]
       : [],
-  // RUNNER_SECRET: the runner's door, and its Container's environment (runner-domain.ts).
+  // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
   // CLAUDE_TOKEN: the operator's own Claude token, for CLAUDE_TOKEN_ACCOUNT's agents; optional.
   // CLAUDE_KEYS: what opens a Claude key someone gave, for one call at a time (agent-githost.ts).
   // KEYS_PRIVATE_KEYS: what opens a saved key, per request, and agents' stand-ins (agent-keys.ts); optional,

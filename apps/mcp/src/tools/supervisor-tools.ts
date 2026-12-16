@@ -27,6 +27,7 @@ import { budgetView } from "./session-tools.ts";
 import {
   READ,
   badArguments,
+  int,
   object,
   str,
   toolResult,
@@ -57,7 +58,7 @@ const AGENT = {
 const GRANT = {
   type: "object",
   description:
-    'Make it first, with this grant, within your own: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?}`. `budget_usd` is what it may spend, out of your own headroom; when you have a budget, it needs one. Leave `grant` out to start an agent that exists.',
+    'Make it first, with this grant, within your own: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?, "make_repositories"?}`. `budget_usd` is what it may spend, out of your own headroom; when you have a budget, it needs one. Leave `grant` out to start an agent that exists.',
   properties: {
     permissions: {
       type: "object",
@@ -87,6 +88,11 @@ const GRANT = {
       description: "When it ends, ISO 8601. Default: never.",
     },
     budget_usd: { type: "number", exclusiveMinimum: 0 },
+    make_repositories: {
+      type: "boolean",
+      description:
+        "Whether it may make repositories under its owner, and reach each it makes besides those named. You can give it only if you may make them yourself. Default: false.",
+    },
   },
   required: ["permissions", "repositories"],
   additionalProperties: false,
@@ -138,6 +144,8 @@ const SESSION_ID = /^[0-9a-f]{20}$/;
 const MAX_MESSAGE = 10_000;
 /** The agents one page lists. */
 const AGENTS_PAGE = 50;
+/** How deep `agents` looks at most (auth's MAX_TREE_DEPTH). */
+const AGENTS_DEPTH_MAX = 8;
 /** The sessions `agent` shows. */
 const SESSIONS_SHOWN = 5;
 /** The ledger rows one `budget` page shows. */
@@ -357,53 +365,110 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents you made (a person: all of yours), each with its session's state: `starting`, `running`, `asleep`, `unheard` (running, but its deliveries go untaken), `stopping`, or `none`, and since when. A page of 50 by name; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when, and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
+      under: {
+        type: "string",
+        description:
+          "Start below this agent (a login, yours or below you) instead of you.",
+      },
+      depth: {
+        type: "integer",
+        minimum: 1,
+        maximum: AGENTS_DEPTH_MAX,
+        description: "How many levels down. Default 4.",
+      },
       after: {
         type: "string",
-        description: "Continue after this name (a page's `next`).",
+        description: "Continue after this cursor (a page's `next`).",
       },
     },
     [],
   ),
   annotations: { title: "Your reports", ...READ },
   purpose: "agents",
-  // The owner's list, and its creators' names.
-  bound: 2,
+  otherPurposes: ["reads"],
+  // The directory read for `under`, the tree, its creators' names, which goals' repositories the
+  // caller reads.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const after = str(a, "after") ?? null;
+    const depth = int(a, "depth", 1, AGENTS_DEPTH_MAX);
+    if (typeof depth === "string") return badArguments(depth);
     const p = ctx.principal;
-    // A person lists all of theirs; an agent, those it made, at its person owner.
+    // A person sees all of theirs from the top; an agent, what's below it, at its person owner.
     const owner = p.kind === "agent" && p.owner !== null ? p.owner : p.id;
-    const creator = p.kind === "agent" ? p.id : null;
+    let under: number | null = p.kind === "agent" ? p.id : null;
+    if (a.under !== undefined) {
+      const report = await reportOf(ctx, { agent: a.under });
+      if (!isReport(report)) return report;
+      under = report.id;
+    }
     const page = await ctx.call("auth", (token) =>
-      AgentsClient.listAgents(
+      AgentsClient.agentTree(
         at(ctx, token),
         { accountId: owner },
-        { after, limit: AGENTS_PAGE, creator },
+        { under, depth: depth ?? null, after, limit: AGENTS_PAGE },
       ),
     );
     const named = await namedByIds(
       ctx.directory,
       page.agents.flatMap((g) => (g.creatorId === null ? [] : [g.creatorId])),
     );
+    const reads = await goalsRead(ctx, page.agents);
     return toolResult(false, {
       agents: page.agents.map((g) => ({
         login: g.key.login,
         name: g.displayName,
+        depth: g.depth,
         creator: loginOf(named, g.creatorId),
+        children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
+        // A goal on a repository the caller can't read says nothing of it.
+        on: g.goal !== null && reads.has(goalRepo(g.goal)) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
       next: page.next,
-      total: page.total,
     });
   },
 };
+
+/** A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`. */
+function goalRepo(goal: string): string {
+  return (/^[^#:]+/.exec(goal)?.[0] ?? "").toLowerCase();
+}
+
+/** Which of the page's goals' repositories the caller reads, lower-cased: one read, or none. */
+async function goalsRead(
+  ctx: ToolContext,
+  agents: readonly { readonly goal: string | null }[],
+): Promise<ReadonlySet<string>> {
+  const repos = [
+    ...new Set(
+      agents.flatMap((g) => (g.goal === null ? [] : [goalRepo(g.goal)])),
+    ),
+  ].filter((r) => /^[^/]+\/[^/]+$/.test(r));
+  if (repos.length === 0) return new Set();
+  const answer = await ctx.call(
+    "repo",
+    (token) =>
+      ReadsClient.readable(
+        { RepoService: ctx.bindings.RepoService, token },
+        {
+          names: repos.map((r) => ({
+            owner: r.slice(0, r.indexOf("/")),
+            name: r.slice(r.indexOf("/") + 1),
+          })),
+        },
+      ),
+    "reads",
+  );
+  return new Set(answer.found.map((f) => f.asked.toLowerCase()));
+}
 
 const agent: Tool = {
   name: "agent",
@@ -932,11 +997,128 @@ const fund: Tool = {
   },
 };
 
+const setBudget: Tool = {
+  name: "set_budget",
+  title: "Set an agent's budget",
+  description:
+    "Set a report's budget to a number of US dollars at list prices, up or down, while it works. Give `was_usd`, its budget_usd as you last read it (null when it had none): if it changed since, nothing is set and you get it as it stands. Never below what it has spent and handed on: asked for less, it's set to that, and it stops, as running out does. Lowered, what people gave comes off first and the rest goes back to the agent that made it. It hears who set it and what it has left. An agent lowers the agents it made, never below what people gave them, and raises them out of its own headroom.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      budget_usd: {
+        type: "number",
+        minimum: 0,
+        description: "US dollars it may spend in all.",
+      },
+      was_usd: {
+        type: ["number", "null"],
+        minimum: 0,
+        description:
+          "Its budget_usd as you last read it; null when it had none.",
+      },
+    },
+    ["agent", "budget_usd", "was_usd"],
+  ),
+  annotations: { title: "Set an agent's budget", ...WRITE_ONCE },
+  purpose: "budget",
+  // The directory read, the set (or a maker's allotment).
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const usd = a.budget_usd;
+    const wasUsd = a.was_usd;
+    if (typeof usd !== "number" || !Number.isFinite(usd) || usd < 0)
+      return badArguments("budget_usd is a number, 0 or more");
+    if (
+      wasUsd !== null &&
+      (typeof wasUsd !== "number" || !Number.isFinite(wasUsd) || wasUsd < 0)
+    )
+      return badArguments(
+        "was_usd is its budget_usd as you last read it, or null when it had none",
+      );
+    const amount = micro(usd);
+    const was = wasUsd === null ? null : micro(wasUsd);
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    // An agent raising one it made hands the difference down out of its own budget.
+    if (ctx.principal.kind === "agent" && was !== null && amount > was) {
+      const funded = await ctx.call("auth", (token) =>
+        BudgetClient.fundBy(
+          at(ctx, token),
+          ctx.principal,
+          { accountId: report.id },
+          amount - was,
+          was,
+        ),
+      );
+      const view = budgetView(funded.state);
+      return toolResult(
+        false,
+        { agent: report.login, set: true, ...view, resumed: funded.resumed },
+        "Set " +
+          report.login +
+          "'s budget to $" +
+          (amount / 1e6).toFixed(2) +
+          ".",
+      );
+    }
+    const answer = await ctx.call("auth", (token) =>
+      BudgetClient.setBudget(
+        at(ctx, token),
+        { accountId: report.id },
+        {
+          budget: amount,
+          was,
+        },
+      ),
+    );
+    const view = budgetView(answer.state);
+    const now = (answer.state.budget ?? 0) / 1e6;
+    if (!answer.set)
+      return toolResult(
+        true,
+        { agent: report.login, set: false, ...view },
+        report.login +
+          "'s budget changed since you read it, so nothing was set. It's $" +
+          now.toFixed(2) +
+          " now: set it again from that.",
+      );
+    const headroom = view.headroom_usd;
+    return toolResult(
+      false,
+      {
+        agent: report.login,
+        set: true,
+        ...view,
+        floor: answer.floor,
+        back_usd: answer.back / 1e6,
+        resumed: answer.resumed,
+      },
+      "Set " +
+        report.login +
+        "'s budget to $" +
+        now.toFixed(2) +
+        (answer.floor
+          ? ", what it had already spent and handed on, so it stops until it's raised"
+          : typeof headroom === "number"
+            ? ": $" + headroom.toFixed(2) + " left"
+            : "") +
+        (answer.back > 0
+          ? "; $" +
+            (answer.back / 1e6).toFixed(2) +
+            " goes back to the agent that made it"
+          : "") +
+        (answer.resumed ? "; it goes on." : "."),
+    );
+  },
+};
+
 export {
   agent,
   agents,
   budget,
   fund,
+  setBudget,
   renewAgent,
   retireAgent,
   setGoal,

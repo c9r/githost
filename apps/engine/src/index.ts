@@ -1,16 +1,20 @@
 // The engine Worker (config/workers.ts; program design/repo-packs.md): EngineDomain, which fronts
-// each repository's Container; RunnerDomain, each CI dispatch's runner Container; ContainerDomain,
-// each agent's; EngineEgress, RunnerEgress, ContainerEgress and KeyDoor, what those Containers' calls out reach; and the default entry,
+// each repository's Container; JobDomain, each CI job's Container; ContainerDomain, each agent's;
+// EngineEgress, JobEgress, ContainerEgress and KeyDoor, what those Containers' calls out reach; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { importIssuerKeys } from "@githost/lib/claims";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  requireService,
+} from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { agentEgress } from "./agent-egress.ts";
 import * as AgentKeys from "./agent-keys.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
-import { type KeyDoorProps, githostOf } from "./container-domain.ts";
+import { githostOf } from "./container-domain.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
 import {
@@ -19,12 +23,17 @@ import {
   logPartsRoute,
   logRangeRoute,
 } from "./logs.ts";
+import { planRoute } from "./plan-route.ts";
+import { mintReportClaims } from "./report-claims.ts";
+import { type EgressJob, jobEgress } from "./runner-egress.ts";
 import { egressSend, keyEgress } from "./key-egress.ts";
-import { runnerEgress } from "./runner-egress.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
+import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
 export { ContainerDomain } from "./container-domain.ts";
+export { JobDomain } from "./job-domain.ts";
+// Retired, exported for one more release (runner-domain.ts).
 export { RunnerDomain } from "./runner-domain.ts";
 
 /** What EngineDomain gives each Container start: the repository it serves. */
@@ -50,22 +59,22 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
   }
 }
 
-/** What RunnerDomain gives each Container start: the dispatch it serves. */
-interface RunnerEgressProps {
-  readonly dispatch?: string | undefined;
+/** What a job's object gives its Container's start: the job it has to itself. */
+interface JobEgressProps {
+  readonly job?: EgressJob | undefined;
 }
 
-/** A runner Container's egress (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
-export class RunnerEgress extends WorkerEntrypoint<
-  EngineEnv,
-  RunnerEgressProps
-> {
+/** A job's Container's egress (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
+export class JobEgress extends WorkerEntrypoint<EngineEnv, JobEgressProps> {
   override fetch(req: Request): Promise<Response> {
-    return runnerEgress(req, {
-      dispatch: this.ctx.props.dispatch,
+    return jobEgress(req, {
+      job: this.ctx.props.job,
       gateway: this.env.RUNNER_GATEWAY,
-      heard: async (dispatch) => {
-        await this.env.RunnerDomain.getByName(dispatch).heard();
+      mint: (job) => mintReportClaims(this.env.SERVICE_KEYS, job),
+      heard: async (job) => {
+        await this.env.JobDomain.getByName(
+          String(job.repoId) + "-" + String(job.jobId),
+        ).heard();
       },
       send: (r) => fetch(r),
     });
@@ -104,21 +113,24 @@ export class ContainerEgress extends WorkerEntrypoint<
   }
 }
 
+/** repo's seal on a planning call (routes.ts). */
+const PLAN = { iss: ["repo"], purpose: "ci.plan" } as const;
+
 /**
- * An agent's Container's HTTPS calls to one host its saved keys go to (key-egress.ts): a stand-in becomes
- * the key if githost says so now, and the key is starred out of the answer. Registered by ContainerDomain
- * for each such host as the Container starts; the props are its, never anything the Container says.
+ * An agent's or a CI job's Container's HTTPS calls to one host its saved keys go to (key-egress.ts): a
+ * stand-in becomes the key if githost says so now, and the key is starred out of the answer. Registered by
+ * ContainerDomain or JobDomain for each such host as the Container starts; the props are theirs, never
+ * anything the Container says.
  */
 export class KeyDoor extends WorkerEntrypoint<
   EngineEnv,
-  Partial<KeyDoorProps>
+  Partial<AgentKeys.KeyDoorProps>
 > {
   override async fetch(req: Request): Promise<Response> {
-    const { of, who, host, standIns } = this.ctx.props;
+    const { caller, host, standIns } = this.ctx.props;
     const opens = this.env.KEYS_PRIVATE_KEYS;
     if (
-      of === undefined ||
-      who === undefined ||
+      caller === undefined ||
       host === undefined ||
       standIns === undefined ||
       opens === undefined
@@ -128,23 +140,26 @@ export class KeyDoor extends WorkerEntrypoint<
     }
     const githost = githostOf(this.env);
     return await keyEgress(req, {
-      who,
+      who: AgentKeys.whoOf(caller),
       host,
       standIns,
       opens,
-      ask: (question) => AgentKeys.askUse(githost, of, question),
+      ask: (question) => AgentKeys.askUse(githost, caller, question),
       send: egressSend,
       sized: (bytes) => new FixedLengthStream(bytes),
     });
   }
 }
 
-/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list, put; logs.ts: a CI log's put, range and get, and expired logs' delete. Imports' uploads are repo's, read back through EngineEgress). */
+/** EngineService: planning for repo (plan-route.ts), and streams and storage (service.ts: concat, tmp, delete, list, put; logs.ts: a CI log's put, range and get, and expired logs' delete. Imports' uploads are repo's, read back through EngineEgress). */
 export default class EngineService extends WorkerEntrypoint<EngineEnv> {
   override async fetch(req: Request): Promise<Response> {
     try {
       const [, first, route] = new URL(req.url).pathname.split("/");
-      if ((first !== "packs" && first !== "logs") || route === undefined)
+      if (
+        (first !== "packs" && first !== "logs" && first !== "plan") ||
+        route === undefined
+      )
         throw new HttpError({ status: 404, message: "Not found" });
       if (req.method !== "POST")
         throw new HttpError({ status: 405, message: "POST only" });
@@ -152,6 +167,13 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
         this.env.PRINCIPAL_PUBLIC_KEYS,
         this.env.SERVICE_PUBLIC_KEYS,
       );
+      if (first === "plan") {
+        requireService(
+          await getAuthClaims(req, { keys, self: "engine" }),
+          PLAN,
+        );
+        return await planRoute(route, req, workflowWasm);
+      }
       if (first === "logs") {
         if (route === "put") {
           if (req.body === null)

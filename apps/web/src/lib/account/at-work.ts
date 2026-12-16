@@ -21,7 +21,7 @@ import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
 import { answerTo } from "../standing/answered";
 import { isReady } from "../standing/read";
-import type { BeliefRef } from "../repo/assumption";
+import type { BeliefRef } from "@githost/lib/assumption";
 import { readTitles, type IssueNow } from "../standing/issue-titles";
 import {
   shownFirst,

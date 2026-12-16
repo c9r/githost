@@ -324,10 +324,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_dispatch_armed: "CI work in flight: the dispatcher's mark",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
-  ci_placeholders:
-    "CI work in flight: a dispatch's queued runs before a runner takes it",
-  ci_dispatch_watch:
-    "CI work in flight: when each sent dispatch's runner was last heard from",
+  ci_plans:
+    "CI work in flight: what an unfinished run goes on with; a restore must not start its jobs",
+  ci_job_plans:
+    "CI work in flight: where each job of an unfinished run is, its container included",
+  ci_pump: "CI work in flight: the one queued pump's mark",
   ci_listeners:
     "derived: read again from the default branch's workflows at the next push or issue",
   ci_schedules:

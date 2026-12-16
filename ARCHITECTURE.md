@@ -47,7 +47,7 @@ Each of these is a kind of Durable Object, with one object per thing it owns and
 | `NetworkDomain` | family of forks | Which packs its repositories share |
 | `KeysDomain` | repository that keeps keys | The keys people saved for its agents to use, sealed so only the engine opens one; where each may go, and who may use it |
 | `SessionDomain` | MCP session | That session's state |
-| `EngineDomain`, `RunnerDomain` | repository; CI dispatch | The Container: its size, its start, its calls |
+| `EngineDomain`, `JobDomain` | repository; CI job | The Container: its size, its start, its calls |
 
 The rest lives in shared storage:
 
@@ -106,12 +106,13 @@ Either way the bytes go from the engine Worker through `repo` and `git` to the c
 ## A CI run
 
 1. An event that can start a workflow adds a dispatch to the repository's object.
-2. Its queue sends the dispatch on, after asking the owner's Tenant whether there are CI minutes left. If no runner takes it, it tries again for up to 6 hours.
-3. `engine` starts a Container for that dispatch alone. The runner inside reads the workflow files at that commit, registers the runs, and runs the jobs.
-4. The runner reports back as any client would: through `api`, with a token that works only for that dispatch. Logs, caches and artifacts go to R2.
-5. Each result updates the commit's checks, which is what pull requests and the merge queue wait on.
+2. Its queue asks the owner's Tenant whether there are CI minutes left, reads the workflow files at that commit, and asks `engine` which of them start and with which jobs. Planning is a Rust crate compiled to WebAssembly, with no Container. The runs and their jobs are then rows in the repository's object.
+3. The object decides what goes next: which jobs have what they need, who holds a concurrency group, what's cancelled. It asks the Tenant for a place for each job that's ready, since an account runs only so many at once, and hands each job that gets one to `engine`.
+4. `engine` starts a Container for that job alone. It holds the job's own files, the secrets that job names and its `GITHUB_TOKEN`, so the job can be root in there. It's destroyed when the job is over, and never used again.
+5. The job reports back through `api`. The engine Worker adds the credential to each of its calls as they leave the Container: good for a minute, for that job only, and refused once the job is over. Logs, caches and artifacts go to R2.
+6. Each result updates the commit's checks, which is what pull requests and the merge queue wait on, and lets the next jobs go.
 
-The runner executes code from the repository, so it's given no credential of githost's own: only the token for its dispatch.
+However many jobs a run has, each step is one planning call or one round of at most nine calls, and the next round is another message on the object's queue.
 
 ## What runs in a Container
 
@@ -150,6 +151,8 @@ A deploy doesn't replace everything at once, and nothing in githost may assume i
 So **everything that crosses between our parts is read by the old version and the new one together:** seals, routes between Workers and Durable Objects, queued messages, saved state, and what a container sends githost and keeps in R2. A Worker's or object's format overlaps for at least the few minutes objects take to move. A container's protocol overlaps for a container's longest life. A format that's saved, such as an agent's memory, overlaps for as long as anything saved in it is kept.
 
 The way to change one is to change the readers first, so they take both the old shape and the new. The writers change in a later release, once nothing old can still be running. Each such format has a test that a message in its old shape is still read (`crates/githostd/tests/memory-v1/` is the agents' memory's).
+
+A Durable Object class leaves in two releases, for the same reason. While a Worker on the old release binds it, Cloudflare refuses an upload of its definer without it. So the first release keeps exporting it as a stub that refuses and ends what's left (`apps/engine/src/runner-domain.ts`). Once no Worker binds it, the next release declares it `deleted` in the definer's exports.
 
 ## Running it, and finding your way
 

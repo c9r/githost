@@ -103,7 +103,7 @@ void test("decisionPeople names the pusher with the authors, for the page's one 
   );
 });
 
-test("heardOf keeps one entry for each account: what each was told about, and what it said back", () => {
+void test("heardOf keeps one entry for each account: what each was told about, and what it said back", () => {
   const told = {
     toldId: 1,
     accountId: AGENT,
@@ -145,18 +145,18 @@ test("heardOf keeps one entry for each account: what each was told about, and wh
   assert.equal(heard.length, 1);
   assert.equal(heard[0]?.login, "builder-7");
   assert.deepEqual(
-    heard[0]?.told.map((t) => [t.work?.number ?? null, t.by?.login ?? null]),
+    heard[0].told.map((t) => [t.work?.number ?? null, t.by?.login ?? null]),
     [
       [null, null],
       [4, "ines"],
     ],
   );
-  assert.deepEqual(heard[0]?.replies, [
+  assert.deepEqual(heard[0].replies, [
     { at: 3, text: "I looked.", question: "Change the totals too?" },
   ]);
 });
 
-test("heardOf lists work in another repository, and what was said back, only to a viewer who reads it", () => {
+void test("heardOf lists work in another repository, and what was said back, only to a viewer who reads it", () => {
   const after = {
     told: [
       {
@@ -194,7 +194,7 @@ test("heardOf lists work in another repository, and what was said back, only to 
     repo: "Acme/Secret",
     number: 12,
   });
-  assert.equal(reader?.replies.length, 1);
+  assert.equal(reader.replies.length, 1);
   assert.deepEqual(
     heardOf(after, who, new Set()).map((h) => [h.login, h.replies.length]),
     [["ines", 1]],

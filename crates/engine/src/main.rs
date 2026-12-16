@@ -177,8 +177,10 @@ fn with_grants(cfg: &Cfg, grants: HashMap<String, String>) -> Cfg {
 /// and write, not per call: a large pack over a slow egress moves the whole time and finishes.
 #[cfg(not(test))]
 const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+/// In tests, long enough that a small, busy machine running the whole workspace never stalls a
+/// healthy call this long, and short enough that the tests of a stalled one stay quick.
 #[cfg(test)]
-const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(2);
+const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(5);
 const EGRESS_CONNECT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The agent every call to the gateway goes through (EGRESS_STALL, EGRESS_CONNECT).
@@ -459,8 +461,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         return respond_json(req, 200, &serde_json::json!(memory()));
     }
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
-    if let ["repos", repo, "search", op] = parts.as_slice() {
-        if valid_repo(repo) {
+    if let ["repos", repo, "search", op] = parts.as_slice()
+        && valid_repo(repo) {
             let (repo, op) = (repo.to_string(), op.to_string());
             let mut body = Vec::new();
             if let Err(e) = req.as_reader().read_to_end(&mut body) {
@@ -476,7 +478,6 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             let (status, v) = search::handle(cfg, &repo, &op, &body);
             return respond_json(req, status, &v);
         }
-    }
     if let ["engine", "code", action] = parts.as_slice() {
         let action = action.to_string();
         let mut body = Vec::new();
@@ -1399,12 +1400,11 @@ pub(crate) fn unmark(cfg: &Cfg, repo: &str, m: &Path, name: &str) -> bool {
         return false;
     }
     let mut map = in_use().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(u) = map.get_mut(&cfg.data.join(repo)) {
-        if !u.live.is_empty() {
+    if let Some(u) = map.get_mut(&cfg.data.join(repo))
+        && !u.live.is_empty() {
             let seq = u.next;
             u.unmarked.push((seq, m.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), name.to_owned()));
         }
-    }
     true
 }
 
@@ -1905,7 +1905,7 @@ fn has_workflows(db: impl Find, id: &gix::oid) -> Res<bool> {
     let mut tree = db.find_commit(id, &mut buf)?.tree();
     for name in [".github", "workflows"] {
         let t = db.find_tree(&tree, &mut buf)?;
-        match t.entries.iter().find(|e| e.mode.is_tree() && &e.filename[..] == name.as_bytes()) {
+        match t.entries.iter().find(|e| e.mode.is_tree() && e.filename == name.as_bytes()) {
             Some(e) => tree = e.oid.to_owned(),
             None => return Ok(false),
         }
@@ -1933,6 +1933,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut header = Vec::with_capacity(12);
     (&mut body).take(12).read_to_end(&mut header)?;
     let mut res = ReceiveRes::default();
+    #[allow(clippy::type_complexity)]
     let mut new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<u64>>>)> = None;
     if header.len() == 12 && u32::from_be_bytes(header[8..12].try_into()?) == 0 {
         std::io::copy(&mut body, &mut std::io::sink())?;
@@ -2004,15 +2005,14 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         Some(std::thread::spawn(move || ranged::store_index(&cfg, &key, &idx)))
     });
     // Not streamed (no declared length, or over one put): the staged file goes up during the check.
-    if let Some((key, o, put @ None)) = &mut new_pack {
-        if let Some(data) = o.data_path.clone() {
+    if let Some((key, o, put @ None)) = &mut new_pack
+        && let Some(data) = o.data_path.clone() {
             let (cfg2, key) = (cfg.clone(), key.clone());
             *put = Some(std::thread::spawn(move || {
                 upload(&cfg2, &key, &data)?;
                 Ok(std::fs::metadata(&data)?.len())
             }));
         }
-    }
     let mut duplicates = 0u32;
     let mut commits = Vec::new();
     let mut cut = None;
@@ -2090,7 +2090,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                     None
                 });
                 if let Some(c) = &mut cut {
-                    c.heads = r.tips.iter().filter(|t| ObjectId::from_hex(t.as_bytes()).is_ok_and(|id| idx.lookup(&id).is_some())).cloned().collect();
+                    c.heads = r.tips.iter().filter(|t| ObjectId::from_hex(t.as_bytes()).is_ok_and(|id| idx.lookup(id).is_some())).cloned().collect();
                 }
                 timing!("receive {repo}: cut {} in {:?}", cut.as_ref().map_or("none".into(), |c| format!("on {} commits", c.bottom.len())), tc.elapsed());
             }
@@ -2160,7 +2160,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         // it was sent and got no answer for (pushhooks.rs `cut`).
         if let Some((spec, w)) = r.hooks.take() {
             let th = std::time::Instant::now();
-            let w: Vec<_> = w.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new.to_string())).collect();
+            let w: Vec<_> = w.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new)).collect();
             let n = spec.m.len() as u16;
             let names: Vec<String> = w.iter().map(|w| w.name.clone()).collect();
             hooks.refs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pushhooks::changes(db, &spec, w))).unwrap_or_else(|_| {
@@ -2184,7 +2184,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             hooks.githost = pushhooks::githost(db, &name, old, new);
         }
         let tp = std::time::Instant::now();
-        let wanted: Vec<_> = r.paths.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new.to_string())).collect();
+        let wanted: Vec<_> = r.paths.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new)).collect();
         if !wanted.is_empty() {
             // Informational: a fault here costs the overlap answer, never the push.
             paths = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| overlap::changed(db, wanted))).unwrap_or_else(|_| {
@@ -2282,6 +2282,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
 }
 
 /// A refused pack's upload, started before the check: let it finish, then delete the object.
+#[allow(clippy::type_complexity)]
 fn discard_upload(cfg: &Cfg, new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<u64>>>)>) {
     if let Some((key, _, Some(put))) = new_pack {
         put.join().ok();
@@ -2864,6 +2865,7 @@ fn write_counts(
             && let Ok(at) = ranges.binary_search_by_key(&l.pack_id, |r| r.0)
         {
             let range = ranges[at].1.clone();
+            #[allow(clippy::type_complexity)]
             let no_thin: Option<fn(u32, u64) -> gix::error::Result<Option<ObjectId>>> = None;
             if let Some(e) = Entry::from_pack_entry(found, c, &counts[range.clone()], range.start, no_thin, gix_pack::data::Version::V2) {
                 match e.as_ref().map(|e| &e.kind) {
@@ -2912,10 +2914,10 @@ fn write_counts(
     let mut at = head.len() as u64;
     let mut offsets = Vec::with_capacity(counts.len());
     let mut header_bytes = Vec::with_capacity(32);
-    for i in 0..counts.len() {
+    for (i, c) in counts.iter().enumerate() {
         let e = entry(i, &mut buf, written)?;
         if e.is_invalid() {
-            return Err(format!("missing object {}", counts[i].id).into());
+            return Err(format!("missing object {}", c.id).into());
         }
         offsets.push(at);
         let header = e.to_entry_header(gix_pack::data::Version::V2, |base| at - offsets[base]);
@@ -3177,7 +3179,7 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let mut ids = HashSet::new();
     for k in &r.merge {
         for e in idx(k)?.iter() {
-            if !kept.iter().any(|p| p.idx.lookup(&e.oid).is_some()) {
+            if !kept.iter().any(|p| p.idx.lookup(e.oid).is_some()) {
                 ids.insert(e.oid);
             }
         }
@@ -3394,7 +3396,7 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
     let wants = parse_oids(&parsed.wants);
     // git's own refusal, while it can still be one: past the headers a failure only cuts the body.
     // Every pack the request lists is here (View::of), so what isn't found isn't stored.
-    if let Some(id) = wants.iter().find(|id| !db.exists(*id)) {
+    if let Some(id) = wants.iter().find(|id| !db.exists(id)) {
         return refuse(req, &format!("upload-pack: not our ref {id}"));
     }
     if let Some(id) = judge.and_then(|(j, ids)| j.refused(ids)) {
@@ -4187,29 +4189,36 @@ pub(crate) mod upload_tests {
     /// A request the gateway got: method, path and body.
     pub(crate) type Call = (String, String, Vec<u8>);
 
-    /// A gateway that answers the upload protocol and records each request.
+    /// A gateway that answers the upload protocol and records each request, each on its own thread
+    /// as the real gateway serves them. Answered one at a time, ten clients streaming at once would
+    /// wait on each other, and on a small, busy machine past EGRESS_STALL.
     pub(crate) fn gateway() -> (String, Arc<Mutex<Vec<Call>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
-            for mut req in server.incoming_requests() {
-                let mut body = Vec::new();
-                req.as_reader().read_to_end(&mut body).unwrap();
-                let (method, path) = (req.method().to_string(), req.url().to_owned());
-                let answer = if path.ends_with("/uploads") {
-                    r#"{"uploadId":"u1"}"#.to_owned()
-                } else if method == "PUT" && path.contains("/uploads/") {
-                    format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
-                } else {
-                    "{}".to_owned()
-                };
-                log.lock().unwrap().push((method, path, body));
-                req.respond(tiny_http::Response::from_string(answer)).ok();
+            for req in server.incoming_requests() {
+                let log = log.clone();
+                std::thread::spawn(move || answer(req, &log));
             }
         });
         (url, seen)
+    }
+
+    fn answer(mut req: tiny_http::Request, log: &Mutex<Vec<Call>>) {
+        let mut body = Vec::new();
+        req.as_reader().read_to_end(&mut body).unwrap();
+        let (method, path) = (req.method().to_string(), req.url().to_owned());
+        let answer = if path.ends_with("/uploads") {
+            r#"{"uploadId":"u1"}"#.to_owned()
+        } else if method == "PUT" && path.contains("/uploads/") {
+            format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
+        } else {
+            "{}".to_owned()
+        };
+        log.lock().unwrap().push((method, path, body));
+        req.respond(tiny_http::Response::from_string(answer)).ok();
     }
 
     pub(crate) fn cfg(gateway: &str) -> Cfg {
@@ -4234,7 +4243,7 @@ pub(crate) mod upload_tests {
             for s in listener.incoming().flatten() {
                 let mut s = s;
                 let mut head = [0u8; 512];
-                s.read(&mut head).ok();
+                let _ = s.read(&mut head);
                 held.push(s);
             }
         });
@@ -4248,7 +4257,7 @@ pub(crate) mod upload_tests {
         assert!(put.is_err(), "the put fails");
         let get = super::internal_get(&cfg, &format!("{url}/internal/packs/r1/k.pack"), "r1/k.pack").call();
         assert!(get.is_err(), "the get fails");
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "within the stall timeout: {:?}", started.elapsed());
+        assert!(started.elapsed() < super::EGRESS_STALL * 6, "within a few stall timeouts: {:?}", started.elapsed());
     }
 
     #[test]
