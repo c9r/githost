@@ -437,10 +437,12 @@ void describe("search issues and repositories", () => {
     const pull = first(body);
     assert.equal(pull["repository_url"], api);
     assert.equal(pull["html_url"], ORIGIN + "/hubber/web/pull/7");
+    // A Bot's owner, as GET /users/:login shows it (githost/githost#19).
     assert.deepEqual(pull["user"], {
       login: "mona/helper",
       id: AGENT,
       type: "Bot",
+      agent_owner: { login: "mona", type: "User" },
     });
     assert.deepEqual(pull["pull_request"], {
       url: api + "/pulls/7",
