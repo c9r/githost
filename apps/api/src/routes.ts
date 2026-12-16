@@ -207,7 +207,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{before?} (ISO 8601, at most now): the repository's kept tips kept by then expire now, and reclaim's scan is due, after the caller and auth's site-admin (1): the directory's repository (1), repo's POST /refs/kept/expire with S(api, kept-expire) for the caller (1). 202 {before, kept}; 404 for no such repository.",
+      "{before?} (ISO 8601, at most now): the repository's kept tips kept by then expire now, and reclaim's scan is due. Not a removal of commits: what the last scan found reachable through them may still be fetched by SHA until the next scan (removing a commit at once is POST /repos/:o/:r/archived-refs/removals). After the caller and auth's site-admin (1): the directory's repository (1), repo's POST /refs/kept/expire with S(api, kept-expire) for the caller (1). 202 {before, kept}; 404 for no such repository.",
   },
   {
     aspect: "admin",

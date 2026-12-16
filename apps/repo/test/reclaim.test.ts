@@ -6,6 +6,7 @@ import { actOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
+import type { Claims } from "@githost/lib/claims";
 import { describe, expect, it } from "vitest";
 import type { Job, JobRequest, PackJobReport } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
@@ -442,6 +443,60 @@ describe("reclaim", () => {
         fresh: [],
         ids: [merge],
       });
+    });
+  });
+
+  it("no pack listed since the scan vouches for a read by id once an administrator removes a kept tip", async () => {
+    const started: JobRequest[] = [];
+    const [p0] = await repository(9263, 1, started);
+    if (p0 === undefined) throw new Error("one pack");
+    const owner: Claims = {
+      kind: "user",
+      id: 11,
+      login: "acme",
+      owner: null,
+      chain: [],
+      token: null,
+      grantVersion: null,
+      credential: { kind: "signed-in" },
+      session: null,
+    };
+    const tip = oid(5);
+    await inRepo(9263, async (c) => {
+      const access = { context: c, claims: owner, iss: undefined };
+      c.storage.transactionSync(() => {
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/topic", old: "0".repeat(40), new: tip }],
+          {
+            act: actOf(11),
+            reason: "push",
+            session: null,
+          },
+          Date.now(),
+          true,
+        );
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/topic", old: tip, new: "0".repeat(40) }],
+          {
+            act: actOf(11),
+            reason: "push",
+            session: null,
+          },
+          Date.now(),
+          true,
+        );
+      });
+      // Before any scan, a deletion's mark leaves the pack readable by id.
+      expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([["moved"]]);
+      expect(PacksSql.selectReadable(c.sql).fresh).toEqual([p0]);
+      const [kept] = c.sql
+        .exec<{ seq: number }>("SELECT seq FROM kept_tips")
+        .toArray();
+      if (kept === undefined) throw new Error("no kept tip");
+      await RefsOps.removeKept(access, kept.seq, undefined, Date.now());
+      expect(PacksSql.selectReadable(c.sql).fresh).toEqual([]);
     });
   });
 

@@ -233,10 +233,13 @@ function noteHidden(
 }
 
 /**
- * An administrator expired kept tips (`POST /refs/kept/expire`), in its transaction: what only they
- * reached may be read by id no more. Every listed pack is marked UNKNOWN_TIP, so none listed since
- * the scan vouches for a read by id until the next scan, which is due soon. What the scan in force
- * found reachable through them it still vouches for until that scan swaps (PacksSql.selectReadable).
+ * Kept tips were taken out for good (an administrator's expiry or removal of one or all, or a
+ * removal's letting go), in its transaction: what only they reached may be read by id no more.
+ * Every listed pack is marked UNKNOWN_TIP, so none listed since the scan vouches for a read by id
+ * until the next scan, which is due soon. What the scan in force found reachable through them it
+ * still vouches for until that scan swaps (PacksSql.selectReadable): this isn't removing a commit,
+ * which the removals flow does at once (removal-ops.ts). The window's own expiry (refs-actor) doesn't
+ * mark: its tips only age out, and the scan it asks for settles them.
  */
 function noteExpired(sql: SqlStorage, now: number): void {
   PacksSql.markUnknown(sql, "all");
