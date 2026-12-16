@@ -1064,7 +1064,7 @@ impl Runner {
         let token = self.token_for(session);
         let env = self.base_env();
         let stopped = self.claude.stop(&s.native, &env);
-        let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
+        let mut swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
         // Still there: it isn't stopped, and nothing of it is put away. githost's answer to each
         // report asks for it again (`report`).
         if let Err(e) = self.gone(&s, &stopped, &env) {
@@ -1074,6 +1074,13 @@ impl Runner {
                 "error": format!("session {session} of {} is still running: {e}", s.agent.login),
             }));
         }
+        // What it started while it was being ended: the first sweep had already looked.
+        swept.extend(sweep::sweep(
+            &s.nonce,
+            &s.workdir,
+            &[],
+            Duration::from_secs(5),
+        ));
         let mut kept = Vec::new();
         let mut all_kept = true;
         match &token {

@@ -92,6 +92,8 @@ type Script = {
    * supervisor does for about an hour with a finished, unattached background session.
    */
   stayAlive?: boolean;
+  /** A command it starts when it's told to end, and leaves running. Needs `stayAlive`. */
+  lastAct?: string[];
   /**
    * With `--plugin-dir`, take (and ack) a delivery through githost's MCP server at the turn's
    * start and end, as githost's plugin long-polls `take_delivery` while a session lives. githost
@@ -537,6 +539,17 @@ async function session(id: string): Promise<void> {
         r.status = "idle";
       }
     });
+    const [last, ...lastArgs] = script.lastAct ?? [];
+    if (last !== undefined)
+      process.on("SIGTERM", () => {
+        const c = spawn(last, lastArgs, {
+          cwd: row.cwd,
+          detached: true,
+          stdio: "ignore",
+        });
+        c.unref();
+        process.exit(0);
+      });
     await new Promise<void>((r) => setTimeout(r, 3_600_000));
   }
   sleepMs(script.idleMs ?? 1500);
