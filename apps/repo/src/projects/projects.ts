@@ -258,6 +258,30 @@ interface ItemPatch {
     readonly title: string | null;
     readonly body: string | null;
   } | null;
+  /**
+   * githost's web alone (a board's drop): a move in the same write as the values, after an item,
+   * or `after: null` for the top. GitHub's shapes never send it.
+   */
+  readonly position: { readonly after: number | null } | null;
+  /** githost's web alone: the item's `updatedAt` as the caller last read it; another is a 409. */
+  readonly expect: number | null;
+}
+
+/** PUT /items/:id/position. */
+interface ItemMove {
+  /** The item it goes after; null for the top. */
+  readonly after: number | null;
+  /** As ItemPatch's. */
+  readonly expect: number | null;
+}
+
+/**
+ * What a write changed, as it was before: each field it set, as a ValueSet that puts it back, and
+ * the item it came after (null at the top), so the web can offer Undo without a read.
+ */
+interface ItemBefore {
+  readonly values: readonly ValueSet[];
+  readonly after: number | null;
 }
 
 /** POST /items: an issue or pull request, by its repository and number, as the front resolved them. */
@@ -334,6 +358,8 @@ interface Framed {
 
 type FramedField = Framed & { readonly field: FieldVal };
 type FramedItem = Framed & { readonly item: ItemVal };
+/** A write's answer: the item now, and what it changed as it was (ItemBefore). */
+type ChangedItem = FramedItem & { readonly before: ItemBefore };
 type FramedItems = Framed & { readonly page: Page<ItemVal> };
 
 /** A page of a list: `after` the cursor of the last row shown; null at the end. */
@@ -378,10 +404,13 @@ export type {
   FieldVal,
   Framed,
   FramedField,
+  ChangedItem,
   FramedItem,
   FramedItems,
   ItemAdd,
   ItemContent,
+  ItemBefore,
+  ItemMove,
   ItemPatch,
   ItemVal,
   ItemValue,

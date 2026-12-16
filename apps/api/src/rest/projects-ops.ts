@@ -864,6 +864,8 @@ function itemPatchOf(b: Record<string, unknown>): Projects.ItemPatch {
     }),
     archived: null,
     draft: null,
+    position: null,
+    expect: null,
   };
 }
 
@@ -876,11 +878,13 @@ async function patchItem(
   const caller = await callerOf(call, WRITE_METER);
   const p = itemPatchOf(await bodyOf(call.request));
   const found = await located(call, path);
-  const { project, fields, item } = await ProjectsClient.patchItem(
-    access(call, caller),
-    found.id,
-    numberOf(rawId),
-    p,
+  const { project, fields, item } = ProjectsClient.changed(
+    await ProjectsClient.patchItem(
+      access(call, caller),
+      found.id,
+      numberOf(rawId),
+      p,
+    ),
   );
   return json(
     itemShape(
