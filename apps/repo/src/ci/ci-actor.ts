@@ -9,11 +9,15 @@
 // (ci-artifacts-ops.ts), queued for each artifact's expiry as it's reserved.
 // ci/abandon-artifact, ci/abandon-cache: an upload still open once nothing can finish it is failed
 // and its R2 upload aborted, queued for each as it's reserved.
+// ci/learn: what the default branch's workflows listen for, read when it moves; ci/trigger: an issue's
+// or a comment's event starting them; ci/schedule: the schedules due (ci-default-ops.ts). Each
+// repository's are in its own object, so no object holds everyone's schedules.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiCachesOps from "./ci-caches-ops.ts";
 import * as CiChargeOps from "./ci-charge-ops.ts";
+import * as CiDefaultOps from "./ci-default-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiRetentionOps from "./ci-retention-ops.ts";
@@ -29,6 +33,7 @@ interface CiPruneMessage {
 type CiMessage =
   | CiDispatchMessage
   | CiPruneMessage
+  | CiDefaultOps.Message
   | CiChargeOps.ChargeMessage
   | CiLogsOps.DropPartsMessage
   | CiArtifactsOps.ExpireArtifactsMessage
@@ -42,6 +47,13 @@ function receiveCiMessage(
   switch (message.type) {
     case "ci/dispatch":
       return CiDispatchOps.sendDue(access.context, Date.now());
+    case "ci/learn":
+      return CiDefaultOps.receiveLearn(access.context, message, Date.now());
+    case "ci/trigger":
+      return CiDefaultOps.receiveTrigger(access.context, message, Date.now());
+    case "ci/schedule":
+      CiDefaultOps.fireDue(access.context, message, Date.now());
+      return Promise.resolve();
     case "ci/charge":
       return CiChargeOps.sendCharge(access.context, message);
     case "ci/prune":
@@ -62,6 +74,23 @@ const ciPolicies: Queue.Policies<CiMessage> = {
     kind: "must-not-be-lost",
     why: "It is the only sender of pending dispatches: lost, the armed mark stays set, nothing arms another, and every run asked for from then on waits forever.",
     cost: CiDispatchOps.DISPATCH_COST,
+  },
+  "ci/learn": {
+    kind: "must-not-be-lost",
+    why: "It is what puts a new schedule on the clock and takes a deleted one off: lost, a schedule waits for the next push to the default branch. Its receiver never throws: a failed read queues its own retry, for 6 hours.",
+    // The engine's read of the workflow files.
+    cost: 1,
+  },
+  "ci/trigger": {
+    kind: "must-not-be-lost",
+    why: "It is the only thing that starts an issue's or a comment's workflows: lost, the run never happens and nothing says so. Its receiver never throws: a failed call queues its own retry, for 6 hours.",
+    // The engine's read, when ci/learn hasn't made it yet, and the names in the event's body.
+    cost: 2,
+  },
+  "ci/schedule": {
+    kind: "must-not-be-lost",
+    why: "It is the repository's clock: lost, its armed mark stays set and no schedule runs again until one is added. SQL only, so it has nothing to fail on.",
+    cost: 0,
   },
   "ci/charge": {
     kind: "must-not-be-lost",

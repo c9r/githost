@@ -10,6 +10,7 @@
 // and the overview's tokens 1 (auth lists them to the person and an administrator): 9 at most.
 // A POST 2 (agentAct). Signed out: pages/-/profile.
 import { HttpError } from "@githost/lib/http-error";
+import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
@@ -47,6 +48,9 @@ if (!isAgent && served === undefined) {
 const here = served ?? agentPath(name);
 /** This page at a tab (`?tab=`, none for the overview). */
 const tabPath = (t?: ProfileTabKey) => (t !== undefined && t !== "overview" ? `${here}?tab=${t}` : here);
+
+/** A day tokens end on, as auth's notice says it. */
+const endDay = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 
 const confirm = Astro.url.searchParams.get("confirm");
 // Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake; fund it ("Budgets");
@@ -108,6 +112,17 @@ if (Astro.request.method === "POST") {
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return back({ failed: `That didn't work: ${e.message}.` });
+    }
+  }
+  // A paused agent goes on with the token it has: its owner's press, signed in (auth refuses others).
+  if (action === "carry") {
+    const until = longer(0, Date.now());
+    try {
+      await agentAct(s, name, { kind: "carry", until });
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name} goes on until ${endDay(until)}, with the token it has.` })}`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
     }
   }
   try {
@@ -211,6 +226,10 @@ const revokeTitle = madeCount === null ? `Revoke ${short} and every agent it mad
 const restoreAt = a === null ? null : a.agent.ownerType === "Organization" ? `/orgs/${encodeURIComponent(a.agent.owner)}/agents` : "/settings/agents";
 const manageTokens = isSelf ? "/settings/tokens" : `/settings/tokens?${new URLSearchParams({ for: login })}`;
 const now = Date.now();
+// Who may keep a paused agent going: whose it is, signed in themselves. An organization's is its
+// owners', which only auth knows here.
+const mayCarry = me.kind === "user" && me.signedIn === true && a !== null && (a.agent.ownerType === "Organization" || a.agent.owner === me.name);
+const carriedBy = a?.agent.ownerType === "Organization" ? `Only an owner of ${a.agent.owner} can keep it going.` : "";
 const feedTail = `/-/read/activity/${login}`;
 // Where the live feed follows from: the newest page's tail, so nothing between render and poll is lost.
 const tail = feed?.tail ?? "";
@@ -232,6 +251,18 @@ const who = short;
   {a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
+    </Flash>
+  )}
+  {a !== null && a.pausedSince !== null && (
+    <Flash variant="attention" title="Paused." class="profile-flash">
+      Its token ended on {endDay(a.pausedSince)}. Its work is where it was, on the computer it runs on.
+      {mayCarry && <> {carriedBy} Give it a new token instead if somebody else may have the old one.</>}
+      {mayCarry && (
+        <Fragment slot="actions">
+          <form method="post" action={here}><Button type="submit" variant="primary" size="sm" name="action" value="carry">Keep it going until {endDay(longer(a.pausedSince, now))}</Button></form>
+          <Button href={`${manageTokens}&new=1`} size="sm">Give it a new token</Button>
+        </Fragment>
+      )}
     </Flash>
   )}
   {a?.cascade && (
@@ -520,7 +551,7 @@ const who = short;
     font-size: var(--text-meta);
     color: var(--fg-subtle);
   }
-  .profile-flash { margin-bottom: var(--space-4); }
+  :global(.profile-flash) { margin-bottom: var(--space-4); }
   .pf { display: flex; flex-direction: column; gap: var(--space-6); }
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }

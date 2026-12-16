@@ -107,15 +107,17 @@ function listWatches(
   sql: SqlStorage,
   after: Inbox.WatchCopyRef | null,
   limit: number,
+  skip = 0,
 ): Inbox.Watch[] {
   return sql
     .exec<WatchRow>(
       "SELECT " +
         COLUMNS +
-        " FROM watches WHERE (repo_id, watch_id) > (?, ?) ORDER BY repo_id, watch_id LIMIT ?",
+        " FROM watches WHERE (repo_id, watch_id) > (?, ?) ORDER BY repo_id, watch_id LIMIT ? OFFSET ?",
       after?.repoId ?? -1,
       after?.watchId ?? "",
       limit,
+      skip,
     )
     .toArray()
     .map(watchOf);

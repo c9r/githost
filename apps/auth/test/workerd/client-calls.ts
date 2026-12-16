@@ -20,6 +20,8 @@ import type { PitrTarget } from "@githost/lib/pitr";
 import type * as Rate from "@githost/lib/ratelimit";
 import * as RateClient from "../../src/ratelimit/ratelimit-client.ts";
 import type * as Runner from "../../src/runner/runner.ts";
+import type * as Claude from "../../src/claude/claude.ts";
+import * as ClaudeClient from "../../src/claude/claude-client.ts";
 import * as RunnerClient from "../../src/runner/runner-client.ts";
 import type * as Service from "../../src/service/service.ts";
 import * as ServiceClient from "../../src/service/service-client.ts";
@@ -135,6 +137,40 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return CredentialClient.createFullToken(access, ref, f.body);
+  },
+  "GET /tokens/ending": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listEnding(access, ref);
+  },
+  "DELETE /tokens/ending/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.forgetEnding(access, ref, Number(arg(f, 0)));
+  },
+  "PUT /tokens/ending": (
+    f: Fixture<Credential.CarryBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.carryListed(access, ref, f.body);
+  },
+  "PUT /tokens/end": (
+    f: Fixture<Credential.EndBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.carryOn(access, ref, f.body);
+  },
+  "POST /tokens/ending": (
+    f: Fixture<Credential.EndingBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.tellEnding(access, ref, f.body);
   },
   "GET /tokens/:tokenId/agents": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -418,6 +454,16 @@ const CALLS = {
     const ref = refOf(f);
     return RunnerClient.verifyRunner(access, ref);
   },
+  "POST /runner/container": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.verifyContainer(account(f, sent), refOf(f)),
+  "PUT /claude-key": (f: Fixture<Claude.KeyBody, unknown>, sent: Sent[]) =>
+    ClaudeClient.putKey(account(f, sent), refOf(f), f.body),
+  "GET /claude-key": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.getKey(account(f, sent), refOf(f)),
+  "DELETE /claude-key": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.removeKey(account(f, sent), refOf(f)),
+  "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (
     f: Fixture<Runner.PickBody, unknown>,
     sent: Sent[],
@@ -595,6 +641,8 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "GET /budget/spare": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getSpare(account(f, sent), refOf(f)),
   "PUT /budget/children/:id": (
     f: Fixture<Budget.AllotBody, unknown>,
     sent: Sent[],

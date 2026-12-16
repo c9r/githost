@@ -4890,6 +4890,7 @@ export class RunnerQueueDomain {
           result: { ok: false, error: "claude: not logged in on this machine" },
         },
       ],
+      openJobs: 0,
       jobsPrunedBefore: null,
     });
   }

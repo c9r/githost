@@ -653,6 +653,26 @@ void describe("engine clients", () => {
     assert.equal(sr.ok, true, JSON.stringify(sr));
     assert.equal(record(sr.value).missing, 0);
 
+    // What holds a commit, for removing it: the same roots, and the commit in the job.
+    const reaches = (id: string, commit: string): Promise<Response> =>
+      client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: id,
+        job: { kind: "reaches", rootsKey, commit, files: true },
+      });
+    const asked = await reaches("reaches-1", tip);
+    assert.equal(asked.status, 200, await asked.clone().text());
+    const held = record((await report("reaches-1")).result);
+    assert.equal(held.ok, true, JSON.stringify(held));
+    assert.equal(held.kind, "reaches");
+    const holds = record(held.value);
+    assert.equal(holds.stored, true);
+    assert.deepEqual(holds.holding, [tip2], JSON.stringify(holds));
+    assert.equal((await reaches("reaches-2", "main")).status, 400);
+
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {
       grant: job,
