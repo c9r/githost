@@ -26,6 +26,7 @@ import type { CodeEngineCommit } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as RecordActor from "../record/record-actor.ts";
 import * as Record_ from "../record/record.ts";
@@ -332,11 +333,18 @@ async function closesStep(
       commits.map((c) => c.oid),
     ).map((p) => [p.mergedOid, p]),
   );
+  const pushes = ProvenanceSql.selectCommitPushes(
+    sql,
+    commits.map((c) => c.oid),
+  );
   // Oldest first, as the commits landed; the ones a step before this handled skipped.
   const named = [...commits]
     .reverse()
     .slice(range.done)
     .map((c) => {
+      // An issue or a comment githost wrote, between two pushes this range joined: not the pusher's words.
+      if (pushes.get(c.oid)?.as === "issue")
+        return { commit: c, pull: undefined, refs: [] };
       const pull = merged.get(c.oid);
       return {
         commit: c,

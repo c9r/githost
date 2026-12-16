@@ -142,7 +142,7 @@ const data = await load(Astro, async () => {
   // Who has worked in the projects here, as the board reads it: whose agent a bare assignee is.
   const [c, worked] = await Promise.all([
     readConversation(),
-    onRepo(s, "repo projects", (a) => RecordClient.listProjects(a, found.repoId, "", null)).then((l) => projectPeople(l.projects), () => []),
+    onRepo(s, "repo projects", (a) => RecordClient.listProjects(a, found.repoId, "", null)).then((l) => projectPeople(l), () => []),
   ]);
   const [{ who, named }, html, doc] = await Promise.all([
     peopleAndNames(s, [...issueFilePeople(c), ...worked], issueFileNames(c), name.split("/")[0] ?? ""),

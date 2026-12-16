@@ -97,9 +97,11 @@ function applyRefs(
       OverlapOps.refMoved(access, write, c, now);
       // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
     }
-    // The default branch moved (not created or deleted): what it gained may close issues.
+    // The default branch moved (not created or deleted): what it gained may close issues. An issue or
+    // a comment githost wrote closes nothing by its words: its writer may have no right to.
     if (
       r.ok &&
+      write.as !== "issue" &&
       c !== undefined &&
       r.name === defaultRef &&
       c.old !== ZERO_OID &&

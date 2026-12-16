@@ -14,6 +14,7 @@ import migration0006 from "../../migrations/refs/0006-pull-session-counts.sql";
 import migration0007 from "../../migrations/refs/0007-ref-facts.sql";
 import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
 import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
+import migration0010 from "../../migrations/refs/0010-commit-written-as.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -51,6 +52,12 @@ const refsMigrations: readonly Migration[] = [
     version: 9,
     name: "kept-expiry-asked",
     sql: migration0009,
+  },
+  {
+    aspect: "refs",
+    version: 10,
+    name: "commit-written-as",
+    sql: migration0010,
   },
 ];
 
