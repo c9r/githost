@@ -443,6 +443,20 @@ function staleOf(
     : "a pack older than it left the list";
 }
 
+/**
+ * Whether the step scans whatever there is to rewrite: the last scan was RECLAIM_STRAY_MS ago or
+ * more, and it's stale for a read by id or a clone, with packs listed since its set or marks it
+ * hasn't looked at.
+ */
+function scanFirst(sql: SqlStorage, now: number): boolean {
+  if (now < PacksSql.selectScannedAt(sql) + RECLAIM_STRAY_MS) return false;
+  const reach = PacksSql.selectReach(sql);
+  return (
+    marksUnscanned(sql) ||
+    (reach !== undefined && PacksSql.selectMaxSeq(sql) > reach.seq)
+  );
+}
+
 /** A pack key under the repository's prefix, new. */
 const newKey = (repoId: number, now: number): string =>
   `${storageKey(repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
@@ -511,7 +525,15 @@ async function reclaim(context: Repo.Context): Promise<void> {
       PacksSql.setCollect(sql, undefined);
       collect = undefined;
     }
-    const pick = collect?.pick ?? pickOf(sql, context.entity.repoId);
+    // A scan due for reads by id goes ahead of a rewrite: on a repository where a root moves every
+    // minute or two, a rewrite's swap is refused again and again (a root moved: collected again),
+    // and a scan that waited for nothing left to rewrite would never run, leaving the reachable set
+    // in force hours old (githost#28). A scan drops nothing and judges against its own snapshot, so
+    // it may go between a rewrite's collects; at most one every RECLAIM_STRAY_MS, so rewrites keep
+    // their turns.
+    const pick = scanFirst(sql, now)
+      ? undefined
+      : (collect?.pick ?? pickOf(sql, context.entity.repoId));
     // The roots object lists the visible first (rootsBody): the engine keeps apart what only the
     // rest reach.
     const hidden = packs.filter((p) => p.hidden).map((p) => p.key);
