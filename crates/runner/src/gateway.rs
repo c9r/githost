@@ -74,6 +74,11 @@ impl Annotation {
         let message = why.chars().take(1000).collect();
         Annotation { path: ".github".into(), start_line: 1, end_line: 1, start_column: None, end_column: None, annotation_level: "failure".into(), title: None, message }
     }
+
+    /// What the job's reader should know that isn't about a file, as a warning.
+    pub fn warning(what: &str) -> Annotation {
+        Annotation { annotation_level: "warning".into(), ..Annotation::failure(what) }
+    }
 }
 
 /// The answer to a job's status: whether to stop.

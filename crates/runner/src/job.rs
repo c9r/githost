@@ -632,7 +632,11 @@ impl Runner<'_> {
         self.line(&format!("Workflow: {} at {}", wf.path, self.env.sha));
         self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
-            self.line("##[warning]This job is not isolated: the runner has no sandbox and was told to run jobs anyway (GITHOST_RUNNER_ALLOW_UNISOLATED=1).");
+            let why = "This job is not isolated: the runner has no sandbox and was told to run jobs anyway (GITHOST_RUNNER_ALLOW_UNISOLATED=1).";
+            self.line(&format!("##[warning]{why}"));
+            // On the check run too, where whoever reads the run sees it without opening the log.
+            self.annotations_made += 1;
+            self.annotations.push(Annotation::warning(why));
         }
         if self.env.all_secrets {
             self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
