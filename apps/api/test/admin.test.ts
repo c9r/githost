@@ -1123,6 +1123,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
           refs: ["refs/heads/main"],
           paths: ["docs/"],
           expires_at: "2099-01-01T00:00:00.000Z",
+          make_repositories: false,
         },
       },
     ]);
@@ -1143,6 +1144,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
         refs: ["refs/heads/main"],
         paths: ["docs/"],
         expiresAt: Date.parse("2099-01-01T00:00:00.000Z"),
+        makesRepos: false,
       },
       version: null,
     });

@@ -21,6 +21,10 @@ import {
   runPath,
 } from "../format";
 import { FEED_MARK } from "../page";
+import { decisionPath } from "../record";
+import { decisionPathOf } from "./subject";
+
+export { decisionPathOf };
 import type { Services } from "../services/request";
 
 export type Thread = Notifications.NotificationThread;
@@ -67,6 +71,8 @@ export function pageOf(
   // An issue file with its number opens as the issue it is (its subject URL is the issue's).
   if (n !== null && (t.subject.type === "Issue" || t.subject.type === "File"))
     return issuePath(r, n);
+  const decision = decisionPathOf(t.subject);
+  if (decision !== null) return decisionPath(r, decision);
   if (t.subject.type === "Hook")
     return hookPage(r, t.subject.url) ?? repoPath(r);
   // GitHub's URL for accepting or declining (design-pages builds the page).

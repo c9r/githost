@@ -158,7 +158,9 @@ function readAnswer(
   const value = body.value ?? null;
   const where = body.where ?? null;
   const until = body.until ?? null;
+  const sure = body.sure ?? false;
   return {
+    sure: typeof sure === "boolean" ? sure : invalid("sure: true or false"),
     value: value === null ? null : valueOf(value),
     where: where === null ? null : whereOf(where),
     until:
