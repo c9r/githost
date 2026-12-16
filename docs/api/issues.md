@@ -177,11 +177,11 @@ only the card's column, order, dates and assignees. A locked branch takes no mov
 commit to the schema file, as the caller, on the default branch. It needs a push's permission there,
 and a branch that takes changes only through pull requests refuses it (403).
 
-| Request | What it does |
-| --- | --- |
-| `POST /api/repos/:owner/:repo/board/columns` `{value, before?}` | Adds a column before `before`, or before the closed one (the last value closes an issue, and stays last). → 201 |
+| Request                                                                                       | What it does                                                                                                                                                                  |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/repos/:owner/:repo/board/columns` `{value, before?}`                               | Adds a column before `before`, or before the closed one (the last value closes an issue, and stays last). → 201                                                               |
 | `PATCH /api/repos/:owner/:repo/board/columns/:value` `{value?, color?, description?, limit?}` | Renames a column, and sets its color, its description (at most 200 characters) and how many cards it should hold (`limit`, 1 to 10,000). `null` clears one of the last three. |
-| `DELETE /api/repos/:owner/:repo/board/columns/:value` | Deletes an empty column. 422 for the closed column, or while any branch has an issue file in it. |
+| `DELETE /api/repos/:owner/:repo/board/columns/:value`                                         | Deletes an empty column. 422 for the closed column, or while any branch has an issue file in it.                                                                              |
 
 Each takes `?project=<path>` for a project's board, and answers `{project, schema, columns, moved,
 commit}`: the schema file written, the columns now, the issues moved and the commit.
@@ -333,19 +333,19 @@ changed with what the index held, and tells the users and agents it concerns. Th
 (`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
 that pushed, or `githost` when several did between two passes:
 
-| Who                                                        | When                                                             | Reason                    | Facets                                                   |
-| ---------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
-| An assignee                                                | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                             |
-| The assignees                                              | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count) |
-| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                     |
-| Each assignee's confirmer                                  | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                |
-| Each assignee's confirmer                                  | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                  |
-| Each login a decision file's `for:` names                  | named while it's undecided, or no longer (dropped, or decided)   | `decision`                | their own `asked`, 1 or 0                                |
-| Each login `for:` names                                    | the decision's text changed while it asks them                   | `decision`                | the subject's `body` (a digest)                          |
-| The decision's asker (who pushed the file)                 | it was decided (`decided:` set), or undecided again              | `state_change`            | their own `state`, decided or open                       |
-| The decision's asker                                       | someone else's feedback grew its "## Feedback"                   | `comment`                 | their own `feedback` (the commit)                        |
-| The person a connected app answered as                     | the app set `decided` as them; taken back, it's withdrawn        | `decision`                | their own `answered` (the answer)                        |
-| A card's assignees                                         | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                  |
+| Who                                                                      | When                                                             | Reason                    | Facets                                                                          |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------- |
+| An assignee                                                              | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                                                    |
+| The assignees                                                            | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count)                        |
+| Each login or `@org/team` the body or a comment file names               | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                                            |
+| Each assignee's confirmer                                                | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                                       |
+| Each assignee's confirmer                                                | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                                         |
+| Each login a decision file's `for:` names                                | named while it's undecided, or no longer (dropped, or decided)   | `decision`                | their own `asked`, 1 or 0                                                       |
+| Each login `for:` names                                                  | the decision's text changed while it asks them                   | `decision`                | the subject's `body` (a digest)                                                 |
+| The decision's asker (who pushed the file), and everyone told its answer | `decided:` or `because:` was set, changed or removed             | `answer`                  | their own `answer`; the subject's `state`, and `through` (the app it came from) |
+| The decision's asker                                                     | someone else's feedback grew its "## Feedback"                   | `comment`                 | their own `feedback` (the commit)                                               |
+| The person a connected app answered as                                   | the app set `decided` as them; taken back, it's withdrawn        | `decision`                | their own `answered` (the answer)                                               |
+| A card's assignees                                                       | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                                         |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps

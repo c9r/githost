@@ -11,7 +11,26 @@ import type { ExportedHandler } from "@cloudflare/workers-types";
 import { packsClient } from "@githost/repo/packs-client";
 import { gitDeps } from "./deps.ts";
 import type { GitEnv } from "./env.ts";
-import { failedResponse, serveGit } from "./serve.ts";
+import { failedResponse, loggedCaller, serveGit } from "./serve.ts";
+
+/**
+ * The request's log line: who made it (never a credential), what it asked and how it was answered.
+ * One per request, so an hour's requests can be summed by caller or by owner. The path goes without
+ * its query.
+ */
+function logRequest(req: Request, status: number): void {
+  const url = new URL(req.url);
+  console.log(
+    JSON.stringify({
+      front: "git",
+      method: req.method,
+      path: url.pathname,
+      service: url.searchParams.get("service"),
+      status,
+      ...loggedCaller(req),
+    }),
+  );
+}
 
 export default {
   async fetch(req, env) {
@@ -22,10 +41,12 @@ export default {
       // Every 5xx leaves a line: the cause, if one was answered, is in the body.
       if (res.status >= 500)
         console.error(`git: ${String(res.status)} for ${where}`);
+      logRequest(req, res.status);
       return res;
     } catch (e) {
       const res = failedResponse(e);
       console.error(`git: ${String(res.status)} for ${where}:`, e);
+      logRequest(req, res.status);
       return res;
     }
   },

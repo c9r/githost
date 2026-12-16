@@ -69,6 +69,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly workflowId: number;
   readonly workflowPath: string;
   readonly workflowName: string;
+  /** Its workflow's state now: a run of a workflow that's off can't be re-run. */
+  readonly workflowState: WorkflowState;
   readonly runNumber: number;
   readonly attempt: number;
   /** A pull's title or the head commit's subject, when known. */
