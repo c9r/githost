@@ -7,9 +7,17 @@
 //                                            that wrote it; written last, so an entry is a whole copy
 //   <host>/backups/<UTC stamp>-<sha12>/…     the tables, accounts, backup.json, files.json and
 //                                            verify.json of one backup
-//   <host>/packs/<owner>/<name>/<pack>       git packs, each stored once: a pack never changes
+//   <host>/packs/<week>/<owner>/<name>/<pack> git packs, each stored once a week: a pack never
+//                                            changes, so a week's backups share one copy
 //
 // A deploy reads only index.json to check that a recent verified backup exists.
+//
+// Packs are grouped by the week of the backup that sent them (the Monday, UTC), and each week's first
+// backup sends every pack again. That keeps the age of any pack within a week of every backup that
+// uses it, so retention can go by age alone, with no sweep that reads what each backup names: lock
+// and keep backups/ for N days and packs/ for N + 7, and expire both after. A commit someone removed
+// from githost (a pushed secret, say) then leaves the backups within N + 7 days, which nothing
+// shorter could promise, since a backup is a copy of what githost held when it was taken.
 import { createHash, createHmac } from "node:crypto";
 import {
   createReadStream,
@@ -243,6 +251,21 @@ export function targetFromEnv(
   });
 }
 
+/** The Monday (UTC) of the week `at` falls in, as yyyy-mm-dd: the generation its packs go in. */
+export function weekOf(at: string): string {
+  const t = new Date(at);
+  if (Number.isNaN(t.getTime()))
+    throw new Error(`a backup's time is ISO 8601, not ${at}`);
+  const monday = new Date(
+    Date.UTC(
+      t.getUTCFullYear(),
+      t.getUTCMonth(),
+      t.getUTCDate() - ((t.getUTCDay() + 6) % 7),
+    ),
+  );
+  return monday.toISOString().slice(0, 10);
+}
+
 /** Run `each` over `items`, `width` at a time. */
 async function pool<T>(
   items: T[],
@@ -304,6 +327,7 @@ export async function upload(
     );
 
   const prefix = `backups/${backup.at.replace(/[-:]|\.\d{3}/g, "")}-${sha.slice(0, 12)}`;
+  const week = weekOf(backup.at);
   const packOf = (rel: string): string | undefined =>
     backup.done.find((n) => rel.startsWith(`${n}/objects/packs/`));
   const listed: FileList["files"] = [];
@@ -313,7 +337,7 @@ export async function upload(
     const size = statSync(file).size;
     const repo = packOf(path);
     if (repo !== undefined) {
-      const key = `${host}/packs/${repo}/${path.slice(`${repo}/objects/packs/`.length)}`;
+      const key = `${host}/packs/${week}/${repo}/${path.slice(`${repo}/objects/packs/`.length)}`;
       listed.push({ path, key, size });
       if ((await target.head(key)) === size) {
         out.packsHeld++;

@@ -24,6 +24,7 @@ import {
   download,
   s3Target,
   upload,
+  weekOf,
   type IndexEntry,
 } from "../../scripts/backup-upload.ts";
 
@@ -144,7 +145,9 @@ void test("a backup goes up with packs once and its index entry last, and comes 
     assert.equal(u1.entry.dir, "backups/20261216T100000Z-0123456789ab");
     // The index is the last thing written: an entry means the rest is there.
     assert.equal(b.seen.at(-1), "PUT git.example.com/index.json");
-    assert.ok(b.objects.has("git.example.com/packs/acme/web/1-a.pack"));
+    assert.ok(
+      b.objects.has("git.example.com/packs/2026-12-14/acme/web/1-a.pack"),
+    );
     assert.ok(
       b.objects.has(
         "git.example.com/backups/20261216T100000Z-0123456789ab/acme/web/tables/issues.jsonl",
@@ -267,6 +270,40 @@ void test("a download says so when there's nothing to restore", async () => {
       download("git.example.com", join(root, "x"), target, whole),
       /no verified backup without failures/,
     );
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("packs go in the week of the backup, so a new week sends them all again", async () => {
+  assert.equal(weekOf("2026-12-14T00:00:00.000Z"), "2026-12-14"); // a Monday
+  assert.equal(weekOf("2026-12-20T23:59:59.000Z"), "2026-12-14"); // its Sunday
+  assert.equal(weekOf("2026-12-21T00:00:00.000Z"), "2026-12-21");
+  assert.equal(weekOf("2027-01-01T12:00:00.000Z"), "2026-12-28"); // across a year
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const sunday = backupFolder(root, "2026-12-20T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    const monday = backupFolder(root, "2026-12-21T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    assert.equal((await upload(sunday, "h", SHA, target, whole)).packsSent, 1);
+    const u = await upload(monday, "h", SHA, target, whole);
+    assert.deepEqual([u.packsSent, u.packsHeld], [1, 0]);
+    assert.ok(b.objects.has("h/packs/2026-12-14/acme/web/1-a.pack"));
+    assert.ok(b.objects.has("h/packs/2026-12-21/acme/web/1-a.pack"));
+    // Each backup reads back its own week's copy.
+    await download("h", join(root, "back"), target, whole);
+    assert.deepEqual(tree(join(root, "back")), tree(monday));
   } finally {
     await b.close();
     rmSync(root, { recursive: true, force: true });
