@@ -558,7 +558,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:643",
     check:
       "`-o session=<url>` validated; an invalid one refuses the whole push before anything changes.",
-    system: "apps/repo/src/git/git-service.ts:291",
+    system: "apps/repo/src/git/git-service.ts:349",
     anchor: "const session = pushSession(head.options.pushOptions);",
     status: "same",
     how: "[G-git-47] ",
@@ -703,7 +703,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/push-deadline.ts:15",
     check:
       "The push's engine call is held to progress: 10 min with no body chunk taken and no answer ends it with git's report-status \"stalled\", before any ref moves.",
-    system: "apps/repo/src/git/git-service.ts:339",
+    system: "apps/repo/src/git/git-service.ts:397",
     anchor: "const engineAnswer = await watched(",
     status: "same",
     how: '[G-git-59] Same since receive-stall-1 (c4dea32f9): the engine call is watched for 10 minutes without a body chunk taken or an answer (ENGINE_STALL_MS), its body then cancelled, and the commit refuses every ref "stalled" in report-status before any ref moves (git-receive.ts).',
@@ -716,7 +716,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:202",
     check:
       "v2 upload-pack takes only `ls-refs` or `fetch`; anything else is 400.",
-    system: "apps/git/src/protocol.ts:171",
+    system: "apps/git/src/protocol.ts:179",
     anchor: "throw new WireError(`unknown command ${cmd.command}`);",
     status: "same",
     how: "[G-git-60] ",
@@ -764,7 +764,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:232",
     check:
       "Streamed packs ≤ MAX_STREAM_BYTES (32 GiB), so the stream fits the Worker's CPU limit.",
-    system: "apps/repo/src/git/git-service.ts:177",
+    system: "apps/repo/src/git/git-service.ts:187",
     anchor: "const pack = await engine.service.concat(service, plan.concat);",
     status: "different",
     how: "[G-git-64] Moot and as strong: the system concatenates a streamed clone's packs in the engine container (EngineService concat), not in a Worker, so the Worker CPU limit main's 32 GiB bound protected doesn't apply; the plan caps (packs, duplicates, objects, redundancy) hold as on main.",
@@ -1039,7 +1039,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/internal.ts:69",
     check:
       "The egress read of `/internal/imports` checks the token scope, `validImportObject`, and that the prefix is the token's own or granted.",
-    system: "apps/engine/src/egress.ts:151",
+    system: "apps/engine/src/egress.ts:168",
     anchor: "(c.repo !== undefined && scope.w !== c.repo) ||",
     status: "same",
     how: "[G-import-22] ",
@@ -2485,7 +2485,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:750",
     check: "At most 20 refs of one push start runs.",
-    system: "apps/repo/src/git/git-receive.ts:1143",
+    system: "apps/repo/src/git/git-receive.ts:1149",
     anchor: "let left = MAX_PUSH_WORKFLOWS;",
     status: "same",
     how: "[G-ci-39] Same since push-fanout-2 (e9bae55b7): past a push's first 20 refs (the default branch apart) refs.pushed carries workflowsSkipped and ci-dispatch-ops dispatchFor starts no run for it.",
@@ -2648,7 +2648,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:102",
     check:
       "Job report: status/conclusion enums, completed needs conclusion, ISO times, ≤1000 steps with shape, ≤200 annotations.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:126",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:134",
     anchor: "function parseJobReport(body: unknown): Ci.JobReport {",
     status: "same",
     how: "[G-ci-53] Times are milliseconds rather than ISO, as the system's reads are. Annotations are taken in the checks API's own form and checked as it checks them (CiOps.annotationsOf: at most 50 a report, 422 for a bad one, the report refused whole), then kept on the job's check run up to its cap. The runner sends at most 50 a report, so main's 200 never binds. A missing conclusion defaults to failure (fails closed).",
@@ -2660,7 +2660,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1686",
     check:
       "Superseded attempt's runner told to stop; finished job stays finished.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:531",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:557",
     anchor:
       'if (before.attempt !== run.attempt || before.status === "completed")',
     status: "same",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2285",
+    system: "apps/auth/src/session/session-ops.ts:2289",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3201,7 +3201,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:22",
     check:
       "every completed run attempt is charged to the owner's monthly CI minutes, once by key, with 80%/100% notices.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:399",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:424",
     anchor: "CiChargeOps.queueCharge(context, runId, run.attempt, now);",
     status: "same",
     how: "[G-ci-100] As strong for the reserve since ci-attempts-1 (a2d5a83ad in f8f82df5c): the transaction that completes an attempt queues its charge, sent to the payer's Tenant and applied once by its key (ci:<repo>:run:<run>:<attempt>), so admitCi sees the minutes. A charge that crosses 80% or 100% queues its notice in its own transaction (usage/notice, once a period), and auth tells the payer's people (notice-ops.ts). apps/repo/test/tenant-domain.test.ts",
@@ -3213,7 +3213,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:31",
     check:
       'the charge unit is each job\'s run time rounded up to a whole minute (at least 1), excluding carried jobs and the "(runner)" job.',
-    system: "apps/repo/src/ci/ci-runs-sql.ts:769",
+    system: "apps/repo/src/ci/ci-runs-sql.ts:774",
     anchor: "SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000))",
     status: "same",
     how: "[G-ci-101] Same since ci-attempts-1 (a2d5a83ad in f8f82df5c): each job's run time rounded up to a whole minute (at least 1) on its own, jobs carried from an earlier attempt (started before it) and the fork-approval stand-in excluded.",
@@ -3409,7 +3409,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:179",
     check: "A connector (`ghu_`) token verifies only inside /mcp.",
-    system: "apps/auth/src/credential/credential-ops.ts:504",
+    system: "apps/auth/src/credential/credential-ops.ts:519",
     anchor: 'params.via !== "mcp" ||',
     status: "same",
     how: "[G-rest-6] It must come via mcp with mcp in aud, else 401.",
@@ -3456,7 +3456,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1308",
+    system: "apps/auth/src/credential/credential-ops.ts:1324",
     anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
