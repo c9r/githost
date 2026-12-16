@@ -625,10 +625,13 @@ impl Runner {
                 // what it's sent next wakes it. Said here only, so githost's Inbox hears it's asleep;
                 // its backoff bounds the wakes if it goes on not answering.
                 (None, Some(_)) => {
-                    record(
-                        &self.home,
-                        json!({ "warning": format!("session {session} went to sleep without answering what it was last told") }),
+                    let w = format!(
+                        "session {session} of {} went to sleep without answering what it was last told",
+                        s.agent.login
                     );
+                    record(&self.home, json!({ "warning": w }));
+                    // With the runner's next report, where a session that keeps not answering shows.
+                    self.warnings.lock().unwrap().push(w);
                     None
                 }
                 (None, None) => None,
