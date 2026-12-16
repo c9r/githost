@@ -136,6 +136,24 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.createFullToken(access, ref, f.body);
   },
+  "GET /tokens/ending": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listEnding(access, ref);
+  },
+  "DELETE /tokens/ending/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.forgetEnding(access, ref, Number(arg(f, 0)));
+  },
+  "PUT /tokens/end": (
+    f: Fixture<Credential.EndBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.carryOn(access, ref, f.body);
+  },
   "POST /tokens/ending": (
     f: Fixture<Credential.EndingBody, unknown>,
     sent: Sent[],

@@ -439,12 +439,31 @@ interface CredentialTokenAgents {
 /** The warnings before an agent's tokens run out: a week before, and the day before. */
 type CredentialEndingWarning = "week" | "day";
 
-/** POST /tokens/ending, at the person an agent answers to: the last of its tokens ends at `endsAt`. */
-interface CredentialEndingBody {
+/** An agent whose last token ends, or ended, at `endsAt`, as it said of itself. */
+interface CredentialEndingAgent {
   readonly agentId: number;
   readonly login: string;
   readonly endsAt: number;
+  readonly madeAt: number;
+  /** When its tokens were last used, as of the warning; null: never. */
+  readonly usedAt: number | null;
+}
+
+/** POST /tokens/ending, at the person an agent answers to: the last of its tokens ends at `endsAt`. */
+interface CredentialEndingBody extends CredentialEndingAgent {
   readonly warning: CredentialEndingWarning;
+}
+
+/** GET /tokens/ending: the agents whose tokens end within a week or have, soonest first. */
+interface CredentialEndingList {
+  readonly agents: readonly CredentialEndingAgent[];
+  /** More than the list holds. */
+  readonly more: boolean;
+}
+
+/** PUT /tokens/end, at an agent, by its owner signed in: its tokens go on until `expiresAt`. */
+interface CredentialEndBody {
+  readonly expiresAt: number;
 }
 
 interface CredentialTokenAgentBody {
@@ -532,7 +551,10 @@ export type {
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
   CredentialTokenAgentBody as TokenAgentBody,
+  CredentialEndBody as EndBody,
+  CredentialEndingAgent as EndingAgent,
   CredentialEndingBody as EndingBody,
+  CredentialEndingList as EndingList,
   CredentialEndingWarning as EndingWarning,
   CredentialTokenRunner as TokenRunner,
   CredentialTokenRunners as TokenRunners,

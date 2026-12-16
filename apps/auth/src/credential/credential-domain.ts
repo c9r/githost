@@ -7,6 +7,7 @@ import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as CredentialOps from "./credential-ops.ts";
 import * as EndingOps from "./ending-ops.ts";
+import * as EndingSql from "./ending-sql.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
 const badCredentials = (): HttpError =>
@@ -384,8 +385,42 @@ async function postTokenAgent(
   return new Response(null, { status: 204 });
 }
 
+const isTime = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** GET /tokens/ending: the account itself, on a full credential. */
+function getTokensEnding(access: Account.ContextAccess): Response {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  AccountOps.requireSelf(access);
+  return AccountOps.json(EndingOps.list(access.context));
+}
+
+/** DELETE /tokens/ending/:id: the agent was carried on (`S(auth, tree)`). 204, known or not. */
+function deleteTokensEnding(
+  access: Account.ContextAccess,
+  id: string,
+): Response {
+  requireForThis(access);
+  EndingSql.deleteEnding(access.context.sql, Number(id));
+  return new Response(null, { status: 204 });
+}
+
+/** PUT /tokens/end `{expiresAt}`: an agent's owner, signed in, carries it on. */
+async function putTokensEnd(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!AccountOps.isRecord(body) || !isTime(body.expiresAt))
+    throw invalid("Expected {expiresAt}");
+  return AccountOps.json(
+    await EndingOps.carryOn(access, { expiresAt: body.expiresAt }),
+  );
+}
+
 /**
- * POST /tokens/ending `{agentId, login, endsAt, warning}`: an agent that answers to this account
+ * POST /tokens/ending `{agentId, login, endsAt, madeAt, usedAt, warning}`: an agent that answers to this account
  * saying the last of its tokens ends (`S(auth, tree)`). A repeat changes nothing.
  */
 async function postTokensEnding(
@@ -400,15 +435,16 @@ async function postTokensEnding(
     !Number.isSafeInteger(body.agentId) ||
     body.agentId <= 0 ||
     typeof body.login !== "string" ||
-    typeof body.endsAt !== "number" ||
-    !Number.isSafeInteger(body.endsAt) ||
+    !isTime(body.endsAt) ||
+    !isTime(body.madeAt) ||
+    (body.usedAt !== null && !isTime(body.usedAt)) ||
     (body.warning !== "week" && body.warning !== "day")
   )
-    throw invalid("Expected {agentId, login, endsAt, warning}");
-  const { agentId, login, endsAt, warning } = body;
+    throw invalid("Expected {agentId, login, endsAt, madeAt, usedAt, warning}");
+  const { agentId, login, endsAt, madeAt, usedAt, warning } = body;
   EndingOps.hear(
     access.context,
-    { agentId, login, endsAt, warning },
+    { agentId, login, endsAt, madeAt, usedAt, warning },
     Date.now(),
   );
   return new Response(null, { status: 204 });
@@ -459,7 +495,10 @@ export {
   postSessionsOidc,
   postTokenRotate,
   postTokens,
+  deleteTokensEnding,
+  getTokensEnding,
   postTokensEnding,
+  putTokensEnd,
   postTokensFull,
   postTokensMadeBy,
   postVerify,

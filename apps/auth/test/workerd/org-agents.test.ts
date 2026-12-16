@@ -704,6 +704,69 @@ describe("the warning before agents' tokens run out", () => {
   });
 });
 
+describe("carrying an agent on", () => {
+  const DAY = 24 * 60 * 60_000;
+  const carry = (id: number, seal: string, expiresAt: number) =>
+    call(id, seal, "PUT", "/tokens/end", { expiresAt });
+  /** Its tokens ran out: their end is put in the past, as time would. */
+  const runOut = async (id: number, at: number): Promise<void> => {
+    await runInDurableObject(stubOfId(id), (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE Token SET expiresAt = ? WHERE expiresAt IS NOT NULL",
+        at,
+      );
+    });
+  };
+
+  it("brings back the token it has once it ran out, for its owner signed in", async () => {
+    const { seal } = await makeToken("person", {
+      expires: { kind: "at", at: Date.now() + 30 * DAY },
+    });
+    const { id, token } = await makeAgent(seal, "worker");
+    await runOut(id, Date.now() - DAY);
+    expect(await live(id, token)).toBe(false);
+    const until = Date.now() + 90 * DAY;
+    const done = await carry(id, await signedIn("person"), until);
+    expect(done).toMatchObject({ status: 200, body: { expiresAt: until } });
+    expect(await live(id, token)).toBe(true);
+  });
+
+  it("is refused to every token, a session one opened, the agent and a stranger", async () => {
+    const full = await fullToken();
+    const limited = await makeToken("person", {
+      expires: { kind: "at", at: Date.now() + 30 * DAY },
+    });
+    const { id, token } = await makeAgent(limited.seal, "worker");
+    const opened = await call(ACCOUNTS.person, full.token, "POST", "/sessions");
+    expect(opened.status).toBe(201);
+    for (const seal of [
+      limited.seal,
+      await sealFor(ACCOUNTS.person, full.token),
+      await sealFor(ACCOUNTS.person, text(opened.body, "session")),
+      await sealFor(id, token),
+      await signedIn("stranger"),
+    ])
+      expect((await carry(id, seal, Date.now() + 90 * DAY)).status).toBe(403);
+  });
+
+  it("never brings back a token that was replaced or revoked, and goes no further than a year", async () => {
+    const { seal } = await makeToken("person", {
+      expires: { kind: "at", at: Date.now() + 30 * DAY },
+    });
+    const { id, token: first } = await makeAgent(seal, "worker");
+    const replaced = await call(id, seal, "POST", "/tokens/replace");
+    const token = text(replaced.body, "token", "token");
+    await runOut(id, Date.now() - DAY);
+    const session = await signedIn("person");
+    expect((await carry(id, session, Date.now() + 400 * DAY)).status).toBe(422);
+    expect((await carry(id, session, Date.now() + 90 * DAY)).status).toBe(200);
+    expect(await live(id, token)).toBe(true);
+    expect(await live(id, first)).toBe(false);
+    expect((await call(id, session, "POST", "/revoke")).status).toBe(200);
+    expect((await carry(id, session, Date.now() + 99 * DAY)).status).toBe(409);
+  });
+});
+
 describe("replacing an agent's token", () => {
   it("ends the old tokens and the sessions they opened, and keeps the agent, its grant and its children", async () => {
     const { seal, tokenId } = await makeToken("person");

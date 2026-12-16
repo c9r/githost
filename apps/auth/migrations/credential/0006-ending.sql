@@ -6,13 +6,17 @@ CREATE TABLE TokenEndingWake (
   dueAt INTEGER NOT NULL,
   generation INTEGER NOT NULL
 ) STRICT;
--- At the person an agent answers to: the agents that said their last token ends at endsAt, for the
--- warning a week before ('week') and the one the day before ('day'). told: 1 once a notice counted it.
+-- At the person an agent answers to: the agents whose last token ends at endsAt, as each said a week
+-- before ('week') and the day before ('day'). One row an agent, replaced by what it says next, gone
+-- once its tokens last longer, and kept 90 days after they end: those are paused, and can go on.
+-- told: 1 once a notice counted it. usedAt: when its tokens were last used; null: never.
 CREATE TABLE EndingAgent (
+  agentId INTEGER PRIMARY KEY NOT NULL,
+  login TEXT NOT NULL,
   endsAt INTEGER NOT NULL,
   warning TEXT NOT NULL,
-  agentId INTEGER NOT NULL,
-  login TEXT NOT NULL,
-  told INTEGER NOT NULL,
-  PRIMARY KEY (endsAt, warning, agentId)
-) STRICT, WITHOUT ROWID;
+  madeAt INTEGER NOT NULL,
+  usedAt INTEGER,
+  told INTEGER NOT NULL
+) STRICT;
+CREATE INDEX EndingAgentByEnd ON EndingAgent (endsAt, warning, told);

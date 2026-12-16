@@ -894,6 +894,33 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "credential",
+    method: "PUT",
+    path: "/tokens/end",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "At an agent: the tokens it has that end last, run out or not, go on until {expiresAt}, within a year. Its person owner or an owner of its organization (its Tenant says, 1), in a session they signed in to: 403 for any token, and for a session a token opened. 409 when none can: revoked, replaced, or lasting longer already. The person it answers to then forgets it (1).",
+  },
+  {
+    aspect: "credential",
+    method: "GET",
+    path: "/tokens/ending",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The agents that answer to this person whose last token ends within a week or ended in the last 90 days, soonest first, the never used first (at most 200, and whether there are more): the account itself, on a full credential.",
+  },
+  {
+    aspect: "credential",
+    method: "DELETE",
+    path: "/tokens/ending/:id",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "auth, for this account: an agent it was warned about was carried on. 204, known or not.",
+  },
+  {
+    aspect: "credential",
     method: "POST",
     path: "/tokens/ending",
     accepts: [service(["auth"], "tree")],

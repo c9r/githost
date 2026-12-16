@@ -1,4 +1,4 @@
-// The warning before agents' tokens run out. A token one with an end gives ends when it does
+// The warning before agents' tokens run out, and carrying them on. A token one with an end gives ends when it does
 // (endGivenBy), and an agent left with none is paused. So a week before, and again the day before,
 // the person it answers to hears, once for all the agents whose tokens end together.
 //
@@ -9,16 +9,23 @@
 // Not warned about: an agent in a session on githost, which needs no token of its own, and one
 // stopped, revoked or retired. An agent given a token with less than a day left isn't either: the answer
 // that gave it said when it ends.
+//
+// Carrying one on moves the end of the tokens it already has (carryOn), so there's nothing to copy. A
+// person does it, signed in: a token that could would keep its own agents going.
+import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as AccountOps from "../account/account-ops.ts";
 import type * as Account from "../account/account.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import type * as Client from "../client.ts";
 import * as NoticeOps from "../notice/notice-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import { signService } from "../sign.ts";
 import * as StopOps from "../stop/stop-ops.ts";
 import * as CredentialClient from "./credential-client.ts";
-import type * as Credential from "./credential.ts";
+import * as CredentialSql from "./credential-sql.ts";
+import * as Credential from "./credential.ts";
 import * as EndingSql from "./ending-sql.ts";
 
 const DAY_MS = 24 * 3600_000;
@@ -37,6 +44,9 @@ const GATHER_MS = 10 * 60_000;
 
 /** A person's Account that didn't answer is told again this much later. */
 const RETRY_MS = 30 * 60_000;
+
+/** Most agents GET /tokens/ending names. */
+const LISTED = 200;
 
 /** A wake's subrequests at most: telling the person's Account. */
 const WAKE_COST = 1;
@@ -74,6 +84,28 @@ function schedule(context: Account.Context, now: number): void {
   if (due !== null) wakeAt(context, due, now);
 }
 
+/** The person an agent answers to: the one its chain starts from. */
+const personOf = (context: Account.Context, agent: Account.BotDef): number =>
+  AgentsSql.selectTree(context.sql, agent.accountId)?.chain.at(-1) ??
+  agent.ownerId;
+
+/** auth's own claim at that person's Account. */
+async function personAccess(
+  { env }: Account.Context,
+  personId: number,
+): Promise<Client.AccountAccess> {
+  return {
+    AccountDomain: env.AccountDomain,
+    token: await signService({
+      keys: env.SERVICE_KEYS,
+      purpose: "tree",
+      aud: ["auth"],
+      acting: { for: personId },
+      rid: crypto.randomUUID(),
+    }),
+  };
+}
+
 /**
  * The wake: when the agent's last token ends within a week and it would be paused then, its person's
  * Account is told (1). A call that fails is made again later, until the token has ended. Never throws.
@@ -83,7 +115,7 @@ async function wake(
   generation: number,
   now: number,
 ): Promise<void> {
-  const { sql, entity, env } = context;
+  const { sql, entity } = context;
   if (EndingSql.selectWake(sql, entity.accountId)?.generation !== generation)
     return;
   if (
@@ -100,26 +132,17 @@ async function wake(
     SessionSql.selectOpen(sql, entity.accountId) === undefined &&
     StopOps.factOf(context) === null
   ) {
-    const personId =
-      AgentsSql.selectTree(sql, entity.accountId)?.chain.at(-1) ??
-      entity.ownerId;
+    const personId = personOf(context, entity);
     try {
       await CredentialClient.tellEnding(
-        {
-          AccountDomain: env.AccountDomain,
-          token: await signService({
-            keys: env.SERVICE_KEYS,
-            purpose: "tree",
-            aud: ["auth"],
-            acting: { for: personId },
-            rid: crypto.randomUUID(),
-          }),
-        },
+        await personAccess(context, personId),
         { accountId: personId },
         {
           agentId: entity.accountId,
           login: entity.login,
           endsAt: end,
+          madeAt: entity.createdAt,
+          usedAt: EndingSql.selectLastUsed(sql, entity.accountId, now),
           warning: passed.warning,
         },
       );
@@ -140,10 +163,10 @@ function hear(
 ): void {
   const { sql, storage } = context;
   storage.transactionSync(() => {
-    EndingSql.pruneEnding(sql, now);
+    EndingSql.pruneEnding(sql, now - CredentialSql.ENDED_TOKEN_KEEP_MS);
     if (body.endsAt <= now) return;
     const waiting = EndingSql.countUntold(sql, body.endsAt, body.warning).n > 0;
-    if (!EndingSql.insertEnding(sql, body) || waiting) return;
+    if (!EndingSql.upsertEnding(sql, body) || waiting) return;
     QueueSql.enqueue(
       sql,
       {
@@ -197,4 +220,73 @@ function tell(
   });
 }
 
-export { WAKE_COST, hear, schedule, tell, wake };
+/** GET /tokens/ending: the person's agents whose tokens end within a week, or have ended. */
+function list(context: Account.Context): Credential.EndingList {
+  const rows = EndingSql.selectEnding(context.sql, LISTED + 1);
+  return { agents: rows.slice(0, LISTED), more: rows.length > LISTED };
+}
+
+/**
+ * PUT /tokens/end: the agent's tokens that end last go on until `expiresAt`, run out or not; one that
+ * was revoked or replaced never does. Its person owner, or an owner of its organization (its Tenant
+ * says, 1), in a session they signed in to: never a token, nor a session one opened, or a stolen token
+ * could keep its own agents going. 409 when no token of it can: it's revoked or retired, or none ends
+ * sooner. Then the person it answers to forgets it (1); unheard, their list names it until it ends.
+ */
+async function carryOn(
+  access: Account.ContextAccess,
+  { expiresAt }: Credential.EndBody,
+): Promise<Credential.EndBody> {
+  const { context } = access;
+  const principal = AccountOps.principalOf(access);
+  if (
+    principal === undefined ||
+    principal.kind !== "user" ||
+    principal.credential.kind !== "signed-in" ||
+    (!AccountOps.isPersonOwner(access) &&
+      !(await AccountOps.isOrgOwner(access)))
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "Only an agent's owner carries it on, in a session they signed in to",
+    });
+  const { entity, sql } = context;
+  const now = Date.now();
+  if (expiresAt <= now || expiresAt > now + Credential.MAX_TOKEN_MS)
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "expiresAt: a time within a year",
+    });
+  if (entity.type !== "Bot")
+    throw new HttpError({
+      status: 422,
+      type: "not-an-agent",
+      message: "Only an agent is carried on",
+    });
+  if (
+    entity.revokedAt !== null ||
+    entity.retiredAt !== null ||
+    EndingSql.moveLastEnd(sql, entity.accountId, expiresAt) === 0
+  )
+    throw new HttpError({
+      status: 409,
+      type: "nothing-to-carry-on",
+      message:
+        "It has no token to carry on until then: they're revoked, or last longer already. Give it a new one",
+    });
+  schedule(context, now);
+  const personId = personOf(context, entity);
+  await CredentialClient.forgetEnding(
+    await personAccess(context, personId),
+    { accountId: personId },
+    entity.accountId,
+  ).catch((error: unknown) => {
+    console.error("carried on; its person's list still names it", error);
+  });
+  return { expiresAt };
+}
+
+export { WAKE_COST, carryOn, list, hear, schedule, tell, wake };

@@ -260,6 +260,27 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
   },
+  theAgentsWhoseTokensEnd: {
+    f: CredentialF.theAgentsWhoseTokensEnd,
+    call: (sent) =>
+      CALLS["GET /tokens/ending"](CredentialF.theAgentsWhoseTokensEnd, sent),
+  },
+  aPersonForgetsAnAgentCarriedOn: {
+    f: CredentialF.aPersonForgetsAnAgentCarriedOn,
+    call: (sent) =>
+      CALLS["DELETE /tokens/ending/:id"](
+        CredentialF.aPersonForgetsAnAgentCarriedOn,
+        sent,
+      ),
+  },
+  anAgentWithATokenThatNeverEndsIsntCarriedOn: {
+    f: CredentialF.anAgentWithATokenThatNeverEndsIsntCarriedOn,
+    call: (sent) =>
+      CALLS["PUT /tokens/end"](
+        CredentialF.anAgentWithATokenThatNeverEndsIsntCarriedOn,
+        sent,
+      ),
+  },
   anAgentTellsItsPersonItsTokensEnd: {
     f: CredentialF.anAgentTellsItsPersonItsTokensEnd,
     call: (sent) =>

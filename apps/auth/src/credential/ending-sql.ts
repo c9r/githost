@@ -55,20 +55,88 @@ function selectLastEnd(
   return (row.endless ?? 0) > 0 ? null : row.lastEnd;
 }
 
-/** Record an agent whose tokens end; false when this warning has it already. */
-function insertEnding(sql: SqlStorage, body: Credential.EndingBody): boolean {
+/** When any of the account's live personal tokens was last used; null: none ever was. */
+function selectLastUsed(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+): number | null {
+  return sql
+    .exec<{ usedAt: number | null }>(
+      "SELECT max(lastUsedAt) AS usedAt FROM Token " +
+        "WHERE accountId = ? AND kind = 'p' AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt > ?)",
+      accountId,
+      now,
+    )
+    .one().usedAt;
+}
+
+/**
+ * Move to `end` the end of the personal tokens that end last, run out or not, and answer how many: an
+ * earlier end among the rest was chosen for its token, and stays. Never a revoked or a replaced one
+ * (both are revoked), and none while one never ends or ends later than `end`.
+ */
+function moveLastEnd(sql: SqlStorage, accountId: number, end: number): number {
+  return sql
+    .exec<{ tokenId: string }>(
+      "UPDATE Token SET expiresAt = ? WHERE accountId = ? AND kind = 'p' AND revokedAt IS NULL " +
+        "AND expiresAt < ? AND expiresAt = (SELECT max(expiresAt) FROM Token WHERE accountId = ? " +
+        "AND kind = 'p' AND revokedAt IS NULL) AND NOT EXISTS (SELECT 1 FROM Token WHERE accountId = ? " +
+        "AND kind = 'p' AND revokedAt IS NULL AND expiresAt IS NULL) RETURNING tokenId",
+      end,
+      accountId,
+      end,
+      accountId,
+      accountId,
+    )
+    .toArray().length;
+}
+
+/** Record what an agent says of its tokens' end; false when it said the same before. */
+function upsertEnding(sql: SqlStorage, body: Credential.EndingBody): boolean {
   return (
     sql
       .exec(
-        "INSERT INTO EndingAgent (endsAt, warning, agentId, login, told) VALUES (?, ?, ?, ?, 0) " +
-          "ON CONFLICT (endsAt, warning, agentId) DO NOTHING RETURNING agentId",
-        body.endsAt,
-        body.warning,
+        "INSERT INTO EndingAgent (agentId, login, endsAt, warning, madeAt, usedAt, told) VALUES (?, ?, ?, ?, ?, ?, 0) " +
+          "ON CONFLICT (agentId) DO UPDATE SET login = excluded.login, endsAt = excluded.endsAt, " +
+          "warning = excluded.warning, usedAt = excluded.usedAt, told = 0 " +
+          "WHERE endsAt <> excluded.endsAt OR warning <> excluded.warning RETURNING agentId",
         body.agentId,
         body.login,
+        body.endsAt,
+        body.warning,
+        body.madeAt,
+        body.usedAt,
       )
       .toArray().length > 0
   );
+}
+
+/** Forget an agent whose tokens last longer now. */
+function deleteEnding(sql: SqlStorage, agentId: number): void {
+  sql.exec("DELETE FROM EndingAgent WHERE agentId = ?", agentId);
+}
+
+type EndingAgentRow = {
+  readonly agentId: number;
+  readonly login: string;
+  readonly endsAt: number;
+  readonly madeAt: number;
+  readonly usedAt: number | null;
+};
+
+/** The agents whose tokens end or have ended, soonest first, the never used first in each group. */
+function selectEnding(
+  sql: SqlStorage,
+  limit: number,
+): readonly Credential.EndingAgent[] {
+  return sql
+    .exec<EndingAgentRow>(
+      "SELECT agentId, login, endsAt, madeAt, usedAt FROM EndingAgent " +
+        "ORDER BY endsAt, usedAt IS NOT NULL, login LIMIT ?",
+      limit,
+    )
+    .toArray();
 }
 
 /** The agents of one warning that no notice has counted: how many, and one's login. */
@@ -98,17 +166,21 @@ function markTold(
   );
 }
 
-/** Forget the agents whose tokens have ended. */
-function pruneEnding(sql: SqlStorage, now: number): void {
-  sql.exec("DELETE FROM EndingAgent WHERE endsAt <= ?", now);
+/** Forget the agents whose tokens ended before `before`. */
+function pruneEnding(sql: SqlStorage, before: number): void {
+  sql.exec("DELETE FROM EndingAgent WHERE endsAt < ?", before);
 }
 
 export {
   countUntold,
-  insertEnding,
+  deleteEnding,
   markTold,
+  moveLastEnd,
   pruneEnding,
+  selectEnding,
   selectLastEnd,
+  selectLastUsed,
   selectWake,
+  upsertEnding,
   upsertWake,
 };
