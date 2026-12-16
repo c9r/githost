@@ -1,0 +1,404 @@
+// The Claude key an account's agents run on, and the container runner it turns on: the key is sealed
+// to the engine and answered to nobody; who may give, see and remove it; a start's pick becoming the
+// agent's own container; and the engine's claim, which opens that one agent's runner and no other's.
+import { importIssuerKeys, getAuthClaims } from "@githost/lib/claims";
+import { openBox } from "@githost/lib/sealed-box";
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, inject, it } from "vitest";
+import * as AccountSql from "../../src/account/account-sql.ts";
+import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as Claude from "../../src/claude/claude.ts";
+import { SESSION_FIXTURES } from "../fixtures/session.ts";
+import { ACCOUNTS, type Account as Named } from "../fixtures/fixture.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  sentTo,
+  serviceSeal,
+  storeRunner,
+  stubOf,
+} from "./replay.ts";
+
+/** A stand-in, never a real key. */
+const KEY = "sk-ant-api03-a-stand-in-for-tests";
+
+async function world(): Promise<void> {
+  await makeWorld(SESSION_FIXTURES.start);
+  for (const other of ["org", "stranger"] as const) {
+    const made = await construct(other);
+    if (made.status !== 201) throw new Error(await made.text());
+  }
+}
+
+const seal = (as: Named): Promise<string> => principalSeal(as, "session");
+
+/** The engine's claim for one agent's container. */
+const container = (agentId: number = ACCOUNTS.agent): Promise<string> =>
+  serviceSeal("engine", "container", { for: agentId });
+
+async function call(
+  account: Named,
+  bearer: string,
+  method: string,
+  path: string,
+  body: unknown = null,
+): Promise<{ status: number; body: unknown; text: string }> {
+  const response = await stubOf(account).fetch("https://auth" + path, {
+    method,
+    headers: { Authorization: "Bearer " + bearer },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : JSON.parse(text),
+    text,
+  };
+}
+
+const field = (value: unknown, name: string): unknown =>
+  Reflect.get(Object(value), name);
+
+const give = async (account: Named, as: Named, key = KEY) =>
+  await call(account, await seal(as), "PUT", "/claude-key", { key });
+
+const spend = async (bearer: string, account: Named = "person") =>
+  await call(account, bearer, "POST", "/claude/spend");
+
+async function pick(): Promise<unknown> {
+  const answer = await call(
+    "person",
+    await serviceSeal("auth", "session", { for: ACCOUNTS.agent }),
+    "POST",
+    "/runners/pick",
+    { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner: null },
+  );
+  expect(answer.status).toBe(200);
+  return answer.body;
+}
+
+describe("a Claude key", () => {
+  it("is kept sealed to the engine, and answered to nobody", async () => {
+    await world();
+    const none = await call(
+      "person",
+      await seal("person"),
+      "GET",
+      "/claude-key",
+    );
+    expect(none.body).toEqual({ key: null });
+
+    const given = await give("person", "person", "  " + KEY + "\n");
+    expect(given.status).toBe(200);
+    const read = await call(
+      "person",
+      await seal("person"),
+      "GET",
+      "/claude-key",
+    );
+    expect(read.body).toEqual(given.body);
+    expect(read.body).toEqual({
+      key: { addedBy: ACCOUNTS.person, addedAt: expect.any(Number) as number },
+    });
+
+    const rows = await runInDurableObject(stubOf("person"), (_i, state) =>
+      state.storage.sql.exec("SELECT * FROM ClaudeKey").toArray(),
+    );
+    expect(rows).toHaveLength(1);
+    for (const text of [given.text, read.text, JSON.stringify(rows)])
+      expect(text).not.toContain(KEY);
+
+    // The engine opens it, for this account's use and no other's.
+    const box = rows[0]?.["box"] as string;
+    const keys = inject("claudeKeys");
+    const here = Claude.boxContext(ACCOUNTS.person);
+    expect(await openBox(keys, here, box)).toBe(KEY);
+    expect(
+      await openBox(keys, Claude.boxContext(ACCOUNTS.org), box),
+    ).toBeUndefined();
+  });
+
+  it("is refused when it isn't one, without repeating it", async () => {
+    await world();
+    for (const bad of [
+      "",
+      "sk-proj-something-else",
+      "sk-ant-api03 with a space",
+      "sk-ant-" + "x".repeat(Claude.MAX_CLAUDE_KEY),
+      "sk-ant-oat01-a-subscription",
+    ]) {
+      const answer = await give("person", "person", bad);
+      expect(answer.status, bad).toBe(422);
+      if (bad !== "") expect(answer.text).not.toContain(bad);
+    }
+    expect(
+      (await call("person", await seal("person"), "PUT", "/claude-key", {}))
+        .status,
+    ).toBe(422);
+  });
+
+  it("is the person's own, and an organization's owners'", async () => {
+    await world();
+    expect((await give("person", "stranger")).status).toBe(403);
+    expect((await give("person", "agent")).status).toBe(403);
+    expect((await give("org", "stranger")).status).toBe(403);
+    expect((await give("org", "person")).status).toBe(200);
+    for (const bearer of [
+      await principalSeal("person", "fine-grained"),
+      await principalSeal("person", "session", true),
+    ])
+      for (const method of ["PUT", "DELETE"])
+        expect(
+          (
+            await call(
+              "person",
+              bearer,
+              method,
+              "/claude-key",
+              method === "PUT" ? { key: KEY } : null,
+            )
+          ).status,
+        ).toBe(403);
+    const peek = await call(
+      "person",
+      await seal("stranger"),
+      "GET",
+      "/claude-key",
+    );
+    expect(peek.status).toBe(403);
+  });
+});
+
+describe("a start's pick", () => {
+  it("is the agent's own container once there's a key, and a computer again without one", async () => {
+    await world();
+    await storeRunner("person", false);
+    expect(await pick()).toMatchObject({ id: "r1", container: null });
+
+    await give("person", "person");
+    const first = await pick();
+    expect(first).toMatchObject({
+      picked: true,
+      capacity: 1,
+      container: { ownerType: "User", name: "githost container" },
+    });
+    expect(field(first, "id")).toMatch(/^[0-9a-f]{16}$/);
+    expect(field(field(first, "container"), "runnerId")).toBe(
+      field(first, "id"),
+    );
+    // The same one each time, and no computer of the person's.
+    expect(field(await pick(), "id")).toBe(field(first, "id"));
+    const listed = await call(
+      "person",
+      await seal("person"),
+      "GET",
+      "/runners",
+    );
+    expect(field(listed.body, "runners")).toMatchObject([{ id: "r1" }]);
+    for (const [method, path, body] of [
+      ["DELETE", "", null],
+      ["PUT", "/capacity", { capacity: 2 }],
+    ] as const)
+      expect(
+        (
+          await call(
+            "person",
+            await seal("person"),
+            method,
+            "/runners/" + String(field(first, "id")) + path,
+            body,
+          )
+        ).status,
+      ).toBe(422);
+
+    await call("person", await seal("person"), "DELETE", "/claude-key");
+    expect(await pick()).toMatchObject({ id: "r1", container: null });
+  });
+
+  it("sends the start to that container's queue, saying whose it is", async () => {
+    await world();
+    await give("person", "person");
+    const started = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      {
+        goal: null,
+        message: null,
+        role: null,
+        runner: null,
+        fresh: false,
+        resume: false,
+      },
+    );
+    expect(started.status).toBe(201);
+    const runnerId = String(field(started.body, "runner"));
+    expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
+      {
+        body: {
+          agentId: ACCOUNTS.agent,
+          ownerId: ACCOUNTS.person,
+          container: {
+            runnerId,
+            ownerType: "User",
+            name: "githost container",
+          },
+        },
+      },
+    ]);
+  });
+
+  it("says what to do when there's neither", async () => {
+    await world();
+    const refused = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      {
+        goal: null,
+        message: null,
+        role: null,
+        runner: null,
+        fresh: false,
+        resume: false,
+      },
+    );
+    expect(refused.status).toBe(422);
+    expect(field(refused.body, "type")).toBe("no-runner");
+    expect(refused.text).toContain("Claude API key");
+    expect(refused.text).toContain("githostd register");
+  });
+});
+
+describe("the engine's claim for a container", () => {
+  it("stops calling Claude once its container is removed", async () => {
+    await world();
+    await give("person", "person");
+    await pick();
+    expect((await spend(await container())).body).toMatchObject({ may: true });
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      state.storage.sql.exec("UPDATE Runner SET revokedAt = 1");
+    });
+    expect((await spend(await container())).body).toMatchObject({
+      may: false,
+      why: "agent",
+    });
+  });
+
+  it("opens its own agent's runner, and no other", async () => {
+    await world();
+    await give("person", "person");
+    // Before its first start there is no runner to speak for.
+    const early = await call(
+      "person",
+      await container(),
+      "POST",
+      "/runner/container",
+    );
+    expect(early.status).toBe(401);
+
+    const id = field(await pick(), "id");
+    const answer = await call(
+      "person",
+      await container(),
+      "POST",
+      "/runner/container",
+    );
+    expect(answer.body).toMatchObject({ runner: id, ownerId: ACCOUNTS.person });
+    const opened = await getAuthClaims(
+      new Request("https://x/", {
+        headers: {
+          Authorization: "Bearer " + String(field(answer.body, "seal")),
+        },
+      }),
+      {
+        keys: await importIssuerKeys(
+          env.PRINCIPAL_PUBLIC_KEYS,
+          env.SERVICE_PUBLIC_KEYS,
+        ),
+        self: "repo",
+      },
+    );
+    expect(opened?.claims).toEqual({
+      kind: "runner",
+      runner: id,
+      owner: ACCOUNTS.person,
+      queues: [id],
+    });
+
+    for (const [account, bearer] of [
+      ["person", await container(ACCOUNTS.agent + 1)],
+      ["org", await container()],
+      ["stranger", await container()],
+    ] as const) {
+      const other = await call(account, bearer, "POST", "/runner/container");
+      expect(other.status).toBe(401);
+      expect((await spend(bearer, account)).body).toMatchObject({ may: false });
+    }
+    // Only the engine states it, and only for this.
+    for (const bearer of [
+      await serviceSeal("repo", "container", { for: ACCOUNTS.agent }),
+      await serviceSeal("engine", "members", { for: ACCOUNTS.agent }),
+      await seal("person"),
+      await seal("agent"),
+    ])
+      for (const path of ["/runner/container", "/claude/spend"])
+        expect((await call("person", bearer, "POST", path)).status).toBe(403);
+  });
+
+  it("may spend while there's a key and the agent stands, asked each time", async () => {
+    await world();
+    await give("person", "person");
+    await pick();
+    const may = await spend(await container());
+    expect(may.body).toMatchObject({ may: true, ownerId: ACCOUNTS.person });
+    expect(may.text).not.toContain(KEY);
+    expect(
+      await openBox(
+        inject("claudeKeys"),
+        Claude.boxContext(ACCOUNTS.person),
+        String(field(may.body, "box")),
+      ),
+    ).toBe(KEY);
+
+    await call("person", await seal("person"), "DELETE", "/claude-key");
+    const gone = await spend(await container());
+    expect(gone.body).toMatchObject({ may: false, why: "no-key" });
+    expect(String(field(gone.body, "message"))).toContain("mona");
+
+    await give("person", "person");
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      state.storage.sql.exec(
+        "UPDATE OwnedAgent SET revokedAt = 1 WHERE accountId = ?",
+        ACCOUNTS.agent,
+      );
+      expect(
+        AgentsSql.selectOwned(state.storage.sql, ACCOUNTS.agent)?.revokedAt,
+      ).toBe(1);
+    });
+    expect((await spend(await container())).body).toMatchObject({
+      may: false,
+      why: "agent",
+    });
+  });
+
+  it("stops with a retired owner", async () => {
+    await world();
+    await give("person", "person");
+    await pick();
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      state.storage.sql.exec("UPDATE Account SET retiredAt = 1");
+      expect(AccountSql.select(state.storage.sql)?.retiredAt).toBe(1);
+    });
+    expect((await spend(await container())).body).toMatchObject({
+      why: "owner",
+    });
+    expect(
+      (await call("person", await container(), "POST", "/runner/container"))
+        .status,
+    ).toBe(401);
+  });
+});

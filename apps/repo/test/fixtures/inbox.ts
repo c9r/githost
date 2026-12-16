@@ -105,7 +105,7 @@ const INBOX_FIXTURES = {
     caller: { kind: "service", iss: "auth", purpose: "construct", for: null },
     body: { accountId: ACCOUNTS.stranger },
     status: 201,
-    answer: { accountId: ACCOUNTS.stranger, createdAt: 0 },
+    answer: { accountId: ACCOUNTS.stranger, createdAt: 0, retiredAt: null },
     match: ["accountId"],
   } satisfies Fixture<Inbox.Ref, Inbox.Val>,
   constructingTwiceIsRefused: {

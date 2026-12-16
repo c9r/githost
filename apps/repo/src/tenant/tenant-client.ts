@@ -2,7 +2,11 @@
 // each one DO subrequest. The caller mints the seal for the route's purpose (tenant-routes.ts names
 // it) and passes it as `access.token`; a principal's route takes the principal's seal.
 
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   fetchDomain,
   formatAuthorization,
@@ -111,6 +115,7 @@ async function listTenantRepos(
           ownerId: q.ownerId,
           cursor: q.cursor,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -274,6 +279,17 @@ async function tenantRoles(
   ).json<Reach.RolesAnswer>();
 }
 
+/** `POST /reach/together` (repo `authorize`). */
+async function tenantTogether(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.TogetherBody,
+): Promise<Reach.TogetherAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/together", body)
+  ).json<Reach.TogetherAnswer>();
+}
+
 /** `POST /reach/teams/which` (repo `teams`): slugs to the org's team ids. 422 `too-many-slugs`. */
 async function tenantTeamsWhich(
   access: Tenant.DomainAccess,
@@ -315,6 +331,10 @@ async function tenantAssignable(
   ).json<Reach.AssignableAnswer>();
 }
 
+/** A page by id: where it resumes, its size, and what a numbered page passes over. */
+const pageOf = (q: Reach.PageQuery): string =>
+  query({ after: q.after, limit: q.limit, skip: skipOf(q) });
+
 /** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
@@ -330,6 +350,7 @@ async function listTenantMembers(
         query({
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
           role: q.role,
           sort: q.sort === "login" ? q.sort : null,
           cursor: q.cursor ?? null,
@@ -402,12 +423,7 @@ async function listTenantTeams(
   q: Reach.PageQuery,
 ): Promise<Reach.TeamsAnswer> {
   return (
-    await callTenant(
-      access,
-      ref,
-      "GET",
-      "/reach/teams" + query({ after: q.after, limit: q.limit }),
-    )
+    await callTenant(access, ref, "GET", "/reach/teams" + pageOf(q))
   ).json<Reach.TeamsAnswer>();
 }
 
@@ -577,6 +593,7 @@ async function tenantPeople(
           affiliation: q.affiliation,
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Reach.PeopleAnswer>();
@@ -979,10 +996,7 @@ async function listTenantTeamMembers(
       access,
       ref,
       "GET",
-      "/reach/teams/" +
-        seg(teamId) +
-        "/members" +
-        query({ after: q.after, limit: q.limit }),
+      "/reach/teams/" + seg(teamId) + "/members" + pageOf(q),
     )
   ).json<Reach.TeamMembersAnswer>();
 }
@@ -1055,10 +1069,7 @@ async function listTenantTeamRepos(
       access,
       ref,
       "GET",
-      "/reach/team-slugs/" +
-        seg(slug) +
-        "/repos" +
-        query({ after: q.after, limit: q.limit }),
+      "/reach/team-slugs/" + seg(slug) + "/repos" + pageOf(q),
     )
   ).json<Reach.TeamReposAnswer>();
 }
@@ -1078,7 +1089,7 @@ async function listTenantRepoTeams(
       "/reach/repos/" +
         seg(repoId) +
         "/teams" +
-        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+        (q === undefined ? "" : pageOf(q)),
     )
   ).json<Reach.RepoTeamsAnswer>();
 }
@@ -1190,6 +1201,7 @@ export {
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,
+  tenantTogether as together,
   bulkTenantAccess as bulkAccess,
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,

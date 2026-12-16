@@ -572,10 +572,51 @@ void describe("an agent makes, runs and retires another", () => {
     await tool(orgLead, "fund", { agent: "worker", amount_usd: 1 });
     await tool(orgLead, "stop_agent", { agent: "worker" });
     await runs("stop", ORG + "/worker");
+    // Said to it while it's stopped, so it's never heard there: whoever made it hears it instead.
+    await tool(person, "send", {
+      to: ORG + "/worker",
+      text: "Move the launch to May.",
+    });
     await tool(orgLead, "retire_agent", { agent: "worker" });
     const left = await settled(orgLead, ORG + "/lead");
     strictEqual(field(left, "allotted_usd"), 0, JSON.stringify(left));
     strictEqual(field(left, "headroom_usd"), 5);
+    // What's sent to it now reaches whoever made it, and the sender hears who.
+    const until = Date.now() + 20_000;
+    let sent: unknown;
+    do {
+      await new Promise((r) => setTimeout(r, 250));
+      const answer = await tool(person, "send", {
+        to: ORG + "/worker",
+        text: "Is the launch planned?",
+      });
+      sent = list(answer, "sent")[0];
+    } while (field(sent, "retired") === undefined && Date.now() < until);
+    strictEqual(field(sent, "retired"), ORG + "/worker", JSON.stringify(sent));
+    strictEqual(field(sent, "to"), ORG + "/lead");
+    const heard: unknown[] = [];
+    const says = (text: string): boolean =>
+      JSON.stringify(heard).includes(text);
+    do {
+      await new Promise((r) => setTimeout(r, 250));
+      const took = await tool(orgLead, "take_delivery", {});
+      const id = field(took, "delivery", "id");
+      if (id === undefined) continue;
+      heard.push(...list(field(took, "delivery"), "lines"));
+      await tool(orgLead, "ack_delivery", { id });
+    } while (
+      !(says("Is the launch planned?") && says("Move the launch to May.")) &&
+      Date.now() < until
+    );
+    ok(says("Move the launch to May."), JSON.stringify(heard));
+    const line = heard.find((l) =>
+      JSON.stringify(l).includes("Is the launch planned?"),
+    );
+    strictEqual(
+      field(line, "retired_mention", "login"),
+      ORG + "/worker",
+      JSON.stringify(heard),
+    );
   });
 
   void it("left no error in the serve's log, and kept every subrequest bound", async (t) => {
