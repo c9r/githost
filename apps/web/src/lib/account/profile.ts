@@ -39,6 +39,7 @@ import type {
   AgentSession,
   Compact,
   Goal,
+  GoalSpend,
   LedgerEntry,
   Runner,
   Usage,
@@ -48,6 +49,7 @@ import type { Services } from "../services/request";
 import type { AccountRepo } from "../users";
 import { orgRepos } from "./orgs";
 import { listRunners } from "./runners";
+import { goalOfKey } from "../sessions";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 
 const accountAccess = async (s: Services, on: string | null) => ({
@@ -321,6 +323,29 @@ export interface ShownCredential {
   readonly expiresAt: number | null;
 }
 
+/** One part of an agent's budget: whose, and what of it is left, in dollars. */
+export interface FundedRow {
+  /** A login; null for the people who gave it money directly. */
+  readonly by: string | null;
+  /** Its maker, rather than another agent or a person who funded it. */
+  readonly made: boolean;
+  readonly part: number;
+}
+
+/** Who paid for an agent, oldest first; empty when its maker alone paid. */
+function fundedOf(
+  funded: Budget.View["funded"],
+  makerId: number | null,
+  who: (id: number) => string,
+): FundedRow[] {
+  if (funded.every((f) => f.by === makerId)) return [];
+  return funded.map((f) => ({
+    by: f.by === null ? null : who(f.by),
+    made: f.by !== null && f.by === makerId,
+    part: f.part / 1_000_000,
+  }));
+}
+
 /** An agent's sessions as its page shows them, where auth lets the viewer read them. */
 export interface ProfileSessions {
   /** Newest first. */
@@ -332,6 +357,19 @@ export interface ProfileSessions {
   readonly budget: WebBudget | null;
   /** On the Sessions tab: the latest changes to its budget, newest first. */
   readonly ledger: readonly LedgerEntry[];
+  /**
+   * On the Sessions tab: what it spent on each goal its sessions were set on, most first, and with
+   * none (not said); null when the viewer may not read its budget.
+   */
+  readonly goals: {
+    readonly goals: readonly GoalSpend[];
+    readonly others: number;
+    readonly notSaid: number;
+  } | null;
+  /**
+   * On the Sessions tab: who its budget came from, oldest first, in dollars. Empty when its maker alone paid.
+   */
+  readonly funded: readonly FundedRow[];
   /** A session's id, to who renewed it, by login. */
   readonly renewedBy: ReadonlyMap<string, string>;
 }
@@ -443,7 +481,27 @@ function compactOf(live: Session.Detail | undefined): Compact {
   return { state: live.state, since: live.since, session: live.id };
 }
 
-function ledgerOf(e: Budget.Entry, who: (id: number) => string): LedgerEntry {
+/** Most goals the Sessions tab lists what it spent on. */
+const GOALS_LISTED = 10;
+
+/** auth's spend by goal, in dollars; a key that isn't a goal (none should be) counts as others. */
+function goalsOf(g: Session.Goals): NonNullable<ProfileSessions["goals"]> {
+  const usd = (n: number) => n / 1_000_000;
+  const goals = g.goals.flatMap((x) => {
+    const goal = goalOfKey(x.goal);
+    return goal === undefined
+      ? []
+      : [{ goal, spent: usd(x.microUsd), lastAt: x.lastAt }];
+  });
+  const listed = goals.reduce((sum, x) => sum + x.spent, 0);
+  return {
+    goals,
+    others: usd(g.total - g.notSaid) - listed,
+    notSaid: usd(g.notSaid),
+  };
+}
+
+function ledgerOf(e: Budget.Line, who: (id: number) => string): LedgerEntry {
   const usd = (n: number) => n / 1_000_000;
   return {
     id: String(e.id),
@@ -460,6 +518,14 @@ function ledgerOf(e: Budget.Entry, who: (id: number) => string): LedgerEntry {
     budget: e.budget === null ? null : usd(e.budget),
     spent: usd(e.spent),
     allotted: usd(e.allotted),
+    before:
+      e.before === null
+        ? null
+        : {
+            budget: e.before.budget === null ? null : usd(e.before.budget),
+            spent: usd(e.before.spent),
+            allotted: usd(e.before.allotted),
+          },
   };
 }
 
@@ -579,6 +645,7 @@ export async function agentProfile(
     feedRead,
     made,
     left,
+    spentOn,
   ] = await Promise.all([
     onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
     onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
@@ -651,6 +718,14 @@ export async function agentProfile(
           }),
         )
       : Promise.resolve(null),
+    // What it bought: its spend by goal, the Sessions tab's.
+    tab === "sessions"
+      ? unlessRefused(
+          onAccount(s, "auth goals", (a) =>
+            SessionClient.getUsageGoals(a, ref, { limit: GOALS_LISTED }),
+          ),
+        )
+      : Promise.resolve(null),
   ]);
   const chain = [...tree.chain];
   const kept =
@@ -677,6 +752,9 @@ export async function agentProfile(
       ...(e.by === null ? [] : [e.by]),
       ...(e.other === null ? [] : [e.other]),
     ]),
+    ...(tab === "sessions" && budget !== null
+      ? budget.funded.flatMap((f) => (f.by === null ? [] : [f.by]))
+      : []),
   ];
   const [who, repo, started] = await Promise.all([
     people(s, ids),
@@ -837,6 +915,11 @@ export async function agentProfile(
                 : sessionFrom(current, agent.login, loginOf).usage,
             budget: budget === null ? null : budgetFrom(budget.state),
             ledger: ledger.map((e) => ledgerOf(e, loginOf)),
+            goals: spentOn === null ? null : goalsOf(spentOn),
+            funded:
+              tab === "sessions" && budget !== null
+                ? fundedOf(budget.funded, tree.creatorId, loginOf)
+                : [],
             renewedBy: new Map(
               sessions.flatMap((d) =>
                 d.renewedBy === null

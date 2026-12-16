@@ -818,11 +818,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/mod",
     accepts: [service(["auth"], "mod-start")],
-    subrequests: 6,
     // Whether the organization's people may (1), the lander's grant (≤ 1), the goal's repository's
     // keeping (2), the owner's runner pick (1) and the runner's queue (1). With no budget of its own,
     // the one it spends from (1, and 1 more when it's passed on). An agent that picked it
     // (start: {assignee}), its chain (1).
+    subrequests: 9,
     summary:
       "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
   },
@@ -831,9 +831,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/moved",
     accepts: [service(["auth"], "runner-queue/moved")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "A runner moved the session (githost-session-moved): applied if its seq is newer. A move to asleep tells the agent's Inbox (POST /asleep).",
+      "A runner moved the session (githost-session-moved): applied if its seq is newer. A move to asleep tells the agent's Inbox (POST /asleep, 1); one asleep on its owner's Claude limit (`until`) also tells whoever made the agent (1), and its wakes wait till then.",
   },
   {
     aspect: "session",
@@ -880,6 +880,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 6,
     summary:
       "What one call to Claude used, as the engine read Claude's answer at its door, on its claim for this agent's container: the spend of an agent in githost's own container, on its newest such session, once per call, priced and written to the budget that let it go (`budgetId`, POST /claude/spend; or the one it spends from now), its own or one above it (POST /budget/below/spend, 1, and 1 for each it's passed on to). When that can't be reached, from the agent's queue until it has it.",
+  },
+  {
+    aspect: "usage",
+    method: "GET",
+    path: "/usage/goals",
+    accepts: [principal, service(FRONTS, "usage")],
+    subrequests: 1,
+    summary:
+      "The agent's spend by what its sessions were set on (goalKey): the top `limit` (10 when none is asked), the rest summed, and what it spent with no goal (not said). From each budget it has spent from (GET /budget/used, at most 6). Who may read its budget may read this (2).",
   },
   {
     aspect: "usage",

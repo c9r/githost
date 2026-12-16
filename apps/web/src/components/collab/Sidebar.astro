@@ -46,6 +46,8 @@ const Tag = top ? "div" : "aside";
 // Under the title the facts repeat the sidebar's: plain groups there, so each landmark is named once.
 const Sec = top ? "div" : "section";
 const list = (f: Parameters<typeof repoIssuesPath>[1]) => (pull ? repoPullsPath(repo, { state: "all", ...f }) : repoIssuesPath(repo, { state: "all", ...f }));
+// An issue's type (a pull request has none).
+const type = "type" in issue ? issue.type : undefined;
 const has = new Set(issue.labels.map((l) => l.name));
 const assigned = new Set(issue.assignees.map((a) => a.login));
 // An assigned agent reads by its own name ("builder-1"), as the timeline says it; its link and
@@ -98,6 +100,12 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       </details>
     )}
   </Sec>
+  {type !== undefined && (
+    <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-type")}>
+      <h2 id={id("side-type")} class="side-h">Type</h2>
+      <p class="small" title={type.description ?? undefined}>{type.name}</p>
+    </Sec>
+  )}
   <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-milestone")}>
     <h2 id={id("side-milestone")} class="side-h">Milestone</h2>
     {issue.milestone ? <p class="small"><a href={list({ milestone: String(issue.milestone.number) })}>{issue.milestone.title}</a></p> : <p class="muted small">No milestone</p>}

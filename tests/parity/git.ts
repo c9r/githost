@@ -803,7 +803,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api.ts:250",
     check: "CSRF check for cookie sessions.",
-    system: "apps/api/src/caller/caller.ts:31",
+    system: "apps/api/src/caller/caller.ts:35",
     anchor: "readonly principal: Principal | undefined;",
     status: "different",
     how: "[G-import-2] Moot and as strong: the system api reads only a Bearer Authorization header (caller.ts bearerOf); no cookie is ever a credential there, so a cross-site request carries no authority to forge.",
@@ -1247,7 +1247,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1737",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1756",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -1818,7 +1818,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/routes.ts:141",
     check: "per_page clamped to 1..100.",
-    system: "apps/repo/src/issues/issues-parse.ts:175",
+    system: "apps/repo/src/issues/issues-parse.ts:184",
     anchor: "if (limit < 1 || limit > MAX_PAGE)",
     status: "same",
     how: "[G-release-13] Refused rather than clamped.",
@@ -2163,7 +2163,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:201",
     check: "CI REST body capped at 1 MiB.",
-    system: "apps/api/src/rest/rest-ops.ts:499",
+    system: "apps/api/src/rest/rest-ops.ts:505",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "same",
     how: "",
@@ -2754,9 +2754,9 @@ const CI: readonly Row[] = [
     check:
       "a runner credential that fails to verify counts against the caller's IP limit (limitIp); 429 past it.",
     system: "apps/api/src/runner/runner-protocol.ts:124",
-    anchor: "return (await chargeVerify(call.env.AnonLimiter, ip))",
+    anchor: "return (await chargeVerify(call.env.VerifyLimiter, ip))",
     status: "same",
-    how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on AnonLimiter; past it, 429.",
+    how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on VerifyLimiter; past it, 429.",
     owner: "plat-mainfix",
   },
   {
@@ -2988,7 +2988,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:361",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:371",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2213",
+    system: "apps/auth/src/session/session-ops.ts:2285",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3094,7 +3094,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:64",
     check: "an agent can't fund itself.",
-    system: "apps/auth/src/budget/budget-ops.ts:532",
+    system: "apps/auth/src/budget/budget-ops.ts:600",
     anchor: "if (AccountOps.isSelf(access))",
     status: "same",
     how: "[G-ci-91] ",
@@ -3106,7 +3106,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/budget-routes.ts:68",
     check:
       "an agent funds only agents it made, out of its own headroom (allot first)",
-    system: "apps/auth/src/budget/budget-ops.ts:521",
+    system: "apps/auth/src/budget/budget-ops.ts:595",
     anchor: 'caller.opened.claims.acting.kind === "for"',
     status: "same",
     how: "[G-ci-92] SYSTEM also needs a full credential to fund (351).",
@@ -3117,9 +3117,8 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:85",
     check: "an owner of the org that owns the agent may fund it.",
-    system: "apps/auth/src/budget/budget-ops.ts:513",
-    anchor:
-      "async function requireFunder(access: Account.ContextAccess): Promise<number> {",
+    system: "apps/auth/src/budget/budget-ops.ts:563",
+    anchor: "async function requireFunder(",
     status: "different",
     how: "[G-ci-93] Stricter: requireFunder takes the person owner, the chain and site admins but not an owner of the org that owns the agent, who gets 403 where main let them fund it. No one gains funding power.",
     owner: "plat-md",
@@ -3129,7 +3128,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:5098",
     check: "a retired agent isn't funded (422)",
-    system: "apps/auth/src/budget/budget-ops.ts:558",
+    system: "apps/auth/src/budget/budget-ops.ts:629",
     anchor:
       'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
     status: "same",
@@ -3350,7 +3349,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:93",
     check:
       "Credential schemes: `Authorization: Bearer` and GitHub's `token <t>` both read.",
-    system: "apps/api/src/caller/caller.ts:48",
+    system: "apps/api/src/caller/caller.ts:53",
     anchor: "const bare = /^(?:Bearer|token)\\s+(\\S+)$/i.exec(header)?.[1];",
     status: "same",
     how: "[G-rest-1] Both read, any case, and HTTP Basic's password as the token (G-277).",
@@ -3375,7 +3374,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:153",
     check:
       "HTTP Basic `login:token`, with the login checked against the token's.",
-    system: "apps/api/src/caller/caller.ts:31",
+    system: "apps/api/src/caller/caller.ts:35",
     anchor: "readonly principal: Principal | undefined;",
     status: "different",
     how: "[G-rest-3] Moot and stricter: api never reads Basic, so `login:token` can't authenticate at all and the login-mismatch check has nothing to compare; `gh`/scripts using Basic are anonymous (404 on private repositories).",
@@ -3517,7 +3516,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:743",
     check:
       "Cookie-authenticated writes must be JSON and same-origin, else 403 cross-site.",
-    system: "apps/api/src/caller/caller.ts:31",
+    system: "apps/api/src/caller/caller.ts:35",
     anchor: "readonly principal: Principal | undefined;",
     status: "different",
     how: "[G-rest-15] Moot and as strong: api reads only the Authorization header and serves on api.<host>; a cookie is never a credential there, so a cross-site request carries no authority.",
@@ -3926,7 +3925,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "Request body over 100 MB (Content-Length) -> 413 before routing, in every mode.",
-    system: "apps/api/src/rest/rest-ops.ts:499",
+    system: "apps/api/src/rest/rest-ops.ts:505",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "different",
     how: "[G-rest-50] Stricter: every REST JSON body api reads (bodyOf) is read as it streams and refused 413 past 1 MiB (rest-http.ts MAX_BODY_BYTES), a declared Content-Length unread; main's general cap was 100 MB. Asset uploads and job logs stream apart under their own bounds, and the edge's zone Maximum Upload Size still caps everything in production.",
@@ -3938,7 +3937,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
-    system: "apps/api/src/rest/rest-ops.ts:501",
+    system: "apps/api/src/rest/rest-ops.ts:507",
     anchor: 'if (text.trim() === "") return {};',
     status: "same",
     how: '[G-rest-51] bodyOf reads no body (or only whitespace) as {}, as main /api/v3 did and gh\'s POST forks needs; anything else must parse as a JSON object, else 400 "Problems parsing JSON".',
@@ -4932,7 +4931,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:318",
     check:
       "GET /repos/:o/:r/branches/*branch needs contents:read; a missing branch gives 404.",
-    system: "apps/repo/src/refs/refs-ops.ts:830",
+    system: "apps/repo/src/refs/refs-ops.ts:826",
     anchor: 'message: "Branch not found",',
     status: "same",
     how: "[G-rest-135] api's GET branches/*branch (slashes plain or encoded) reaches the Repo's GET /refs/branches?name=, behind contents:read (refs-domain.ts routeRefs); a missing branch is 404 Branch not found.",
@@ -5696,7 +5695,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1588",
+    system: "apps/api/src/service.ts:1613",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

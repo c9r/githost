@@ -1,10 +1,11 @@
 // auth's token routes at an account, as the fakes answer them (src/rest/tokens-ops.ts): one token,
 // narrowed to acceptance/pin (501).
+import type * as Credential from "@githost/auth/credential";
 import type { Answer, Sent } from "./fakes.ts";
 
 const TOKEN_ID = "00000000-0000-4000-8000-0000000000aa";
 
-const TOKEN_VIEW = {
+const TOKEN_VIEW: Credential.TokenList["tokens"][number] = {
   accountId: 2 ** 40 + 1025,
   tokenId: TOKEN_ID,
   kind: "p",
@@ -28,9 +29,15 @@ const field = (value: unknown, key: string): unknown =>
     ? Reflect.get(value, key)
     : undefined;
 
+/** A body's `agentsOrg` as auth keeps it: an organization's id, or null for anything else. */
+const orgOf = (v: unknown): number | null => (typeof v === "number" ? v : null);
+
 function tokenAccount(s: Sent): Answer | undefined {
   if (s.path === "/tokens" && s.method === "GET")
-    return { status: 200, body: { tokens: [TOKEN_VIEW], more: true } };
+    return {
+      status: 200,
+      body: { tokens: [TOKEN_VIEW], more: true } satisfies Credential.TokenList,
+    };
   if (s.path === "/tokens" && s.method === "POST")
     return {
       status: 201,
@@ -40,13 +47,13 @@ function tokenAccount(s: Sent): Answer | undefined {
         view: {
           ...TOKEN_VIEW,
           name: "new",
-          agentsOrg: field(s.body, "agentsOrg") ?? null,
+          agentsOrg: orgOf(field(s.body, "agentsOrg")),
           expiresAt:
             field(field(s.body, "expires"), "kind") === "never"
               ? null
               : TOKEN_VIEW.expiresAt,
         },
-      },
+      } satisfies Credential.TokenCreated,
     };
   if (s.path.split("?")[0] === "/tokens/" + TOKEN_ID + "/agents")
     return {
@@ -57,7 +64,7 @@ function tokenAccount(s: Sent): Answer | undefined {
           { agentId: 2 ** 40 + 999_999, at: 1_700_000_000_001 },
         ],
         next: 2 ** 40 + 999_999,
-      },
+      } satisfies Credential.TokenAgents,
     };
   if (s.path.split("?")[0] === "/tokens/" + TOKEN_ID + "/runners")
     return {
@@ -78,7 +85,7 @@ function tokenAccount(s: Sent): Answer | undefined {
           },
         ],
         next: "0b",
-      },
+      } satisfies Credential.TokenRunners,
     };
   if (s.path === "/tokens/" + TOKEN_ID && s.method === "DELETE")
     return { status: 204, body: null };

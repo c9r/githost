@@ -33,6 +33,7 @@ import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesTypes from "./issues-types.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { MAX_TRACKING } from "../pulls/pulls.ts";
 import * as IssuesXref from "./issues-xref.ts";
@@ -353,6 +354,40 @@ function setAssignees(
 }
 
 /** Set or clear an issue's milestone (a live one), with a version and a timeline event. */
+/** An issue's type set (by name, held and enabled) or taken off (null), with GitHub's events. */
+function setIssueType(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  row: IssuesSql.IssueRow,
+  name: Issues.TypeRef | null,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const current =
+    row.typeId === null ? undefined : IssuesSql.selectHeldType(sql, row.typeId);
+  const next = name === null ? undefined : IssuesTypes.mustType(access, name);
+  if ((next?.typeId ?? null) === row.typeId) return;
+  IssuesSql.setType(sql, row.number, next?.typeId ?? null);
+  IssuesSql.update(sql, { number: row.number, updatedAt: now });
+  happened(
+    access,
+    acting,
+    row,
+    {
+      event:
+        next === undefined
+          ? "issue_type_removed"
+          : row.typeId === null
+            ? "issue_type_added"
+            : "issue_type_changed",
+      typeName: next?.name ?? null,
+      fromName: current?.name ?? null,
+    },
+    next === undefined ? "issues.untyped" : "issues.typed",
+    now,
+  );
+}
+
 function setMilestone(
   access: Repo.ContextAccess,
   acting: Issues.Acting | null,
@@ -680,6 +715,8 @@ function openIssue(
       const row = mustIssueRow(access, number);
       if (create.milestone !== undefined && create.milestone !== null)
         setMilestone(access, acting, row, create.milestone, now);
+      if (create.type !== undefined && create.type !== null && row.isPull === 0)
+        setIssueType(access, acting, row, create.type, now);
       if (create.labels !== undefined && create.labels.length > 0)
         setLabels(
           access,
@@ -781,8 +818,18 @@ function promoteItem(
       {
         repoId: context.entity.repoId,
         number: row.number,
-        title: row.title,
         isPull: false,
+        said: {
+          title: row.title,
+          sentence:
+            "Promoted " +
+            name +
+            ' "' +
+            item +
+            '" to #' +
+            String(child.number) +
+            ".",
+        },
       },
       now,
       { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) },
@@ -850,10 +897,13 @@ function applyIssueEdit(
     if (
       (patch.labels !== undefined ||
         patch.assignees !== undefined ||
-        patch.milestone !== undefined) &&
+        patch.milestone !== undefined ||
+        patch.type !== undefined) &&
       !triage
     )
-      forbidden("labels, assignees and milestones need triage access");
+      forbidden("labels, assignees, milestones and types need triage access");
+    if (patch.type !== undefined && row.isPull !== 0)
+      invalid("a pull request has no issue type");
     if (patch.state === "open" && row.state === "closed")
       mayReopen(access, row);
     const changes: { [key: string]: Events.Json } = {};
@@ -951,6 +1001,14 @@ function applyIssueEdit(
         acting,
         mustIssueRow(access, edit.number),
         patch.milestone,
+        now,
+      );
+    if (patch.type !== undefined)
+      setIssueType(
+        access,
+        acting,
+        mustIssueRow(access, edit.number),
+        patch.type,
         now,
       );
     if (patch.labels !== undefined)
@@ -1083,8 +1141,6 @@ interface CommentPost {
   readonly number: number;
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
-  /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
-  readonly reach?: Issues.ReachChoices;
   /** Every agent it tells hears it at its next pause, and none wakes for it: a hook's. */
   readonly waits?: boolean;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
@@ -1107,11 +1163,7 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
-    const reach = IssuesReach.judgeReach(
-      post.mentions,
-      post.reach ?? new Map(),
-      mayReachNow(acting),
-    );
+    const reach = IssuesReach.judgeReach(post.mentions, mayReachNow(acting));
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,
@@ -2221,6 +2273,7 @@ export type {
   StateChange,
 };
 export {
+  happened,
   setAssignees,
   placeOnBoard,
   checkOpen,

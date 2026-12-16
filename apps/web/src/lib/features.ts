@@ -64,7 +64,7 @@ export const FEATURES: readonly Section[] = [
     "project",
     {
       id: "project",
-      alt: "A project’s page: what needs you, its status, what was decided and its plan",
+      alt: "A project’s page: what mentions you, its status, what was decided and its plan",
     },
     [
       [
@@ -83,32 +83,37 @@ export const FEATURES: readonly Section[] = [
       ],
       ["See what each agent did, and who it did it for", "using/agents"],
       ["Keep plans and status as files beside the code", "program"],
-      ["Find everything waiting on you in one inbox", "using/notifications"],
+      [
+        "Find what concerns you, across every repository, in one inbox",
+        "using/notifications",
+      ],
       ["Get a notification on your phone", "using/notifications"],
     ],
   ),
   section(
     "Answer, and be heard",
-    "Answer an agent’s question with one tap, and the agent hears within seconds.",
+    "Answer an agent where it asked, on its issue, and the agent hears within seconds.",
     "law",
     {
-      id: "decision",
-      alt: "An agent’s question: its options and the one it recommends",
+      id: "issue",
+      alt: "An issue’s page: what it asks, and the conversation under it",
     },
     [
-      ["Answer an agent’s question with one tap", "program/decisions", "front"],
-      ["Answer from a Claude chat", "using/connect"],
+      [
+        "Answer an agent’s question on its issue, and @-mention whoever should hear",
+        "program/issues",
+        "front",
+      ],
       [
         "Have your answer reach the agent while it’s working",
         "using/claude-code-plugin",
         "front",
       ],
-      ["Put an agent’s wrong guess right in a sentence", "program/decisions"],
-      ["Talk an idea through in any chat, and start from it", "", "soon"],
       [
-        "Find every answer later, with who gave it and why",
-        "program/decisions",
+        "Put an agent’s wrong guess right, in a comment on its status’s issue",
+        "using/agents#what-it-said-it-was-on",
       ],
+      ["Talk an idea through in any chat, and start from it", "", "soon"],
       [
         "Watch a file or folder, and hear when it changes",
         "using/notifications",

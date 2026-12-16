@@ -1725,30 +1725,30 @@ async function restoreOwned(
  */
 async function requireOwnerReader(
   access: Account.ContextAccess,
-): Promise<void> {
-  if (AccountOps.isSelf(access)) return;
+): Promise<OwnerReader> {
+  if (AccountOps.isSelf(access)) return "self";
   const { context } = access;
   const principal = AccountOps.principalOf(access);
+  // A person, by hand or through their connector, which acts as them.
   if (
     context.entity.type !== "Organization" ||
     principal === undefined ||
-    principal.kind !== "user"
+    principal.kind === "agent"
   )
     throw forbidden();
-  const token = await signService({
-    keys: context.env.SERVICE_KEYS,
-    purpose: "members",
-    aud: ["repo"],
-    acting: { for: principal.id },
-    rid: access.rid,
-  });
-  const which = await TenantClient.membersWhich(
-    { TenantDomain: context.env.TenantDomain, token },
-    { tenantId: context.entity.accountId },
-    { ids: [principal.id] },
+  const standing = await AccountOps.orgStandingOf(
+    access,
+    context.entity.accountId,
+    principal.id,
   );
-  if (!which.members.includes(principal.id)) throw forbidden();
+  if (!standing.member) throw forbidden();
+  return standing;
 }
+
+/** Who reads an owner's agents: the owner itself, or a member of its organization, and whether an owner. */
+type OwnerReader =
+  | "self"
+  | { readonly owner: boolean; readonly member: boolean };
 
 /** GET /agents?after=&limit=: a page of the owner's agents by name. */
 async function listAgents(
@@ -1850,13 +1850,27 @@ async function listTree(
   const under = underText === null ? null : Number(underText);
   if (under !== null && (!Number.isSafeInteger(under) || under <= 0))
     throw invalid("under: an account id");
-  const me = AccountOps.principalOf(access)?.id;
-  if (
+  const principal = AccountOps.principalOf(access);
+  const me = principal?.id;
+  const reader =
     under === null ||
     me === undefined ||
     (me !== under && !AgentsSql.isBelow(context.sql, under, me))
-  )
-    await requireOwnerReader(access);
+      ? await requireOwnerReader(access)
+      : null;
+  // Whether the caller may start one, as StopOps.standingOf would judge it, from what's read here.
+  const mayStart = (r: AgentsSql.InTree): boolean => {
+    if (principal === undefined) return false;
+    if (principal.kind === "agent")
+      return AgentsSql.isBelow(context.sql, r.accountId, principal.id);
+    if (reader === "self") return true;
+    if (reader === null) return false;
+    // A connector acts for a person, never as an organization's owner.
+    return (
+      (reader.owner && principal.kind === "user") ||
+      (reader.member && r.top === principal.id)
+    );
+  };
   const depthText = params.get("depth");
   const depth = depthText === null ? TREE_DEPTH : Number(depthText);
   if (!Number.isSafeInteger(depth) || depth < 1 || depth > MAX_TREE_DEPTH)
@@ -1886,7 +1900,15 @@ async function listTree(
         )?.goal ?? null;
       return one === undefined
         ? []
-        : [{ ...one, depth: r.depth, children: r.children, goal }];
+        : [
+            {
+              ...one,
+              depth: r.depth,
+              children: r.children,
+              goal,
+              mayStart: mayStart(r),
+            },
+          ];
     }),
     next: rows.length > limit ? (page.at(-1)?.path ?? null) : null,
   };

@@ -1914,6 +1914,31 @@ describe("goal and role", () => {
     expect(await guideText()).toBe("Lead it better.");
   });
 
+  it("a start keeps its last session's goal unless given one, resumed or afresh", async () => {
+    await world();
+    const stopped = async (): Promise<void> => {
+      const live = await inAccount(
+        AGENT,
+        (c) => SessionSql.selectLive(c.sql, AGENT)?.id ?? "",
+      );
+      await move(moveOf(live, 1, "running"));
+      await move(moveOf(live, 2, "ended", { why: "stopped" }));
+    };
+    const goalNow = async (): Promise<unknown> =>
+      await inAccount(AGENT, (c) => SessionSql.selectLive(c.sql, AGENT)?.goal);
+    await started({ goal: { repo: "mona/site", number: 7 } });
+    await stopped();
+    await started({ resume: true, goal: null });
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 7 });
+    await stopped();
+    await started({ resume: true, goal: { repo: "mona/site", number: 9 } });
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 9 });
+    await stopped();
+    // Started again afresh, as a failed start is restarted: the goal it had.
+    await started({ goal: null });
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 9 });
+  });
+
   it("a resumed session keeps its role, read again; a start afresh has none", async () => {
     await world();
     const stopped = async (): Promise<void> => {
@@ -2464,6 +2489,202 @@ describe("a wake its runner refused", () => {
     await move(moveOf(id, 8, "running"));
     await move(moveOf(id, 9, "asleep", refused));
     expect(await heard()).toHaveLength(2);
+  });
+});
+
+describe("a session asleep on its owner's Claude limit", () => {
+  it("isn't woken before the limit resets, is woken by githost then, and its maker hears each wait", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const until = Date.now() + 1_000;
+    await move(moveOf(id, 2, "asleep", { until }));
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      waitsUntil: until,
+      wakeRefused: null,
+    });
+    // Asleep as any other: its Inbox is told. But nothing it's sent wakes it before then.
+    const told = (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter(
+      (s) => s.path === "/asleep",
+    );
+    expect(told).toHaveLength(1);
+    expect(await wakeCheck({})).toEqual({ wake: false, why: "waiting" });
+    const heard = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
+        (s) => JSON.stringify(s.body).includes("usage limit"),
+      );
+    const notices = await heard();
+    expect(notices).toMatchObject([{ path: "/deliver" }]);
+    expect(JSON.stringify(notices[0])).toMatch(
+      /"title":"mona\/scout is waiting on its owner's Claude usage limit until \d{4}-\d\d-\d\d \d\d:\d\d UTC, and carries on by itself then"/,
+    );
+    const before = (await jobs()).length;
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await jobs()).slice(before)).toMatchObject([
+      { spec: { kind: "wake", session: id, by: "mona/scout" } },
+    ]);
+    // The wait stays until it runs, which is it back at work.
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      waitsUntil: until,
+      wokenBy: AGENT,
+    });
+    expect(await wakeCheck({})).toMatchObject({ wake: true });
+    // The limit holds still: it sleeps on it again, and its maker hears the new time.
+    await move(moveOf(id, 3, "running"));
+    expect(await newest()).toMatchObject({ waitsUntil: null });
+    await move(moveOf(id, 4, "asleep", { until: Date.now() + 60_000 }));
+    expect(await heard()).toHaveLength(2);
+    // Said again while it waits (a report repeated), it's no new wait.
+    await move(moveOf(id, 5, "asleep", { until: Date.now() + 60_000 }));
+    expect(await heard()).toHaveLength(2);
+    // A time past, or a why, is no wait.
+    await move(moveOf(id, 6, "running"));
+    await move(moveOf(id, 7, "asleep", { until: Date.now() - 1 }));
+    expect(await newest()).toMatchObject({ waitsUntil: null });
+    await move(moveOf(id, 8, "running"));
+    await move(
+      moveOf(id, 9, "asleep", { why: "failed: x", until: Date.now() + 60_000 }),
+    );
+    expect(await newest()).toMatchObject({
+      waitsUntil: null,
+      wakeRefused: "failed: x",
+    });
+  });
+});
+
+describe("a session's moments, for its supervisors", () => {
+  /** The moments the agent's stream holds for its home, oldest first. */
+  const moments = async (): Promise<unknown[]> =>
+    await inAccount(AGENT, (context) =>
+      context.sql
+        .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+        .toArray()
+        .map((r): unknown => JSON.parse(r.event))
+        .filter((e) => Reflect.get(Object(e), "type") === "account/session")
+        .map((e) => {
+          const read = (name: string): unknown => Reflect.get(Object(e), name);
+          return {
+            moment: read("moment"),
+            why: read("why"),
+            until: read("until"),
+            detail: read("detail"),
+          };
+        }),
+    );
+  const toMaker = async (): Promise<string[]> =>
+    (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
+      .filter((s) => s.path === "/deliver")
+      .map((s) =>
+        String(
+          Reflect.get(Object(Reflect.get(Object(s.body), "subject")), "title"),
+        ),
+      );
+
+  it("are its start, a wait, being back at work, a failure said once while it lasts, and its end", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await move(moveOf(id, 2, "asleep"));
+    await move(moveOf(id, 3, "running"));
+    const until = Date.now() + 60_000;
+    await move(moveOf(id, 4, "asleep", { until }));
+    await move(moveOf(id, 5, "running"));
+    const failed = { why: "failed: its last turn failed: API Error: 400 away" };
+    await move(moveOf(id, 6, "asleep", failed));
+    // While it lasts, its session says so, in the runner's own words.
+    expect(await newest()).toMatchObject({
+      failed: { why: "turn", detail: "API Error: 400 away" },
+    });
+    await move(moveOf(id, 7, "running"));
+    // Woken, it's refused: running, then asleep with why. While it's refused, nothing more is said.
+    await move(
+      moveOf(id, 8, "asleep", { why: "failed: githost couldn't run it" }),
+    );
+    await move(moveOf(id, 9, "running"));
+    await move(
+      moveOf(id, 10, "asleep", { why: "failed: githost couldn't run it" }),
+    );
+    // Woken, a turn goes through and it sleeps plainly: back at work.
+    await move(moveOf(id, 11, "running"));
+    await move(moveOf(id, 12, "asleep"));
+    expect(await newest()).toMatchObject({ failed: null });
+    await move(moveOf(id, 13, "ended", { why: "stopped" }));
+    const plain = { why: null, until: null, detail: null };
+    expect(await moments()).toEqual([
+      { moment: "started", ...plain },
+      { moment: "waiting", why: "limit", until, detail: null },
+      { moment: "resumed", ...plain },
+      {
+        moment: "failed",
+        why: "turn",
+        until: null,
+        detail: "API Error: 400 away",
+      },
+      { moment: "resumed", ...plain },
+      { moment: "ended", why: "stopped", until: null, detail: null },
+    ]);
+    expect(await toMaker()).toEqual([
+      expect.stringContaining(
+        "mona/scout is waiting on its owner's Claude usage limit until",
+      ),
+      "mona/scout is back at work",
+      "mona/scout couldn't be woken: its last turn failed: API Error: 400 away",
+      "mona/scout is back at work",
+    ]);
+  });
+
+  it("are a start that failed, or an end nobody asked for, and its maker hears", async () => {
+    await world();
+    const id = await started();
+    await move(
+      moveOf(id, 1, "ended", { why: "failed: every container is in use" }),
+    );
+    expect(await moments()).toEqual([
+      {
+        moment: "failed",
+        why: "start",
+        until: null,
+        detail: "every container is in use",
+      },
+    ]);
+    expect(await toMaker()).toEqual([
+      "mona/scout couldn't start: every container is in use",
+    ]);
+    const second = await started();
+    await move(moveOf(second, 1, "running"));
+    await move(moveOf(second, 2, "ended", { why: "ended on the runner" }));
+    expect((await moments()).slice(1)).toEqual([
+      { moment: "started", why: null, until: null, detail: null },
+      {
+        moment: "ended",
+        why: "runner-lost",
+        until: null,
+        detail: "ended on the runner",
+      },
+    ]);
+    expect((await toMaker()).slice(1)).toEqual([
+      "mona/scout stopped without being asked: ended on the runner",
+    ]);
+    // Its runner refuses a wake: failed, said once.
+    const third = await started();
+    await move(moveOf(third, 1, "running"));
+    await move(moveOf(third, 2, "asleep"));
+    await move(moveOf(third, 3, "running"));
+    await move(
+      moveOf(third, 4, "asleep", { why: "failed: the disk is nearly full" }),
+    );
+    expect((await moments()).slice(3)).toEqual([
+      { moment: "started", why: null, until: null, detail: null },
+      {
+        moment: "failed",
+        why: "wake-refused",
+        until: null,
+        detail: "the disk is nearly full",
+      },
+    ]);
   });
 });
 
@@ -3159,6 +3380,22 @@ describe("retention", () => {
     expect(await counted()).toBe(200);
     // A later session's own token reports it late too.
     expect(await fromSession("later", "old")).toBe(200);
+    // Its last word was "working", but it has ended: it isn't working (sh-sysdog's break-it run).
+    await inAccount(AGENT, (c) => {
+      c.sql.exec(
+        "UPDATE Session SET activity = 'working', activitySince = 0 WHERE accountId = ? AND id = ?",
+        AGENT,
+        "old",
+      );
+    });
+    const ended = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/old",
+      null,
+    );
+    expect(field(ended.body, "usage")).toMatchObject({ activity: "idle" });
     await inAccount(AGENT, (c) => {
       for (let i = 0; i < Session.KEEP_SESSIONS; i++)
         endedSession(c, "kept-" + String(i), 10 + i);

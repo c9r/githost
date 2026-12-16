@@ -166,6 +166,22 @@ const tokensOut = (t: Session.ModelTokens) => ({
 });
 
 /** A session in main's shape (sessions-routes.ts sessionOut), its people by login. */
+/** A session's failure as it's answered; absent from an auth older than it, as none. */
+function failedOut(
+  f:
+    | {
+        readonly why: string;
+        readonly detail: string | null;
+        readonly at: number;
+      }
+    | null
+    | undefined,
+): { why: string; detail: string | null; at: string } | null {
+  return f === null || f === undefined
+    ? null
+    : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -220,6 +236,9 @@ function sessionOut(
     ended_at: iso(s.endedAt),
     ended_why: s.endedWhy,
     unheard_since: iso(s.unheardAt),
+    // Absent from an auth older than them: none.
+    waiting_until: iso(s.waitsUntil ?? null),
+    failed: failedOut(s.failed),
     role: s.guide?.role ?? null,
     guide:
       s.guide === null
@@ -742,10 +761,7 @@ const LEDGER_PAGE = 30;
 const MAX_LEDGER_PAGE = 100;
 
 /** A ledger row in main's shape (budget-sql.ts entryOut), its people by login. */
-function entryOut(
-  e: Budget.Entry,
-  login: (id: number | null) => string | null,
-) {
+function entryOut(e: Budget.Line, login: (id: number | null) => string | null) {
   return {
     id: e.id,
     at: new Date(e.at).toISOString(),
@@ -766,8 +782,24 @@ function entryOut(
     budget_usd: e.budget === null ? null : usd(e.budget),
     spent_usd: usd(e.spent),
     allotted_usd: usd(e.allotted),
+    // The state before a change that isn't a spend: what a set moved the budget from, what a return
+    // added to spent. Null for a spend and the oldest row kept.
+    before:
+      e.before === null
+        ? null
+        : {
+            budget_usd: e.before.budget === null ? null : usd(e.before.budget),
+            spent_usd: usd(e.before.spent),
+            allotted_usd: usd(e.before.allotted),
+          },
   };
 }
+
+/** Who its budget came from, oldest first: the agent that gave each part, or null for people. */
+const fundedOut = (
+  funded: Budget.View["funded"],
+  login: (id: number | null) => string | null,
+) => funded.map((f) => ({ by: login(f.by), usd: usd(f.part) }));
 
 /**
  * The agent's budget, spend and allotments, with a page of its ledger, newest first, Link-paged by
@@ -792,7 +824,11 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
   });
   const named: Named = await namedByIds(reads(call.env.directory), [
     ...new Set(
-      view.ledger.flatMap((e) => [e.by, e.other].filter((x) => x !== null)),
+      [
+        ...view.ledger.flatMap((e) => [e.by, e.other]),
+        ...view.funded.map((f) => f.by),
+        view.spendsFrom,
+      ].filter((x) => x !== null),
     ),
   ]);
   const nameOf = (id: number | null): string | null =>
@@ -807,6 +843,8 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
     },
     runs_out_at: iso(runsOutAt(view, Date.now())),
     low_since: iso(view.lowAt),
+    funded_by: fundedOut(view.funded, nameOf),
+    spends_from: nameOf(view.spendsFrom),
     ledger: view.ledger.map((e) => entryOut(e, nameOf)),
   });
   if (view.next !== null) {
@@ -943,6 +981,37 @@ async function usageRoute(call: RestCall, agent: string): Promise<Response> {
   });
 }
 
+/**
+ * What the agent spent on each goal its sessions were set on, as `owner/name#12` or
+ * `owner/name:path`, the top `per_page` (10, at most 50), the rest summed, and what it spent with no
+ * goal (`not_said_usd`): auth's GET /usage/goals (1), which decides who may read.
+ */
+async function usageGoalsRoute(
+  call: RestCall,
+  agent: string,
+): Promise<Response> {
+  if (call.request.method !== "GET") throw notAllowed();
+  const text = call.url.searchParams.get("per_page");
+  const limit = text === null ? null : Number(text);
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1))
+    throw fail(422, "per_page is how many goals to list, 1 to 50");
+  const r = await resolve(call, agent, false);
+  const g = await SessionClient.getUsageGoals(access(call, r), ref(r), {
+    limit,
+  });
+  return json({
+    goals: g.goals.map((x) => ({
+      goal: x.goal,
+      spent_usd: usd(x.microUsd),
+      first_at: iso(x.firstAt),
+      last_at: iso(x.lastAt),
+    })),
+    others_usd: usd(g.others),
+    not_said_usd: usd(g.notSaid),
+    total_usd: usd(g.total),
+  });
+}
+
 const notAllowed = (): HttpError =>
   new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
 
@@ -1001,4 +1070,5 @@ export {
   sessionsRoute,
   stopRoute,
   usageRoute,
+  usageGoalsRoute,
 };

@@ -131,7 +131,7 @@ export async function treePage(
 }
 
 /** Which of the page's goals' repositories the viewer reads, lower-cased: one read, or none. */
-async function goalsRead(
+export async function goalsRead(
   s: Services,
   agents: readonly { readonly goal: string | null }[],
 ): Promise<ReadonlySet<string>> {

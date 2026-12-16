@@ -33,6 +33,13 @@ export interface IssueQuery {
   readonly labels: readonly (readonly string[])[];
   /** no:label: none carried. */
   readonly noLabel: boolean;
+  /**
+   * parent-issue: `owner/name#n`, a sub-issue of that issue: its repository (a sub-issue is in its
+   * parent's, so the search reads that one alone) and its number; null for none.
+   */
+  readonly parent: { readonly repo: string; readonly number: number } | null;
+  /** type: an issue type's name (type:issue and type:pr are `kind`); null for none. */
+  readonly issueType: string | null;
   /** repo: `owner/name`; null for none. */
   readonly repo: string | null;
   /** is:merged (true) or is:unmerged (false); undefined for either. */
@@ -62,7 +69,8 @@ const TOKEN = /"[^"]*"(?=\s|$)|[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
 
 /**
  * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:unmerged, is:issue,
- * is:pr and is:draft, state:open and state:closed, type:issue and type:pr (gh's spellings), author:, assignee:, review-requested:, mentions:, commenter: and involves:
+ * is:pr and is:draft, state:open and state:closed, type:issue and type:pr (gh's spellings), type:
+ * with any other name (an issue type's), parent-issue:owner/name#n (its repository is repo:'s), author:, assignee:, review-requested:, mentions:, commenter: and involves:
  * (a login or @me; author:@me is `filter`), no:assignee, label: (a name, quoted when it has
  * spaces, or names joined by commas for any of them) and no:label, repo:, draft:,
  * comments:, and updated:, created:, closed: and merged: (GitHub's ranges: >n, >=n, <n, <=n,
@@ -85,6 +93,8 @@ export function issueQuery(
   let involves: string | null = null;
   const labels: string[][] = [];
   let noLabel = false;
+  let parent: IssueQuery["parent"] = null;
+  let issueType: string | null = null;
   let repo: string | null = null;
   let merged: boolean | undefined;
   let draft: boolean | undefined;
@@ -140,7 +150,14 @@ export function issueQuery(
     )
       labels.push(labelsOf(quoted) ?? []);
     else if (k === "repo" && /^[\w.-]+\/[\w.-]+$/.test(raw)) repo = raw;
-    else if (k === "comments" && rangeOf(raw, countOf) !== undefined)
+    else if (k === "parent-issue" && PARENT.test(raw)) {
+      const [, of = "", n = ""] = PARENT.exec(raw) ?? [];
+      parent = { repo: of, number: Number(n) };
+    } else if (k === "type" && raw.trim() !== "" && raw.length <= 64) {
+      // An issue type is an issue's.
+      issueType = raw.trim();
+      kind = "issue";
+    } else if (k === "comments" && rangeOf(raw, countOf) !== undefined)
       comments = rangeOf(raw, countOf);
     else if (k === "updated" && rangeOf(raw, dayOf) !== undefined)
       updated = rangeOf(raw, dayOf);
@@ -152,6 +169,8 @@ export function issueQuery(
       mergedAt = rangeOf(raw, dayOf);
     else ignored.push(t);
   }
+  // A sub-issue is in its parent's repository: parent-issue: names the one repo: reads.
+  if (parent !== null && repo === null) repo = parent.repo;
   return {
     words: words.length > 0 ? words.join(" ") : null,
     state,
@@ -166,6 +185,8 @@ export function issueQuery(
     involves,
     labels,
     noLabel,
+    parent,
+    issueType,
     repo,
     merged,
     draft,
@@ -197,7 +218,14 @@ function narrows(k: string, v: string): readonly (readonly [string, string])[] {
           ["kind", "pull"],
           ["is:merged", v],
         ];
-      return v === "draft" ? [["draft", "true"]] : [];
+      if (v === "draft") return [["draft", "true"]];
+      // Any other type: is an issue type's name, an issue's alone.
+      return k === "type"
+        ? [
+            ["kind", "issue"],
+            ["issue-type", v],
+          ]
+        : [];
     case "label":
     case "no":
     case "repo":
@@ -229,6 +257,9 @@ function labelsOf(v: string): string[] | undefined {
     ? undefined
     : names;
 }
+
+/** parent-issue:'s value: `owner/name#n`. */
+const PARENT = /^([\w.-]+\/[\w.-]+)#([1-9]\d{0,15})$/;
 
 /** A person's login, or an agent's `owner/name`. */
 const LOGIN = /^[a-z\d](?:[a-z\d-]*[a-z\d])?(?:\/[\w.-]+)?$/i;
