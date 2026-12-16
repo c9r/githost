@@ -537,8 +537,8 @@ function notAllowed(context: Account.Context, runner: Runner.Val): Runner.Pick {
     why: "not-allowed",
     message:
       type === "Organization"
-        ? `${runner.name} is a computer of ${login}'s, and only whoever registered it, and those they add on its page, may start agents on it`
-        : `${runner.name} is ${login}'s computer, and only ${login}, and those ${login} adds on its page, may start agents on it`,
+        ? `${runner.name} is a computer of ${login}'s, and only whoever registered it, and those they add, may start agents on it. To let this one, whoever registered it adds it by name on the computer's page`
+        : `${runner.name} is ${login}'s computer, and only ${login}, and those ${login} adds, may start agents on it. To let this one, ${login} adds it by name on the computer's page`,
   };
 }
 
