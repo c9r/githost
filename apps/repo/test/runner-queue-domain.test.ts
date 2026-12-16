@@ -914,6 +914,7 @@ describe("a container runner", () => {
 
   const takeAs = async (): Promise<unknown> =>
     Reflect.get(Object(await ok(CN, "POST", "/jobs/take", seal)), "job");
+  const idOf = (job: unknown): string => String(Reflect.get(Object(job), "id"));
 
   it("is made by its first job, for that agent alone, and boots its container", async () => {
     const f = await fresh(CN);
@@ -969,11 +970,11 @@ describe("a container runner", () => {
     await later(5_000);
     await later(10_000);
     expect(f.boots.length).toBe(3);
-    const job = Object(await takeAs());
+    const job = await takeAs();
     // Held: nothing to ask for until its lease lapses.
     await later(60_000);
     expect(f.boots.length).toBe(3);
-    await ok(CN, "POST", "/jobs/" + String(job.id) + "/ack", seal, {
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, {
       ok: true,
       native_id: "n",
     });
@@ -997,8 +998,8 @@ describe("a container runner", () => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
     await later(0);
-    const job = Object(await takeAs());
-    await ok(CN, "POST", "/jobs/" + String(job.id) + "/ack", seal, {
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, {
       ok: true,
       native_id: "n",
     });

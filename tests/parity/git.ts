@@ -2731,7 +2731,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/auth/src/runner/runner-ops.ts:334",
+    system: "apps/auth/src/runner/runner-ops.ts:348",
     anchor: "): Promise<Runner.Verified> {",
     status: "different",
     how: "[G-ci-60] The check is the system's (auth's verifyRunner takes only kind `n`, this version, this account), and the runner protocol isn't served yet (api's routeRunner answers 404 except the CI log route), so nothing a bad credential could reach is open. Fails closed; no agent session can run until it's wired.",
@@ -2743,7 +2743,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4098",
     check:
       "verifyRunner: hash matches a runner row that isn't revoked; owner isn't a Bot and isn't revoked.",
-    system: "apps/auth/src/runner/runner-ops.ts:343",
+    system: "apps/auth/src/runner/runner-ops.ts:357",
     anchor: "throw badCredentials();",
     status: "same",
     how: "[G-ci-61] SYSTEM also refuses a retired owner (293).",
@@ -2767,7 +2767,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:192",
     check:
       'only a person registers, lists or changes runners; an agent gets 403 "only people own agents".',
-    system: "apps/auth/src/runner/runner-ops.ts:125",
+    system: "apps/auth/src/runner/runner-ops.ts:131",
     anchor:
       'if (entity.type === "Bot") throw forbidden("An agent holds no runners");',
     status: "same",
@@ -2780,7 +2780,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:246",
     check:
       "org runners: a member reads, an owner changes; a site admin bypasses both.",
-    system: "apps/auth/src/runner/runner-ops.ts:149",
+    system: "apps/auth/src/runner/runner-ops.ts:155",
     anchor: 'const among = role === "owner" ? which.owners : which.members;',
     status: "different",
     how: "[G-ci-64] Stricter: no site-administrator bypass, so a site admin's GET or DELETE on an org's runner gets 403 where main allowed it.",
@@ -2791,7 +2791,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:4046",
     check: "addRunner refuses a Bot or revoked owner.",
-    system: "apps/auth/src/runner/runner-ops.ts:155",
+    system: "apps/auth/src/runner/runner-ops.ts:161",
     anchor:
       "function requireLiveOwner(context: Account.Context): Account.Val {",
     status: "same",
@@ -5701,7 +5701,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1003",
+    system: "apps/api/src/service.ts:1009",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",
