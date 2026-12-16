@@ -10,7 +10,7 @@ use crate::util::{now, record, stamp};
 use crate::{disk, ended, sweep};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -147,6 +147,8 @@ pub struct Runner {
     git_http: ureq::Agent,
     last_report: Mutex<i64>,
     warnings: Mutex<Vec<String>>,
+    /// Sessions asleep here that githost still takes for running (`tell_asleep`).
+    untold: Mutex<BTreeSet<String>>,
     /// The helpers' address once bound.
     helper: Mutex<String>,
     /// Sessions githost has live that can't be resumed here, to report as ended (with why).
@@ -355,6 +357,7 @@ impl Runner {
             git_http,
             last_report: Mutex::new(0),
             warnings: Mutex::default(),
+            untold: Mutex::default(),
             helper: Mutex::default(),
             unresumable: Mutex::default(),
             transcript_at: Mutex::default(),
@@ -405,6 +408,39 @@ impl Runner {
                 eprintln!("githostd: {w}");
                 self.warnings.lock().unwrap().push(w);
                 false
+            }
+        }
+    }
+
+    /// Whether a session sleeps here that githost still takes for running. One woken or ended since
+    /// isn't owed: its job's answer says where it stands.
+    fn owes_word(&self) -> bool {
+        let untold = self.untold.lock().unwrap().clone();
+        self.sessions()
+            .iter()
+            .any(|s| s.state == "asleep" && untold.contains(&s.session))
+    }
+
+    /// Tell githost a session is asleep, if it hasn't heard: once its memory is saved, because from
+    /// then on its container may go, and its disk with it. What fails, the next tick does again.
+    /// Called with the agent's lock held.
+    fn tell_asleep(&self, session: &str) {
+        if !self.untold.lock().unwrap().contains(session) || !self.save() {
+            return;
+        }
+        match self.api.state(session, "asleep", None) {
+            Ok(()) => {
+                self.untold.lock().unwrap().remove(session);
+            }
+            Err(e) => {
+                // It has no such session, and won't have: there's nobody to tell.
+                if e.contains("githost answered 404") {
+                    self.untold.lock().unwrap().remove(session);
+                }
+                record(
+                    &self.home,
+                    json!({ "warning": format!("telling githost {session} is asleep: {e}") }),
+                );
             }
         }
     }
@@ -1074,6 +1110,7 @@ impl Runner {
         };
         let l = self.launch(&s, told)?;
         let native = self.claude.wake(&s.native, &l)?;
+        self.untold.lock().unwrap().remove(&session);
         self.with_state(|st| {
             if let Some(x) = st.sessions.get_mut(&session) {
                 x.cut = false;
@@ -1293,29 +1330,26 @@ impl Runner {
                 if s.state == "running" && !alive && !launching {
                     let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
                     self.upload_transcript(&s, false);
+                    // Before its state changes: the container ends when nothing runs and githost
+                    // has been told so.
+                    self.untold.lock().unwrap().insert(s.session.clone());
                     self.with_state(|st| {
                         if let Some(x) = st.sessions.get_mut(&s.session) {
                             x.state = "asleep".into();
                         }
                     });
-                    // Asleep, its container may go, and its disk with it. So it isn't until it's
-                    // saved: the next tick finds it as this one did and tries again.
-                    if !self.save() {
-                        self.with_state(|st| {
-                            if let Some(x) = st.sessions.get_mut(&s.session) {
-                                x.state = "running".into();
-                            }
-                        });
-                        continue;
-                    }
-                    let _ = self.api.state(&s.session, "asleep", None);
+                    self.tell_asleep(&s.session);
                     record(
                         &self.home,
                         json!({ "session": s.session, "agent": s.agent.login, "state": "asleep", "swept": swept }),
                     );
                     continue;
                 }
+                if s.state == "asleep" && !alive {
+                    self.tell_asleep(&s.session);
+                }
                 if s.state == "asleep" && alive {
+                    self.untold.lock().unwrap().remove(&s.session);
                     self.with_state(|st| {
                         if let Some(x) = st.sessions.get_mut(&s.session) {
                             x.state = "running".into();
@@ -1412,7 +1446,14 @@ impl Runner {
 
     pub fn report(&self) {
         *self.last_report.lock().unwrap() = now();
-        let mut sessions: Vec<serde_json::Value> = self.sessions().iter().map(|s| json!({ "session": s.session, "agent": s.agent.login, "native_id": s.native.session_id, "state": s.state })).collect();
+        let untold = self.untold.lock().unwrap().clone();
+        // One whose sleep githost hasn't heard of isn't said to be asleep here either: it may not be
+        // saved yet.
+        let state = |s: &Session| match untold.contains(&s.session) {
+            true => "running".to_string(),
+            false => s.state.clone(),
+        };
+        let mut sessions: Vec<serde_json::Value> = self.sessions().iter().map(|s| json!({ "session": s.session, "agent": s.agent.login, "native_id": s.native.session_id, "state": state(s) })).collect();
         let gone: Vec<serde_json::Value> = std::mem::take(&mut *self.unresumable.lock().unwrap());
         sessions.extend(gone.iter().cloned());
         let mut folders: Vec<serde_json::Value> = self
@@ -1786,6 +1827,7 @@ impl Runner {
                     // Nothing to do, and nothing came while it waited: the container can go.
                     if self.cfg.container.is_some()
                         && self.running() == 0
+                        && !self.owes_word()
                         && jobs.iter().all(|j| j.is_finished())
                     {
                         break;

@@ -3,6 +3,7 @@
 // agent's and keeps everything in memory, so it outlives the agent's containers as githost does.
 //
 //   POST /test/job {…}     queue a job
+//   POST /test/disk-away {away}   the memory's storage fails, or works again
 //   GET  /test/state       what it has been told and holds
 import { createServer, type IncomingMessage } from "node:http";
 import { startStub } from "../../../plugins/githost/test/stub.ts";
@@ -20,6 +21,8 @@ const acks: Record<string, unknown> = {};
 const states: { session: string; state: string; saves: number }[] = [];
 const reports: unknown[] = [];
 const disk = new Map<string, Buffer>();
+/** The saved memory's storage answers 503, as while githost is away. */
+let diskAway = false;
 const transcripts = new Map<string, Buffer>();
 /** Every credential the container sent, by where it sent it. */
 const sent = { runner: new Set<string>(), claude: new Set<string>(), disk: new Set<string>() };
@@ -55,6 +58,10 @@ createServer((req, res) => {
         usage: mcp.usage.length,
         sent: { runner: [...sent.runner], claude: [...sent.claude], disk: [...sent.disk] },
       });
+    if (path === "/test/disk-away") {
+      diskAway = (JSON.parse((await body(req)).toString()) as { away: boolean }).away;
+      return json({});
+    }
     if (path === "/test/job") {
       jobs.push(JSON.parse((await body(req)).toString()) as Job);
       return json({});
@@ -78,6 +85,7 @@ createServer((req, res) => {
     }
     if (path.startsWith("/disk/")) {
       sent.disk.add(cred);
+      if (diskAway) return json({ error: "away" }, 503);
       const name = path.slice("/disk/".length);
       if (req.method === "PUT") {
         disk.set(name, await body(req));
