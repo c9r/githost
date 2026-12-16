@@ -3013,7 +3013,10 @@ const CASES: readonly Case[] = [
               ? undefined
               : method === "DELETE"
                 ? { status: 204, body: null }
-                : { status: 200, body: { key: { addedBy: 101, addedAt: 0 } } },
+                : {
+                    status: 200,
+                    body: { key: { kind: "key", addedBy: 101, addedAt: 0 } },
+                  },
         });
         await call(w, method, path, {
           auth: "Bearer " + w.accounts.person.token,
