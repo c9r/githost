@@ -84,6 +84,8 @@ interface UserView {
   readonly givenAt: number;
   readonly until: number | null;
   readonly mayPassOn: boolean;
+  /** When it last sent a request with the key; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
 }
 
 /** A key one agent was given, for a list of all it has: where it goes, and who gave it when. */
@@ -113,6 +115,8 @@ interface KeyView {
   /** Who last changed where it may go, or the key itself, and when. */
   readonly changedBy: number;
   readonly changedAt: number;
+  /** When anyone last sent a request with it; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
   readonly users: readonly UserView[];
 }
 
@@ -125,6 +129,7 @@ interface KeyRow {
   readonly where: KeyPlace.Place;
   /** As a key's view has it: a change by name names it. */
   readonly version: number;
+  readonly lastUsedAt: number | null;
   /** The first LISTED_USERS it was given to, and how many there are in all. */
   readonly users: readonly UserView[];
   readonly userCount: number;
@@ -196,6 +201,48 @@ interface Use extends KeyPlace.Request {
   /** The key's id. */
   readonly key: string;
 }
+
+/** Who asked to use a key: an agent, or a CI job by its id. */
+interface UsedBy {
+  readonly kind: "agent" | "job";
+  readonly id: number;
+}
+
+/** One use to write in the record: `why` null for one sent, else what the refusal said. */
+interface UseRecord {
+  readonly number: number;
+  readonly by: UsedBy;
+  readonly host: string;
+  readonly call: string;
+  readonly why: string | null;
+}
+
+/**
+ * The record of use, a row an hour for each who, host and call: how many were sent and refused, and when
+ * the last was. `call`: the place's name for it, or the method and path asked for.
+ */
+interface Used {
+  readonly by: UsedBy;
+  readonly hour: number;
+  readonly host: string;
+  readonly call: string;
+  readonly sent: number;
+  readonly refused: number;
+  readonly lastAt: number;
+  readonly lastSentAt: number | null;
+  readonly why: string | null;
+}
+
+/** GET /keys/:number/uses: latest first. `after`: ask again with ?after= for the next page; null at the end. */
+interface UsedAnswer {
+  readonly uses: readonly Used[];
+  readonly after: string | null;
+}
+
+/** Rows in one page of the record. */
+const USED_PAGE = 100;
+/** How long the record keeps a row: 90 days. */
+const KEEP_USED_MS = 90 * 24 * 3_600_000;
 
 /** Most uses one question asks about: the requests of a container's that wait on it together. */
 const MAX_USES = 32;
@@ -310,12 +357,18 @@ export type {
   JobBody,
   JobUseBody,
   UseVerdict,
+  Used,
+  UsedAnswer,
+  UsedBy,
+  UseRecord,
   UserRef,
   UserVal,
   UserView,
 };
 export {
   CLAUDE_HOST,
+  KEEP_USED_MS,
+  USED_PAGE,
   LISTED_USERS,
   MAX_ABOUT,
   MAX_HELD,

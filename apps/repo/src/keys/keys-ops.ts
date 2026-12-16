@@ -31,33 +31,42 @@ const notFound = (): HttpError =>
 const idOf = (context: Keys.Context, number: number): string =>
   KeyPlace.formatKeyId({ scope: Keys.keysName(context.ref), number });
 
-const userView = (user: Keys.UserVal): Keys.UserView => ({
-  agentId: user.agentId,
-  ownerId: user.ownerId,
-  fromId: user.fromId === 0 ? null : user.fromId,
-  givenBy: user.givenBy,
-  givenAt: user.givenAt,
-  until: user.until,
-  mayPassOn: user.mayPassOn,
-});
+const userView =
+  (lastSent: ReadonlyMap<number, number>) =>
+  (user: Keys.UserVal): Keys.UserView => ({
+    agentId: user.agentId,
+    ownerId: user.ownerId,
+    fromId: user.fromId === 0 ? null : user.fromId,
+    givenBy: user.givenBy,
+    givenAt: user.givenAt,
+    until: user.until,
+    mayPassOn: user.mayPassOn,
+    lastUsedAt: lastSent.get(user.agentId) ?? null,
+  });
 
 const viewOf = (
   context: Keys.Context,
   key: Keys.Val,
   users: readonly Keys.UserVal[],
-): Keys.View => ({
-  id: idOf(context, key.number),
-  number: key.number,
-  name: key.name,
-  about: key.about,
-  where: key.place,
-  version: key.version,
-  savedBy: key.savedBy,
-  savedAt: key.savedAt,
-  changedBy: key.changedBy,
-  changedAt: key.changedAt,
-  users: users.map(userView),
-});
+): Keys.View => {
+  const lastSent = KeysSql.selectLastSent(context.sql, key.number);
+  return {
+    id: idOf(context, key.number),
+    number: key.number,
+    name: key.name,
+    about: key.about,
+    where: key.place,
+    version: key.version,
+    savedBy: key.savedBy,
+    savedAt: key.savedAt,
+    changedBy: key.changedBy,
+    changedAt: key.changedAt,
+    lastUsedAt:
+      KeysSql.selectKeysLastSent(context.sql, key.number).get(key.number) ??
+      null,
+    users: users.map(userView(lastSent)),
+  };
+};
 
 /** Who the call is for: the person or agent Repo let manage keys, or the agent the engine names. */
 function actingFor(access: Keys.ContextAccess): number {
@@ -250,6 +259,7 @@ async function seal(
 function list(access: Keys.ContextAccess): Keys.Answer {
   const { context } = access;
   const users = KeysSql.selectFirstUsers(context.sql, Keys.LISTED_USERS);
+  const lastSent = KeysSql.selectKeysLastSent(context.sql);
   return {
     canSave: canSeal(context.env.KEYS_PUBLIC_KEYS),
     keys: KeysSql.selectKeys(context.sql).map((key) => {
@@ -261,7 +271,9 @@ function list(access: Keys.ContextAccess): Keys.Answer {
         about: key.about,
         where: key.place,
         version: key.version,
-        users: first.map(userView),
+        lastUsedAt: lastSent.get(key.number) ?? null,
+        // The list says when the key was last used, not each agent: the key's own page does.
+        users: first.map(userView(new Map())),
         userCount: first[0]?.count ?? 0,
       };
     }),
@@ -634,6 +646,92 @@ function misplaced(
  */
 async function use(
   access: Keys.ContextAccess,
+  body: Keys.UseBody,
+): Promise<Keys.UseAnswer> {
+  const answer = await answerUses(access, body);
+  record(
+    access.context,
+    { kind: "agent", id: actingFor(access) },
+    body.uses,
+    answer,
+    Date.now(),
+  );
+  return answer;
+}
+
+/** What the record of use calls a request: method and path, cut to a length a row can keep. */
+const asLabel = (asked: Keys.Use): string =>
+  (asked.method + " " + asked.path).slice(0, 200);
+
+/**
+ * Write each answer in the record of use, sent or refused, for a key that's here: one about a key that
+ * isn't says nothing anybody could read. Its row is the hour's, by who, host and call.
+ */
+function record(
+  context: Keys.Context,
+  by: Keys.UsedBy,
+  uses: readonly Keys.Use[],
+  { answers }: Keys.UseAnswer,
+  now: number,
+): void {
+  const { sql, storage } = context;
+  const records: Keys.UseRecord[] = [];
+  uses.forEach((asked, i) => {
+    const answer = answers[i];
+    const id = KeyPlace.parseKeyId(asked.key);
+    if (
+      answer === undefined ||
+      id === undefined ||
+      id.scope !== Keys.keysName(context.ref)
+    )
+      return;
+    const key = KeysSql.selectKey(sql, { number: id.number });
+    if (key === undefined) return;
+    const verdict = answer.may ? KeyPlace.judge(key.place, asked) : undefined;
+    records.push({
+      number: id.number,
+      by,
+      host: asked.host,
+      call: (verdict?.may === true ? verdict.call : null) ?? asLabel(asked),
+      why: answer.may ? null : answer.message,
+    });
+  });
+  if (records.length > 0)
+    storage.transactionSync(() => {
+      KeysSql.recordUses(sql, records, now, now - Keys.KEEP_USED_MS);
+    });
+}
+
+/** GET /keys/:number/uses?after=: the record of one key, latest first, a page at a time. */
+function used(
+  access: Keys.ContextAccess,
+  ref: Keys.Ref,
+  after: string | null,
+): Keys.UsedAnswer {
+  const { sql } = access.context;
+  if (KeysSql.selectKey(sql, ref) === undefined) throw notFound();
+  const parts = after === null ? null : /^(\d{1,16})\.(\d{1,16})$/.exec(after);
+  if (parts === null && after !== null)
+    throw invalid("after: a page's end, as the last page gave it");
+  const rows = KeysSql.selectUsed(
+    sql,
+    ref,
+    parts === null ? null : { at: Number(parts[1]), row: Number(parts[2]) },
+    Keys.USED_PAGE + 1,
+  );
+  const page = rows.slice(0, Keys.USED_PAGE);
+  const end = page.at(-1)?.cursor;
+  return {
+    uses: page.map((r) => r.used),
+    after:
+      rows.length > Keys.USED_PAGE && end !== undefined
+        ? String(end.at) + "." + String(end.row)
+        : null,
+  };
+}
+
+async function answerUses(
+  access: Keys.ContextAccess,
   { uses }: Keys.UseBody,
 ): Promise<Keys.UseAnswer> {
   const { context } = access;
@@ -755,6 +853,16 @@ function endJob(access: Keys.ContextAccess, jobId: number): void {
  */
 function jobUse(
   access: Keys.ContextAccess,
+  body: Keys.JobUseBody,
+  now: number,
+): Keys.UseAnswer {
+  const answer = answerJobUses(access, body, now);
+  record(access.context, { kind: "job", id: body.job }, body.uses, answer, now);
+  return answer;
+}
+
+function answerJobUses(
+  access: Keys.ContextAccess,
   { job, uses }: Keys.JobUseBody,
   now: number,
 ): Keys.UseAnswer {
@@ -783,6 +891,7 @@ function jobUse(
 }
 
 export {
+  used,
   change,
   endJob,
   jobUse,
