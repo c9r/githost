@@ -115,6 +115,11 @@ interface RefWrite {
   readonly countsAs: Reach.CountsAs | null;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
+  /**
+   * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
+   * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
+   */
+  readonly choosesDefault?: boolean | undefined;
   /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
   readonly hook?: string | undefined;
   /**

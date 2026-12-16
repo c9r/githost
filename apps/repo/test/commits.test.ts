@@ -186,6 +186,25 @@ async function first(w: World): Promise<Commits.Committed> {
 }
 
 describe("POST /commits", () => {
+  it("makes an empty repository's first branch its default for an administrator, and for nobody else", async () => {
+    const after = (by: ReturnType<typeof owner>) =>
+      withCollab(async (base) => {
+        const w = world(base);
+        await CommitsOps.commitFiles(w.access, by, {
+          branch: "trunk",
+          expect: null,
+          message: "Start\n",
+          edits: [edit("README.md", "# web\n")],
+        });
+        return w.access.context.entity.defaultBranch;
+      });
+    expect(await after(owner())).toBe("trunk");
+    expect(await after({ ...owner(), role: "write" })).toBe("main");
+    expect(await after({ ...owner(), refs: [["refs/heads/trunk"]] })).toBe(
+      "main",
+    );
+  });
+
   it("makes the first commit of an empty repository, then one on it against the file's base", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
