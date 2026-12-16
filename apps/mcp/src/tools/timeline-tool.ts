@@ -133,6 +133,7 @@ async function whoseOf(
         { accountId: home },
         {
           under: below,
+          // Null is auth's default, TREE_DEPTH (agents-ops.ts), which the description says: 4.
           depth: depth ?? null,
           after: str(a, "agents_after") ?? null,
           limit: AGENTS_AT_ONCE,
