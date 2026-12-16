@@ -273,6 +273,8 @@ async function react(
     readonly payload: Record<string, unknown>;
     readonly changed: Changed | null;
     readonly work: Record<number, PushedWorkList> | undefined;
+    /** What one hook sees beside `payload`, by its index (SandboxEventInput.each). */
+    readonly each?: Record<string, Record<string, unknown>> | undefined;
   },
 ): Promise<CheckedReaction[]> {
   if (hooks.length === 0) return [];
@@ -552,6 +554,8 @@ export {
   againAt,
   eventPolicies as policies,
   messageOf,
+  nothing,
+  react,
   receiveEvent,
   TRIES,
 };
