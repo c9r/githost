@@ -1,0 +1,402 @@
+// A backup's copy in a bucket: `pnpm backup upload` puts a whole backup folder (backup.ts's
+// backupAll) into an R2 or S3 bucket, and `pnpm backup download` brings one back out for
+// restore-all. The layout, under each instance's host name (docs/selfhost/backup.md, "Keep a copy in
+// a bucket"):
+//
+//   <host>/index.json                        the backups, newest first, each with the githost SHA
+//                                            that wrote it; written last, so an entry is a whole copy
+//   <host>/backups/<UTC stamp>-<sha12>/…     the tables, accounts, backup.json, files.json and
+//                                            verify.json of one backup
+//   <host>/packs/<owner>/<name>/<pack>       git packs, each stored once: a pack never changes
+//
+// A deploy reads only index.json to check that a recent verified backup exists.
+import { createHash, createHmac } from "node:crypto";
+import {
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
+
+/** Where a copy is kept: what upload and download need of a bucket. */
+export interface Target {
+  /** The object's size, or null when there is none. */
+  head(key: string): Promise<number | null>;
+  put(key: string, file: string): Promise<void>;
+  getJson<T>(key: string): Promise<T | null>;
+  putJson(key: string, value: unknown): Promise<void>;
+  /** Write the object to `file`; returns its size. */
+  download(key: string, file: string, size?: number): Promise<number>;
+}
+
+/** One backup in a host's index.json. */
+export interface IndexEntry {
+  at: string;
+  /** The githost commit (40 hex) the instance ran when the backup was taken. */
+  sha: string;
+  /** Its folder in the bucket, under the host: `backups/<stamp>-<sha12>`. */
+  dir: string;
+  verified: boolean;
+  repositories: number;
+  failed: number;
+}
+
+/** Each file of a backup and where it lies in the bucket (files.json). */
+interface FileList {
+  sha: string;
+  at: string;
+  files: { path: string; key: string; size: number }[];
+}
+
+/** An S3 API endpoint (R2's included), signed with signature version 4. */
+export interface S3Config {
+  endpoint: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  /** "auto" for R2. */
+  region?: string;
+}
+
+/**
+ * A bucket over the S3 API. The payload is sent unsigned so a pack streams from disk rather than
+ * being held whole. A 5xx or a dropped connection is tried again, up to five times; every request
+ * has a time limit of a minute plus a second for each 64 KiB it carries.
+ */
+export function s3Target(config: S3Config): Target {
+  const region = config.region ?? "auto";
+  const base = config.endpoint.replace(/\/$/, "");
+  const hmac = (k: Buffer | string, s: string): Buffer =>
+    createHmac("sha256", k).update(s).digest();
+  const encodeKey = (k: string): string =>
+    k
+      .split("/")
+      .map((s) =>
+        encodeURIComponent(s).replace(
+          /[!'()*]/g,
+          (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
+        ),
+      )
+      .join("/");
+
+  async function send(
+    method: "GET" | "HEAD" | "PUT",
+    key: string,
+    body?: { stream: () => Readable; size: number; type?: string },
+    bytes = body?.size ?? 0,
+  ): Promise<Response> {
+    const url = new URL(`${base}/${config.bucket}/${encodeKey(key)}`);
+    for (let attempt = 1; ; attempt++) {
+      const now = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
+      const day = now.slice(0, 8);
+      const headers: Record<string, string> = {
+        host: url.host,
+        "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+        "x-amz-date": now,
+      };
+      if (body !== undefined) {
+        headers["content-length"] = String(body.size);
+        if (body.type !== undefined) headers["content-type"] = body.type;
+      }
+      const names = Object.keys(headers).sort();
+      const canonical = [
+        method,
+        url.pathname,
+        "",
+        names.map((n) => `${n}:${headers[n]}\n`).join(""),
+        names.join(";"),
+        "UNSIGNED-PAYLOAD",
+      ].join("\n");
+      const scope = `${day}/${region}/s3/aws4_request`;
+      const toSign = [
+        "AWS4-HMAC-SHA256",
+        now,
+        scope,
+        createHash("sha256").update(canonical).digest("hex"),
+      ].join("\n");
+      const key4 = hmac(
+        hmac(hmac(hmac(`AWS4${config.secretAccessKey}`, day), region), "s3"),
+        "aws4_request",
+      );
+      const signature = createHmac("sha256", key4).update(toSign).digest("hex");
+      const sent: Record<string, string> = {};
+      for (const n of names) if (n !== "host") sent[n] = headers[n]!;
+      sent.authorization = `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}`;
+      try {
+        const init: RequestInit & { duplex?: "half" } = {
+          method,
+          headers: sent,
+          signal: AbortSignal.timeout(60_000 + Math.ceil(bytes / 65536) * 1000),
+        };
+        if (body !== undefined) {
+          init.body = Readable.toWeb(
+            body.stream(),
+          ) as ReadableStream<Uint8Array>;
+          init.duplex = "half";
+        }
+        const r = await fetch(url, init);
+        if (r.status >= 500 && attempt < 5) {
+          await r.arrayBuffer();
+          throw new Error(`${method} ${key}: ${r.status}`);
+        }
+        return r;
+      } catch (e) {
+        if (attempt >= 5) throw e;
+        await new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
+      }
+    }
+  }
+
+  const refused = async (r: Response, what: string): Promise<never> => {
+    throw new Error(`${what}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  };
+
+  return {
+    async head(key) {
+      const r = await send("HEAD", key);
+      if (r.status === 404) return null;
+      if (r.status !== 200) return refused(r, `HEAD ${key}`);
+      return Number(r.headers.get("content-length"));
+    },
+    async put(key, file) {
+      const size = statSync(file).size;
+      const r = await send("PUT", key, {
+        stream: () => createReadStream(file),
+        size,
+      });
+      if (r.status !== 200) await refused(r, `PUT ${key}`);
+      await r.arrayBuffer();
+    },
+    async getJson<T>(key: string): Promise<T | null> {
+      const r = await send("GET", key);
+      if (r.status === 404) {
+        await r.arrayBuffer();
+        return null;
+      }
+      if (r.status !== 200) return refused(r, `GET ${key}`);
+      return (await r.json()) as T;
+    },
+    async putJson(key, value) {
+      const bytes = Buffer.from(JSON.stringify(value, null, 2) + "\n");
+      const r = await send("PUT", key, {
+        stream: () => Readable.from([bytes]),
+        size: bytes.length,
+        type: "application/json",
+      });
+      if (r.status !== 200) await refused(r, `PUT ${key}`);
+      await r.arrayBuffer();
+    },
+    async download(key, file, size) {
+      // A body that drops partway is fetched again whole, not only a refused request.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const r = await send("GET", key, undefined, size ?? 0);
+          if (r.status !== 200) return await refused(r, `GET ${key}`);
+          mkdirSync(dirname(file), { recursive: true });
+          await pipeline(
+            Readable.fromWeb(r.body as WebReadableStream),
+            createWriteStream(file),
+          );
+          const got = statSync(file).size;
+          if (size !== undefined && got !== size)
+            throw new Error(`GET ${key}: ${got} bytes, expected ${size}`);
+          return got;
+        } catch (e) {
+          if (attempt >= 5) throw e;
+          await new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
+        }
+      }
+    },
+  };
+}
+
+/** Run `each` over `items`, `width` at a time. */
+async function pool<T>(
+  items: T[],
+  width: number,
+  each: (t: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: width }, async () => {
+      while (next < items.length) await each(items[next++]!);
+    }),
+  );
+}
+
+function* files(root: string): Generator<string> {
+  for (const e of readdirSync(root, { withFileTypes: true })) {
+    const p = join(root, e.name);
+    if (e.isDirectory()) yield* files(p);
+    else if (e.isFile()) yield p;
+  }
+}
+
+export interface Uploaded {
+  entry: IndexEntry;
+  packsSent: number;
+  packsHeld: number;
+  others: number;
+  bytes: number;
+}
+
+/**
+ * Put a whole backup folder into `target` under `host`. Every repository the backup lists as done
+ * is checked with `verify` first (backup.ts's verifyExport), and nothing is sent unless all are
+ * whole. Packs already in the bucket at the same size aren't sent again. The index entry is
+ * written last; uploading the same backup again replaces its entry.
+ */
+export async function upload(
+  dir: string,
+  host: string,
+  sha: string,
+  target: Target,
+  verify: (dir: string) => Promise<string[]>,
+): Promise<Uploaded> {
+  if (!/^[0-9a-f]{40}$/.test(sha))
+    throw new Error(`a backup's version is a 40-hex commit, not ${sha}`);
+  const backup = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as {
+    at: string;
+    done: string[];
+    failed: unknown[];
+  };
+  const bad: string[] = [];
+  for (const name of backup.done) {
+    const p = await verify(join(dir, ...name.split("/")));
+    if (p.length > 0) bad.push(`${name}: ${p.join("; ")}`);
+  }
+  if (bad.length > 0)
+    throw new Error(
+      `${bad.length} repositories don't verify, so nothing was uploaded:\n${bad.join("\n")}`,
+    );
+
+  const prefix = `backups/${backup.at.replace(/[-:]|\.\d{3}/g, "")}-${sha.slice(0, 12)}`;
+  const packOf = (rel: string): string | undefined =>
+    backup.done.find((n) => rel.startsWith(`${n}/objects/packs/`));
+  const listed: FileList["files"] = [];
+  const out = { packsSent: 0, packsHeld: 0, others: 0, bytes: 0 };
+  await pool([...files(dir)], 8, async (file) => {
+    const path = relative(dir, file).split(sep).join("/");
+    const size = statSync(file).size;
+    const repo = packOf(path);
+    if (repo !== undefined) {
+      const key = `${host}/packs/${repo}/${path.slice(`${repo}/objects/packs/`.length)}`;
+      listed.push({ path, key, size });
+      if ((await target.head(key)) === size) {
+        out.packsHeld++;
+        return;
+      }
+      await target.put(key, file);
+      out.packsSent++;
+    } else {
+      const key = `${host}/${prefix}/${path}`;
+      listed.push({ path, key, size });
+      await target.put(key, file);
+      out.others++;
+    }
+    out.bytes += size;
+  });
+  listed.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+  await target.putJson(`${host}/${prefix}/files.json`, {
+    sha,
+    at: backup.at,
+    files: listed,
+  } satisfies FileList);
+  await target.putJson(`${host}/${prefix}/verify.json`, {
+    at: new Date().toISOString(),
+    repositories: backup.done.length,
+    problems: {},
+  });
+
+  const entry: IndexEntry = {
+    at: backup.at,
+    sha,
+    dir: prefix,
+    verified: true,
+    repositories: backup.done.length,
+    failed: backup.failed.length,
+  };
+  const index = (await target.getJson<{ backups: IndexEntry[] }>(
+    `${host}/index.json`,
+  )) ?? { backups: [] };
+  index.backups = [entry, ...index.backups.filter((e) => e.dir !== prefix)];
+  await target.putJson(`${host}/index.json`, index);
+  return { entry, ...out };
+}
+
+export interface Downloaded {
+  entry: IndexEntry;
+  fetched: number;
+  held: number;
+  bytes: number;
+  repositories: string[];
+}
+
+/**
+ * Bring a backup out of `target` into `dir`: the newest verified one without failures, or the one
+ * whose folder is `chosen`. A file already in `dir` at its size is kept, so an interrupted download
+ * resumes. Every repository is checked with `verify` after; restore it on githost `entry.sha`.
+ */
+export async function download(
+  host: string,
+  dir: string,
+  target: Target,
+  verify: (dir: string) => Promise<string[]>,
+  chosen?: string,
+): Promise<Downloaded> {
+  const index = await target.getJson<{ backups: IndexEntry[] }>(
+    `${host}/index.json`,
+  );
+  if (index === null) throw new Error(`${host} has no backups in this bucket`);
+  const entry =
+    chosen === undefined
+      ? index.backups.find((e) => e.verified && e.failed === 0)
+      : index.backups.find((e) => e.dir === chosen);
+  if (entry === undefined)
+    throw new Error(
+      chosen === undefined
+        ? `${host} has no verified backup without failures`
+        : `${host} has no backup ${chosen}`,
+    );
+  const list = await target.getJson<FileList>(
+    `${host}/${entry.dir}/files.json`,
+  );
+  if (list === null)
+    throw new Error(
+      `${host}/${entry.dir} has no files.json, so it can't be read back`,
+    );
+  const out = { fetched: 0, held: 0, bytes: 0 };
+  await pool(list.files, 8, async (f) => {
+    const file = join(dir, ...f.path.split("/"));
+    if (existsSync(file) && statSync(file).size === f.size) {
+      out.held++;
+      return;
+    }
+    out.bytes += await target.download(f.key, file, f.size);
+    out.fetched++;
+  });
+  const repositories = [
+    ...new Set(
+      list.files
+        .map((f) => /^([^/]+\/[^/]+)\/contents\.json$/.exec(f.path)?.[1])
+        .filter((n): n is string => n !== undefined),
+    ),
+  ];
+  const bad: string[] = [];
+  for (const r of repositories) {
+    const p = await verify(join(dir, ...r.split("/")));
+    if (p.length > 0) bad.push(`${r}: ${p.join("; ")}`);
+  }
+  if (bad.length > 0)
+    throw new Error(
+      `${bad.length} repositories don't verify:\n${bad.join("\n")}`,
+    );
+  return { entry, ...out, repositories };
+}
