@@ -890,14 +890,14 @@ describe("the runners a token registered", () => {
       { ownerId: ACCOUNTS.org, runnerId: orgs.id, name: "ci" },
     ].sort((a, b) => (a.runnerId < b.runnerId ? -1 : 1));
     expect((await list(seal)).body).toEqual({
-      runners: want.map((r) => ({ ...r, at: expect.any(Number) })),
+      runners: want.map((r) => ({ ...r, at: expect.any(Number) as unknown })),
       next: null,
     });
     const first = await list(seal, "?limit=1");
     const next = text(first.body, "next");
     expect(next).toBe(want[0]?.runnerId);
     expect((await list(seal, "?limit=1&after=" + next)).body).toEqual({
-      runners: [{ ...want[1], at: expect.any(Number) }],
+      runners: [{ ...want[1], at: expect.any(Number) as unknown }],
       next: null,
     });
     // The token is over and its runners aren't: that's what the list is for.
