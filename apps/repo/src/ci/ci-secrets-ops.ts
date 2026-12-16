@@ -263,20 +263,20 @@ function deleteSecret(context: Repo.Context, rawName: string): void {
 }
 
 /**
- * The secrets a job gets, opened: those it names, or (null: the file doesn't say which) every one.
+ * The secrets a job gets, opened: those it names, or ("all": its file doesn't say which) every one.
  * One that doesn't open here is logged and left out. Only for a run of the repository's own code
  * (ci-dispatch-ops.ts), which the caller asked.
  */
 async function secretsFor(
   context: Repo.Context,
-  names: readonly string[] | null,
+  names: readonly string[] | "all",
 ): Promise<Readonly<Record<string, string>>> {
   const out: Record<string, string> = {};
   for (const { name, value } of CiSecretsSql.selectSealed(
     context.sql,
     MAX_SECRETS,
   )) {
-    if (names !== null && !names.includes(name)) continue;
+    if (names !== "all" && !names.includes(name)) continue;
     const opened = await open(context, value);
     if (opened === null) {
       console.error(

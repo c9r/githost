@@ -300,7 +300,7 @@ describe("Actions secrets (/ci/secrets)", () => {
         PW: "hunter2",
       });
       expect(await CiSecretsOps.secretsFor(c, [])).toEqual({});
-      expect(await CiSecretsOps.secretsFor(c, null)).toEqual({
+      expect(await CiSecretsOps.secretsFor(c, "all")).toEqual({
         OTHER: "x",
         PW: "hunter2",
       });

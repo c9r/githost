@@ -26,8 +26,8 @@ CREATE TABLE ci_plans (
 --   running    it reported
 --   stopping   over, its container not yet stopped: it keeps its place until it is
 --   over
--- `needs` and `secrets` are what the planner said when it was ready (`secrets` null: it reads them
--- without saying which). A run's rows outlive it, cut to what a partial re-run needs of them.
+-- `needs` and `secrets` are what the planner said when it was ready: the names it reads, none until
+-- then, or the JSON string "all", written when the file reads them without saying which. A run's rows outlive it, cut to what a partial re-run needs of them.
 CREATE TABLE ci_job_plans (
   job_id INTEGER PRIMARY KEY,
   run_id INTEGER NOT NULL,
@@ -37,7 +37,7 @@ CREATE TABLE ci_job_plans (
   late INTEGER NOT NULL DEFAULT 0,
   phase TEXT NOT NULL CHECK (phase IN ('waiting', 'group', 'place', 'starting', 'running', 'stopping', 'over')),
   needs TEXT NOT NULL DEFAULT '{}',
-  secrets TEXT,
+  secrets TEXT NOT NULL DEFAULT '[]',
   continues INTEGER NOT NULL DEFAULT 0,
   outputs TEXT NOT NULL DEFAULT '{}',
   -- When it got its place; when its container was first asked for; when to ask again, or to try its

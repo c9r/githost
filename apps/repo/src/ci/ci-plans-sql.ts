@@ -140,7 +140,7 @@ function clearTries(sql: SqlStorage, runId: number): void {
 function dropRun(sql: SqlStorage, runId: number): void {
   sql.exec("DELETE FROM ci_plans WHERE run_id = ?", runId);
   sql.exec(
-    "UPDATE ci_job_plans SET needs = '{}', secrets = NULL WHERE run_id = ? AND needs != '{}'",
+    "UPDATE ci_job_plans SET needs = '{}', secrets = '[]' WHERE run_id = ? AND needs != '{}'",
     runId,
   );
 }
@@ -156,7 +156,7 @@ type JobRow = {
   readonly late: number;
   readonly phase: Plans.Phase;
   readonly needs: string;
-  readonly secrets: string | null;
+  readonly secrets: string;
   readonly continues: number;
   readonly outputs: string;
   readonly placedAt: number | null;
@@ -179,7 +179,7 @@ const fromJobRow = (r: JobRow): Plans.Job => ({
   strategy: JSON.parse(r.strategy) as Plan.JsonObject,
   late: r.late !== 0,
   needs: JSON.parse(r.needs) as Plan.JsonObject,
-  secrets: r.secrets === null ? null : (JSON.parse(r.secrets) as string[]),
+  secrets: JSON.parse(r.secrets) as Plans.Job["secrets"],
   continues: r.continues !== 0,
   outputs: JSON.parse(r.outputs) as Plans.Outputs,
 });
@@ -235,7 +235,7 @@ function setReady(
     "UPDATE ci_job_plans SET phase = ?, needs = ?, secrets = ?, continues = ? WHERE job_id = ? AND phase = 'waiting'",
     phase,
     JSON.stringify(ready.needs),
-    ready.allSecrets ? null : JSON.stringify(ready.secrets),
+    JSON.stringify(ready.allSecrets ? "all" : ready.secrets),
     ready.continues ? 1 : 0,
     jobId,
   );

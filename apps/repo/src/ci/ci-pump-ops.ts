@@ -306,7 +306,7 @@ async function jobFor(
     inputs: plan.inputs,
     vars: CiSecretsOps.varsOf(context),
     secrets,
-    allSecrets: job.secrets === null,
+    allSecrets: job.secrets === "all",
     githubToken: await mintJobClaims(env.SERVICE_KEYS, {
       repoId: entity.repoId,
       run: run.runId,

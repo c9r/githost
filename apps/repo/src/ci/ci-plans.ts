@@ -45,8 +45,8 @@ interface PlansJobDef {
 
 interface PlansJob extends PlansJobDef {
   readonly needs: Plan.JsonObject;
-  /** The secrets it names; null when it needs every one its run may have. */
-  readonly secrets: readonly string[] | null;
+  /** The secrets it names; "all" when its file doesn't say which, so it gets every one its run may have. */
+  readonly secrets: readonly string[] | "all";
   readonly placedAt: number | null;
   readonly sentAt: number | null;
   readonly nextAt: number | null;
