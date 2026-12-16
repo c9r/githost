@@ -286,10 +286,13 @@ export async function run(t: Helpers): Promise<void> {
       const sub = await call("POST", "/api/v3/user/agents", {
         // A full-access credential, as making an agent needs (the administrator rotates it in).
         auth: bearer(
+          // Its owner rotates it (docs/api/auth.md): the agent's one token is a full-access one.
           await ok<{ token: string }>(
             "POST",
-            `/api/v3/users/${encodeURIComponent(worker)}/tokens`,
-            { auth: bearer(lw), body: { name: "full", expires_at: null } },
+            `/api/v3/agents/${worker}/token`,
+            {
+              auth: bearer(lw),
+            },
           ),
         ),
         body: {

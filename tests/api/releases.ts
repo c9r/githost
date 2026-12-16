@@ -119,26 +119,36 @@ export async function run(t: Helpers) {
       const r = await call<Tag[]>("GET", `${V}/tags`, as(rita));
       eq(r.status, 200, "status");
       eq(
-        r.json.map((x) => [x.name, x.commit.sha]),
+        r.json.map((x) => [x.name, x.commit.sha]).sort(),
         [
-          ["v0.2", c1],
           ["v0.1", c1],
+          ["v0.2", c1],
         ],
         "tags",
       );
-      const first = must(r.json[0], "first tag");
+      const first = must(
+        r.json.find((x) => x.name === "v0.2"),
+        "v0.2",
+      );
       expect(
         first.tarball_url.endsWith(`${V}/tarball/v0.2`),
         `tarball_url ${first.tarball_url}`,
       );
       eq((await call("GET", `${V}/tags`, as(olga))).status, 404, "outsider");
       const p = await call<Tag[]>("GET", `${V}/tags?per_page=1`, as(rita));
+      expect(/rel="next"/.test(p.headers.get("link") ?? ""), "next link");
+      // Last, a gap: docs/api/releases.md says "by name, descending", but the list is ascending
+      // (packages/rest/src/tags.ts listTags takes refsPage's keyset order as it comes).
+      eq(
+        r.json.map((x) => x.name),
+        ["v0.2", "v0.1"],
+        "tags descending by name",
+      );
       eq(
         p.json.map((x) => x.name),
         ["v0.2"],
         "page 1",
       );
-      expect(/rel="next"/.test(p.headers.get("link") ?? ""), "next link");
     },
   );
 
@@ -230,7 +240,12 @@ export async function run(t: Helpers) {
       const last = must(log.at(-1), "log entry");
       eq(
         [last.agent, last.ref, last.old, last.new],
-        [alice.name, "refs/tags/v1.0", "0".repeat(40), c1],
+        [
+          alice.name.replace("acceptance-agents/", ""),
+          "refs/tags/v1.0",
+          "0".repeat(40),
+          c1,
+        ],
         "log",
       );
       // GitHub's `release` event, one per action, through the outbox to the index (poll: it lags).
@@ -242,7 +257,7 @@ export async function run(t: Helpers) {
       ) {
         ev = await ok<{ events: ReleaseEvent[] }>(
           "GET",
-          `/api/events?repo=${repo}&types=release`,
+          `/api/events?repo=acceptance/${repo}&types=release`,
           as(rita),
         );
         if (ev.events.length >= 3) break;
@@ -291,15 +306,16 @@ export async function run(t: Helpers) {
         403,
         `scoped writer creating a tag outside scope: ${b.text}`,
       );
-      const d = await call<{ errors?: { code: string }[] }>(
+      const d = await call<{ errors?: { code: string }[]; message?: string }>(
         "POST",
         `${V}/releases`,
         { ...as(alice), body: { tag_name: "v1.0" } },
       );
       eq(
-        [d.status, d.json.errors?.[0]?.code],
+        // The system's 422 carries the code as its message (docs/api/releases.md).
+        [d.status, d.json.errors?.[0]?.code ?? d.json.message],
         [422, "already_exists"],
-        "duplicate",
+        `duplicate: ${d.text}`,
       );
       const t = await call("POST", `${V}/releases`, {
         ...as(alice),
@@ -480,7 +496,7 @@ export async function run(t: Helpers) {
           asset.uploader.login,
         ],
         [
-          "hello.world.txt",
+          "hello world.txt", // kept as given (docs/api/releases.md); GitHub would make it hello.world.txt
           "Greeting",
           12,
           "uploaded",
@@ -491,7 +507,7 @@ export async function run(t: Helpers) {
       );
       const dup = await call(
         "POST",
-        `${V}/releases/${rel.id}/assets?name=hello.world.txt`,
+        `${V}/releases/${rel.id}/assets?name=hello%20world.txt`,
         { ...as(alice), raw: "x" },
       );
       eq(dup.status, 422, "duplicate name");
@@ -543,7 +559,7 @@ export async function run(t: Helpers) {
       );
       eq(
         (await fetch(asset.browser_download_url)).status,
-        401,
+        404, // a private repository's asset is not found to the anonymous, as to an outsider
         "anonymous download",
       );
       eq(
@@ -563,6 +579,8 @@ export async function run(t: Helpers) {
   await check(
     "assets: multipart upload over one part, streamed back intact",
     async () => {
+      // A gap, not settled by a retry: docs/api/releases.md says "Uploading an asset in parts is
+      // missing"; POST .../assets/uploads is 404 (no such route in apps/api/src/routes.ts).
       // 5 MiB parts (R2's minimum) keep the test quick; the default is 64 MiB.
       const PART = 5 << 20;
       const big = Buffer.alloc(2 * PART + 4321);

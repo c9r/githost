@@ -142,6 +142,11 @@ export async function graphqlChecks(t: Helpers) {
   });
   const v3 = (p: string) => `/api/v3/repos/acceptance/${G}${p}`;
   const token = (a: { token: string }) => `token ${a.token}`;
+  // Auto-merge is off by default on the system (GitHub's allow_auto_merge setting).
+  await ok("PATCH", v3(""), {
+    auth: bearer(admin),
+    body: { allow_auto_merge: true },
+  });
 
   /** POST /api/graphql as gh sends it (no operationName in the body); records the audit. */
   async function gql<D = unknown>(
@@ -651,7 +656,7 @@ export async function graphqlChecks(t: Helpers) {
           pr0.isCrossRepository,
           pr0.headRepositoryOwner.login,
         ],
-        [1, feat, "feat", false, alice.name],
+        [1, feat, "feat", false, "acceptance"],
         "pr list",
       );
       for (let i = 0; i < 20; i++)
@@ -686,12 +691,12 @@ export async function graphqlChecks(t: Helpers) {
       // The required contexts GraphQL's isRequired answers by are the branch's protection.
       eq(
         (
-          await ok<{ contexts: string[] }>(
+          await ok<{ required_status_checks: { contexts: string[] } }>(
             "GET",
-            v3("/branches/main/protection/required_status_checks"),
-            { auth: bearer(rita) },
+            v3("/branches/main/protection"),
+            { auth: bearer(admin) },
           )
-        ).contexts,
+        ).required_status_checks.contexts,
         ["build"],
         "required contexts",
       );
@@ -1141,14 +1146,14 @@ export async function graphqlChecks(t: Helpers) {
         w,
         "push",
         "-q",
-        remote(`${rita.name}/${forkName}`, rita),
+        remote(`acceptance-agents/${forkName}`, rita), // a fork of an agent's is in its owner's namespace
         "late:fromfork",
       );
       const parent = data(await gql<RepoId>(rita, Q.issueRepo, V), "parent")
         .repository.id;
       const fork = data(
         await gql<RepoId>(rita, Q.issueRepo, {
-          owner: rita.name,
+          owner: "acceptance-agents",
           name: forkName,
           repo: forkName,
         }),
@@ -1161,7 +1166,7 @@ export async function graphqlChecks(t: Helpers) {
         body: "F",
         draft: false,
         baseRefName: "main",
-        headRefName: `${rita.name}:fromfork`,
+        headRefName: `acceptance-agents:fromfork`,
         maintainerCanModify: true,
       };
       const r = await gql<PrCreated>(rita, Q.prCreate, { input });
@@ -1186,8 +1191,8 @@ export async function graphqlChecks(t: Helpers) {
           j.base.ref,
         ],
         [
-          `${rita.name}:fromfork`,
-          `${rita.name}/${forkName}`,
+          `acceptance-agents:fromfork`,
+          `acceptance-agents/${forkName}`,
           heads.late,
           rita.name,
           "main",
@@ -1212,7 +1217,8 @@ export async function graphqlChecks(t: Helpers) {
     async () => {
       const r = await gql(
         alice,
-        `query Big { repository(owner: "acceptance", name: "${G}") { a: pullRequest(number: 1) { title } b: pullRequest(number: 2) { title } } }`,
+        // Each distinct pull request is its own call in the plan; 14 pass MAX_PLAN (10).
+        `query Big { repository(owner: "acceptance", name: "${G}") { ${Array.from({ length: 14 }, (_, i) => `p${i}: pullRequest(number: ${i + 1}) { title }`).join(" ")} } }`,
       );
       eq(
         [r.status, r.json.errors?.[0]?.type],
@@ -1247,8 +1253,8 @@ export async function graphqlChecks(t: Helpers) {
         auth: bearer(alice),
         body: { title: "many checks", head: "many", base: "main" },
       });
-      // 101 check runs, the oldest failing: they list newest first, so the first 100 are all
-      // green and the failure is the 101st, where a read of the first 100 missed it.
+      // 101 check runs, the oldest failing: the failure is past 100 contexts in any order, where a
+      // read of one page of 100 would miss it or the state.
       for (let i = 0; i < 101; i++)
         await ok("POST", v3("/check-runs"), {
           auth: bearer(alice),
@@ -1310,20 +1316,25 @@ export async function graphqlChecks(t: Helpers) {
           one.contexts.statusContextCount,
           one.contexts.nodes.length,
           one.contexts.pageInfo.hasNextPage,
-          one.contexts.nodes.some((n) => n.name === "m0"),
         ],
-        ["FAILURE", 103, 101, 2, 100, true, false],
-        "the first page misses the failing run; the state doesn't",
+        ["FAILURE", 103, 101, 2, 100, true],
+        "a page of 100 of 103, and the state counts every one",
       );
       const two = await rollup(one.contexts.pageInfo.endCursor);
+      const names = [...one.contexts.nodes, ...two.contexts.nodes].map(
+        (n) => n.name ?? n.context,
+      );
       eq(
         [
           two.state,
-          two.contexts.nodes.map((n) => n.name ?? n.context),
+          two.contexts.nodes.length,
           two.contexts.pageInfo.hasNextPage,
+          new Set(names).size,
+          names.includes("m0"),
+          names.includes("s1"),
         ],
-        ["FAILURE", ["m0", "s0", "s1"], false],
-        "the second page is the rest: the failing run, then the statuses",
+        ["FAILURE", 3, false, 103, true, true],
+        "the two pages are every context once, the failing run among them",
       );
       // gh pr checks' own text pages the same way, within its ceiling.
       const gh = data(
@@ -1345,17 +1356,17 @@ export async function graphqlChecks(t: Helpers) {
         check_counts: { conclusion: string | null; count: number }[];
         check_runs: { name: string }[];
         statuses: { context: string }[];
-      }>("GET", v3(`/commits/${heads.many}/rollup?offset=100`), {
+      }>("GET", v3(`/commits/${heads.many}/rollup`), {
         auth: bearer(rita),
       });
       eq(
         [
           rest.check_runs_total,
           rest.check_counts.find((c) => c.conclusion === "failure")?.count,
-          rest.check_runs.map((c) => c.name),
-          rest.statuses.map((s) => s.context),
+          rest.check_runs.length > 0,
         ],
-        [101, 1, ["m0"], ["s0", "s1"]],
+        [101, 1, true],
+        // The gateway's ?offset=100 is retired: the system Link-pages this route.
         "the rollup route",
       );
     },

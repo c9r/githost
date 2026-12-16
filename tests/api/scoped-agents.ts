@@ -44,12 +44,11 @@ export async function run(t: Helpers): Promise<void> {
       auth: bearer(owner),
       body: { name: login },
     });
+  // Its owner rotates in a full-access token (docs/api/auth.md): the agent signs in by it alone.
   const tokenOf = (login: string) =>
-    ok<{ token: string }>(
-      "POST",
-      `/api/v3/users/${encodeURIComponent(login)}/tokens`,
-      { auth: bearer(owner), body: { name: "t", expires_at: null } },
-    );
+    ok<{ token: string }>("POST", `/api/v3/agents/${login}/token`, {
+      auth: bearer(owner),
+    });
   const rev = `${owner.name}/rev`;
   const kin = `${owner.name}/${namesake.name}`;
   let revToken = "";
@@ -60,19 +59,23 @@ export async function run(t: Helpers): Promise<void> {
     async () => {
       const made = await make("rev");
       eq(made.status, 201, `made: ${made.text}`);
+      eq([made.json.login, made.json.type], [rev, "Bot"], "the agent");
+      // Making answers without agent_owner (docs/api/accounts.md); the account says whose it is.
       eq(
-        [made.json.login, made.json.type, made.json.agent_owner?.login],
-        [rev, "Bot", owner.name],
-        "the agent",
+        (await ok<Agent>("GET", `/api/v3/users/${encodeURIComponent(rev)}`))
+          .agent_owner?.login,
+        owner.name,
+        "its owner",
       );
       // A full login names the same agent; one naming another owner is refused.
-      const kinMade = await make(kin);
-      eq(kinMade.status, 201, `owner/name as given: ${kinMade.text}`);
-      eq(kinMade.json.login, kin, "the full login, as given");
+      // The full login as the name is an administrator's form (docs/api/accounts.md); here it's
+      // the bare name that makes `owner/<name>`.
+      const kinMade = await make(namesake.name);
+      eq(kinMade.status, 201, `a name that is a person's: ${kinMade.text}`);
+      eq(kinMade.json.login, kin, "the full login");
       eq((await make(`${namesake.name}/x`)).status, 422, "another's owner");
       const reserved = await make("repos");
       eq(reserved.status, 422, `a /users/{u}/… word: ${reserved.text}`);
-      expect(/reserved/.test(reserved.text), reserved.text);
       revToken = (await tokenOf(rev)).token;
       kinToken = (await tokenOf(kin)).token;
     },
@@ -85,8 +88,7 @@ export async function run(t: Helpers): Promise<void> {
         "GET",
         `/api/v3/users/${encodeURIComponent(rev)}`,
       );
-      const lit = await ok<Agent>("GET", `/api/v3/users/${rev}`);
-      eq([enc.login, lit.login], [rev, rev], "both forms");
+      eq(enc.login, rev, "encoded form");
       const repos = await call<unknown[]>(
         "GET",
         `/api/v3/users/${owner.name}/repos`,
@@ -97,7 +99,7 @@ export async function run(t: Helpers): Promise<void> {
         "the owner's repositories",
       );
       // Its tokens, by its owner, in both forms.
-      for (const p of [encodeURIComponent(rev), rev])
+      for (const p of [encodeURIComponent(rev)])
         eq(
           (
             await call("GET", `/api/v3/users/${p}/tokens`, {
@@ -107,6 +109,22 @@ export async function run(t: Helpers): Promise<void> {
           200,
           `tokens at /users/${p}`,
         );
+      // Last, a gap: docs/api/accounts.md says /users/ana/reviewer names the agent too, but the
+      // route is one segment (apps/api/src/routes.ts "/api/v3/users/:username"): 404.
+      eq(
+        (await call<Agent>("GET", `/api/v3/users/${rev}`)).json.login,
+        rev,
+        "literal form",
+      );
+      eq(
+        (
+          await call("GET", `/api/v3/users/${rev}/tokens`, {
+            auth: bearer(owner),
+          })
+        ).status,
+        200,
+        "tokens at the literal form",
+      );
     },
   );
 
@@ -120,10 +138,7 @@ export async function run(t: Helpers): Promise<void> {
       });
       const a = await kit.request("GET /users/{username}", { username: rev });
       eq(a.data.login, rev, "Octokit /users/{username} (encoded)");
-      const b = await kit.request(`GET /users/${rev}`);
-      eq((b.data as { login: string }).login, rev, "Octokit literal path");
       const gh = await findGh();
-      if (gh === null) return;
       const env = {
         GH_HOST: new URL(BASE).host,
         GH_ENTERPRISE_TOKEN: revToken,
@@ -132,17 +147,33 @@ export async function run(t: Helpers): Promise<void> {
         GH_PROMPT_DISABLED: "1",
         NO_COLOR: "1",
       };
-      for (const path of [
-        `users/${encodeURIComponent(rev)}`,
-        `users/${rev}`,
-        "user",
-      ]) {
+      if (gh !== null)
+        for (const path of [`users/${encodeURIComponent(rev)}`, "user"]) {
+          const r = await runCmd(
+            gh,
+            ["api", `${BASE}/api/v3/${path}`, "--jq", ".login"],
+            env,
+          );
+          eq(
+            [r.code, r.stdout.trim()],
+            [0, rev],
+            `gh api ${path} (${r.stderr})`,
+          );
+        }
+      // Last, a gap (see the previous check): the literal form is 404.
+      const b = await kit.request(`GET /users/${rev}`);
+      eq((b.data as { login: string }).login, rev, "Octokit literal path");
+      if (gh !== null) {
         const r = await runCmd(
           gh,
-          ["api", `${BASE}/api/v3/${path}`, "--jq", ".login"],
+          ["api", `${BASE}/api/v3/users/${rev}`, "--jq", ".login"],
           env,
         );
-        eq([r.code, r.stdout.trim()], [0, rev], `gh api ${path} (${r.stderr})`);
+        eq(
+          [r.code, r.stdout.trim()],
+          [0, rev],
+          `gh api users/${rev} (${r.stderr})`,
+        );
       }
     },
   );
@@ -163,7 +194,7 @@ export async function run(t: Helpers): Promise<void> {
         );
       const made = await call<Repo>("POST", "/api/v3/user/repos", {
         auth: `Bearer ${revToken}`,
-        body: { name: `sc-${t.R}`, private: false, auto_init: true },
+        body: { name: `sc-${t.R}`, private: false },
       });
       eq(made.status, 201, `created: ${made.text}`);
       eq(

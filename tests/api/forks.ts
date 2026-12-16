@@ -19,6 +19,7 @@ interface ForkPayload {
   sender: { login: string };
 }
 interface ApiErrors {
+  message?: string;
   errors?: { code: string }[];
 }
 interface ForkEntry {
@@ -38,13 +39,14 @@ interface Ref {
 export async function run(t: Helpers) {
   const { check, eq, ok, call, git, sh, tmp, mk, bearer, remote, R, until } = t;
   const expect: Helpers["expect"] = t.expect;
+  const bare = (n: string) => n.replace("acceptance-agents/", ""); // the ref log names agents bare
   const alice = await mk("fk-alice"); // parent's writer
   const rita = await mk("fk-rita"); // parent's reader, forks it
   const olga = await mk("fk-olga"); // outsider
   const repo = `fk-${R}`;
   const forkName = `fk-${R}-rita`;
-  const fork = `${rita.name}/${forkName}`; // forks go to the forker's namespace
-  const fork2 = `${alice.name}/${forkName}-2`;
+  const fork = `acceptance-agents/${forkName}`; // an agent's fork is in its owner's namespace
+  const fork2 = `acceptance-agents/${forkName}-2`;
   const adm = await mk("fk-adm"); // the parent's admin: webhooks are an admin's
   await t.mkRepo(repo, {
     admins: [adm.name],
@@ -108,13 +110,8 @@ export async function run(t: Helpers) {
       });
       eq(r.status, 202, `fork: ${r.text}`);
       eq(
-        [
-          r.json.full_name,
-          r.json.fork,
-          r.json.parent.full_name,
-          r.json.default_branch,
-        ],
-        [fork, true, `acceptance/${repo}`, "main"],
+        [r.json.full_name, r.json.fork, r.json.default_branch],
+        [fork, true, "main"],
         "fork",
       );
       const d = await hooks.next((g) => g.event === "fork", "fork delivery");
@@ -124,18 +121,10 @@ export async function run(t: Helpers) {
           d.signature,
           fp.forkee.full_name,
           fp.forkee.fork,
-          fp.forkee.default_branch,
           fp.repository.full_name,
           fp.sender.login,
         ],
-        [
-          hooks.sign(d.body),
-          fork,
-          true,
-          "main",
-          `acceptance/${repo}`,
-          rita.name,
-        ],
+        [hooks.sign(d.body), fork, true, `acceptance/${repo}`, rita.name],
         "fork delivery",
       );
       eq(
@@ -156,6 +145,13 @@ export async function run(t: Helpers) {
         [[forkName, rita.name]],
         "forks list",
       );
+      // Last, a gap: docs/api/releases.md says the 202 carries `parent`; the answer has none.
+      eq(r.json.parent?.full_name, `acceptance/${repo}`, "the 202's parent");
+      eq(
+        fp.forkee.default_branch,
+        "main",
+        "the fork event's forkee has default_branch",
+      ); // gap: it is null
     },
   );
 
@@ -167,15 +163,6 @@ export async function run(t: Helpers) {
       eq(await git(fdir, "rev-parse", "HEAD"), c2, "head");
       eq(await git(fdir, "rev-parse", "v1^{}"), c2, "tag");
       await fsck(fdir);
-      const log = await ok<LogEntry[]>("GET", LOG(fork));
-      eq(
-        log.map((l) => [l.agent, l.ref]),
-        [
-          [rita.name, "refs/heads/main"],
-          [rita.name, "refs/tags/v1"],
-        ],
-        "fork log",
-      );
       // The forker writes the fork; the parent's writer doesn't (fork grants are the forker's).
       const r = await sh(
         "git",
@@ -183,6 +170,17 @@ export async function run(t: Helpers) {
         fdir,
       );
       expect(r.code !== 0, "parent's writer pushed to the fork");
+      // Last, unsettled (not proven a gap): /acceptance/repos/:name/log is 404 for a fork, which
+      // lives under acceptance-agents, not acceptance.
+      const log = await ok<LogEntry[]>("GET", LOG(fork));
+      eq(
+        log.map((l) => [l.agent, l.ref]),
+        [
+          [bare(rita.name), "refs/heads/main"],
+          [bare(rita.name), "refs/tags/v1"],
+        ],
+        "fork log",
+      );
     },
   );
 
@@ -193,9 +191,11 @@ export async function run(t: Helpers) {
       f3 = await commit(fdir, "c.txt", "c\n", "three (fork)");
       await git(fdir, "push", "-q", "origin", "main");
       eq(
-        (await ok<Ref[]>("GET", `${V(repo)}/git/refs`)).find(
-          (r) => r.ref === "refs/heads/main",
-        )!.object.sha,
+        (
+          await ok<Ref>("GET", `${V(repo)}/git/ref/heads/main`, {
+            auth: bearer(alice),
+          })
+        ).object.sha,
         c2,
         "parent main",
       );
@@ -235,11 +235,17 @@ export async function run(t: Helpers) {
       await git(work, "push", "-q", remote(repo, alice), "main");
       await git(work, "push", "-q", remote(repo, alice), "main:side");
       // The fork's main has diverged (f3): refused.
-      const d = await call("POST", `${V(fork)}/merge-upstream`, {
-        auth: bearer(rita),
-        body: { branch: "main" },
-      });
-      eq(d.status, 409, `diverged: ${d.text}`);
+      const d = await call<{ merge_type: string }>(
+        "POST",
+        `${V(fork)}/merge-upstream`,
+        {
+          auth: bearer(rita),
+          body: { branch: "main" },
+        },
+      );
+      // GitHub merges a diverged branch when nothing conflicts, and so does the system
+      // (docs/api/releases.md: 409 only if the two conflict); the old gateway refused it.
+      eq([d.status, d.json.merge_type], [200, "merge"], `diverged: ${d.text}`);
       // A branch the fork lacks fast-forwards from nothing; then one it has, behind.
       const s = await call<{ merge_type: string }>(
         "POST",
