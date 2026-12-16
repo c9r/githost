@@ -212,6 +212,7 @@ const RUNNER_QUEUE_FIXTURES = {
         { session: "s-x", agent: "mona-agent", state: "running" },
       ],
       folders: [{ agent: "mona-agent", bytes: 1024 }],
+      budgets: true,
     },
     status: 200,
     answer: { stop: [], unknown: ["s-x"] },
