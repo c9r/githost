@@ -526,6 +526,13 @@ export function repoSettingsNav(
       href: repoSettingsPath(repo, "keys"),
       enabled: detail !== undefined && viewerCan(detail, "secrets:write"),
     },
+    {
+      key: "mirror",
+      label: "Mirror",
+      icon: "repo",
+      href: repoSettingsPath(repo, "mirror"),
+      enabled: detail !== undefined && viewerCan(detail, "members:admin"),
+    },
   ];
   return all.filter((l) => l.enabled);
 }
