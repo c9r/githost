@@ -1849,7 +1849,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:301",
       check:
         "A push is refused once the owner's storage is past the plan's refusal point, and its pack may add only the bytes left.",
-      system: "apps/repo/src/git/git-receive.ts:260",
+      system: "apps/repo/src/git/git-receive.ts:264",
       anchor:
         'report: refusedAll(req.commands, refused, "atomic push failed"),',
       status: "same",
@@ -3460,7 +3460,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2023",
       check:
         "agentStats (GET /api/agents counts): at most 100 agents per call.",
-      system: "apps/repo/src/tenant/feed/feed-ops.ts:23",
+      system: "apps/repo/src/tenant/feed/feed-ops.ts:27",
       anchor: "const MAX_AGENTS = 100;",
       status: "same",
       how: "",
