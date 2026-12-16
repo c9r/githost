@@ -5510,7 +5510,7 @@ describe("the default branch's events", () => {
         event: "pull_request",
         actor: "u78",
         pr: { number, action: "labeled" },
-        payload: {
+        pullPayload: {
           action: "labeled",
           number,
           label: { name: "ready" },
@@ -5519,6 +5519,8 @@ describe("the default branch's events", () => {
         },
       },
     ]);
+    // Never as `payload`, which a runner that predates pullPayload would take as judged, and start all.
+    expect(w.sent[0]).not.toHaveProperty("payload");
     // Queued only for the workflow whose types name it: `on: pull_request` is opened, synchronize, reopened.
     expect(
       await withAccess(w, (a) =>

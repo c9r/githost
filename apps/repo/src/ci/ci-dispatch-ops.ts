@@ -483,8 +483,9 @@ function armDispatch(sql: Repo.Context["sql"], due: number): void {
  */
 /**
  * A pull dispatch's `github.event`: GitHub's `pull_request` body for the event that made it, as its
- * webhook has it (`merged`, `label`, `labels`, `draft` and the rest), shaped when it's sent. The
- * runner still judges its workflows' `types` against `pr.action`. Undefined for any other dispatch, a
+ * webhook has it (`merged`, `label`, `labels`, `draft` and the rest), shaped when it's sent. Sent as
+ * `pullPayload`, which a runner that predates it ignores, making its short body and judging the
+ * workflows' `types` against `pr.action` as before; never as `payload`, which it would take as judged. Undefined for any other dispatch, a
  * re-run, or an event no longer kept: the runner then makes the short body it always has. 1
  * subrequest, the names.
  */
@@ -630,7 +631,7 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
             repo: owner + "/" + repo.name,
             actor,
             ...d.body,
-            ...(payload === undefined ? {} : { payload }),
+            ...(payload === undefined ? {} : { pullPayload: payload }),
             // The variables as they stand when it's sent, as GitHub's `vars` (never stored with it).
             vars: CiSecretsOps.varsOf(context),
           },
