@@ -9,7 +9,12 @@
 // auth asks as it starts a session or recasts one, on the starter's own seal: can() says whether
 // they read the repository, so a role names no more than its starter could read themselves.
 //
-// Subrequests: can() 1, the engine's blobs 2 (the role and CLAUDE.md, then the imports). 3.
+// With it, the program's kit (runner-queue.ts JobKit): `.githost/settings.json` and `.githost/mcp.json`,
+// in Claude Code's formats, which the runner lays under githost's own settings and server. One that
+// doesn't parse refuses the start, as a config that doesn't parse does: an agent started without the
+// servers its program means it to have would fail later and say less.
+//
+// Subrequests: can() 1, the engine's blobs 2 (the role, CLAUDE.md and the kit, then the imports). 3.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
@@ -17,6 +22,7 @@ import { codeGrant } from "../code/code-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import { MAX_KIT, type JobKit } from "../runner-queue/runner-queue.ts";
 import { PLATFORM_GUIDE } from "./record-guide-platform.ts";
 import * as RecordSql from "./record-sql.ts";
 import type * as Record_ from "./record.ts";
@@ -30,6 +36,12 @@ const ROLES = "roles";
 
 /** A role's name: a file name in the roles folder, without `.md`. */
 const ROLE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** The kit's files. */
+const SETTINGS = ".githost/settings.json";
+const MCP = ".githost/mcp.json";
+/** An MCP server's name, as Claude Code's tools are named after it (`mcp__<name>__<tool>`). */
+const SERVER = /^[A-Za-z0-9_-]{1,64}$/;
+
 /** A line that's one `@path` import, as Claude Code reads it. */
 const IMPORT = /^\s*@([^\s`]+)\s*$/;
 
@@ -66,6 +78,78 @@ function importLines(
     taken.add(path);
     return { line, path };
   });
+}
+
+const isRecord = (v: unknown): v is { readonly [key: string]: unknown } =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A kit file's JSON object; a 422 naming the file when it isn't one. */
+function objectIn(
+  path: string,
+  text: string,
+): { readonly [key: string]: unknown } {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw fail(
+      422,
+      "no-role",
+      path +
+        " isn't JSON: " +
+        (error instanceof Error ? error.message : String(error)),
+    );
+  }
+  if (!isRecord(value)) throw fail(422, "no-role", path + " is a JSON object");
+  return value;
+}
+
+/**
+ * The program's kit from its files' texts (null: no file), or null when it has neither. Its servers
+ * are objects under names Claude Code takes; `githost` is githost's own. Pure.
+ */
+function kitOf(settings: string | null, mcp: string | null): JobKit | null {
+  if (settings === null && mcp === null) return null;
+  const kit: {
+    settings?: { readonly [key: string]: unknown };
+    mcpServers?: { readonly [name: string]: unknown };
+  } = {};
+  if (settings !== null) kit.settings = objectIn(SETTINGS, settings);
+  if (mcp !== null) {
+    const servers = objectIn(MCP, mcp).mcpServers ?? {};
+    if (!isRecord(servers))
+      throw fail(
+        422,
+        "no-role",
+        MCP + ": mcpServers is an object of servers by name",
+      );
+    for (const [name, server] of Object.entries(servers)) {
+      if (!SERVER.test(name) || name === "githost")
+        throw fail(
+          422,
+          "no-role",
+          MCP +
+            ": " +
+            JSON.stringify(name) +
+            " isn't a server's name a program can give (letters, digits, - and _; not githost)",
+        );
+      if (!isRecord(server))
+        throw fail(422, "no-role", MCP + ": " + name + " is an object");
+    }
+    kit.mcpServers = servers;
+  }
+  if (new TextEncoder().encode(JSON.stringify(kit)).length > MAX_KIT)
+    throw fail(
+      422,
+      "no-role",
+      SETTINGS +
+        " and " +
+        MCP +
+        " are at most " +
+        String(MAX_KIT / 1024) +
+        " KB together",
+    );
+  return kit;
 }
 
 /** `text` cut to `max` UTF-8 bytes on a line, `note` saying so at the cut; and whether it was. */
@@ -134,9 +218,11 @@ async function guide(
   if (commit === undefined)
     throw fail(422, "no-role", "its repository has no commits yet");
   const path = rolesFolder(context.sql) + "/" + role + ".md";
-  const [own, claude] = await textsAt(access, answer, commit, [
+  const [own, claude, settings, mcp] = await textsAt(access, answer, commit, [
     path,
     "CLAUDE.md",
+    SETTINGS,
+    MCP,
   ]);
   if (own === null || own === undefined)
     throw fail(
@@ -144,6 +230,7 @@ async function guide(
       "no-role",
       "there's no " + path + " on " + context.entity.defaultBranch,
     );
+  const kit = kitOf(settings ?? null, mcp ?? null);
   const files = [path];
   let program = claude ?? null;
   if (program !== null) {
@@ -173,7 +260,9 @@ async function guide(
       files.join(", ") +
       ".]",
   );
-  return { role, commit, files, cut, text };
+  if (settings !== null && settings !== undefined) files.push(SETTINGS);
+  if (mcp !== null && mcp !== undefined) files.push(MCP);
+  return { role, commit, files, cut, text, kit };
 }
 
-export { capped, guide, importLines, GUIDE_MAX, MAX_IMPORTS };
+export { capped, guide, importLines, kitOf, GUIDE_MAX, MAX_IMPORTS };

@@ -22,7 +22,7 @@ import Due from "./Due.astro";
 import Label from "../Label.astro";
 import { markOf, rankNumber, titleOf } from "../../lib/board-order";
 import { blobPath } from "../../lib/format";
-import { issueFilePath, shortRef, type Card } from "../../lib/record";
+import { issueFilePath, numberedOf, shortRef, type Card } from "../../lib/record";
 import type { CardField, NowFirst } from "../../lib/board-page";
 import TitleText from "../TitleText.astro";
 
@@ -67,6 +67,8 @@ interface Props {
 }
 const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, landed = false, steer, held = null, hide = new Set<CardField>() } = Astro.props;
 const shows = (f: CardField) => !hide.has(f);
+// A numbered issue's card says its number, which a file's doesn't: the only difference (design-head).
+const numbered = numberedOf(card.path);
 const parent = shows("parent") ? card.parent : null;
 const progress = shows("progress") && card.children !== null && card.children.total > 0 ? card.children : null;
 const labels = shows("labels") ? card.labels : [];
@@ -88,6 +90,7 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
   <a class="board-card-t" href={issueFilePath(repo, card.path)} aria-describedby={steer !== undefined ? "board-drag-hint" : undefined}><TitleText text={card.title} /></a>
   {mine && <span class="sr-only">(assigned to you)</span>}
   {from !== "" && <p class="board-card-m small muted"><span>{from.split("/").at(-1)}</span></p>}
+  {numbered !== null && <p class="board-card-m small muted"><span>#{numbered}</span></p>}
   {card.diverged && (
     <p class="board-card-m board-diverged small">
       {branch !== null ? (

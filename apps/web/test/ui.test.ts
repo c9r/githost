@@ -233,10 +233,17 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/issues?state=closed", "Issues"],
   ["/acceptance/atlas/issues/new", "New issue"],
   ["/acceptance/atlas/queue/main", "Merge queue for main"],
+  ["/acceptance/atlas/decisions/release.md", "Ship 0.2 this week?"],
+  // An older address, with the root's decisions folder named twice, still reaches the decision.
   ["/acceptance/atlas/decisions/decisions/release.md", "Ship 0.2 this week?"],
-  ["/acceptance/atlas/decisions/decisions/nope.md", "Page not found"],
+  ["/acceptance/atlas/decisions/nope.md", "Page not found"],
+  ["/acceptance/atlas/issues/csv/quoting.md", "Quote-aware fields"],
+  // An older address, with the root's issues folder named twice, still reaches the issue.
   ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
-  ["/acceptance/atlas/issues/issues/csv/nope.md", "Page not found"],
+  ["/acceptance/atlas/issues/csv/nope.md", "Page not found"],
+  // A root issue file's address is one segment, which the numbered issue's page hands on.
+  ["/acceptance/atlas/issues/roadmap.md", "Plan the 0.3 roadmap"],
+  ["/acceptance/atlas/issues/nope.md", "Page not found"],
   ["/acceptance/atlas/projects", "Every project: board"],
   ["/acceptance/atlas/projects?layout=table", "Every project: table"],
   ["/acceptance/atlas/projects?layout=roadmap", "Every project: roadmap"],
@@ -621,7 +628,10 @@ void describe("server rendering", () => {
       });
     const page = async () => {
       const r = await fetch(`${base}/agents/ada/builder-1`, { headers });
-      return { calls: Number(r.headers.get("x-githost-web-subrequests")), html: await r.text() };
+      return {
+        calls: Number(r.headers.get("x-githost-web-subrequests")),
+        html: await r.text(),
+      };
     };
     // Stop is one press, with nothing to confirm, beside its session.
     const before = await page();
@@ -636,17 +646,32 @@ void describe("server rendering", () => {
     const after = await page();
     // The stop's own reads stay small: what it put down, and the agents it started.
     assert.ok(after.calls <= 18, `calls ${String(after.calls)}`);
-    const panel = after.html.slice(after.html.indexOf('id="halt-h"'), after.html.indexOf("</section>", after.html.indexOf('id="halt-h"')));
+    const panel = after.html.slice(
+      after.html.indexOf('id="halt-h"'),
+      after.html.indexOf("</section>", after.html.indexOf('id="halt-h"')),
+    );
     // Its session is still running here: githost is asking its computer to stop it.
     assert.match(panel, /Asking [^<]+ to stop\./);
-    assert.match(panel, /You stopped it <time[^>]*>[^<]*<\/time>\. It can(?:'|&#39;)t change anything on githost now\./);
+    assert.match(
+      panel,
+      /You stopped it <time[^>]*>[^<]*<\/time>\. It can(?:'|&#39;)t change anything on githost now\./,
+    );
     // What it had set to merge by itself, so far: atlas's pull request by name, the other counted.
-    assert.match(panel, /So far: it had set 2 pull requests to merge by themselves\. That(?:'|&#39;)s off now/);
-    assert.match(panel, /href="\/acceptance\/atlas\/pull\/3"[^>]*>Fold diacritics in lookups</);
+    assert.match(
+      panel,
+      /So far: it had set 2 pull requests to merge by themselves\. That(?:'|&#39;)s off now/,
+    );
+    assert.match(
+      panel,
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Fold diacritics in lookups</,
+    );
     assert.doesNotMatch(panel, /A title nobody here reads/);
     assert.match(panel, /and 1 more/);
-    assert.match(panel, /1 CI run it started is still running\. They can(?:'|&#39;)t change anything on githost\./);
-    assert.match(panel, /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</);
+    assert.match(panel, /1 CI run it started is being cancelled\./);
+    assert.match(
+      panel,
+      /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</,
+    );
     // Stopped, it offers no Stop and no Renew; Start it again waits until its session has ended.
     assert.doesNotMatch(after.html, /name="action" value="stop"/);
     assert.doesNotMatch(after.html, /Renew…/);
@@ -2399,7 +2424,7 @@ void describe("server rendering", () => {
     // both states count them; the closed one is listed with the closed issues.
     assert.match(
       open,
-      /href="\/acceptance\/atlas\/issues\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</,
+      /href="\/acceptance\/atlas\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</,
     );
     assert.match(open, /Backslash escapes/);
     assert.doesNotMatch(open, /Skip a BOM/);
@@ -2671,8 +2696,26 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a root issue file's one-segment address takes its forms, through the numbered issue's page", async () => {
+    const r = await fetch(`${base}/acceptance/atlas/issues/roadmap.md`, {
+      method: "POST",
+      body: new URLSearchParams({ markdown: "Looks right." }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(r.status, 303);
+    assert.match(
+      decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
+      /^\/acceptance\/atlas\/issues\/roadmap\.md\?done=Commented\.$/,
+    );
+  });
+
   void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
-    const at = `${base}/acceptance/atlas/issues/issues/csv/quoting.md`;
+    const at = `${base}/acceptance/atlas/issues/csv/quoting.md`;
     const page = await (
       await fetch(at, { headers: { cookie: `githost_session=${SESSION}` } })
     ).text();
@@ -2955,7 +2998,7 @@ void describe("server rendering", () => {
       "the take-back form carries the blob it was drawn from",
     );
     const takeBack = (from: string) =>
-      fetch(`${base}/acceptance/atlas/decisions/decisions/pricing.md`, {
+      fetch(`${base}/acceptance/atlas/decisions/pricing.md`, {
         method: "POST",
         body: new URLSearchParams({ action: "back", base: from }),
         headers: {
@@ -3035,7 +3078,7 @@ void describe("server rendering", () => {
     assert.equal(filed.status, 303);
     assert.match(
       filed.headers.get("location")!,
-      /^\/acceptance\/atlas\/issues\/issues\/csv\/trailing-commas\.md\?done=Opened\+%E2%80%9CTrailing\+commas%E2%80%9D\.$/,
+      /^\/acceptance\/atlas\/issues\/csv\/trailing-commas\.md\?done=Opened\+%E2%80%9CTrailing\+commas%E2%80%9D\.$/,
     );
     // A post without ?kind=file still opens a database issue.
     const posted = await fetch(`${base}/acceptance/atlas/issues/new`, {
@@ -4003,6 +4046,18 @@ void describe("server rendering", () => {
       ended,
       /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,
     );
+    // Where its work went: the ended branch and its commit, linked; and why another wasn't kept.
+    assert.match(ended, /Its work<\/dt>/);
+    assert.match(
+      ended,
+      /href="\/acceptance\/atlas\/tree\?ref=ended%2Fada%2Fbuilder-1%2F20261209T090000Z"/,
+    );
+    assert.match(
+      ended,
+      /href="\/acceptance\/atlas\/commit\/0123456789abcdef0123456789abcdef01234567"[^>]*>0123456</,
+    );
+    assert.match(ended, /couldn(&#39;|')t be kept/);
+    assert.match(ended, /githost refused the push/);
     assert.equal((await get("/agents/ada/builder-1/sessions/s9")).status, 404);
     // Waiting on someone reads as attention, never danger: asleep, unreachable, out of budget.
     for (const [path, word] of [
@@ -4303,6 +4358,29 @@ void describe("server rendering", () => {
         }),
       ),
       /done=Saved\./,
+    );
+    // Pull requests: how they merge, as atlas's settings say; at least one way stays allowed.
+    assert.match(atlas, /<h2 id="pulls-h"[^>]*>Pull requests<\/h2>/);
+    assert.match(atlas, /name="squash" checked/);
+    assert.doesNotMatch(atlas, /name="auto_merge" checked/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "merging",
+          squash: "on",
+          auto_merge: "on",
+        }),
+      ),
+      /done=Saved\./,
+    );
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "merging",
+          auto_merge: "on",
+        }),
+      ),
+      /failed=Pull requests need at least one way to merge: nothing was changed\./,
     );
     // A branch atlas doesn't have is refused before the edit.
     assert.match(

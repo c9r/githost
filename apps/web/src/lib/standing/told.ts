@@ -1,5 +1,5 @@
 // `told` in a page's address: the guess someone just answered from there (./telling.ts).
-import type { BeliefRef } from "../repo/assumption.ts";
+import type { BeliefRef } from "@githost/lib/assumption";
 
 const TOLD =
   /^([A-Za-z0-9][\w.-]{0,63}\/[A-Za-z0-9][\w.-]{0,63}):([1-9]\d{0,14})\.([1-9]\d?)$/;

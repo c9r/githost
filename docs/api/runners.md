@@ -58,10 +58,20 @@ or the organization's.
   models, and can't read it.
 - **The container is the agent's alone,** with Claude Code, git, Node, Python and the internet. The agent
   may install what it likes. It has 4 GiB of memory and half a CPU.
+- **As many run at once as your account has places for,** 20 by default, which a site administrator
+  can change. Past that, a start or a wake waits, never failing, for the next of your agents to go to
+  sleep or stop, or while githost can't count how many are running. A stop or retire never waits.
 - **Its minutes are your account's minutes,** the same allowance CI's checks use: the time its
-  container runs, rounded up to a whole minute each time it runs, counted when it stops. An agent
-  asleep has no container and uses none. Still missing: a container that runs on past your minutes
-  isn't stopped for it, and one running now shows its minutes only once it stops.
+  container runs, rounded up to a whole minute each time it runs, counted each hour while it runs and
+  the rest as it stops. An agent asleep has no container and uses none. Once they're used up, as for
+  CI, no container starts or wakes for the month, and the session says why. One already running
+  finishes its turn, and stopping or retiring an agent always works.
+- **It has a headless Chrome,** started fresh for each connection on the container's loopback: over
+  DevTools at `$GITHOST_BROWSER` (`ws://127.0.0.1:7700/chromium`; Playwright's `chromium.connectOverCDP`,
+  Puppeteer, any version), and through Playwright's own server at `$GITHOST_PLAYWRIGHT`
+  (`ws://127.0.0.1:7701/`; `chromium.connect`) for a client at `$GITHOST_PLAYWRIGHT_VERSION`, the
+  version the image carries, since Playwright's protocol changes between minor versions. WebKit is
+  missing.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
@@ -247,8 +257,10 @@ An ended session says why (`ended_why`) and, when someone stopped or renewed it,
 (`ended_by`; null when the runner ended it on its own). A stop its runner failed, or never answered,
 reads `stopped, not confirmed: …`: the session may still be running there, and the runner is told to
 stop it as soon as it reports it. `kept` says what its runner kept of its
-work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work wasn't kept
-(`{"repo", "result", "notes"}`). It's null until the session ends.
+work: each repository's ended branch (`{"repo", "repository", "ref", "sha"}`), or why its work
+wasn't kept (`{"repo", "repository", "result", "notes"}`). `repo` is the repository's folder in the
+agent's; `repository` is its `owner/name` here, or null when the runner didn't say. It's null until
+the session ends. The session's page shows it.
 
 | Request                                                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -280,6 +292,34 @@ At most 64 KB: a longer guide is cut on a line and says so at the cut. A missing
 with no program to read it from, is a 422 naming what's missing, and nothing starts. The caller must
 be able to read the program's repository: one they can't is a 422 too, as is one whose
 `.githost/config` doesn't parse, since it may name another folder. One that doesn't answer is a 503.
+
+### What a program gives its agents
+
+With the role, githost reads the program's `.githost/settings.json` and `.githost/mcp.json` at the
+same commit, in Claude Code's own formats: settings, and `{"mcpServers": {…}}`. The session runs with
+them under githost's own:
+
+- githost's settings win: its environment, how the session signs in to Claude, its permissions and
+  sandbox. A program can't set `apiKeyHelper` or the login settings, `ANTHROPIC_*`, `GITHOST_*` or
+  `CLAUDE_CODE_OAUTH_TOKEN` in `env`, or a `permissions.defaultMode`; it may add to `permissions.allow`
+  and `deny`, and set anything else (more environment, `hooks`, `model`).
+- Its MCP servers join githost's, which a program can't replace, and their tools are allowed. A server
+  needing a key names it as `${NAME}` in its `headers`: Claude Code fills it from the environment, where
+  a key saved for the agent is a stand-in that githost's door replaces on the way out. Nothing in
+  these files is a secret, and the agent can read them.
+- In githost's containers, all of it. On a machine you register, only MCP servers reached over the
+  network (`http`, `sse`) without a `headersHelper`: settings, hooks and local servers run commands
+  outside the sandbox you set, so they're yours to give there.
+
+```json
+// .githost/mcp.json
+{ "mcpServers": { "cloudflare-docs": { "type": "http", "url": "https://docs.mcp.cloudflare.com/mcp" } } }
+```
+
+A file that isn't JSON, a server named `githost` or a name Claude Code can't take (letters, digits,
+`-` and `_`), or the two over 32 KB together, is a 422 saying which, and nothing starts. They're read
+when a session starts, renews or resumes; a role set anew on a live session takes the new program's
+files at its next start.
 
 Each session in `GET …/sessions` shows `role` and `guide` `{role, program, commit, files, cut,
 text, set_at, set_by}` (null without a role). A role set at the start has `set_at` equal to the
@@ -361,9 +401,11 @@ Jobs come in order, one at a time per agent, so a stop never overtakes its start
 `resume` or `wake` waits while the runner's running sessions fill its capacity, without holding up the
 others. A lease that lapses offers the job again; after ten leases without an answer it fails.
 
-**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "ref"?,
+**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "url"?, "ref"?,
 "sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}, "resumed"?, "why"?}`. A resume's ack says
-whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A start, resume or
+whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A kept entry's `url`
+is the repository's clone URL the runner pushed to; githost keeps its `owner/name` as the entry's
+`repository`, and nothing else of it. A start, resume or
 fresh that succeeded has its session running (with the harness's `native_id`); one that failed ends it, with
 the `error` as why. A stop, fresh or retire ends the session it stops; until it's answered the
 session is `stopping`, so the agent can still push its work.

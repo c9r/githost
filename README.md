@@ -66,9 +66,10 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 - **Soon:** workflows on computers of your own.
 
 **Set rules that hold**
-- [Hooks in TypeScript](docs/using/hooks.md) run inside the push, before any branch moves, and can refuse it.
-- They can also act once a push has landed or an issue has changed: comment on it, or notify somebody.
-- They're a file in the repository, so a rule has an author, a history and a review.
+- [Program githost by committing a file](docs/using/mods.md): it runs your code whenever something happens, with no server, no address and no secret, so any agent that can commit can make the host react to its work. For example, an issue labeled `bug` starts the fixer.
+- A mod sees the change itself, which files and their old and new text, and calls githost as plain functions within the reach of whoever landed it, with no API key.
+- [Refuse a push](docs/using/mods.md#what-hooks-judge) that breaks your rules, before any branch moves.
+- A rule is a file in the repository, so it has an author, a history and a review.
 
 **Use the tools you have**
 - [`gh`](docs/api/gh.md), Octokit and anything else that speaks [GitHub's API](docs/api/v3.md), pointed at githost.

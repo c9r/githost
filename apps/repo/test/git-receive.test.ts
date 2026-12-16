@@ -33,6 +33,7 @@ import {
   openClaims,
   packsDigest,
   type Principal,
+  type Token as ClaimsToken,
   sealExpiry,
 } from "@githost/lib/claims";
 import { updateRefusal } from "../src/git/git-push-checks.ts";
@@ -969,7 +970,7 @@ describe("RepoService POST /git/receive", () => {
     // As on GitHub, whatever its permissions, it can't create or change a workflow.
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
-      n: [".github/workflows/", ".githost/register.ts"],
+      n: [".github/workflows/", ".githost/workflows/", ".githost/register.ts"],
     });
     expect(await send(writer, "refs/heads/plants", B)).toEqual({
       report: {
@@ -978,7 +979,7 @@ describe("RepoService POST /git/receive", () => {
           {
             ref: "refs/heads/plants",
             error:
-              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/register.ts; this changes .github/workflows/new.yml",
+              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts; this changes .github/workflows/new.yml",
             code: "path_limit",
           },
         ],
@@ -2506,6 +2507,81 @@ describe("RepoService POST /git/receive", () => {
     expect(r.tenant.reserved.at(-1)).toBe(0);
   });
 
+  it("holds a token without workflows: write off each path that runs with secrets, and lets one with it through", async () => {
+    const r = await repository("private");
+    const paths = [
+      ".github/workflows/x.yml",
+      ".githost/workflows/x.yml",
+      ".githost/register.ts",
+    ];
+    // The engine finds each branch's one change outside what may change: branch i changes paths[i].
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside: h.commands.map(({ ref }) => {
+          const path = paths[Number(ref.slice(-1))];
+          return h.pathGrant === null || path === undefined
+            ? { ref }
+            : { ref, outside: [path], count: 1 };
+        }),
+      }),
+    );
+    const withToken = (scopes: ClaimsToken["scopes"]): Principal => ({
+      ...OTHER,
+      token: {
+        id: "t",
+        scopes,
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+      credential: { kind: "token", id: "t", expiresAt: null },
+    });
+    const branches = paths.map((_, i) => ({
+      ref: "refs/heads/b" + String(i),
+      old: ZERO_OID,
+      new: A,
+    }));
+    const narrow = await push(
+      await pushClaim(withToken({ contents: "write" })),
+      r.name,
+      branches,
+      engine,
+    );
+    expect(calls[0]?.head.pathGrant).toEqual({
+      s: [],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
+    });
+    expect(narrow).toMatchObject({
+      report: {
+        refs: paths.map((path, i) => ({
+          ref: "refs/heads/b" + String(i),
+          error: `this token lacks workflows: write, which changing ${path} takes (create a token with workflows: write)`,
+          code: "token_limit",
+        })),
+      },
+    });
+    const wide = await push(
+      await pushClaim(withToken({ contents: "write", workflows: "write" })),
+      r.name,
+      branches,
+      engine,
+    );
+    // Still held off the repository's config, which takes administration: write.
+    expect(calls[1]?.head.pathGrant).toEqual({ s: [], n: [".githost/config"] });
+    expect(wide).toMatchObject({
+      report: {
+        refs: branches.map(({ ref }) => ({ ref, ok: true })),
+      },
+    });
+  });
+
   it("hands a path-limited writer's scopes to the engine and refuses a branch that leaves them", async () => {
     const r = await repository("private");
     r.tenant.paths = ["docs/"];
@@ -3460,6 +3536,7 @@ describe("a stopped agent's push", () => {
   it("saves its work to its own ended/ branch, and that starts no workflow and no push hook", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
+    const logged = vi.spyOn(console, "log");
     expect(
       await push(
         await pushClaim(stopped),
@@ -3470,6 +3547,26 @@ describe("a stopped agent's push", () => {
     ).toEqual({ report: { unpack: "ok", refs: [{ ref: SAVED, ok: true }] } });
     expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toBeDefined();
     expect(await started(r.repoId)).toEqual([]);
+    // The save is audited on its own line: what, where, and under whose stop.
+    const audit = logged.mock.calls
+      .map(([line]: unknown[]) => line)
+      .filter(
+        (line): line is string =>
+          typeof line === "string" && line.includes('"stopped-save"'),
+      )
+      .map((line): unknown => JSON.parse(line));
+    logged.mockRestore();
+    expect(audit).toEqual([
+      expect.objectContaining({
+        event: "stopped-save",
+        repoId: r.repoId,
+        ref: SAVED,
+        commit: A,
+        login: "helper",
+        stoppedBy: "mona",
+        stoppedAt: 1_700_000_000_000,
+      }),
+    ]);
   });
 
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {

@@ -1016,6 +1016,34 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/branches/main/protection",
     undefined,
   ],
+  // Rulesets' writes at their worst: the default branch named by GitHub's alias (a read of the
+  // repository), then moved to a pattern of its own (the old one deleted), then deleted.
+  [
+    "POST",
+    R_ + "/rulesets",
+    PIN_ + "/rulesets",
+    {
+      name: "queue",
+      enforcement: "active",
+      conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
+      rules: [{ type: "deletion" }],
+    },
+  ],
+  [
+    "PUT",
+    R_ + "/rulesets/:ruleset_id",
+    PIN_ + "/rulesets/" + String(Branches.rulesetId("main")),
+    {
+      conditions: { ref_name: { include: ["refs/heads/rel/*"], exclude: [] } },
+      rules: [{ type: "non_fast_forward" }],
+    },
+  ],
+  [
+    "DELETE",
+    R_ + "/rulesets/:ruleset_id",
+    PIN_ + "/rulesets/" + String(Branches.rulesetId("rel/*")),
+    undefined,
+  ],
 ];
 
 /** The pulls area's routes (POST /pulls has its own case), each called by a person. */
@@ -1907,12 +1935,16 @@ const CASES: readonly Case[] = [
       ["PUT", "/agents/deployer", { until: null }],
       ["DELETE", "/agents/deployer", undefined],
       ["GET", "/uses", undefined],
+      ["PUT", "/workflows", { until: null }],
+      ["DELETE", "/workflows", undefined],
     ] as const
   ).map(([method, below, body]): Case => ({
     method,
     route:
       "/api/repos/:owner/:repo/keys/:name" +
-      (below === "" ? "" : below === "/uses" ? "/uses" : "/agents/:login"),
+      (below === "" || below === "/uses" || below === "/workflows"
+        ? below
+        : "/agents/:login"),
     name: "a signed-in caller's key, by name: " + method + below,
     exact: false,
     async run() {
@@ -3332,6 +3364,12 @@ const CASES: readonly Case[] = [
         "/api/v3/users/mona/messages",
         { text: "hi" },
       ],
+      [
+        "GET",
+        "/api/v3/users/:login/messages/:id",
+        "/api/v3/users/mona/messages/0a1b",
+        undefined,
+      ],
     ] as const
   ).map(([method, route, path, body]): Case => ({
     method,
@@ -3582,6 +3620,7 @@ describe("each route's subrequest bound", () => {
       "/api/repos/:owner/:repo/keys/asks": 3 + 2,
       "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
+      "/api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -3728,6 +3767,9 @@ describe("each route's subrequest bound", () => {
       "GET /rules/branches/*branch": 3 + Branches.BOUNDS.branchRules,
       "GET /rulesets": 3 + Branches.BOUNDS.listRulesets,
       "GET /rulesets/:ruleset_id": 3 + Branches.BOUNDS.getRuleset,
+      "POST /rulesets": 3 + Branches.BOUNDS.createRuleset,
+      "PUT /rulesets/:ruleset_id": 3 + Branches.BOUNDS.updateRuleset,
+      "DELETE /rulesets/:ruleset_id": 3 + Branches.BOUNDS.deleteRuleset,
     });
     expect(
       Object.fromEntries(
@@ -4028,6 +4070,8 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "PUT /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
+      "PUT /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
@@ -4038,6 +4082,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
       "POST /api/runner/ended": 2,
+      "POST /api/runner/ran": 2,
       "GET /api/runner/keys": 10,
       "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,

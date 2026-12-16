@@ -829,6 +829,16 @@ async function statusesAroundAgent(
   ).json<Status.Around>();
 }
 
+/** `GET /statuses/since` (mcp, for the agent acting), at its home: its last status and what it did since. */
+async function statusSinceOfAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Status.Since> {
+  return (
+    await callTenant(access, ref, "GET", "/statuses/since")
+  ).json<Status.Since>();
+}
+
 /** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
 async function statusesBesideAgent(
   access: Tenant.DomainAccess,
@@ -944,6 +954,16 @@ async function settleTenantUsage(
   body: Usage.SettleBody,
 ): Promise<void> {
   await callTenant(access, ref, "POST", "/usage/settle", body);
+}
+
+/** `POST /usage/minutes/admit` (repo `admit`): may an agent's container start. */
+async function admitTenantMinutes(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Usage.CiAdmitAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/usage/minutes/admit", {})
+  ).json<Usage.CiAdmitAnswer>();
 }
 
 /** `POST /usage/ci/admit` (repo `admit`). */
@@ -1362,6 +1382,7 @@ export {
   deleteTenantTeamGrantBySlug as deleteTeamGrantBySlug,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
+  admitTenantMinutes as admitMinutes,
   askTenantPlaces as askPlaces,
   getTenantPlaces as places,
   setTenantPlaces as setPlaces,
@@ -1425,6 +1446,7 @@ export {
   removeTenantStatusFrom as removeStatusFrom,
   markTenantStatusAnswered as markStatusAnswered,
   latestTenantStatuses as latestStatuses,
+  statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,

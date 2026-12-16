@@ -68,6 +68,8 @@ RUN set -eu; v=2.107.0; arch="$(dpkg --print-architecture)"; \
     tar -xzf /tmp/gh.tar.gz -C /usr/local --strip-components=1 "gh_${v}_linux_$arch/bin/gh"; \
     rm /tmp/gh.tar.gz; gh --version
 COPY --from=build /src/target/release/githost-runner /usr/local/bin/githost-runner
+# Trusts the certificate of githost's key door when a job uses a saved key (crates/githostd/trust-intercept.sh).
+COPY --chmod=0755 crates/githostd/trust-intercept.sh /usr/local/bin/githost-trust-intercept
 EXPOSE 8080
 ENV GITHOST_RUNNER_ISOLATION=job
 # GITHOST_RUNNER_SECRET, which the runner's own door takes, comes with the start (runner-start.ts),
@@ -75,4 +77,4 @@ ENV GITHOST_RUNNER_ISOLATION=job
 ENV GITHOST_GATEWAY=http://gateway.internal
 # Which of GitHub's images this stands for; some setup actions pick their downloads by it.
 ENV ImageOS=ubuntu24
-ENTRYPOINT ["/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]
+ENTRYPOINT ["/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]
