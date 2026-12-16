@@ -28,6 +28,7 @@ import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as InboxClient from "@githost/repo/inbox";
 import * as RepoClient from "@githost/repo/repo-client";
 import * as TenantClient from "@githost/repo/tenant";
 import * as Agents from "../agents/agents.ts";
@@ -48,12 +49,12 @@ const RECHAIN_PAGE = 8;
 /** Repositories handed back per tree/step, after the Tenant's page (1). */
 const HAND_PAGE = 7;
 /**
- * What one tree/step may call: the listing (1) and one page of work, whichever runs: a revoke's
+ * What one tree/step may call: the listing and a retired agent's Inbox (2) and one page of work, whichever runs: a revoke's
  * children (CASCADE_PAGE), a retirement's return and children (1 + 3 × MOVE_PAGE) or its repositories (1 + HAND_PAGE),
  * or children told a new chain or a narrower grant (RECHAIN_PAGE).
  */
 const STEP_COST =
-  1 + Math.max(CASCADE_PAGE, 1 + 3 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
+  2 + Math.max(CASCADE_PAGE, 1 + 3 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
 /** A failed step tries again after this, doubling up to the cap. */
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 5 * 60_000;
@@ -721,7 +722,7 @@ const isFinal = (error: unknown): boolean =>
 
 /**
  * Tell the listing this account's mark as of `at` (1): an agent's owner, or the directory's copy
- * for a person or an organization. True when it's told, or refused for good.
+ * for a person or an organization; and a retired agent's Inbox that it is (1). True when it's told, or refused for good.
  */
 async function tellListing(
   context: Account.Context,
@@ -751,6 +752,22 @@ async function tellListing(
           at,
         },
       );
+      // Retired: its Inbox passes on what's addressed to it, to whom the directory now says.
+      if (entity.retiredAt !== null)
+        await InboxClient.retired(
+          {
+            InboxDomain: env.InboxDomain,
+            token: await signService({
+              keys: env.SERVICE_KEYS,
+              purpose: "retire",
+              aud: ["repo"],
+              acting: { for: entity.accountId },
+              rid,
+            }),
+          },
+          { accountId: entity.accountId },
+          { at: entity.retiredAt },
+        );
     } else
       await setRevoked(
         {
