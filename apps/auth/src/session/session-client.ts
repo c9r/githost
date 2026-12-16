@@ -27,6 +27,23 @@ async function stopSession(
   await Client.callAccount(access, ref, "DELETE", "/session", null);
 }
 
+/** `PUT /stop`: stop the agent, with a session or without; answers once its home Tenant has it. */
+async function stopAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Stopped> {
+  const response = await Client.callAccount(access, ref, "PUT", "/stop", null);
+  return response.json<Session.Stopped>();
+}
+
+/** `DELETE /stop`: lift its stop, starting no session; answers once its home Tenant has it. */
+async function liftStop(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "DELETE", "/stop", null);
+}
+
 /** `PUT /session/goal`: set or clear its goal. */
 async function setSessionGoal(
   access: Client.AccountAccess,
@@ -312,6 +329,8 @@ async function appendTranscript(
 export {
   getSessionById,
   startSession,
+  liftStop,
+  stopAgent,
   stopSession,
   setSessionGoal,
   setSessionRole,

@@ -60,6 +60,16 @@ function agentAccount(s: Sent): Answer | undefined {
     };
   if (path === "/budget/fund")
     return { status: 200, body: { state: BUDGET_STATE, resumed: true } };
+  if (path === "/stop" && s.method === "PUT")
+    return {
+      status: 200,
+      body: {
+        stopped: { at: 1_700_000_000_000, by: "mona" },
+        session: { id: "s-1", state: "stopping" },
+      },
+    };
+  if (path === "/stop" && s.method === "DELETE")
+    return { status: 204, body: null };
   if (path === "/creator")
     return {
       status: 200,

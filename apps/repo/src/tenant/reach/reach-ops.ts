@@ -6,7 +6,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
 import type * as Usage from "../usage/usage.ts";
-import { excessOf } from "@githost/lib/grant";
+import { excessOfToken } from "@githost/lib/grant";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
 import {
@@ -211,7 +211,7 @@ function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
       "not-found",
       "No such agent here, or no grant for it yet",
     );
-  return { accountId, version: row.version, grant };
+  return { accountId, version: row.version, grant, stopped: row.stopped };
 }
 
 /** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
@@ -946,7 +946,7 @@ function requireAgentsRole(
   if (
     limits === null ||
     Object.keys(limits.scopes).length === 0 ||
-    excessOf(token, limits).length > 0
+    excessOfToken(token, limits).length > 0
   )
     return TenantAuth.forbidden(
       "This agent's grant isn't inside the token's: it has none, is wider, or the agent is revoked",

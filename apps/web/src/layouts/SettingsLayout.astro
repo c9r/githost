@@ -33,7 +33,7 @@ const { title, repo, current } = Astro.props;
 const me = Astro.locals.me;
 // Billing is listed on a host with plans: the sign-in info says, one call a request, shared.
 const plans = repo ? false : (await switches(Astro.locals.services)).plans;
-const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "user", plans });
+const links: SettingsLink[] = repo ? repoSettingsNav(repo.name, repo.detail) : userSettingsNav({ admin: me?.admin, human: me?.kind === "user", plans });
 const label = repo ? "Repository settings" : "Your settings";
 // Ungrouped entries first, then each group under its heading, in the order the registry gives.
 const groups: { title: string | null; links: SettingsLink[] }[] = [];

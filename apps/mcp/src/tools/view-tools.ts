@@ -32,7 +32,7 @@ import {
   repoName,
   resolve,
 } from "./collab-kit.ts";
-import { decision } from "./decision-tools.ts";
+import { decision, viaTrailers } from "./decision-tools.ts";
 import {
   READ,
   badArguments,
@@ -272,21 +272,6 @@ const showDecision: Tool = {
   },
 };
 
-/**
- * The trailers that say how a person's act came (program notebooks/mcp.md, "Attribution"):
- * `Via: view`, and the client's name as it said at initialize, its control characters made spaces
- * (a newline would start a trailer of its own) and cut to 100.
- */
-function viaTrailers(client: string): string {
-  let line = "";
-  for (const ch of client) {
-    const c = ch.charCodeAt(0);
-    line += c < 0x20 || c === 0x7f ? " " : ch;
-  }
-  const name = line.trim().slice(0, 100);
-  return name === "" ? "Via: view" : "Via: view\nVia-Client: " + name;
-}
-
 const viewDecide: Tool = {
   name: "view_decide",
   title: "Decide (from the view)",
@@ -353,10 +338,7 @@ const viewDecide: Tool = {
     const done = await ctx.call("repo", (token) =>
       CommitsClient.commitFiles(collab(ctx, token), repoId, {
         message:
-          "Decided: " +
-          option +
-          "\n\n" +
-          viaTrailers(ctx.session?.clientName ?? ""),
+          "Decided: " + option + "\n\n" + viaTrailers("view", ctx.principal),
         edits: [{ path: b.path, content: decided.text, base: read.oid }],
       }),
     );

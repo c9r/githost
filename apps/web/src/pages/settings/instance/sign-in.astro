@@ -1,9 +1,10 @@
 ---
 // The instance's sign-in settings (administrators): who may join (anyone who signs in with an
 // enabled provider, people with verified emails at listed domains, or only those invited), the
-// invites, and which providers the operator enabled (configuration, shown, not edited here).
+// invites, one-time sign-in links for people who have an account and can't get in (the link is shown
+// once, in the response that makes it, never in a URL), and which providers the operator enabled (configuration, shown, not edited here).
 // People who already have an account can always sign in; this decides only who may join. All of it
-// is auth's (/service/signin/settings, /instance, /invites, on web's "admin" claim, which auth
+// is auth's (/service/signin/settings, /instance, /invites, /links, on web's "admin" claim, which auth
 // checks against the caller's Account); the invites' people are named from the directory, in one
 // batch.
 import * as ServiceClient from "@githost/auth/service-client";
@@ -11,6 +12,7 @@ import type * as Service from "@githost/auth/service";
 import { namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import Button from "../../../components/Button.astro";
+import CloneUrl from "../../../components/CloneUrl.astro";
 import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
 import Label from "../../../components/Label.astro";
@@ -29,6 +31,14 @@ const access = async () => ({
 });
 const here = "/settings/instance/sign-in";
 const back = (k: "done" | "failed", text: string) => Astro.redirect(`${here}?${new URLSearchParams({ [k]: text })}`, 303);
+
+/** How long a sign-in link may last, in hours (auth takes 1 to 168). */
+const LINK_HOURS = [
+  { hours: 1, label: "1 hour" },
+  { hours: 24, label: "24 hours" },
+  { hours: 168, label: "7 days" },
+] as const;
+let link: (Service.SignInLink & { lasts: string }) | null = null;
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -57,6 +67,19 @@ if (Astro.request.method === "POST") {
       services.budget.spend("auth uninvite");
       await ServiceClient.deleteInvite(await access(), email);
       return back("done", `Revoked the invite for ${email}.`);
+    }
+    if (action === "link") {
+      const asked = Number(form.get("hours"));
+      const { hours, label } = LINK_HOURS.find((h) => h.hours === asked) ?? LINK_HOURS[1];
+      services.budget.spend("auth sign-in link");
+      const made = await ServiceClient.createSignInLink(await access(), { login: String(form.get("login") ?? "").trim(), hours });
+      link = { ...made, lasts: label };
+    }
+    if (action === "unlink") {
+      const login = String(form.get("login") ?? "").trim();
+      services.budget.spend("auth revoke sign-in link");
+      await ServiceClient.deleteSignInLink(await access(), login);
+      return back("done", `Revoked the sign-in link for ${login}.`);
     }
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
@@ -190,6 +213,35 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
       </div>
     </section>
 
+    <section class="set-sec" aria-labelledby="links-h" id="links">
+      <h2 id="links-h">Sign-in links</h2>
+      <div class="set-sheet">
+        <div class="set-body">
+          {link !== null && (
+            <Flash variant="success" title={`A sign-in link for ${link.login}.`} focus>
+              <span class="link-once">Copy it now: it's shown only this once. Send it only to {link.login}: whoever opens it signs in as them. It works once, in the next {link.lasts}.</span>
+              <CloneUrl id="signin-link" url={link.url} label="Sign-in link" labelHidden copyLabel="Copy link" />
+            </Flash>
+          )}
+          <p class="join-hint">For someone who has an account here and can't get in: they've lost their provider, or never linked one. They open the link and continue with a provider, which is linked to their account. A new link replaces any they had.</p>
+        </div>
+        <form method="post" action={`${here}#links`} class="set-add">
+          <div class="field">
+            <label for="link-login">Username</label>
+            <input id="link-login" name="login" type="text" required maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" value={link?.login} />
+          </div>
+          <div class="field">
+            <label for="link-hours">Works for</label>
+            <select id="link-hours" name="hours">
+              {LINK_HOURS.map((h) => <option value={String(h.hours)} selected={h.hours === 24}>{h.label}</option>)}
+            </select>
+          </div>
+          <Button type="submit" name="action" value="link">Create link</Button>
+          <Button type="submit" variant="outline-danger" name="action" value="unlink">Revoke their link</Button>
+        </form>
+      </div>
+    </section>
+
     <section class="set-sec" aria-labelledby="providers-h">
       <h2 id="providers-h">Providers</h2>
       <div class="set-sheet">
@@ -251,6 +303,8 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
   @supports selector(:has(*)) {
     .join-mode:not(:has(input[name="join"]:checked)) .join-detail { display: none; }
   }
+  .link-once { display: block; margin-bottom: var(--space-2); }
+  .set-body > .join-hint { margin: 0; }
   .join-note {
     margin: 0;
     font-size: var(--text-sm);
