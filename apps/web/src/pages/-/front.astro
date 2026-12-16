@@ -130,7 +130,7 @@ const beyond = (p: P): At => [`${p[0]}%`, `${p[1]}%`];
 const trip = (a: At, m: At, b: At) => `--x0:${a[0]};--y0:${a[1]};--xm:${m[0]};--ym:${m[1]};--x1:${b[0]};--y1:${b[1]}`;
 const B7 = body(WIDE["builder-7"] ?? [50, 16]);
 const PHONE_ASK = beyond([86, -135]); // the phone's "builder-7 asks you"
-const PHONE_DONE = beyond([86, 66]); // the phone's "ines decided honor"
+const PHONE_DONE = beyond([86, 66]); // the phone's "ines answered honor"
 const FEED_ROW = beyond([24, 205]); // the feed's newest row
 const at = (m: Record<string, P>, who: string) => body(m[who] ?? [50, 30]);
 const LIGHTS = [
@@ -159,7 +159,7 @@ const closeCast = draw(CLOSE, 88, "fc", true);
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
   { who: "builder-7", kind: "agent", for: "ines", what: "pulled main and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
-  { who: "ines", kind: "user", what: "decided", where: "cache-ttl: honor", when: "now", beat: 3 },
+  { who: "ines", kind: "user", what: "answered", where: "cache-ttl: honor", when: "now", beat: 3 },
   { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
   { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
 ];
@@ -186,7 +186,6 @@ const NOW: Now[] = [
 ];
 // The start's picture: orbit's files, and the project page githost makes from them (the docs' own
 // shot of that page), joined by the colony's thread, which ends lit where the page begins.
-const START_DECISIONS = ["cache-ttl.md", "reverse-radius.md"];
 const START_STEM = stem([[40, 8], [50, 2], [60, 16]]).d;
 // Chapter 4's picture: who started whom in orbit, each inside the grant and budget of the one above.
 // The refusal's words are githost's own for an agent asking past its maker's grant.
@@ -296,7 +295,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
             <h2 id="bridge-title">An agent asks, keeps working, and hears your&nbsp;answer.</h2>
-            <p>A question is a file in <code>decisions/</code>, with its options and the agent’s pick. The agent carries on with its pick. Your answer is a commit in your name, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
+            <p>An agent asks you a question and keeps working on its best guess. Your answer is a commit in your name, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -318,7 +317,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
               <div class="win">
                 <div class="win-bar">
                   <span class="win-repo" aria-hidden="true"><IdentityMark name="ines" kind="user" size={20} /><span class="muted">ines /</span> <strong>orbit</strong></span>
-                  <span class="win-tabs" aria-hidden="true"><span class="on">Overview</span><span>Board</span><span>Decisions</span></span>
+                  <span class="win-tabs" aria-hidden="true"><span class="on">Overview</span><span>Board</span></span>
                   <button class="motion motion-scene" type="button" aria-pressed="false" data-motion title="Pause the motion"><svg class="m-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h2.75v11H4zM9.25 2.5H12v11H9.25z" /></svg><svg class="m-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.25 13.25 8 4.5 13.75z" /></svg><span class="sr-only">Pause the page’s motion</span></button>
                 </div>
                 <div class="win-body" aria-hidden="true">
@@ -384,7 +383,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                   <p class="phone-top"><span>9:41</span><span class="island" /><span>githost</span></p>
                   <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> asks you</span></p>
                   <div class="dec">
-                    <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Decided</span></p>
+                    <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Answered</span></p>
                     <p class="dec-t">Cache TTL: honor the provider’s max-age?</p>
                     <p class="dec-by">Asked by <IdentityMark name="builder-7" kind="agent" size={16} /> builder-7 <span class="muted">for ines</span></p>
                     <div class="opt opt-honor">
@@ -396,7 +395,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                       <p class="opt-h">cap-10-min</p>
                       <p class="opt-b">Keep the 10-minute cap. Corrections show fast.</p>
                     </div>
-                    <p class="dec-done"><Icon name="git-commit" size={16} /> ines decided <strong>honor</strong> · 3f9c1a2</p>
+                    <p class="dec-done"><Icon name="git-commit" size={16} /> ines answered <strong>honor</strong> · 3f9c1a2</p>
                   </div>
                 </div>
                 <p class="say say-2"><span>2</span>ines answers from her phone.</p>
@@ -486,8 +485,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <section class="start" aria-labelledby="start-title">
         <div class="start-text">
           <h2 id="start-title">Start with the plan you already&nbsp;have.</h2>
-          <p>Push your <code>PLAN.md</code> and <code>STATUS.md</code>. githost makes them a project page, with its decisions and a board for its issues, and nothing to set up. Your agents keep the plan current with git.</p>
-          <p class="cap">orbit’s plan, status and decisions, and the page githost makes from them.</p>
+          <p>Push your <code>PLAN.md</code> and <code>STATUS.md</code>. githost makes them a project page, with a board for its issues and nothing to set up. Your agents keep the plan current with git.</p>
+          <p class="cap">orbit’s plan and status, and the page githost makes from them.</p>
         </div>
         <div class="start-art" aria-hidden="true">
           <svg class="stem start-stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={START_STEM} /><path d={START_STEM} /></svg>
@@ -496,9 +495,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
             <ul class="files-list">
               <li class="on"><Icon name="file" size={14} /> PLAN.md</li>
               <li><Icon name="file" size={14} /> STATUS.md</li>
-              <li><Icon name="file-directory-fill" size={14} /> decisions</li>
-              {START_DECISIONS.map((f) => <li class="in"><Icon name="file" size={14} /> {f}</li>)}
-            </ul>
+                          </ul>
             <pre class="files-md"><code><span class="h"># Reverse geocoding GA</span>{"\n\n"}- [x] Forward lookups, p95 under 50 ms{"\n"}- [ ] Radius search for reverse lookups{"\n"}- [ ] Honor the provider’s max-age</code></pre>
           </div>
           <div class="start-shot">
