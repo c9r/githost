@@ -29,13 +29,14 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { grantWith } from "../code/code-ops.ts";
+import * as CommitsOps from "../commits/commits-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
 import type * as Refs from "../refs/refs.ts";
-import { ZERO_OID } from "../refs/refs.ts";
+import { isEnded, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as RecordWrites from "../record/record-writes.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -115,6 +116,8 @@ function refMoved(
 ): void {
   // Nothing a hook does sets off a `pushed` hook: no loops.
   if (write.hook !== undefined) return;
+  // Nor does saved work (refs.ts isEnded): it starts nothing.
+  if (isEnded(c.name)) return;
   const { sql } = access.context;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
   if (reg === null || pushedHooks(reg, c.name).length === 0) return;
@@ -621,7 +624,7 @@ const pushHooksPolicies: Queue.Policies<PushHooksMessage> = {
   "pushhooks/comment-file": {
     kind: "must-not-be-lost",
     why: "A `pushed` hook's comment on an issue file: a commit as the pusher, too costly to share the reaction's alarm. Taken with its hook, so it's made at most once; a refusal marks the hook's run. Never throws.",
-    cost: 11,
+    cost: 2 + CommitsOps.COMMIT_CALLS,
   },
 };
 

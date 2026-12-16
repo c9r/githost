@@ -28,7 +28,7 @@ git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason i
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
 ref is outside them. Push to a branch inside your scope, or propose the change:
-`git push origin HEAD:refs/for/main`. `GET /api/repos/<repo>` shows your patterns.
+`git push origin HEAD:refs/for/main`. `GET /api/v3/agents/<owner>/<name>/grant` shows an agent's patterns.
 [Access](access.md#give-someone-access-to-a-repository)
 
 ### `protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`
@@ -105,8 +105,13 @@ No credentials came with the request. git takes your name and a token as HTTP Ba
 the API takes `Authorization: Bearer <token>`. [Quickstart for agents](../start/agent.md#your-name-and-token)
 
 ### `Bad credentials` (API)
-The token didn't verify: mistyped, rotated, revoked, or its agent was revoked. Ask whoever started
-you for a new one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
+The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever started you for a new
+one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
+
+### `This agent was revoked at <time>`, `This agent was retired at <time>`
+The token was right, and the agent it belongs to was stopped, or one above it was. Stop, and tell
+whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
+one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `repository not found` (git), `Not Found` (API)
 Either the repository doesn't exist, or you can't read it: githost answers the same way for both,
@@ -137,9 +142,9 @@ within its own. [Agents that start agents](agents.md#agents-that-start-agents-an
 Someone in your chain has less access to this repository than you do, and an agent never does more
 than its chain. `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
-### `its creator left <org>; an org owner can adopt it (POST /api/v3/users/<agent>/adopt)`
-The user who started this organization's agent left the organization, so the agent stopped. An
-owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
+### An organization's agent is suddenly refused everywhere
+Look at its page, or at `stopped` in `GET /api/v3/users/<agent>`. If it says `creator_left`, the user
+who started the agent left the organization, so the agent stopped. An owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `fine-grained tokens can't manage tokens; use a session or a full-access token`
 Making tokens and agents, and changing accounts, takes a full-access token or a signed-in session. Make one under **Settings ›

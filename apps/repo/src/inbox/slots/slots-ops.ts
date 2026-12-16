@@ -39,6 +39,7 @@ import {
   watchMatchOf,
 } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
+import { NOTHING, narrower, parseScope, withheldBy } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as PushOps from "../push/push-ops.ts";
@@ -109,7 +110,9 @@ function kindOf(reason: string): SettleKind {
     reason === "delegated" ||
     reason === "decision" ||
     reason === "goal" ||
-    reason === "message"
+    reason === "message" ||
+    // An agent stopped or goes on by it.
+    reason === "budget"
   )
     return "ask";
   if (
@@ -305,7 +308,8 @@ function deliverSlot(
     ? [...(stored(row.askers, idsOf) ?? [])]
     : [];
   if (
-    next === "now" &&
+    // A message's sender may wake whoever they may message.
+    (next === "now" || reason === "message") &&
     d.actor !== null &&
     !askers.includes(d.actor.accountId) &&
     askers.length < 5
@@ -778,7 +782,14 @@ function whoOf(
       ? null
       : (roles.get(pairKey(repo.repoId, actorId)) ?? null);
   if (actorId === chain.owner) return { relation: "person", role };
-  if (chain.chain.includes(actorId)) return { relation: "tree", role };
+  if (chain.chain.includes(actorId)) {
+    if (isAgentId(actorId)) return { relation: "tree", role };
+    // Who an organization's agent's chain starts from made it, and may have left since: the chain
+    // doesn't say. A message was let in by asking the organization. On a line, a role in one of the
+    // organization's repositories says they're still there; anything less isn't taken for it.
+    if (repo === undefined || (repo.tenantId === chain.owner && role !== null))
+      return { relation: "person", role };
+  }
   if (repo === undefined) return NO_ONE;
   const teammate =
     writes(role ?? undefined) && writes(roles.get(pairKey(repo.repoId, self)));
@@ -806,6 +817,7 @@ async function settle(
   const due = SlotsSql.due(sql, start, SETTLE_TURN);
   const self = context.entity.accountId;
   const chain = ChainSql.select(sql);
+  const maker = ChainSql.makerOf(chain);
   const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
     const repo = stored(r.repo, repoRefOf);
     return repo !== undefined && repo.visibility !== "public" && r.admin === 0
@@ -829,7 +841,7 @@ async function settle(
     turn ??= {
       tenantId: repo.tenantId,
       repos: new Set(),
-      accounts: new Set([self]),
+      accounts: new Set(maker === undefined ? [self] : [self, maker]),
       roles: new Map(),
     };
     if (repo.tenantId !== turn.tenantId) continue;
@@ -851,6 +863,9 @@ async function settle(
       const answer = await context.ports.tenant.roles(turn.tenantId, {
         repos: [...turn.repos],
         accounts: [...turn.accounts],
+        // Held by a grant, a team or membership: that a repository is public says nothing about who's
+        // asking, and who has left an organization still reads its public ones.
+        granted: true,
       });
       const roles = new Map<string, Role>();
       for (const x of answer.roles)
@@ -894,8 +909,20 @@ async function settle(
       }
       const who = whoOf(chain, self, actorIdOf(r), repo, roles);
       // Asked to look now where it isn't known to write itself: only its tree may wake it.
-      if (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
+      if (
+        r.repo !== null &&
+        (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
+      )
         SlotsSql.dropAskers(sql, r.key);
+      // Auth trusts everyone in the chain, and can't tell that its maker left: the wake leaves them
+      // out. Judged whoever the line's actor is, since they may be among those folded into it.
+      if (maker !== undefined)
+        SlotsSql.setMakerOut(
+          sql,
+          r.key,
+          repo !== undefined &&
+            whoOf(chain, self, maker, repo, roles).relation !== "person",
+        );
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
     }
@@ -961,12 +988,13 @@ function deliveryIdOf(rows: readonly SlotsSql.ReadyRow[]): string {
 function lease(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): Inbox.Taken | null {
   const sql = context.sql;
   return context.storage.transactionSync(() => {
     const rows = SlotsSql.ready(sql, t, DELIVERY_LINES, scope);
     if (rows.length === 0) return null;
+    const chain = ChainSql.select(sql);
     const more = SlotsSql.countReady(sql, t, scope) - rows.length;
     const deliveryId = deliveryIdOf(rows);
     const leaseUntil = t + LEASE_MS;
@@ -975,7 +1003,22 @@ function lease(
       const thread = ThreadsSql.getByKey(sql, r.key);
       if (thread === undefined) continue;
       SlotsSql.lease(sql, r.key, deliveryId + "\t" + r.fired, leaseUntil);
-      threads.push(thread);
+      // A message may have settled before the agent ever called, when nobody had said who its person
+      // is. Its own credential has by now, and a message's sender needs no repository to place.
+      threads.push(
+        thread.reason === "message"
+          ? {
+              ...thread,
+              relation: whoOf(
+                chain,
+                context.entity.accountId,
+                thread.actor?.accountId,
+                undefined,
+                new Map(),
+              ).relation,
+            }
+          : thread,
+      );
     }
     return { deliveryId, threads, more, leaseUntil };
   });
@@ -985,9 +1028,9 @@ function lease(
 function take(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): Inbox.TakeAnswer {
-  return { delivery: lease(context, t, scope) };
+  return { delivery: lease(context, t, scope), ...withheldBy(scope) };
 }
 
 /**
@@ -997,8 +1040,9 @@ function take(
  */
 function offer(context: Ctx.Context, t: number): number {
   let offered = 0;
+  const heard = ChainSql.selectScope(context.sql);
   for (const ws of context.state.getWebSockets()) {
-    const delivery = lease(context, t, socketScope(ws));
+    const delivery = lease(context, t, narrower(socketScope(ws), heard));
     if (delivery === null) continue;
     const frame: Inbox.ChannelFrame = { kind: "ready", delivery };
     offered += delivery.threads.length;
@@ -1012,21 +1056,20 @@ function offer(context: Ctx.Context, t: number): number {
 }
 
 /** The scope a channel's socket was accepted with; a socket without one sees nothing (fail closed). */
-function socketScope(ws: WebSocket): Inbox.RepoScope {
+function socketScope(ws: WebSocket): Inbox.Scope | null {
   const attached: unknown = ws.deserializeAttachment();
-  if (typeof attached !== "object" || attached === null) return [];
-  const scope: unknown = Reflect.get(attached, "scope");
-  if (scope === null) return null;
-  return Array.isArray(scope) && scope.every((n) => Number.isSafeInteger(n))
-    ? scope.filter((n): n is number => typeof n === "number")
-    : [];
+  const scope =
+    typeof attached === "object" && attached !== null
+      ? parseScope(Reflect.get(attached, "scope"))
+      : undefined;
+  return scope === undefined ? NOTHING : scope;
 }
 
 /** What's ready now within the scope, for a channel's hello. */
 function pending(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): number {
   return SlotsSql.countReady(context.sql, t, scope);
 }
@@ -1043,7 +1086,7 @@ function ack(
   context: Ctx.Context,
   deliveryId: string,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): void {
   const sql = context.sql;
   context.storage.transactionSync(() => {

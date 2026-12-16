@@ -2005,6 +2005,7 @@ function threads(
   number: number,
   after: number,
   limit: number,
+  order: Pulls.PageOrder = "asc",
 ): Repo.Page<Pulls.ReviewThreadVal> {
   mustPullRow(access, number);
   return PullsSql.selectThreads(
@@ -2015,6 +2016,7 @@ function threads(
     limit,
     THREAD_COMMENTS,
     Pulls.MAX_THREAD_BYTES,
+    order,
   );
 }
 

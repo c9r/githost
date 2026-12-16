@@ -80,9 +80,9 @@ const edge = (
 
 /**
  * The DAG (system-design.md, "No router Worker"): web → git; {web, api, mcp, git} → {auth, repo};
- * auth → repo; repo → {hooks, engine}; hooks and engine → nothing in the platform. api and mcp
- * also bind web for the page cache's purge. web receives the instance's host and hands git's
- * infix paths to git unchanged; no Worker binds anything only locally.
+ * auth → repo; repo → {hooks, engine}; hooks and engine → nothing in the platform. web receives the
+ * instance's host and hands git's infix paths to git unchanged; no Worker binds anything only
+ * locally.
  */
 export const WORKERS: readonly WorkerSpec[] = [
   {
@@ -109,11 +109,7 @@ export const WORKERS: readonly WorkerSpec[] = [
     apex: ["/api", "/api/*"],
     // The acceptance interface is the local serve's alone.
     local: ["/acceptance/agents", "/acceptance/repos", "/acceptance/repos/*"],
-    binds: [
-      edge("auth", ["AccountDomain"]),
-      edge("repo", REPO_DOMAINS),
-      edge("web"),
-    ],
+    binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
   },
   {
     role: "mcp",
@@ -121,11 +117,7 @@ export const WORKERS: readonly WorkerSpec[] = [
     defines: ["SessionDomain"],
     // mcp.<host> in production.
     local: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
-    binds: [
-      edge("auth", ["AccountDomain"]),
-      edge("repo", REPO_DOMAINS),
-      edge("web"),
-    ],
+    binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
   },
   {
     role: "git",
@@ -186,9 +178,6 @@ export function edgesIn(spec: WorkerSpec, mode: Mode): readonly Edge[] {
   return spec.binds.filter((e) => e.mode === undefined || e.mode === mode);
 }
 
-/** repo's queues' consumers, still to port: none has a queue() handler in apps/repo yet. */
-const PORT = "repo has no queue() handler for it yet";
-
 /**
  * Who may send to each queue, and who consumes it: the queue binding is the authority (program
  * design/secrets.md: messages between Workers go unsigned), so the check holds every Worker's
@@ -200,32 +189,13 @@ export const QUEUES: Readonly<
     {
       readonly consumer: Role;
       readonly producers: readonly Role[];
-      /**
-       * Why its consumer has no trigger yet: the handler and its bound come with the consumer's
-       * port. Until then nothing consumes it, and check:workers lists it, so the gap shows rather
-       * than its messages piling up unseen.
-       */
-      readonly unconsumed?: string | undefined;
     }
   >
 > = {
-  "githost-events": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-index": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-ci": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-collab": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-pushed": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-notify": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-notify-deliver": {
-    consumer: "repo",
-    producers: ["repo"],
-    unconsumed: PORT,
-  },
-  "githost-hooks": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
   "githost-hook-deliveries": { consumer: "repo", producers: ["repo"] },
-  "githost-search": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
   "githost-pack-jobs": { consumer: "repo", producers: ["engine"] },
   // A dead-letter queue: Cloudflare sends to it, no Worker does.
-  "githost-dead": { consumer: "repo", producers: [], unconsumed: PORT },
+  "githost-dead": { consumer: "repo", producers: [] },
   // What repo tells Account (system-design.md: repo never calls auth).
   "githost-wake": { consumer: "auth", producers: ["repo"] },
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },

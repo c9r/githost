@@ -272,7 +272,40 @@ async function putSiteAdmin(
   return new Response(null, { status: 204 });
 }
 
-/** @route GET /api/v3/repos/:owner/:repo/activity */
+/**
+ * @route GET /api/events
+ *
+ * The feed (docs/api/events.md). 410 carries the cursor to start again from.
+ */
+async function getFeed(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const p = call.url.searchParams;
+  // An empty parameter reads as absent.
+  const text = (name: string): string | undefined => {
+    const v = p.get(name) ?? "";
+    return v === "" ? undefined : v;
+  };
+  const limit = text("limit");
+  const result = await Events.feed(deps, {
+    repo: text("repo"),
+    actor: text("actor"),
+    after: text("after"),
+    before: text("before"),
+    wait: Number(text("wait") ?? "0"),
+    limit: limit === undefined ? undefined : Number(limit),
+  });
+  return result.kind === "page"
+    ? json(result.answer)
+    : json(
+        {
+          type: "cursor-gone",
+          message: result.message,
+          cursor: result.cursor,
+        },
+        410,
+      );
+}
+
 /** @route GET /api/v3/repos/:owner/:repo/events */
 async function getEvents(
   call: RestCall,
@@ -289,6 +322,7 @@ async function getEvents(
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/activity */
 async function getActivity(
   call: RestCall,
   owner: string,
@@ -407,6 +441,7 @@ export {
   deleteGitRef,
   getActivity,
   getEvents,
+  getFeed,
   deleteArchivedRefs,
   getArchivedRefs,
   getCollaborators,
