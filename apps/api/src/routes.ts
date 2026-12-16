@@ -693,6 +693,42 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/issue-types",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The organization's issue types, oldest first: org-v3 getIssueTypes (≤2: the org from the directory, the Tenant's GET /issue-types).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/orgs/:org/issue-types",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, is_enabled, description?, color?} (owners): the type; at most 25, a taken name 422: org-v3 postIssueType (≤2: the org from the directory, the Tenant's POST /issue-types).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/issue-types/:issue_type_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, is_enabled, description?, color?} (owners): the type, replaced whole: org-v3 putIssueType (≤2: the org from the directory, the Tenant's PUT /issue-types/:id).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/issue-types/:issue_type_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204 (owners); its issues are left with no type: org-v3 deleteIssueType (≤2: the org from the directory, the Tenant's DELETE /issue-types/:id).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/orgs/:org/memberships/:username",
     accepts: [raw],

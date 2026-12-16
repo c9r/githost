@@ -142,7 +142,29 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly parent: number | null;
   /** Its sub-issues, counted: GitHub's sub_issues_summary. */
   readonly subIssues: IssueSubIssues;
+  /** Its type (GitHub's issue types), null for none. */
+  readonly type: IssueTypeVal | null;
 }
+
+/** An issue type as a write names it: by name (REST's `type`) or by its id (GraphQL's `issueTypeId`). */
+type IssueTypeRef = string | number;
+
+/** An issue's type (GitHub's issue types): its organization's, as this repository last read them. */
+interface IssueTypeVal {
+  readonly typeId: number;
+  readonly name: string;
+  readonly description: string | null;
+  readonly color: string | null;
+  readonly isEnabled: boolean;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+/**
+ * How long the owner's issue types, as read, name issues' types before they're read again: a rename
+ * or a deletion shows within it.
+ */
+const TYPES_HELD_MS = 60_000;
 
 /** An issue's sub-issues, counted: all of them, and those closed as done (GitHub's `completed`). */
 interface IssueSubIssues {
@@ -202,6 +224,8 @@ interface IssueCreate {
   readonly labels?: readonly string[] | undefined;
   readonly assignees?: readonly Repo.AccountId[] | undefined;
   readonly milestone?: number | null | undefined;
+  /** Its issue type, by name or id (triage; dropped for others, as labels are). */
+  readonly type?: IssueTypeRef | null | undefined;
 }
 
 /** PATCH /issues/:n. Title and body: the author or triage. The rest: triage. */
@@ -213,6 +237,8 @@ interface IssuePatch {
   readonly labels?: readonly string[] | undefined;
   readonly assignees?: readonly Repo.AccountId[] | undefined;
   readonly milestone?: number | null | undefined;
+  /** Its issue type by name or id, null for none (triage). */
+  readonly type?: IssueTypeRef | null | undefined;
 }
 
 /** A checklist item's longest text, in characters. */
@@ -248,6 +274,8 @@ interface IssueQuery extends Repo.PageParams {
   readonly author?: Repo.AccountId | undefined;
   readonly mentioned?: Repo.AccountId | undefined;
   readonly milestone?: number | "none" | "any" | undefined;
+  /** An issue type's name, or GitHub's `none` (no type) and `*` (any type). */
+  readonly type?: string | undefined;
   readonly since?: Repo.Millis | undefined;
   readonly sort?: "created" | "updated" | "comments" | undefined;
   readonly direction?: "asc" | "desc" | undefined;
@@ -495,6 +523,15 @@ type IssueEventData =
       readonly holder: Repo.AccountId;
       readonly from: Repo.AccountId | null;
       readonly outcome: "approved" | "feedback" | null;
+    }
+  | {
+      /** Its type set, changed or taken off (GitHub's issue_type_added, _changed, _removed): by name, as it was. */
+      readonly event:
+        | "issue_type_added"
+        | "issue_type_changed"
+        | "issue_type_removed";
+      readonly typeName: string | null;
+      readonly fromName: string | null;
     }
   | {
       /**
@@ -780,6 +817,8 @@ export type {
   IssueFile as File,
   IssueVal as Val,
   IssueSubIssues as SubIssues,
+  IssueTypeVal as TypeVal,
+  IssueTypeRef as TypeRef,
   IssueHead as Head,
   IssueFamily as Family,
   SubIssueAdd,
@@ -835,6 +874,7 @@ export {
   MAX_LABELS,
   MAX_LINK_NUMBERS,
   MAX_SUB_DEPTH,
+  TYPES_HELD_MS,
   MAX_SUB_ISSUES,
   MAX_TITLE,
   REACTIONS,

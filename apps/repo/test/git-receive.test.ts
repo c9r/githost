@@ -234,6 +234,7 @@ async function repository(
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
         owns: async () => false,
+        issueTypes: async () => [],
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.

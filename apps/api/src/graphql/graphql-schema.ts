@@ -31,6 +31,7 @@ type Mutation {
   enqueuePullRequest(input: EnqueuePullRequestInput!): EnqueuePullRequestPayload
   dequeuePullRequest(input: DequeuePullRequestInput!): DequeuePullRequestPayload
   updateIssue(input: UpdateIssueInput!): UpdateIssuePayload
+  updateIssueIssueType(input: UpdateIssueIssueTypeInput!): UpdateIssueIssueTypePayload
   updateIssueComment(input: UpdateIssueCommentInput!): UpdateIssueCommentPayload
   deleteIssueComment(input: DeleteIssueCommentInput!): DeleteIssueCommentPayload
   addLabelsToLabelable(input: AddLabelsToLabelableInput!): AddLabelsToLabelablePayload
@@ -205,7 +206,7 @@ type MilestoneConnection { nodes: [Milestone], totalCount: Int!, pageInfo: PageI
 union Assignee = User | Bot | Organization
 type AssigneeConnection { nodes: [Assignee], totalCount: Int!, pageInfo: PageInfo! }
 
-type IssueType implements Node { id: ID!, name: String!, description: String, color: String! }
+type IssueType implements Node { id: ID!, name: String!, description: String, color: String!, isEnabled: Boolean! }
 type SubIssuesSummary { total: Int!, completed: Int!, percentCompleted: Int! }
 
 type ProjectV2 implements Node { id: ID!, title: String! }
@@ -452,6 +453,7 @@ input CreateIssueInput {
   milestoneId: ID
   labelIds: [ID!]
   projectIds: [ID!]
+  issueTypeId: ID
   issueTemplate: String
   clientMutationId: String
 }
@@ -477,6 +479,8 @@ input UpdateIssueInput {
   clientMutationId: String
 }
 type UpdateIssuePayload { clientMutationId: String, issue: Issue }
+input UpdateIssueIssueTypeInput { issueId: ID!, issueTypeId: ID, clientMutationId: String }
+type UpdateIssueIssueTypePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueCommentInput { id: ID!, body: String!, clientMutationId: String }
 type UpdateIssueCommentPayload { clientMutationId: String, issueComment: IssueComment }
 input DeleteIssueCommentInput { id: ID!, clientMutationId: String }

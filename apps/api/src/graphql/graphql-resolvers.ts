@@ -12,7 +12,13 @@ import {
   type Account,
   type AccountType,
 } from "@githost/github-shapes/users";
-import { nodeId, parseNodeId, type NodeType } from "@githost/github-shapes/ids";
+import {
+  issueTypeNodeId,
+  nodeId,
+  parseIssueTypeNodeId,
+  parseNodeId,
+  type NodeType,
+} from "@githost/github-shapes/ids";
 import { repoHtmlUrl } from "@githost/github-shapes/repos";
 import { iso } from "@githost/github-shapes/time";
 import type { Principal } from "@githost/lib/claims";
@@ -1207,8 +1213,19 @@ class IssueNode extends Conversation {
     const r = (await this.headOf()).stateReason;
     return r === null ? null : r.toUpperCase();
   }
-  issueType(): null {
-    return null;
+  /** Its issue type, as this repository holds its owner's types (issues-types.ts). */
+  async issueType() {
+    const t = (await this.shared()).value.type;
+    return t === null
+      ? null
+      : {
+          id: issueTypeNodeId(this.scope.dir.owner, t.typeId),
+          name: t.name,
+          description: t.description,
+          // GitHub's IssueTypeColor: one of its eight, upper case.
+          color: (t.color ?? "gray").toUpperCase(),
+          isEnabled: t.isEnabled,
+        };
   }
   /** Its parent, as a link shows it (issueFamily); the rest of it loads only when asked. */
   async parent(): Promise<IssueNode | null> {
@@ -2255,6 +2272,7 @@ interface CreateIssueArgs {
   readonly milestoneId: string | null | undefined;
   readonly labelIds: readonly string[] | null | undefined;
   readonly projectIds: readonly string[] | null | undefined;
+  readonly issueTypeId: string | null | undefined;
 }
 interface UpdateIssueArgs {
   readonly id: string;
@@ -2306,6 +2324,19 @@ function commentOf(
   if (!Number.isSafeInteger(commentId) || commentId <= 0)
     throw notFoundNode(id);
   return { scope: n.scope, commentId };
+}
+
+/** An issue type of `scope`'s owner by its node id: its id there, or NOT_FOUND for another owner's. */
+function issueTypeIdOf(scope: GraphqlRepo, id: string): number {
+  const t = parseIssueTypeNodeId(id);
+  if (
+    t === undefined ||
+    t.owner.toLowerCase() !== scope.dir.owner.toLowerCase() ||
+    !Number.isSafeInteger(t.typeId) ||
+    t.typeId <= 0
+  )
+    throw notFoundNode(id);
+  return t.typeId;
 }
 
 const unsupportedIssueFields = (i: {
@@ -2501,6 +2532,7 @@ const rootValue = {
     const labels = (i.labelIds ?? []).map((id) => labelNameOf(ctx, scope, id));
     const assignees = (i.assigneeIds ?? []).map(assigneeIdOf);
     const milestoneId = given(i.milestoneId);
+    const issueTypeId = given(i.issueTypeId);
     const j = await ctx.data
       .createIssue(scope, {
         title: i.title,
@@ -2510,6 +2542,9 @@ const rootValue = {
         ...(milestoneId === undefined
           ? {}
           : { milestone: milestoneNumberOf(ctx, scope, milestoneId) }),
+        ...(issueTypeId === undefined
+          ? {}
+          : { type: issueTypeIdOf(scope, issueTypeId) }),
       })
       .catch(mutationFail("create the issue"));
     return {
@@ -2583,11 +2618,7 @@ const rootValue = {
   async updateIssue({ input: i }: Input<UpdateIssueArgs>, ctx: GraphqlContext) {
     const s = conversationOf(ctx, i.id, ["Issue"]);
     unsupportedIssueFields(i);
-    if (given(i.issueTypeId) !== undefined)
-      throw new GqlFail(
-        "UNPROCESSABLE",
-        "issueTypeId is not supported: githost has no issue types",
-      );
+    const issueTypeId = i.issueTypeId;
     const title = i.title ?? undefined;
     const body = i.body ?? undefined;
     const labelIds = i.labelIds ?? undefined;
@@ -2616,8 +2647,38 @@ const rootValue = {
                   ? null
                   : milestoneNumberOf(ctx, s.scope, milestoneId),
             }),
+        ...(issueTypeId === undefined
+          ? {}
+          : {
+              type:
+                issueTypeId === null
+                  ? null
+                  : issueTypeIdOf(s.scope, issueTypeId),
+            }),
       })
       .catch(mutationFail("update the issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+    };
+  },
+  /** GitHub's updateIssueIssueType: the type set, or taken off with a null id; one PATCH. */
+  async updateIssueIssueType(
+    {
+      input: i,
+    }: Input<{
+      readonly issueId: string;
+      readonly issueTypeId: string | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const typeId = given(i.issueTypeId);
+    const j = await ctx.data
+      .editIssue(s.scope, s.number, {
+        type: typeId === undefined ? null : issueTypeIdOf(s.scope, typeId),
+      })
+      .catch(mutationFail("set the issue's type"));
     return {
       clientMutationId: mutationId(i),
       issue: new IssueNode(ctx, s.scope, s.number, j),

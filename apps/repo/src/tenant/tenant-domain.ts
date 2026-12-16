@@ -110,6 +110,9 @@ import * as Messages from "./tenant-messages.ts";
 import { TENANT_ROUTES } from "./tenant-routes.ts";
 import * as TenantSql from "./tenant-sql.ts";
 import * as Tenant from "./tenant.ts";
+import * as IssueTypes from "./issue-types/issue-types.ts";
+import * as IssueTypesOps from "./issue-types/issue-types-ops.ts";
+import * as IssueTypesSql from "./issue-types/issue-types-sql.ts";
 import * as PlacesOps from "./places/places-ops.ts";
 import * as PlacesSql from "./places/places-sql.ts";
 import type * as Places from "./places/places.ts";
@@ -142,6 +145,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ViewsSql.migrations,
   ...FactsSql.migrations,
   ...PlacesSql.migrations,
+  ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
 ];
@@ -432,6 +436,12 @@ function placesAskOf(body: Json): Places.Ask {
   return { kind, holder, holds, wants };
 }
 
+/** An issue type's body, GitHub's: {name, is_enabled, description?, color?}. */
+function issueTypeOf(body: Json): IssueTypes.Save {
+  const save = IssueTypes.saveOf(body);
+  return "wrong" in save ? contract(save.wrong) : save;
+}
+
 function placesSetOf(body: Json): Places.Set {
   const { kind, places } = body;
   if (!isPlaceKind(kind)) return contract("kind must be job or session");
@@ -665,6 +675,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.usage(access, key, request);
       case "places":
         return this.places(access, key, request);
+      case "issue-types":
+        return this.issueTypes(access, key, params, request);
       case "feed":
         return this.feed(access, key, url);
       case "stops":
@@ -1743,6 +1755,36 @@ class TenantDomain extends DurableObject<Env> {
         );
       default:
         return notYet();
+    }
+  }
+
+  async issueTypes(
+    access: Tenant.ContextAccess,
+    key: string,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    switch (key) {
+      case "GET /issue-types":
+        return json(IssueTypesOps.list(access.context));
+      case "POST /issue-types":
+        return json(
+          IssueTypesOps.create(access, issueTypeOf(await readObject(request))),
+          201,
+        );
+      case "PUT /issue-types/:typeId":
+        return json(
+          IssueTypesOps.replace(
+            access,
+            param(params, "typeId"),
+            issueTypeOf(await readObject(request)),
+          ),
+        );
+      case "DELETE /issue-types/:typeId":
+        IssueTypesOps.remove(access, param(params, "typeId"));
+        return noContent();
+      default:
+        return notFound();
     }
   }
 

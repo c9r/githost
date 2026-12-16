@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseNodeId } from "../src/ids.ts";
+import {
+  issueTypeNodeId,
+  parseIssueTypeNodeId,
+  parseNodeId,
+} from "../src/ids.ts";
 import {
   commentShape,
   issueShape,
@@ -73,6 +77,15 @@ const issue: IssueFacts = {
   closedBy: null,
   parent: 7,
   subIssues: { total: 3, completed: 1 },
+  type: {
+    typeId: 2,
+    name: "Bug",
+    description: "Something isn't working",
+    color: "red",
+    isEnabled: true,
+    createdAt: T0,
+    updatedAt: T0,
+  },
 };
 const comment: CommentFacts = {
   commentId: 1,
@@ -134,6 +147,20 @@ void describe("issues", () => {
       percent_completed: 33,
     });
     assert.equal(j.parent_issue_url, `${API}/issues/7`);
+    assert.deepEqual(j.type, {
+      id: 2,
+      node_id: issueTypeNodeId("acme", 2),
+      name: "Bug",
+      description: "Something isn't working",
+      color: "red",
+      created_at: new Date(T0).toISOString().replace(".000Z", "Z"),
+      updated_at: new Date(T0).toISOString().replace(".000Z", "Z"),
+      is_enabled: true,
+    });
+    assert.deepEqual(parseIssueTypeNodeId(issueTypeNodeId("acme", 2)), {
+      owner: "acme",
+      typeId: 2,
+    });
   });
 
   void it("resolves the author and assignees through people", () => {

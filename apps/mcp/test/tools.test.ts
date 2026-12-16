@@ -257,6 +257,7 @@ const ISSUE: Issues.Val = {
   mergedAt: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  type: null,
 };
 
 const COMMENT: Issues.CommentVal = {
@@ -2556,6 +2557,26 @@ describe("the issue tools", () => {
       ["DELETE", "/issues/3/sub_issue"],
     ]);
     expect(at(sent[0]?.body, "replace_parent")).toBe(true);
+  });
+
+  it("update_issue sets an issue's type by name, and null takes it off, in the edit", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.method === "PATCH" ? { status: 200, body: ISSUE } : repoAnswer(s),
+    });
+    for (const type of ["Bug", null]) {
+      const r = await callTool(w, w.accounts.person.token, "update_issue", {
+        repo: "mona/kiosk",
+        number: 9,
+        type,
+      });
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+    }
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path, at(s.body, "type")])).toEqual([
+      ["PATCH", "/issues/9", "Bug"],
+      ["PATCH", "/issues/9", null],
+    ]);
   });
 
   it("a write naming more people than one text tells says who wasn't told", async () => {

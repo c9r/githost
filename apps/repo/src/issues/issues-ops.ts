@@ -33,6 +33,7 @@ import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesTypes from "./issues-types.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { MAX_TRACKING } from "../pulls/pulls.ts";
 import * as IssuesXref from "./issues-xref.ts";
@@ -353,6 +354,40 @@ function setAssignees(
 }
 
 /** Set or clear an issue's milestone (a live one), with a version and a timeline event. */
+/** An issue's type set (by name, held and enabled) or taken off (null), with GitHub's events. */
+function setIssueType(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  row: IssuesSql.IssueRow,
+  name: Issues.TypeRef | null,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const current =
+    row.typeId === null ? undefined : IssuesSql.selectHeldType(sql, row.typeId);
+  const next = name === null ? undefined : IssuesTypes.mustType(access, name);
+  if ((next?.typeId ?? null) === row.typeId) return;
+  IssuesSql.setType(sql, row.number, next?.typeId ?? null);
+  IssuesSql.update(sql, { number: row.number, updatedAt: now });
+  happened(
+    access,
+    acting,
+    row,
+    {
+      event:
+        next === undefined
+          ? "issue_type_removed"
+          : row.typeId === null
+            ? "issue_type_added"
+            : "issue_type_changed",
+      typeName: next?.name ?? null,
+      fromName: current?.name ?? null,
+    },
+    next === undefined ? "issues.untyped" : "issues.typed",
+    now,
+  );
+}
+
 function setMilestone(
   access: Repo.ContextAccess,
   acting: Issues.Acting | null,
@@ -680,6 +715,8 @@ function openIssue(
       const row = mustIssueRow(access, number);
       if (create.milestone !== undefined && create.milestone !== null)
         setMilestone(access, acting, row, create.milestone, now);
+      if (create.type !== undefined && create.type !== null && row.isPull === 0)
+        setIssueType(access, acting, row, create.type, now);
       if (create.labels !== undefined && create.labels.length > 0)
         setLabels(
           access,
@@ -860,10 +897,13 @@ function applyIssueEdit(
     if (
       (patch.labels !== undefined ||
         patch.assignees !== undefined ||
-        patch.milestone !== undefined) &&
+        patch.milestone !== undefined ||
+        patch.type !== undefined) &&
       !triage
     )
-      forbidden("labels, assignees and milestones need triage access");
+      forbidden("labels, assignees, milestones and types need triage access");
+    if (patch.type !== undefined && row.isPull !== 0)
+      invalid("a pull request has no issue type");
     if (patch.state === "open" && row.state === "closed")
       mayReopen(access, row);
     const changes: { [key: string]: Events.Json } = {};
@@ -961,6 +1001,14 @@ function applyIssueEdit(
         acting,
         mustIssueRow(access, edit.number),
         patch.milestone,
+        now,
+      );
+    if (patch.type !== undefined)
+      setIssueType(
+        access,
+        acting,
+        mustIssueRow(access, edit.number),
+        patch.type,
         now,
       );
     if (patch.labels !== undefined)

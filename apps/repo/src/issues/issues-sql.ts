@@ -17,6 +17,7 @@ import migration0011 from "../../migrations/issues/0011-board.sql";
 import migration0012 from "../../migrations/issues/0012-assigned-by.sql";
 import migration0013 from "../../migrations/issues/0013-sub-issues.sql";
 import migration0014 from "../../migrations/issues/0014-subscriptions.sql";
+import migration0015 from "../../migrations/issues/0015-issue-types.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -61,6 +62,7 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 12, name: "assigned-by", sql: migration0012 },
   { aspect: "issues", version: 13, name: "sub-issues", sql: migration0013 },
   { aspect: "issues", version: 14, name: "subscriptions", sql: migration0014 },
+  { aspect: "issues", version: 15, name: "issue-types", sql: migration0015 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -97,6 +99,8 @@ type IssueRow = {
   /** Its sub-issues, and those of them closed. */
   readonly subTotal: number;
   readonly subClosed: number;
+  /** Its type's id (migration 15); null for none. */
+  readonly typeId: number | null;
 };
 
 const ISSUE_COLUMNS =
@@ -108,7 +112,8 @@ const ISSUE_COLUMNS =
   "i.merged_at AS mergedAt, i.version, i.board_state AS boardState, i.board_rank AS boardRank, " +
   "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments, " +
   "i.parent, (SELECT COUNT(*) FROM issues s WHERE s.parent = i.number) AS subTotal, " +
-  "(SELECT COUNT(*) FROM issues s WHERE s.parent = i.number AND s.state = 'closed') AS subClosed";
+  "(SELECT COUNT(*) FROM issues s WHERE s.parent = i.number AND s.state = 'closed') AS subClosed, " +
+  "i.type_id AS typeId";
 
 type LabelRow = {
   readonly labelId: number;
@@ -689,8 +694,99 @@ function fromIssueRow(
     mergedAt: row.mergedAt,
     parent: row.parent,
     subIssues: { total: row.subTotal, completed: row.subClosed },
+    // A type no longer held (deleted from the organization) names nothing.
+    type:
+      row.typeId === null ? null : (selectHeldType(sql, row.typeId) ?? null),
     version: String(row.version),
   };
+}
+
+// ---- issue types ----
+
+type HeldTypeRow = {
+  readonly typeId: number;
+  readonly name: string;
+  readonly description: string | null;
+  readonly color: string | null;
+  readonly isEnabled: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+};
+
+const HELD_TYPE_COLUMNS =
+  "type_id AS typeId, name, description, color, is_enabled AS isEnabled, created_at AS createdAt, updated_at AS updatedAt";
+
+const fromHeldType = (r: HeldTypeRow): Issues.TypeVal => ({
+  ...r,
+  isEnabled: r.isEnabled !== 0,
+});
+
+/** When the owner's issue types were last read here; undefined for never. */
+function selectTypesReadAt(sql: SqlStorage): number | undefined {
+  return sql
+    .exec<{ at: number }>("SELECT at FROM issue_types_read WHERE only = 1")
+    .toArray()[0]?.at;
+}
+
+/** Whether any issue here carries a type: whether the held list names anything. */
+function anyTyped(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM issues WHERE type_id IS NOT NULL LIMIT 1").toArray()
+      .length > 0
+  );
+}
+
+/** The owner's issue types as just read (at most 25): held in place of what was. */
+function holdTypes(
+  sql: SqlStorage,
+  types: readonly Issues.TypeVal[],
+  now: number,
+): void {
+  sql.exec("DELETE FROM issue_types_held");
+  for (const t of types)
+    sql.exec(
+      "INSERT INTO issue_types_held (type_id, name, description, color, is_enabled, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+      t.typeId,
+      t.name,
+      t.description,
+      t.color,
+      t.isEnabled ? 1 : 0,
+      t.createdAt,
+      t.updatedAt,
+    );
+  sql.exec(
+    "INSERT INTO issue_types_read (only, at) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET at = excluded.at",
+    now,
+  );
+}
+
+/** The held type `which` names: its id, or its name in any case. */
+function selectHeldType(
+  sql: SqlStorage,
+  which: number | string,
+): Issues.TypeVal | undefined {
+  const r = sql
+    .exec<HeldTypeRow>(
+      "SELECT " +
+        HELD_TYPE_COLUMNS +
+        " FROM issue_types_held WHERE " +
+        (typeof which === "number" ? "type_id = ?" : "name = ? COLLATE NOCASE"),
+      which,
+    )
+    .toArray()[0];
+  return r === undefined ? undefined : fromHeldType(r);
+}
+
+/** Set an issue's type (null: none). Leaves version and updated_at to the caller's update. */
+function setType(sql: SqlStorage, number: number, typeId: number | null): void {
+  sql
+    .exec(
+      "UPDATE issues SET type_id = ? WHERE number = ? RETURNING number",
+      typeId,
+      number,
+    )
+    .toArray();
 }
 
 // ---- sub-issues ----
@@ -908,6 +1004,19 @@ function matchIssues(sql: SqlStorage, query: Issues.Query): IssueMatch {
   else if (query.milestone !== undefined) {
     where.push("i.milestone = ?");
     values.push(query.milestone);
+  }
+  // A type no longer held (deleted by its organization) is no type.
+  if (query.type === "none")
+    where.push(
+      "(i.type_id IS NULL OR i.type_id NOT IN (SELECT type_id FROM issue_types_held))",
+    );
+  else if (query.type === "*")
+    where.push("i.type_id IN (SELECT type_id FROM issue_types_held)");
+  else if (query.type !== undefined) {
+    where.push(
+      "i.type_id IN (SELECT type_id FROM issue_types_held WHERE name = ? COLLATE NOCASE)",
+    );
+    values.push(query.type);
   }
   for (const name of query.labels ?? []) {
     where.push(
@@ -2863,6 +2972,11 @@ export {
   selectSubIssues,
   selectSubIssueNumbers,
   selectFamily,
+  selectTypesReadAt,
+  anyTyped,
+  holdTypes,
+  selectHeldType,
+  setType,
   selectAncestry,
   selectSubDepth,
   setParent,

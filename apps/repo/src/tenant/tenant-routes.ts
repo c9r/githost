@@ -634,6 +634,47 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Limits, counters and warnings: for Account's billing, Repo's view (its administrators' plan warnings), or the owner (an org's owners).",
   },
+  // issue types (GitHub's: an organization's)
+  {
+    aspect: "issue-types",
+    method: "GET",
+    path: "/issue-types",
+    accepts: [
+      anonymous,
+      principal,
+      service([...FRONTS, "repo"], "issue-types"),
+    ],
+    subrequests: 0,
+    summary:
+      "The organization's issue types, oldest first (at most 25), to anyone: a public repository's issues show theirs. [] for a person's Tenant.",
+  },
+  {
+    aspect: "issue-types",
+    method: "POST",
+    path: "/issue-types",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{name, is_enabled, description?, color?}: a new issue type (an owner of the organization). 201 with it; 422 for a name taken or past 25.",
+  },
+  {
+    aspect: "issue-types",
+    method: "PUT",
+    path: "/issue-types/:typeId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{name, is_enabled, description?, color?}: the issue type replaced whole, as GitHub's PUT (an owner of the organization).",
+  },
+  {
+    aspect: "issue-types",
+    method: "DELETE",
+    path: "/issue-types/:typeId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The issue type deleted (an owner of the organization): an issue that carried it carries none. 204.",
+  },
   // places
   {
     aspect: "places",
