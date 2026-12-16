@@ -1,0 +1,171 @@
+// Project items, the Repo's side (ISSUES-DB.md): each Project an issue or pull request here is an
+// item of keeps a copy of its facts, and the Repo tells it when they change.
+//
+// - A Project joins when it adds the item: the one call that reads the issue for it records the
+//   membership too (POST /project-items/:n), and leaves when it deletes the item.
+// - A change to the issue (each event recordEvent records that changes what an item copies) marks
+//   each of its Projects waiting and queues one project-items/facts message for each one not
+//   already waiting. Nothing leaves the write.
+// - Each message is one call: the issue as it is when the message runs, to its Project's PUT
+//   /items/facts. The drain runs as many as the alarm's budget covers (routes.ts ALARM_BUDGETS) and
+//   leaves the rest for the next alarm, so no invocation's subrequests grow with the number of
+//   Projects. A burst of changes is one message per Project, since a waiting one reads them all.
+// - A Project that answers 404 (deleted, or the item gone) ends the membership here; otherwise it
+//   answers its item's id and Status, which the membership keeps.
+//
+// How stale an item's copy can be: one queue hop, normally under a second after the write; while a
+// Project is unreachable, as long as the queue's retries (Queue.QUEUE_RETRY, about two minutes).
+// What changes elsewhere and not on the issue (a label's color, a milestone's title, a person's
+// login) reaches an item at the issue's next change.
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type * as Events from "../events/events.ts";
+import * as IssuesOps from "../issues/issues-ops.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import type * as Repo from "../repo/repo.ts";
+import * as ProjectItemsSql from "./project-items-sql.ts";
+
+/** Tell `projectId` that issue `number` changed. */
+interface ProjectItemsFactsMessage {
+  readonly type: "project-items/facts";
+  readonly number: number;
+  readonly projectId: number;
+}
+
+type ProjectItemsMessage = ProjectItemsFactsMessage;
+
+/** The events that change what an item copies (projects.ts ContentFacts). */
+const CHANGES_FACTS: ReadonlySet<Events.Type> = new Set<Events.Type>([
+  "issues.edited",
+  "issues.closed",
+  "issues.reopened",
+  "issues.labeled",
+  "issues.unlabeled",
+  "issues.assigned",
+  "issues.unassigned",
+  "issues.milestoned",
+  "issues.demilestoned",
+  "issues.typed",
+  "issues.untyped",
+  "issues.sub_issue_added",
+  "issues.sub_issue_removed",
+  "issues.parent_issue_added",
+  "issues.parent_issue_removed",
+  "issues.restored",
+  "pulls.edited",
+  "pulls.renamed",
+  "pulls.closed",
+  "pulls.reopened",
+  "pulls.labeled",
+  "pulls.unlabeled",
+  "pulls.assigned",
+  "pulls.unassigned",
+  "pulls.milestoned",
+  "pulls.demilestoned",
+  "pulls.restored",
+  "pulls.merged",
+]);
+
+/** A sub-issue closing or reopening changes its parent's summary (subIssues.completed) too. */
+const CHANGES_PARENT: ReadonlySet<Events.Type> = new Set<Events.Type>([
+  "issues.closed",
+  "issues.reopened",
+]);
+
+function queueFacts(sql: SqlStorage, number: number, now: number): void {
+  for (const projectId of ProjectItemsSql.markChanged(sql, number))
+    QueueSql.enqueue(
+      sql,
+      {
+        type: "project-items/facts",
+        number,
+        projectId,
+      } satisfies ProjectItemsFactsMessage,
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+    );
+}
+
+/**
+ * recordEvent's hook, in the write's transaction: an event on an issue or pull request that changes
+ * its facts queues a message for each of its Projects not already waiting. Local and synchronous.
+ */
+function recorded(sql: SqlStorage, event: Events.Def, now: number): void {
+  const { subject } = event;
+  if (subject.kind !== "issue" && subject.kind !== "pull") return;
+  if (!CHANGES_FACTS.has(event.type)) return;
+  const number = Number(subject.id);
+  if (!Number.isSafeInteger(number)) return;
+  queueFacts(sql, number, now);
+  if (CHANGES_PARENT.has(event.type)) {
+    const parent = IssuesSql.selectRow(sql, number)?.parent ?? null;
+    if (parent !== null) queueFacts(sql, parent, now);
+  }
+}
+
+/**
+ * project-items/facts: the issue as it is now, to its Project, one call. A membership already gone
+ * (the item deleted since) or an issue gone sends nothing; a Project that answers "gone" ends it.
+ */
+async function factsStep(
+  context: Repo.Context,
+  message: ProjectItemsFactsMessage,
+): Promise<void> {
+  const { sql, entity } = context;
+  const access: Repo.ContextAccess = {
+    context,
+    claims: undefined,
+    iss: undefined,
+  };
+  const issue = context.storage.transactionSync(() =>
+    ProjectItemsSql.take(sql, message.number, message.projectId) &&
+    IssuesSql.selectRow(sql, message.number) !== undefined
+      ? IssuesOps.mustIssue(access, message.number)
+      : undefined,
+  );
+  if (issue === undefined) return;
+  const told = await context.ports.projectFacts.tell(message.projectId, {
+    repoId: entity.repoId,
+    repo: entity.name,
+    issue,
+  });
+  context.storage.transactionSync(() => {
+    if (told === "gone")
+      ProjectItemsSql.leave(sql, message.number, message.projectId);
+    // The Project's item for it, as the Project says: two adds at once may have left the other's.
+    else
+      ProjectItemsSql.rejoin(sql, message.number, {
+        projectId: message.projectId,
+        itemId: told.itemId,
+        status: told.status,
+      });
+  });
+}
+
+function receiveProjectItemsMessage(
+  access: Queue.ReceiveAccess<Repo.Context>,
+  message: ProjectItemsMessage,
+): Promise<void> {
+  // One type so far: the union grows a switch with its second.
+  return factsStep(access.context, message);
+}
+
+const projectItemsPolicies: Queue.Policies<ProjectItemsMessage> = {
+  "project-items/facts": {
+    kind: "must-not-be-lost",
+    why: "One Project told that its item's issue changed (one call, idempotent: it carries the issue as it is when it runs). Queued so the write makes no call and a burst is one message per Project, its membership marked waiting meanwhile. Lost, the item's copy would be stale until the issue's next change.",
+    cost: 1,
+  },
+};
+
+export type {
+  ProjectItemsMessage as Message,
+  ProjectItemsFactsMessage as FactsMessage,
+};
+export {
+  CHANGES_FACTS,
+  factsStep,
+  projectItemsPolicies as policies,
+  receiveProjectItemsMessage as receive,
+  recorded,
+};

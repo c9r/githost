@@ -38,6 +38,7 @@
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
+import type * as Claude from "@githost/auth/claude";
 import * as ClaudeClient from "@githost/auth/claude-client";
 import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
@@ -130,12 +131,36 @@ async function badCredential(call: ProtocolCall): Promise<HttpError> {
 const isRefusedCredential = (error: unknown): boolean =>
   error instanceof HttpError && (error.status === 401 || error.status === 403);
 
+/**
+ * The message call the engine asks for ({call}), or null with no body: a container's start or a token
+ * count.
+ */
+async function callOf(request: Request): Promise<Claude.Call | null> {
+  const text = await request.text();
+  if (text === "") return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw refuse(400, "The body isn't JSON");
+  }
+  const call: unknown = Reflect.get(Object(body), "call");
+  // A body that names no call asks as an empty one does: the claim is checked at auth before
+  // anything else, so a caller whose claim doesn't verify is refused and charged for that.
+  if (call === undefined) return null;
+  if (typeof call !== "string") throw refuse(400, "Expected {call}");
+  return { call };
+}
+
 /** POST /api/runner/claude: the engine's ask for a container's agent, on its claim and nothing else. */
 async function claude(call: ProtocolCall): Promise<Response> {
   const container = containerOf(call, credentialOf(call));
   if (container === undefined) throw refuse(404, "Not Found");
+  const asked = await callOf(call.request);
   try {
-    return answer(await ClaudeClient.spend(container.access, container.ref));
+    return answer(
+      await ClaudeClient.spend(container.access, container.ref, asked),
+    );
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;

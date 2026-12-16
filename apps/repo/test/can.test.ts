@@ -43,7 +43,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const OWNER = 11;
@@ -198,6 +198,7 @@ async function decideCounted(
       const ports: Repo.Ports = {
         beacon: NO_BEACON,
         crossRefs: NO_CROSS_REFS,
+        projectFacts: NO_PROJECTS,
         webhooks: NO_WEBHOOKS,
         forks: unusedForks,
         jobs: NO_JOBS,
@@ -725,6 +726,45 @@ describe("can: an agent's ended work", () => {
             reach,
           }),
         ).toEqual(refused(403, "forbidden"));
+  });
+
+  it("is no person's to make, update or delete, unless an administrator updates or deletes it", async () => {
+    const ref = "refs/heads/ended/builder-7/20261213T2315Z";
+    for (const how of [{ create: true }, {}, { force: true }, { delete: true }])
+      expect(
+        await decide({
+          claims: person(PERSON),
+          action: "contents:write",
+          params: push(ref, how),
+          reach: writer,
+        }),
+        JSON.stringify(how),
+      ).toEqual(refused(403, "forbidden"));
+    const skipped: (readonly string[])[] = [];
+    const tell = (a: Answer) => {
+      skipped.push(a.skipped);
+    };
+    const asAdmin = { ...writer, role: "admin" as const };
+    for (const how of [{}, { force: true }, { delete: true }])
+      expect(
+        await decide({
+          claims: person(PERSON),
+          action: "contents:write",
+          params: push(ref, how),
+          reach: asAdmin,
+          tell,
+        }),
+        JSON.stringify(how),
+      ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/ended/*" });
+    expect(skipped).toEqual([["ended_work"], ["ended_work"], ["ended_work"]]);
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: push(ref, { create: true }),
+        reach: asAdmin,
+      }),
+    ).toEqual(refused(403, "forbidden"));
   });
 });
 
@@ -1378,6 +1418,7 @@ describe("can: path grants", () => {
         const ports = (answer: Reach.RoleAnswer): Repo.Ports => ({
           beacon: NO_BEACON,
           crossRefs: NO_CROSS_REFS,
+          projectFacts: NO_PROJECTS,
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
           jobs: NO_JOBS,

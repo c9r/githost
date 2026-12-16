@@ -2833,9 +2833,7 @@ const CLOSING_COLUMNS =
  */
 function putClosing(
   sql: SqlStorage,
-  by: Repo.Actor | null,
-  grantVersion: number | null,
-  chain: readonly Repo.AccountId[],
+  act: Acts.Def,
   old: string,
   next: string,
 ): { readonly id: number; readonly created: boolean } {
