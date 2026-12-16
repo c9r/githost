@@ -5,13 +5,15 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
-import type { Registration, Run } from "@githost/hooks/types";
+import type { Registration, Run, RunCause } from "@githost/hooks/types";
 import migration0001 from "../../migrations/pushhooks/0001-pushhooks.sql";
 import migration0002 from "../../migrations/pushhooks/0002-pushed.sql";
+import migration0003 from "../../migrations/pushhooks/0003-landings.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
   RUNS_PER_PUSH,
+  type Landing,
   type Registering,
   type RegistrationWrite,
   type RunRow,
@@ -20,6 +22,7 @@ import {
 const pushhooksMigrations: readonly Migration[] = [
   { aspect: "pushhooks", version: 1, name: "pushhooks", sql: migration0001 },
   { aspect: "pushhooks", version: 2, name: "pushed", sql: migration0002 },
+  { aspect: "pushhooks", version: 3, name: "landings", sql: migration0003 },
 ];
 
 const DAY_MS = 86_400_000;
@@ -35,9 +38,10 @@ type RegistrationRow = {
 };
 
 /** The stored registration and its code, or null. */
-function selectRegistration(
-  sql: SqlStorage,
-): { readonly registration: Registration; readonly code: string | null } | null {
+function selectRegistration(sql: SqlStorage): {
+  readonly registration: Registration;
+  readonly code: string | null;
+} | null {
   const row = sql
     .exec<RegistrationRow>(
       "SELECT tree, bundle, code, hooks, builtins FROM push_hook_registration WHERE id = 1",
@@ -56,7 +60,28 @@ function selectRegistration(
   };
 }
 
-/** Write (or, for `.githost/` removed, delete) the registration, in the update's transaction. */
+/** Who landed the registered register.ts (null until recorded). */
+function selectLanding(sql: SqlStorage): {
+  readonly landing: Landing | null;
+} | null {
+  const row = sql
+    .exec<{ act: number; landing: string }>(
+      "SELECT act, landing FROM push_hook_registration WHERE id = 1",
+    )
+    .toArray()[0];
+  if (row === undefined) return null;
+  return {
+    // Written only by writeRegistration, from a typed value.
+    ...(JSON.parse(row.landing) as Omit<Landing, "act">),
+    act: ActsSql.select(sql, row.act),
+  };
+}
+
+/**
+ * Write (or, for `.githost/` removed, delete) the registration, in the update's transaction. A
+ * register.ts the update didn't change keeps how it landed: whoever changed only the config answers
+ * for none of it.
+ */
 function writeRegistration(
   sql: SqlStorage,
   w: RegistrationWrite,
@@ -70,12 +95,16 @@ function writeRegistration(
   const r = w.registration;
   const { act, ...moved } = landing;
   sql.exec(
-    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, builtins, agent, at)
-     VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, builtins, agent, at, act, landing)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET tree = excluded.tree, bundle = excluded.bundle,
        code = CASE WHEN excluded.code IS NULL AND excluded.bundle = push_hook_registration.bundle
          THEN push_hook_registration.code ELSE excluded.code END, hooks = excluded.hooks,
-       builtins = excluded.builtins, agent = excluded.agent, at = excluded.at`,
+       builtins = excluded.builtins, agent = excluded.agent, at = excluded.at,
+       act = CASE WHEN excluded.bundle = push_hook_registration.bundle
+         THEN push_hook_registration.act ELSE excluded.act END,
+       landing = CASE WHEN excluded.bundle = push_hook_registration.bundle
+         THEN push_hook_registration.landing ELSE excluded.landing END`,
     r.tree,
     r.bundle,
     w.code,
@@ -83,6 +112,25 @@ function writeRegistration(
     JSON.stringify(r.builtins),
     act.login ?? "anonymous",
     now,
+    ActsSql.put(sql, act),
+    JSON.stringify(moved),
+  );
+}
+
+/** Runs looked back over for a hook's last one (lastOutcome). */
+const LOOK_BACK = 100;
+
+/** The outcome of `hook`'s last run, among the newest LOOK_BACK of every hook's; null: none there. */
+function lastOutcome(sql: SqlStorage, hook: string): string | null {
+  return (
+    sql
+      .exec<{ outcome: string }>(
+        `SELECT outcome FROM (SELECT seq, hook, outcome FROM push_hook_runs ORDER BY seq DESC LIMIT ?)
+         WHERE hook = ? ORDER BY seq DESC LIMIT 1`,
+        LOOK_BACK,
+        hook,
+      )
+      .toArray()[0]?.outcome ?? null
   );
 }
 
@@ -96,21 +144,26 @@ function insertRuns(
   if (runs.length === 0) return [];
   const seqs: number[] = [];
   for (const r of runs.slice(0, RUNS_PER_PUSH))
-    seqs.push(sql.exec<{ seq: number }>(
-      `INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
-      agent,
-      r.ref,
-      r.old,
-      r.new,
-      r.hook,
-      r.event,
-      r.outcome,
-      r.message,
-      r.ms,
-      r.bundle,
-      now,
-    ).one().seq);
+    seqs.push(
+      sql
+        .exec<{ seq: number }>(
+          `INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at, cause)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+          agent,
+          r.ref,
+          r.old,
+          r.new,
+          r.hook,
+          r.event,
+          r.outcome,
+          r.message,
+          r.ms,
+          r.bundle,
+          now,
+          r.cause === undefined ? null : JSON.stringify(r.cause),
+        )
+        .one().seq,
+    );
   sql.exec(
     "DELETE FROM push_hook_runs WHERE seq <= (SELECT max(seq) FROM push_hook_runs) - ?",
     RUNS_MAX,
@@ -147,6 +200,7 @@ type RunDbRow = {
   readonly ms: number;
   readonly bundle: string | null;
   readonly at: number;
+  readonly cause: string | null;
 };
 
 /**
@@ -160,14 +214,15 @@ function selectRuns(
 ): RunRow[] {
   return sql
     .exec<RunDbRow>(
-      `SELECT seq, agent, ref, old, new, hook, event, outcome, message, ms, bundle, at
+      `SELECT seq, agent, ref, old, new, hook, event, outcome, message, ms, bundle, at, cause
        FROM push_hook_runs WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
       before ?? Number.MAX_SAFE_INTEGER,
       Math.max(1, Math.min(RUNS_PAGE_MAX, limit)) + 1,
     )
     .toArray()
-    .map((r) => ({
+    .map(({ cause, ...r }) => ({
       ...r,
+      ...(cause === null ? {} : { cause: JSON.parse(cause) as RunCause }),
       // Written only by insertRuns from typed runs.
       event: r.event as Run["event"],
       outcome: r.outcome as Run["outcome"],
@@ -250,8 +305,11 @@ export {
   takePushed,
   failRun,
   insertRuns,
+  lastOutcome,
   pushhooksMigrations as migrations,
   RUNS_PAGE_MAX,
+  selectLanding,
+  selectLandingAct,
   selectRegistering,
   selectRegistration,
   selectRuns,

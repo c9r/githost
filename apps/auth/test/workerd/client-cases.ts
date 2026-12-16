@@ -717,6 +717,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.usage,
     call: (sent) => CALLS["POST /session/usage"](SessionF.usage, sent),
   },
+  usageDays: {
+    f: SessionF.usageDays,
+    call: (sent) => CALLS["GET /usage/days"](SessionF.usageDays, sent),
+  },
   transcriptCheck: {
     f: SessionF.transcriptCheck,
     call: (sent) =>

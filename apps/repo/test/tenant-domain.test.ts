@@ -3847,6 +3847,46 @@ describe("a repository's grants read for its export", () => {
     });
   });
 
+  it("gives the agents shut out, in pages, and a restore shuts one out again unless it has a grant", async () => {
+    const t = tenantName("org");
+    const shut = "/reach/repos/" + repo + "/shut-out";
+    const [first, second] = [A.orgAgent, A.orgAgent + 50];
+    const put = (id: number, body: unknown) =>
+      call(t, "PUT", "/reach/restore/" + repo + "/" + String(id), api, body);
+    expect(await ok(t, "GET", shut, api)).toEqual({
+      accountIds: [],
+      next: null,
+    });
+    for (const id of [second, first, first])
+      expect((await put(id, { role: null })).status).toBe(204);
+    expect(await ok(t, "GET", shut, api)).toEqual({
+      accountIds: [first, second],
+      next: null,
+    });
+    expect(await ok(t, "GET", shut + "?limit=1", api)).toEqual({
+      accountIds: [first],
+      next: first,
+    });
+    expect(
+      await ok(t, "GET", shut + "?limit=1&after=" + String(first), api),
+    ).toEqual({ accountIds: [second], next: second });
+    // A grant lets it back in, and a shut-out restored after doesn't undo it.
+    const grant = { role: "read", refs: null, paths: null };
+    expect((await put(first, grant)).status).toBe(204);
+    expect((await put(first, { role: null })).status).toBe(204);
+    expect(await ok(t, "GET", shut, api)).toEqual({
+      accountIds: [second],
+      next: null,
+    });
+    expect(await ok(t, "GET", grants, api)).toMatchObject({
+      grants: [{ accountId: first, role: "read" }],
+    });
+    expect((await put(A.stranger, { role: null })).status).toBe(400);
+    expect((await call(t, "GET", shut, as("person"))).status).toBe(200);
+    expect((await call(t, "GET", shut, as("member"))).status).toBe(403);
+    expect((await call(t, "GET", shut, as("stranger"))).status).toBe(404);
+  });
+
   it("gives them to the repository's admins, and to no one else", async () => {
     const t = tenantName("org");
     const status = async (who: Caller): Promise<number> => {
@@ -7644,6 +7684,23 @@ describe("an agent an agent made", () => {
     ).toBe(null);
     await give(home, DESK, WORKER, "admin");
     expect(await role(home, DESK)).toBe("write");
+  });
+
+  it("is kept out by a restored shut-out, with its maker still in", async () => {
+    await desk();
+    await made(WORKER, [A.agent, A.person]);
+    await give(home, DESK, A.agent, "write");
+    expect(await role(home, DESK)).toBe("write");
+    const r = await call(
+      home,
+      "PUT",
+      "/reach/restore/" + String(DESK) + "/" + String(WORKER),
+      { kind: "service", iss: "api", purpose: "admin", for: "person" },
+      { role: null },
+    );
+    expect(r.status).toBe(204);
+    expect(await role(home, DESK)).toBe(null);
+    expect(await role(home, DESK, A.agent, [A.person])).toBe("write");
   });
 
   it("tells only an administrator who is shut out", async () => {

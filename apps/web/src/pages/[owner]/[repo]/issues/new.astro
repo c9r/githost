@@ -1,5 +1,6 @@
 ---
-// Open an issue. Where the repository keeps issue files (`issues:`), an issue file: a commit by the writer in a
+// Open an issue. Where the repository keeps its issues as files (repo's own rule, the one `gh` and
+// the tools get; or from a project's board, ?kind=file), for someone who may commit: a commit by them in a
 // project's issue folder, with a title, its text ("Done when" set out), assignees and labels; the
 // state is the schema's first. As the title is typed, an island lists open issues like it; without
 // JavaScript the form files the same. Elsewhere, a database issue: title and text for anyone who can
@@ -73,14 +74,14 @@ if (Astro.request.method === "POST") {
   }
 }
 
-// Where the repository keeps a record (repo's view says so), it files an issue file in a project:
-// its first 100 projects (1).
+// An issue file is a commit: filing one takes write access. Anyone else opens a numbered one.
+// A file goes in a project: its first 100 projects (1).
+const files = viewerCan(repo, "contents:write") && (asFile || repo.issue_files === true);
 const record =
-  repo.record === true
+  files
     ? await onRepo(s, "repo record projects", (a) => RecordClient.listProjects(a, found.repoId, "", null))
         .then((l) => ({ projects: l.projects.filter((p) => p.path !== "") }))
     : null;
-const files = record !== null;
 // The first 100 labels, open milestones and people who can be assigned (3, in parallel).
 const data = await load(Astro, () =>
   Promise.all([
@@ -101,8 +102,6 @@ const moreMilestones = milestones !== undefined && milestones.next !== null;
 // Triage rights decide whether labels, assignees and milestone are offered on a database issue (a
 // stand-in issue: the viewer's own new one).
 const can = abilities(me, repo, { user: { login: me?.name ?? "", type: "User" }, state: "open", locked: false } as never);
-// An issue file is a commit: filing one takes write access.
-const canFile = viewerCan(repo, "contents:write");
 const rootName = name.split("/").pop() ?? name;
 // Where it can go: the root project, its projects, and a project the link named.
 const places = record === null ? [] : [{ path: "", label: `${rootName}, the root project` }, ...record.projects.map((p) => ({ path: p.path, label: p.path }))];
@@ -114,7 +113,6 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
     <PageHeader title="New issue" description={files ? "An issue file in a project's issue folder, so people and agents read it on the board and in git alike." : "Describe the problem or the request. Users and agents read the same page."} />
     {error && <Flash variant="danger" title="Not opened." focus>{error}</Flash>}
     {files ? (
-      canFile ? (
         <form method="post" action={`${Astro.url.pathname}?kind=file`} class="stack">
           <div class="field">
             <label for="title">Title</label>
@@ -158,9 +156,6 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
             <p class="hint">Saved as a commit by you.</p>
           </div>
         </form>
-      ) : (
-        <p>An issue here is a file in the repository, so opening one takes write access, which you don't have. Ask someone who writes here to open it, or comment on an issue that's close.</p>
-      )
     ) : (
       <form method="post" class="stack">
         <div class="field">

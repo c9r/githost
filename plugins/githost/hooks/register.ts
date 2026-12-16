@@ -225,6 +225,7 @@ const WHY: Record<string, string> = {
   ci_activity: "your CI run",
   decision: "asks you to decide",
   watch: "your watch",
+  watch_done: "you asked to be told",
   next: "you're next",
   goal_closed: "a goal you set was closed: confirm it",
   goal: "your goal changed",
@@ -305,9 +306,13 @@ function unbroken(line: string): string {
   return out;
 }
 
+/** A watch's answer at most: what happened, and a reason of up to 500 characters. */
+const MAX_ANSWER = 900;
+
 export function renderLine(l: Line): string {
   if (l.message !== undefined) return renderMessage(l.message);
-  const change = flat(l.change, 120);
+  // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
+  const change = flat(l.change, l.reason === "watch_done" ? MAX_ANSWER : 120);
   const reason =
     why(l.reason) +
     (l.reach === "now"
@@ -520,9 +525,10 @@ const changed = (s: Session): boolean =>
 
 // ---- metering: what the session's model requests used, reported once a turn ----
 
-/** One model's sums over a turn. */
+/** One model's sums over a turn: the main conversation's, or its helpers'. */
 export interface Usage {
   model: string;
+  helper?: true;
   requests: number;
   input_tokens: number;
   output_tokens: number;
@@ -539,6 +545,9 @@ export interface Turn {
   at: string;
   usage: Usage[];
 }
+
+/** Whether anything was used: such a turn is never dropped. */
+const used = (t: Turn): boolean => t.usage.length > 0;
 
 const count = (o: Obj, k: string): number =>
   typeof o[k] === "number" && Number.isFinite(o[k]) && o[k] >= 0 ? o[k] : 0;
@@ -591,15 +600,21 @@ export const unitsOf = (usage: readonly Usage[]): number =>
     0,
   );
 
-/** Adds one model's sums to a turn's; past MAX_MODELS, a new model's go under the last. */
+/**
+ * Adds one model's sums to a turn's, helpers' apart from the main conversation's; past MAX_MODELS, a
+ * new model's go under the last.
+ */
 function addTo(sums: Map<string, Usage>, u: Usage): void {
-  const key =
-    sums.has(u.model) || sums.size < MAX_MODELS
+  const models = [...new Set([...sums.values()].map((s) => s.model))];
+  const model =
+    models.includes(u.model) || models.length < MAX_MODELS
       ? u.model
-      : ([...sums.keys()][MAX_MODELS - 1] ?? u.model);
+      : (models[MAX_MODELS - 1] ?? u.model);
+  const key = (u.helper === true ? "helper " : "main ") + model;
   const was = sums.get(key);
   sums.set(key, {
-    model: key,
+    model,
+    ...(u.helper === true ? { helper: true } : {}),
     requests: (was?.requests ?? 0) + u.requests,
     input_tokens: (was?.input_tokens ?? 0) + u.input_tokens,
     output_tokens: (was?.output_tokens ?? 0) + u.output_tokens,
@@ -616,7 +631,12 @@ function addTo(sums: Map<string, Usage>, u: Usage): void {
 function merged(a: Turn, b: Turn): Turn {
   const sums = new Map<string, Usage>();
   for (const u of [...a.usage, ...b.usage]) addTo(sums, u);
-  return { turn: a.turn, state: b.state, at: b.at, usage: [...sums.values()] };
+  return {
+    turn: a.turn,
+    state: b.state,
+    at: b.at,
+    usage: [...sums.values()],
+  };
 }
 
 /** The oldest turns waiting that fit in one report: githost refuses one with more, whole. */
@@ -668,12 +688,13 @@ export class Meter {
   }
 
   /** One model request's usage, as a turn step's result carries it. */
-  add(usage: unknown, model: unknown): void {
+  add(usage: unknown, model: unknown, helper = false): void {
     if (!isObj(usage)) return;
     const name =
       str(usage, "model") ?? (typeof model === "string" ? model : "unknown");
     addTo(this.sums, {
       model: name,
+      ...(helper ? { helper: true } : {}),
       requests: 1,
       input_tokens: count(usage, "input_tokens"),
       output_tokens: count(usage, "output_tokens"),
@@ -696,12 +717,17 @@ export class Meter {
     return this.close("idle", usage);
   }
 
+  /** The session ends: what was used since its last turn, such as a compaction, if anything was. */
+  async over(): Promise<void> {
+    if (this.unreported > 0) await this.completed();
+  }
+
   /**
    * Report what the turn has used so far, without waiting for its end, and hear the budget as it
    * stands. While an earlier report is still unsent, the sums stay here: nothing used is dropped.
    */
   async flush(): Promise<void> {
-    if (this.pending.some((t) => t.usage.length > 0)) return await this.send();
+    if (this.pending.some(used)) return await this.send();
     const usage = [...this.sums.values()];
     this.sums = new Map();
     await this.close("working", usage);
@@ -730,7 +756,7 @@ export class Meter {
       usage,
     };
     // A state with nothing used is news only until the next one: keep the newest of those.
-    const kept = this.pending.filter((t) => t.usage.length > 0);
+    const kept = this.pending.filter(used);
     // One past a report's worth has never been sent, so more can be added to it under its id. One
     // that was sent can't change: githost may have it, and counts an id once.
     const last = kept[MAX_TURNS];
@@ -885,8 +911,13 @@ export class Purse {
    * a dollar, as githost counts: what rounding leaves over isn't money to spend.
    */
   private left(b: Budget): number {
-    const left = b.headroom - this.meter.unreported * (this.rate ?? 0);
+    const left = b.headroom - this.unreported();
     return Math.round(left * 1e6) / 1e6;
+  }
+
+  /** Dollars used and not yet counted by githost. */
+  private unreported(): number {
+    return this.meter.unreported * (this.rate ?? 0);
   }
 
   /** What one more request may cost, in dollars: the dearest of its kind so far. */
@@ -915,7 +946,7 @@ export class Purse {
     if (unreported > 0 && this.rate === undefined) return true;
     const left = this.left(b);
     if (left <= this.kept(b)) return unreported > 0 || left <= 0;
-    return unreported * (this.rate ?? 0) >= left * REPORT_SHARE;
+    return this.unreported() >= left * REPORT_SHARE;
   }
 
   /**
@@ -973,7 +1004,7 @@ export class Purse {
     this.out[helper ? "helper" : "main"]--;
     if (isObj(usage)) this.ended();
     const before = this.meter.unreported;
-    this.meter.add(usage, model);
+    this.meter.add(usage, model, helper);
     const units = this.meter.unreported - before;
     const kind = helper ? "helper" : "main";
     this.dearest[kind] = Math.max(this.dearest[kind], units);
@@ -1233,7 +1264,9 @@ export interface Host {
       wait?: boolean;
     }): Promise<{ drop?: string | undefined }>;
   };
-  session: { messages(): Promise<readonly { text: string }[]> };
+  session: {
+    messages(): Promise<readonly { text: string }[]>;
+  };
   env: { get(name: string): Promise<string | undefined> };
   clock: {
     every(ms: number, fn: () => unknown): unknown;
@@ -1319,6 +1352,9 @@ let runs: boolean | undefined;
  */
 const HOLD_MS = 7_000;
 
+/** The longest a session's end waits for its last use to be reported. */
+const END_MS = 1_000;
+
 /** The main conversation's event, not a subagent's. */
 const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
 
@@ -1334,6 +1370,7 @@ export function register(on: On): void {
         () => (c.session === undefined ? undefined : (c.session?.id ?? null)),
         (text) =>
           void $.prompt.submit({ text, wait: false }).catch(() => undefined),
+        () => Date.now(),
       );
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
@@ -1388,6 +1425,11 @@ export function register(on: On): void {
     return next(e);
   });
 
+  on("session.end", async ($, e, next) => {
+    await Promise.race([purse?.meter.over(), $.clock.sleep(END_MS)]);
+    return next(e);
+  });
+
   // Every model request, helpers' and workflows' too: asked of the budget before it's sent, and
   // what it used summed for the next report.
   on("turn.step", async function* ($, e, next) {
@@ -1434,8 +1476,9 @@ export function register(on: On): void {
         }
         // The answer's end carries its usage. The result comes later, once the tools it asked for
         // have run, which for helpers can be their whole life: counted then, a crowd starts unseen.
-        if (isObj(r.value) && r.value.kind === "stop" && isObj(r.value.usage))
+        if (isObj(r.value) && r.value.kind === "stop" && isObj(r.value.usage)) {
           done(r.value.usage);
+        }
         yield r.value;
       }
     } finally {
