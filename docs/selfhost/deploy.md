@@ -132,25 +132,22 @@ the instance ran before: [Upgrading](upgrading.md) says what that means for stor
 - **No one outside githost has deployed an instance this way yet.** The plan has been run against
   githost's own account, whose registry already has the images. A first deploy into an account that
   has none of them, building them with Docker, hasn't been walked from a fresh machine.
-- **Stripe's secrets.** `pnpm selfhost` gives `auth` only the secrets it makes and the sign-in
-  providers'. It has no way to set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`
-  ([Billing with Stripe](#billing-with-stripe-optional)).
 - **Removing an instance.** A new prefix is a new instance. What an older prefix holds stays in the
   account until you delete it.
 
 ## `pnpm selfhost`'s flags
 
-| Flag | What |
-| --- | --- |
-| `--host <hostname>` | Required. The instance's hostname, in a zone on the account. |
-| `--prefix <name>` | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …). |
-| `--env prod` | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` and `githost-system.<env>.env`. |
-| `--plan` | Read, build and say; create and upload nothing. |
-| `--secrets-dir <dir>` | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`. |
-| `--config <file>` | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional). |
-| `--namespace <n>` | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones. |
-| `--rotate-key <ring>` | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)). |
-| `--acceptance` | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use. |
+| Flag                  | What                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--host <hostname>`   | Required. The instance's hostname, in a zone on the account.                                                                                                                                                 |
+| `--prefix <name>`     | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …).                                                                                                                         |
+| `--env prod`          | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` (sign-in providers, and Stripe's secrets if billing is on) and `githost-system.<env>.env`. |
+| `--plan`              | Read, build and say; create and upload nothing.                                                                                                                                                              |
+| `--secrets-dir <dir>` | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                               |
+| `--config <file>`     | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                             |
+| `--namespace <n>`     | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                |
+| `--rotate-key <ring>` | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                          |
+| `--acceptance`        | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                     |
 
 `githost.config.jsonc` holds the settings that aren't secrets: `signin` ([Sign-in](signin.md)),
 `vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it), and
@@ -164,15 +161,15 @@ Eight Workers, `<prefix>-web`, `-api`, `-mcp`, `-git`, `-auth`, `-repo`, `-hooks
 [ARCHITECTURE.md](../../ARCHITECTURE.md#the-eight-workers) says what each does and who may call whom.
 Beside them:
 
-| What | Where it's kept |
-| --- | --- |
-| Accounts, repositories, organizations, inboxes, sessions | Durable Objects with SQLite, one for each account, repository, and so on |
-| The directory of names, public facts, and sign-in | Three D1 databases: `<prefix>-directory`, `<prefix>-facts`, `<prefix>-signin` |
-| Git packs, archives, release assets, workflow logs and artifacts | The R2 bucket `<prefix>-packs` |
-| Session transcripts | The R2 bucket `<prefix>-transcripts` |
-| Rendered pages and code reads that never change | KV |
-| Work between Workers | Queues, with one dead-letter queue, `<prefix>-dead` |
-| The git engine, and what runs workflows | Containers |
+| What                                                             | Where it's kept                                                               |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Accounts, repositories, organizations, inboxes, sessions         | Durable Objects with SQLite, one for each account, repository, and so on      |
+| The directory of names, public facts, and sign-in                | Three D1 databases: `<prefix>-directory`, `<prefix>-facts`, `<prefix>-signin` |
+| Git packs, archives, release assets, workflow logs and artifacts | The R2 bucket `<prefix>-packs`                                                |
+| Session transcripts                                              | The R2 bucket `<prefix>-transcripts`                                          |
+| Rendered pages and code reads that never change                  | KV                                                                            |
+| Work between Workers                                             | Queues, with one dead-letter queue, `<prefix>-dead`                           |
+| The git engine, and what runs workflows                          | Containers                                                                    |
 
 ## Containers
 
@@ -180,13 +177,13 @@ Beside them:
 needs it and sleeps after two idle minutes (`ENGINE_IDLE_MS`). Streamed clones don't need it. Its
 disk is a cache: it refills from R2. Its size follows the repository's:
 
-| Instance | The repository has at most |
-| --- | --- |
-| `basic` | 2 million objects and 1.6 GB of packs |
-| `standard-1` | 12 million and 3.5 GB |
+| Instance     | The repository has at most                                                         |
+| ------------ | ---------------------------------------------------------------------------------- |
+| `basic`      | 2 million objects and 1.6 GB of packs                                              |
+| `standard-1` | 12 million and 3.5 GB                                                              |
 | `standard-2` | 18 million and 6.5 GB; also an empty repository, or one whose size isn't known yet |
-| `standard-3` | 24 million and 10 GB |
-| `standard-4` | anything larger, though past about 15 GB of packs its disk can run out |
+| `standard-3` | 24 million and 10 GB                                                               |
+| `standard-4` | anything larger, though past about 15 GB of packs its disk can run out             |
 
 A push that outgrows its engine is refused with "push again", and the retry starts the larger size.
 `ENGINE_CLASS_OBJECTS` and `ENGINE_CLASS_BYTES` change the limits.
@@ -341,8 +338,21 @@ Three things together turn billing on, all in the `auth` Worker, with your own S
 Without all three, the pages show no billing and Stripe's webhook answers 404. Plans and their limits
 work without Stripe.
 
-`pnpm selfhost` doesn't set the two secrets yet: it gives `auth` only the secrets it makes and the
-sign-in providers'. Setting them another way hasn't been tried on an instance it deploys.
+`pnpm selfhost` sets the two secrets from the same file as the sign-in providers',
+`githost-auth.<env>.env` in the secrets folder, since `auth` is the Worker that reads both:
+
+```sh
+cat >> ~/.config/githost/secrets/githost-auth.prod.env <<'END'
+STRIPE_SECRET_KEY=rk_live_…
+STRIPE_WEBHOOK_SECRET=whsec_…
+END
+```
+
+Then rerun the deploy. It says `billing: Stripe's secrets` in its Secrets step, or `billing: off`
+when the file has neither, and never prints a value. One without the other stops the run before
+anything is created. Removing them from the file later doesn't remove them from `auth`: a deploy only
+sets secrets. Delete them in Cloudflare's dashboard (or with `cf`) to turn billing off again. This
+hasn't been walked against a live Stripe account on an instance `pnpm selfhost` deployed.
 
 ### What it does
 
