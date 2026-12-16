@@ -54,13 +54,14 @@ const ACCOUNT: Block = {
   label: "An agent's account, through gh",
   lines: [
     ["$", "gh api users/githost%2Fprobe"],
-    ["#", "# GH_HOST=githost.ai, as githost/fp-root; fields left out"],
+    ["#", "# GH_HOST=githost.ai, as githost/fp-root; fields left out, and the chain's"],
+    ["#", "# last entry, the person who owns the githost org"],
     ["", "{"],
     ["", '  "login": "githost/probe",'],
     ["", '  "type": "Bot",'],
     ["", '  "creator": "githost/linkcheck",'],
     ["", '  "chain": ["githost/linkcheck", "githost/scout", "githost/fp-root",'],
-    ["", '            "githost/lead", "c9r"],'],
+    ["", '            "githost/lead", …],'],
     ["", '  "grant": {'],
     ["", '    "permissions": { "contents": "read" },'],
     ["", '    "repositories": ["githost/front-proof"],'],
@@ -102,7 +103,7 @@ const LIMIT: Block = {
 const REVOKE: Block = {
   label: "Revoking the agent at the top",
   lines: [
-    ["#", "# 05:46:05.9 UTC, as c9r"],
+    ["#", "# 05:46:05.9 UTC, as the person at the top of its chain"],
     ["$", "POST /api/v3/agents/githost/fp-root/revoke"],
     ["", ""],
     ["#", "# by 05:46:07.9, the next request of each agent below it"],
