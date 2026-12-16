@@ -190,6 +190,20 @@ interface KeptRemoved {
   readonly removed: number;
 }
 
+/**
+ * A removal of kept tips before they expired: one (its ref and when it was replaced), or every one
+ * kept then (both null). Never the tips' ids.
+ */
+interface KeptRemoval {
+  readonly id: number;
+  readonly ref: string | null;
+  readonly replacedAt: Repo.Millis | null;
+  readonly removed: number;
+  /** null: a site administrator's. */
+  readonly by: Repo.Actor | null;
+  readonly at: Repo.Millis;
+}
+
 /** What a restore did: the ref and the tip it points at now. */
 interface KeptRestored {
   readonly ref: string;
@@ -288,6 +302,7 @@ export type {
   KeptRestore,
   KeptRestored,
   KeptExpired,
+  KeptRemoval,
   KeptRemoved,
   RefDeleted as Deleted,
 };
