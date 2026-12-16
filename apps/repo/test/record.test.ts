@@ -15,7 +15,7 @@ import type {
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
@@ -214,6 +214,105 @@ function push(
     ),
   );
 }
+
+describe("record: reading a write at once", () => {
+  it("answers past SETTLE_MS when the engine doesn't, and leaves the armed pass queued", async () => {
+    vi.useFakeTimers();
+    try {
+      const out = await withCollab(async (plain) => {
+        const asked: CodeAction[] = [];
+        const stuck: Engine.Port = {
+          ...noEngine,
+          code<T>(_g: Granted, action: CodeAction): Promise<Engine.Answer<T>> {
+            asked.push(action);
+            return new Promise<Engine.Answer<T>>(() => undefined);
+          },
+        };
+        const access = withEngine(plain, stuck);
+        push(access, ZERO, A, T0);
+        let settled = false;
+        const settling = RecordOps.settle(access, T0).then(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(2_900);
+        const early = settled;
+        await vi.advanceTimersByTimeAsync(200);
+        await settling;
+        return {
+          early,
+          settled,
+          asked,
+          armed: queued(access).filter((m) => m.type === "record/compute")
+            .length,
+        };
+      });
+      expect(out).toEqual({
+        early: false,
+        settled: true,
+        asked: ["record"],
+        armed: 1,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("record: two passes out at once", () => {
+  it("applies the first answer and drops the second, whose base the first moved, arming a pass instead", async () => {
+    const out = await withCollab(async (plain) => {
+      const pending: ((a: CodeRecordAnswer) => void)[] = [];
+      const answers: CodeRecordAnswer[] = [full(A, index(A, []))];
+      const engine: Engine.Port = {
+        ...noEngine,
+        code<T>(_g: Granted, action: CodeAction): Promise<Engine.Answer<T>> {
+          if (action !== "record")
+            return Promise.reject(new Error("unexpected " + action));
+          const now = answers.shift();
+          if (now !== undefined)
+            return Promise.resolve({ ok: true, value: now as T });
+          return new Promise<Engine.Answer<T>>((resolve) => {
+            pending.push((a) => {
+              resolve({ ok: true, value: a as T });
+            });
+          });
+        },
+      };
+      const access = withEngine(plain, engine);
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      push(access, A, B, T0 + 2_000);
+      access.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'record/compute'",
+      );
+      // A write's settle and the armed pass, both asking from A.
+      const first = RecordOps.compute(access, T0 + 3_500);
+      const second = RecordOps.compute(access, T0 + 3_600);
+      await vi.waitFor(() => {
+        expect(pending.length).toBe(2);
+      });
+      pending[0]?.(full(B, index(B, [issue("issues/wrap.md")], "diff")));
+      await first;
+      pending[1]?.(full(B, index(B, [issue("issues/other.md")], "diff")));
+      await second;
+      return {
+        paths: RecordOps.files(access, {
+          kind: "issue",
+          project: "",
+          state: null,
+          is: null,
+          label: null,
+          assignee: null,
+          author: null,
+          after: "",
+          limit: 30,
+        }).items.map((f) => f.path),
+        armed: queued(access).filter((m) => m.type === "record/compute").length,
+      };
+    });
+    expect(out).toEqual({ paths: ["issues/wrap.md"], armed: 1 });
+  });
+});
 
 describe("record: keeping the index", () => {
   it("builds first at the first push's tips, so an issue filed right after is the next pass's diff", async () => {

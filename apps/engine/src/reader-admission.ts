@@ -3,9 +3,13 @@
 // the bound: an object's memory resets on a deploy while its Container's builds run on, so the
 // engine process's own gate (eng-flight's) is what holds. Pure: time and timers come from outside.
 
-/** eng-flight's bound for one build: 100 MiB, and 400 bytes an object. */
+/**
+ * One build's memory: 100 MiB, and 2 KiB an object sent. eng-load measured a clone of 132k objects
+ * at 464–473 MB peak RSS over a ~180 MB baseline (2026-12-16): gix's count holds more per object
+ * than the 400 bytes first estimated.
+ */
 export const BUILD_BASE_BYTES = 100 * 2 ** 20;
-export const BUILD_BYTES_PER_OBJECT = 400;
+export const BUILD_BYTES_PER_OBJECT = 2048;
 /** What every build shares once per process (eng-load: the block and object caches). */
 export const SHARED_BYTES = 128 * 2 ** 20;
 /** A reader's memory: standard-4's, the largest engine class (engine-size.ts ENGINE_CLASSES takes it from here). */

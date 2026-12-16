@@ -493,6 +493,8 @@ void describe("server rendering", () => {
     );
     assert.match(stream, /Making the index load faster/);
     assert.match(stream, /Started a session/);
+    // Who stopped it, named in the page's one names call.
+    assert.match(stream, /Stopped<\/a> by you/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
     assert.match(
@@ -830,6 +832,15 @@ void describe("server rendering", () => {
     const res = await fetch(`${base}/repos`, { redirect: "manual" });
     assert.equal(res.status, 303);
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
+    // Your agents' pages under /agents/, beside the agents' public profiles, ask you to sign in too.
+    for (const path of ["/agents/stopped", "/agents/tree"]) {
+      const mine = await fetch(`${base}${path}`, { redirect: "manual" });
+      assert.equal(mine.status, 303, path);
+      assert.equal(
+        mine.headers.get("location"),
+        `/signin?next=${encodeURIComponent(path)}`,
+      );
+    }
   });
 
   void test("a repository's front pages list who is added directly, with their limits", async (t) => {
@@ -2711,6 +2722,11 @@ void describe("server rendering", () => {
       /title="ada\/builder-1"[^>]*>builder-1<\/a>/,
     );
     assert.doesNotMatch(page, /A hidden mention/);
+    // The owner's issue types are the sidebar's Type picker, none picked yet.
+    const typed = /id="side-type"[\s\S]*?<\/form>/.exec(page)?.[0] ?? "";
+    assert.match(typed, /No type/);
+    assert.match(typed, /name="type" value="Bug"/);
+    assert.match(typed, /Apply type/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
     assert.match(

@@ -470,6 +470,8 @@ export type StreamEntry =
       readonly why: Tenant.Timeline.SessionEvent["why"];
       readonly until: number | null;
       readonly detail: string | null;
+      /** Who stopped or retired it, by login: an ended moment's, when someone did. */
+      readonly by: string | null;
     };
 
 export interface AgentStream {
@@ -846,7 +848,11 @@ export async function agentProfile(
   const ids = [
     ...eventIds(kept),
     ...streamEvents.flatMap((e) =>
-      e.kind === "message" ? [e.fromId, e.toId] : [],
+      e.kind === "message"
+        ? [e.fromId, e.toId]
+        : e.kind === "session" && e.by !== null
+          ? [e.by]
+          : [],
     ),
     ...chain,
     ...(tree.creatorId === null ? [] : [tree.creatorId]),
@@ -1109,6 +1115,7 @@ export async function agentProfile(
                     why: e.why,
                     until: e.until,
                     detail: e.detail,
+                    by: e.by === null ? null : loginOf(e.by),
                   };
                 default:
                   throw new Error(
