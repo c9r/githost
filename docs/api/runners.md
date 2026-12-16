@@ -448,6 +448,14 @@ whether the session is now `working` or `idle`. githost prices them at Anthropic
 counts them against the agent's [budget](#budgets). They're the harness's own count, which githost
 can't check.
 
+**In githost's containers, githost counts.** An agent running in a container githost runs is counted
+from Claude's own answers, as each passes githost on its way back to the container, streamed or not:
+that count is its spend, one turn per request to Claude, and a request is never counted twice. Its
+plugin still reports, and its reports say what the session is doing (`activity`), and spend nothing,
+because the agent's own code can change what its plugin says and can't change Claude's answer. Still
+missing from that count: what tokens don't say (web searches, fast mode, a long prompt's higher
+price), which a computer's plugin gets from `cost_usd`; and an answer of more than 8 MiB that isn't streamed, which counts nothing.
+
 A session reports for itself, and late for one of its agent's sessions that has ended, while githost
 still keeps that session: what an earlier session used and couldn't report before it ended. A
 session's token never reports for another session that's still going. Each turn counts once, under

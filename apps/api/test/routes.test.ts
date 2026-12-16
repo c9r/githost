@@ -3061,22 +3061,25 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
-  ...["/api/runner/claude", "/api/runner/ended"].map((path): Case => ({
-    method: "POST",
-    route: path,
-    name: "a container's claim that doesn't verify",
-    exact: true,
-    async run() {
-      const w = fakeWorld({
-        account: () => ({ status: 401, body: { message: "no" } }),
-      });
-      await call(w, "POST", path, {
-        auth: "Bearer v2.forged.signature",
-        headers: { "x-githost-owner": "9" },
-      });
-      return w;
-    },
-  })),
+  ...["/api/runner/claude", "/api/runner/claude/used", "/api/runner/ended"].map(
+    (path): Case => ({
+      method: "POST",
+      route: path,
+      name: "a container's claim that doesn't verify",
+      exact: true,
+      async run() {
+        const w = fakeWorld({
+          account: () => ({ status: 401, body: { message: "no" } }),
+        });
+        await call(w, "POST", path, {
+          auth: "Bearer v2.forged.signature",
+          headers: { "x-githost-owner": "9" },
+          body: { agent: 9 },
+        });
+        return w;
+      },
+    }),
+  ),
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -4015,6 +4018,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "GET /api/runner": 4,
       "POST /api/runner/claude": 2,
+      "POST /api/runner/claude/used": 2,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
