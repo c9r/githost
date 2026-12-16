@@ -5720,7 +5720,7 @@ jobs:
         await new Promise((ok) => setTimeout(ok, 250));
       }
       expect(
-        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
+        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
           ov,
         ) &&
           ov.includes("friday or monday") &&
