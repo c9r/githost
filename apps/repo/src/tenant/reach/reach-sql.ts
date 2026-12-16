@@ -193,11 +193,66 @@ const inherits = (accounts: readonly number[], i: number): boolean => {
 };
 
 /**
- * One link's rank where `r` is a `repos` row. An agent that an agent made needs no role of its own:
- * with none, it doesn't lower its maker's, which the chain's next link gives. With one, it counts as
- * anyone's (the lower wins); shut out of the repository, it has none, whatever its maker has.
+ * An organization's agent homed here, in a repository the organization owns: its grant is its role
+ * there (platform-lead's decision: a second wall, a role beside the grant, is one too many; the
+ * grant is the narrower, audited one, and whoever gave it had to hold it). It binds the account
+ * once.
+ */
+const GRANTED_HERE =
+  "EXISTS (SELECT 1 FROM agent_grants ga" +
+  " JOIN accounts aa ON aa.account_id = ga.account_id AND aa.kind = 'Bot' AND aa.owner_id = r.owner_id" +
+  " JOIN accounts ao ON ao.account_id = r.owner_id AND ao.kind = 'Organization'" +
+  " WHERE ga.account_id = ?)";
+
+/**
+ * The rank an agent's grant here gives on `r` (it binds the account once): none where it doesn't
+ * name the repository; admin with administration: write; write with any write; else read. An
+ * unrestricted agent (NULL limits) may do all its organization may: admin. The grant's scopes still
+ * decide each act (repo/can.ts); this is only the role they act within.
+ */
+const GRANT_RANK =
+  "COALESCE((SELECT CASE WHEN g.limits IS NULL THEN 5" +
+  " WHEN NOT (json_extract(g.limits, '$.repos') = 'all'" +
+  " OR EXISTS (SELECT 1 FROM json_each(g.limits, '$.repos') j WHERE j.value = r.repo_id)) THEN 0" +
+  " WHEN json_extract(g.limits, '$.scopes.administration') = 'write' THEN 5" +
+  " WHEN EXISTS (SELECT 1 FROM json_each(g.limits, '$.scopes') s WHERE s.value = 'write') THEN 3" +
+  " ELSE 1 END FROM agent_grants g WHERE g.account_id = ?), 0)";
+
+/**
+ * One link's rank where `r` is a `repos` row. An organization's agent in its organization's
+ * repositories has its grant's (GRANT_RANK), however it was made, and none shut out. Otherwise, an
+ * agent that an agent made needs no role of its own: with none, it doesn't lower its maker's, which
+ * the chain's next link gives. With one, it counts as anyone's (the lower wins); shut out of the
+ * repository, it has none, whatever its maker has.
  */
 function linkRank(
+  accounts: readonly number[],
+  i: number,
+  options: RankOptions,
+): RankSql {
+  const id = accounts[i] ?? 0;
+  const other = otherLinkRank(accounts, i, options);
+  if (!isAgentId(id)) return other;
+  return {
+    sql:
+      "(CASE WHEN " +
+      GRANTED_HERE +
+      " THEN (CASE WHEN EXISTS (SELECT 1 FROM shut_out so WHERE so.repo_id = r.repo_id" +
+      " AND so.account_id = ?) THEN " +
+      (options.public ? TERMS.public.sql : "0") +
+      " ELSE " +
+      (options.public
+        ? "MAX(" + GRANT_RANK + ", " + TERMS.public.sql + ")"
+        : GRANT_RANK) +
+      " END) ELSE " +
+      other.sql +
+      " END)",
+    args: [id, id, id, ...other.args],
+  };
+}
+
+/** A link's rank as it is for any account but an organization's agent in its own repositories. */
+function otherLinkRank(
   accounts: readonly number[],
   i: number,
   options: RankOptions,
@@ -1292,6 +1347,13 @@ function peopleByLogin(
   const made =
     "EXISTS (SELECT 1 FROM made_agents d JOIN access a ON a.account_id = d.anchor_id " +
     "AND a.repo_id = ? WHERE d.account_id = l.account_id)";
+  // An organization's agent whose grant names the repository: its grant is its role (GRANT_RANK).
+  const granted =
+    "EXISTS (SELECT 1 FROM repos r WHERE r.repo_id = ? AND " +
+    GRANTED_HERE.replace("?", "l.account_id") +
+    " AND " +
+    GRANT_RANK.replace("?", "l.account_id") +
+    " > 0)";
   const terms: string[] = [direct, made];
   const args: (string | number)[] = [repoId, repoId];
   if (scope === "outside")
@@ -1299,6 +1361,9 @@ function peopleByLogin(
       direct +
       " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id)";
   if (scope === "all") {
+    // The organization's own agents, as its members are: never outside, nor on a trimmed page.
+    terms.push(granted);
+    args.push(repoId);
     if (members !== "none")
       terms.push(
         "EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id" +
@@ -1334,6 +1399,28 @@ function peopleByLogin(
       limit,
     )
     .toArray();
+}
+
+/**
+ * An organization's agent's rank on one of the organization's repositories, by its grant
+ * (GRANT_RANK); undefined for any other account or repository, whose rank its roles give.
+ */
+function grantRankOn(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): number | undefined {
+  return sql
+    .exec<{ readonly rank: number }>(
+      "SELECT " +
+        GRANT_RANK +
+        " AS rank FROM repos r WHERE r.repo_id = ? AND " +
+        GRANTED_HERE,
+      accountId,
+      repoId,
+      accountId,
+    )
+    .toArray()[0]?.rank;
 }
 
 /** The logins in (after, through], by login, at most `limit`: the candidates of a Users page. */
@@ -2066,6 +2153,7 @@ export type {
 };
 export {
   deleteMadeRepo,
+  grantRankOn,
   deleteMadeRepos,
   selectGiven,
   updateLimits,
