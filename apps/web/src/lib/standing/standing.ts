@@ -5,6 +5,7 @@
 //
 // Pure, so the counting is tested without a server (test/standing.test.ts). ./read.ts does the reads.
 
+import { answerTo, type Answered } from "./answered.ts";
 import {
   firstDifference,
   firstsOf,
@@ -18,13 +19,15 @@ export type NamedIssue = { readonly repoId: number; readonly repo: string } & (
   | { readonly number: number }
 );
 
-/** A status, as an agent left it. It never changes, so a belief is addressed by `id` and its place. */
+/** A status, as an agent left it. It never changes, so a belief is addressed by its agent's owner, `id` and its place. */
 export interface Status {
-  readonly id: string;
+  readonly id: number;
   readonly at: number;
   readonly text: string;
   readonly issue: NamedIssue | null;
   readonly assuming: readonly string[];
+  /** Which of those someone answered; an agent's next words on the issue leave them behind. */
+  readonly answered: readonly Answered[];
 }
 
 /** An agent as the statuses' reader answers: its newest status, and when it last acted in this repository. */
@@ -33,6 +36,8 @@ export interface AgentNow {
   /** Whose agent it is: the account its statuses sit with. */
   readonly ownerId: number;
   readonly status: Status | null;
+  /** Its last status on the same issue that was assuming something, when `status` no longer says. */
+  readonly earlier: Status | null;
   readonly actedAt: number | null;
 }
 
@@ -48,6 +53,20 @@ export interface BoardCard {
   readonly assignees: readonly string[];
   readonly parent: { readonly path: string } | null;
 }
+
+/**
+ * The status an agent's assumptions are read from: its newest, or the last one there that had any.
+ * Leaving a guess out of a status doesn't say anyone checked it, so it's shown with its own date.
+ */
+export const assumedIn = <
+  S extends { readonly assuming: readonly string[] },
+>(a: {
+  readonly status: S | null;
+  readonly earlier: S | null;
+}): S | null =>
+  a.status === null || a.status.assuming.length > 0
+    ? a.status
+    : (a.earlier ?? a.status);
 
 /** An agent on a card: `said` is the status that names it. */
 export interface OnCard {
@@ -74,11 +93,14 @@ export interface Elsewhere<C extends BoardCard> {
 /** One belief, as one agent said it, with the card it was said under. */
 export interface Assumption<C extends BoardCard> {
   readonly agentId: number;
+  /** The status it's in, which may be older than the agent's newest (assumedIn). */
   readonly said: Status;
   /** Its place in `said.assuming`. */
   readonly index: number;
   readonly text: string;
   readonly card: C | null;
+  /** What someone said to it; null while nobody has. */
+  readonly answered: Answered | null;
 }
 
 /** How many agents the first line counts, and where each one says it is. They add up to `total`. */
@@ -105,6 +127,11 @@ export interface Standing<C extends BoardCard> {
   readonly also: readonly Elsewhere<C>[];
   /** Agents counted here that have left no status at all. */
   readonly quiet: readonly AgentNow[];
+  /** Revoked agents that open cards are still assigned to: nobody is working on those for them. */
+  readonly revoked: readonly {
+    readonly agentId: number;
+    readonly cards: readonly C[];
+  }[];
   readonly assuming: readonly Assumption<C>[];
   /** Null without a first card: there is nothing to count against. */
   readonly count: Count | null;
@@ -150,13 +177,15 @@ export interface StandingInput<C extends BoardCard> {
   readonly firstAt: number | null;
   /** Whether `assignee`, as an issue file writes it, is this agent. */
   readonly isAgent: (assignee: string, agentId: number) => boolean;
+  /** Whether an agent's credentials are revoked: it can't be working, whatever it last said. */
+  readonly isRevoked: (agentId: number) => boolean;
   readonly now: number;
 }
 
 export function standingOf<C extends BoardCard>(
   input: StandingInput<C>,
 ): Standing<C> {
-  const { repoId, open, firstAt, isAgent, now } = input;
+  const { repoId, open, firstAt, isAgent, isRevoked, now } = input;
   const order = inRankOrder(open);
   const place = new Map(order.map((c, i) => [c.path, i]));
   const byPath = new Map(open.map((c) => [c.path, c]));
@@ -193,6 +222,7 @@ export function standingOf<C extends BoardCard>(
 
   const here = input.agents.filter((a) => {
     const { status } = a;
+    if (isRevoked(a.agentId)) return false;
     if (status?.issue?.repoId === repoId) return true;
     // Assigned here and saying it's on work elsewhere: perhaps this card's code lives there.
     if (open.some((c) => c.assignees.some((name) => isAgent(name, a.agentId))))
@@ -226,18 +256,24 @@ export function standingOf<C extends BoardCard>(
       ? order.length
       : (place.get(ranked.path) ?? order.length);
   };
-  const assuming = said
-    .flatMap((x) =>
-      x.said.assuming.map((text, index) => ({
-        agentId: x.agentId,
-        said: x.said,
-        index,
-        text,
-        card: x.card,
-      })),
-    )
+  const assuming = here
+    .flatMap((a) => {
+      const from = assumedIn(a);
+      return from === null
+        ? []
+        : from.assuming.map((text, index) => ({
+            agentId: a.agentId,
+            said: from,
+            index,
+            text,
+            card: cardOf(from),
+            answered: answerTo(from.answered, index) ?? null,
+          }));
+    })
     .sort((a, b) =>
       firstDifference(
+        // What the viewer's words can still change comes first.
+        Number(a.answered !== null) - Number(b.answered !== null),
         places(a.card) - places(b.card),
         b.said.at - a.said.at,
         a.index - b.index,
@@ -250,6 +286,13 @@ export function standingOf<C extends BoardCard>(
     rows,
     also: said.filter((x) => rankedOf(x.card) === null),
     quiet: here.filter((a) => a.status === null),
+    revoked: input.agents.flatMap(({ agentId }) => {
+      if (!isRevoked(agentId)) return [];
+      const cards = open.filter((c) =>
+        c.assignees.some((name) => isAgent(name, agentId)),
+      );
+      return cards.length === 0 ? [] : [{ agentId, cards }];
+    }),
     assuming,
     count: first === null ? null : countOf(first),
   };
@@ -295,9 +338,13 @@ const WORDS = [
   "seven",
   "eight",
   "nine",
-  "ten",
 ];
-const word = (n: number): string => WORDS[n] ?? n.toLocaleString("en-US");
+const digits = (n: number): string => n.toLocaleString("en-US");
+/** A count's numbers as one style: words, or digits for all once any is ten or more. */
+const numbers =
+  (total: number) =>
+  (n: number): string =>
+    total >= 10 ? digits(n) : (WORDS[n] ?? digits(n));
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
@@ -312,6 +359,7 @@ export function countWords(
   opts: { readonly more: boolean; readonly yours: boolean },
 ): string | null {
   const { total, onFirst, other, unnamed, silent } = c;
+  const word = numbers(Math.max(onFirst, other, unnamed, silent, total));
   if (silent === total) return null;
   const agents = opts.yours ? "of your" : "of";
   const one = opts.yours ? "Your one agent here" : "The one agent here";

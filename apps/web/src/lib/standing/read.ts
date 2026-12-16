@@ -3,9 +3,9 @@
 // the viewer. ./standing.ts puts them together; this reads and names them.
 //
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
-// summary, the open pull requests and the agents' statuses together (4); the first card's
+// summary, the open pull requests and the agents' statuses together (5, or 6 when the repository isn't the viewer's own); the first card's
 // history (1), for who put it first; which other repositories a status names the viewer may read
-// (1, only when one does); and everyone named (1). At most 7, whatever the repository holds.
+// (1, only when one does); and everyone named (1). And what someone said to them here (1, only when someone has). At most 10, whatever the repository holds.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -21,7 +21,16 @@ import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
 import { agentsNow } from "./agents";
-import { countWords, putFirst, standingOf, type Standing } from "./standing";
+import type { Answered } from "./answered";
+import { readAnswers, type Answer, type Marked } from "./answers";
+import { assumedFor, type Assumed } from "./assumed";
+import {
+  assumedIn,
+  countWords,
+  putFirst,
+  standingOf,
+  type Standing,
+} from "./standing";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
@@ -31,9 +40,11 @@ export interface ReadyPull {
   readonly number: number;
   readonly title: string;
   readonly author: User;
+  readonly authorId: number;
   readonly updatedAt: number;
-  /** What its author's newest status says it's assuming: merging this may settle it. */
-  readonly assuming: readonly string[];
+  /** What its author was assuming, as ./assumed.ts ties it to this pull request. Read from its newest
+   *  status alone, so it can leave one out (the pull request's own page reads them all). */
+  readonly assuming: readonly Assumed[];
 }
 
 export interface StandingPage extends Standing<Record_.Card> {
@@ -45,6 +56,10 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly words: string | null;
   /** Open cards nobody has given a place. */
   readonly unranked: number;
+  /** Whether every agent whose beliefs are listed is the viewer's own. */
+  readonly assumingYours: boolean;
+  /** What someone said to one of an agent's guesses. */
+  readonly answerTo: (agentId: number, mark: Answered) => Answer;
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly decisions: readonly Decision[];
@@ -75,7 +90,7 @@ function openCards(board: Record_.Board | null): Record_.Card[] {
 }
 
 /** Ready for this viewer's review: theirs to review, nothing in the way, and no verdict on it yet. */
-function isReady(e: Listed, viewer: number | null): boolean {
+export function isReady(e: Listed, viewer: number | null): boolean {
   const { pull } = e;
   return (
     pull !== null &&
@@ -96,6 +111,7 @@ export async function readStanding(
   owner: string,
 ): Promise<StandingPage> {
   const { repoId } = found;
+  const full = found.detail.full_name ?? `${owner}/${found.detail.name}`;
   const [board, summary, reviews, said] = await Promise.all([
     onRepo(s, "repo board", (a) =>
       RecordClient.readBoard(a, repoId, { project: "" }),
@@ -113,17 +129,19 @@ export async function readStanding(
       limit: PULLS_READ,
       sort: "waiting",
     }),
-    agentsNow(s, repoId),
+    agentsNow(s, repoId, found.view.repo.tenantId, full),
   ]);
   const open = openCards(board);
   const firsts = firstsOf(inRankOrder(open));
   const top = firsts.length === 1 ? firsts[0] : undefined;
   const beyond = [
     ...new Set(
-      said.agents.flatMap((a) => {
-        const id = a.status?.issue?.repoId;
-        return id === undefined || id === repoId ? [] : [id];
-      }),
+      said.agents.flatMap((a) =>
+        [
+          a.status?.issue?.repoId,
+          ...(assumedIn(a)?.answered ?? []).map((x) => x.repoId),
+        ].flatMap((id) => (id == null || id === repoId ? [] : [id])),
+      ),
     ),
   ];
   const [history, readable] = await Promise.all([
@@ -137,18 +155,24 @@ export async function readStanding(
       : s.withSeal(async (on) => {
           s.budget.spend("repo reads readable");
           const { reads } = await s.rest(on);
-          return ReadsClient.readable(reads, { names: [], ids: beyond });
+          return ReadsClient.readable(reads, {
+            names: [],
+            ids: beyond.slice(0, ReadsClient.MAX_READABLE),
+          });
         }),
   ]);
   const put =
     top === undefined || history === null ? null : putFirst(top.rank, history);
   const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
   const asked = summary?.decisions?.forYou ?? [];
-  const { who, named } = await peopleAndNames(
+  const { who, named, revoked } = await peopleAndNames(
     s,
     [
       ...said.agents.map((a) => a.agentId),
       ...(put?.accountId == null ? [] : [put.accountId]),
+      ...said.agents.flatMap((a) =>
+        (assumedIn(a)?.answered ?? []).flatMap((x) => x.byId ?? []),
+      ),
       ...reviewIds(pulls),
       // Who has worked here: a file names an agent bare ("scout"), and whose it is comes from them.
       ...(summary === null ? [] : recordPeople(summary)),
@@ -163,9 +187,32 @@ export async function readStanding(
     firstAt: put?.at ?? null,
     isAgent: (name, id) =>
       named(name)?.login.toLowerCase() === who(id).login.toLowerCase(),
+    isRevoked: revoked,
     now: Date.now(),
   });
-  const reads = new Set(readable?.found.map((f) => f.repo.repoId) ?? []);
+  const reads = new Map(
+    (readable?.found ?? []).map((f) => [
+      f.repo.repoId,
+      `${f.repo.ownerLogin}/${f.repo.name}`,
+    ]),
+  );
+  // Every guess the page shows with a mark: this repository's answers come with their words.
+  const marked = (agentId: number, mark: Answered): Marked => ({
+    agent: who(agentId).login,
+    mark,
+  });
+  const answerBy = await readAnswers(
+    s,
+    said.agents.flatMap((a) =>
+      (assumedIn(a)?.answered ?? []).map((m) => marked(a.agentId, m)),
+    ),
+    {
+      repo: (id) => (id === repoId ? full : reads.get(id)),
+      who,
+      viewerId: s.viewerId,
+    },
+    1,
+  );
   return {
     ...standing,
     putBy:
@@ -184,6 +231,12 @@ export async function readStanding(
             more: said.more,
             yours: said.agents.every((a) => a.ownerId === s.viewerId),
           }),
+    assumingYours: standing.assuming.every((a) =>
+      said.agents.some(
+        (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
+      ),
+    ),
+    answerTo: (agentId, mark) => answerBy(marked(agentId, mark)),
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
     decisions: asked.map((d) => decisionOf(d, d.decision, who)),
@@ -191,10 +244,22 @@ export async function readStanding(
       number: e.number,
       title: e.title,
       author: who(e.authorId),
+      authorId: e.authorId,
       updatedAt: e.updatedAt,
-      assuming:
-        said.agents.find((a) => a.agentId === e.authorId)?.status?.assuming ??
-        [],
+      assuming: assumedFor(
+        said.agents.flatMap((a) =>
+          a.agentId === e.authorId ? (assumedIn(a) ?? []) : [],
+        ),
+        // The list holds no body, so a status about another issue than one only the body names is
+        // still shown here; the pull request's own page knows better.
+        {
+          repoId,
+          number: e.number,
+          repo: full,
+          text: e.title,
+          openedAt: e.createdAt,
+        },
+      ),
     })),
     who,
     named,

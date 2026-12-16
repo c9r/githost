@@ -1,0 +1,17 @@
+---
+/**
+ * What an agent is assuming, in its own words, whole. The dotted line marks the belief itself, its
+ * first sentence; how it knows, and what nobody checked, follow in the same ink.
+ *
+ * @example <Belief text="Nobody outside calls v1. I checked this repository only." />
+ */
+interface Props {
+  text: string;
+}
+const { text } = Astro.props;
+const cut = /^.+?[.?!](?=\s+["“(]?\p{Lu})/su.exec(text)?.[0].length ?? text.length;
+---
+<span class="belief">{text.slice(0, cut)}</span>{text.slice(cut)}
+<style>
+  .belief { text-decoration: underline dotted 2px var(--fg-attention); text-underline-offset: 0.28em; }
+</style>
