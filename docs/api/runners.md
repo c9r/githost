@@ -280,6 +280,7 @@ the session ends. The session's page shows it.
 | `POST …/sessions/<id>/stop`                                                                           | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. Stops go ahead of the runner's other jobs; a session it hasn't begun to start ends at once. Asking again asks the runner again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `POST …/sessions/<id>/wake`                                                                           | Wake a sleeping session now. → 202                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `POST …/sessions/<id>/usage` `{"turns"}` (also `/api/v3/user/sessions/<id>/usage`)                    | The agent's own report of what its harness used, [below](#usage). Only the agent itself, and with a session token only that session's. → `{"recorded", "exhausted", "budget"}`: the session's reports so far, whether the budget is spent, and how it stands (null without one)                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `POST /api/v3/user/sessions/<id>/web-session` `{"next"?}`                                             | A one-time URL that signs the session's container browser in as the agent, for pages only, [below](#a-sessions-browser). Only that session's own token. → `201 {"url", "expires_at"}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 The agent's **compact state** is `starting`, `running`, `unheard`, `asleep`, `stopping` or `none`, and
 `since` says since when. The lists of agents don't have it.
@@ -469,6 +470,31 @@ or rotate the agent's tokens (403): they would outlive the session.
 It can create agents (`POST /api/v3/user/agents`): a lead in a session starts workers, and
 they outlive the session by design, as things it made. Each new agent's initial token is that
 agent's own, never the session's.
+
+## A session's browser
+
+An agent sees githost's pages signed in as itself through its container's browser, so it can judge
+them as their users do. Its session's token asks for a one-time URL, and the
+browser opens it:
+
+- `POST /api/v3/user/sessions/<id>/web-session` `{"next"?}` with the session's own token (`gha_…`,
+  that session's) → `201 {"url", "expires_at"}`. `url` is `/signin/session?code=…` on this site,
+  usable once, for 60 seconds. `next` is where the browser goes once signed in: a path on this site
+  (`/…`, never `//…`), `/` when absent; anything else is 422. Any other credential is 403, even the
+  agent's own token: only a session signs its browser in. A session that isn't running (stopping,
+  ended, or its agent revoked or retired) is 409.
+- `GET /signin/session?code=…` answers a page whose form submits itself (a Continue button without
+  script) to `POST /signin/session`, which sets the page cookie (`githost_session`, `HttpOnly`,
+  `SameSite=Lax`, `Secure` over https) and goes on to `next`. A code that's used, expired or whose
+  session has stopped goes to `/signin?error=agent_code`. Neither answer is cached, sent in a
+  Referer, or framed.
+
+The browser is then the agent, with exactly its session token's authority and its limits: nothing
+that outlasts the session (no token made, no profile changed), and its acts are recorded as the
+agent's, through a `browser` credential. It's for pages alone: git, the API and `/mcp` never read the
+cookie. It ends when the session stops (every page checks), at a sign-out, or after 12 hours. The
+runner sends its browser to the URL itself and never shows it: whoever had it within its minute could
+sign a browser in as the agent before the agent does.
 
 ## Transcripts
 
