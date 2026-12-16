@@ -3767,6 +3767,102 @@ describe("a site administrator's grant restored from a backup", () => {
   });
 });
 
+describe("a repository's grants read for its export", () => {
+  beforeEach(buildWorld);
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "admin",
+    for: "stranger",
+  };
+  const repo = String(REPOS.orgRepo);
+  const grants = "/reach/repos/" + repo + "/grants";
+  const teams = "/reach/repos/" + repo + "/teams";
+
+  it("gives a site administrator with no role here both lists, in pages, with the limits as written", async () => {
+    const t = tenantName("org");
+    const limited = {
+      role: "write",
+      refs: ["refs/heads/bot/**"],
+      paths: ["docs"],
+    };
+    await ok(
+      t,
+      "PUT",
+      "/reach/restore/" + repo + "/" + String(A.stranger),
+      api,
+      limited,
+    );
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + repo + "/" + String(A.orgAgent),
+      as("person"),
+      {
+        role: "read",
+        refs: null,
+        paths: null,
+      },
+    );
+    const all = await ok(t, "GET", grants, api);
+    const first = { accountId: A.stranger, ...limited };
+    const second = {
+      accountId: A.orgAgent,
+      role: "read",
+      refs: null,
+      paths: null,
+    };
+    expect(all).toEqual({ grants: [first, second], next: null });
+    expect(await ok(t, "GET", grants + "?limit=1", api)).toEqual({
+      grants: [first],
+      next: A.stranger,
+    });
+    expect(
+      await ok(
+        t,
+        "GET",
+        grants + "?limit=100&after=" + String(A.stranger),
+        api,
+      ),
+    ).toEqual({ grants: [second], next: null });
+    const team = await ok(t, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
+    await ok(
+      t,
+      "PUT",
+      "/reach/teams/" + teamId + "/grants/" + repo,
+      as("person"),
+      {
+        role: "write",
+      },
+    );
+    expect(await ok(t, "GET", teams, api)).toMatchObject({
+      teams: [{ slug: "core", role: "write" }],
+      next: null,
+    });
+  });
+
+  it("gives them to the repository's admins, and to no one else", async () => {
+    const t = tenantName("org");
+    const status = async (who: Caller): Promise<number> => {
+      const r = await call(t, "GET", grants, who);
+      await r.text();
+      return r.status;
+    };
+    expect(await status(as("person"))).toBe(200);
+    expect(await status(as("member"))).toBe(403);
+    // The same person as the administrator above, on their own seal: being one is no role.
+    expect(await status(as("stranger"))).toBe(404);
+    expect(await status({ ...api, purpose: "acceptance" })).toBe(401);
+    expect(
+      (await call(t, "GET", "/reach/repos/987654/grants", api)).status,
+    ).toBe(404);
+  });
+});
+
 describe("a site administrator's base role restored from a backup", () => {
   beforeEach(buildWorld);
 
