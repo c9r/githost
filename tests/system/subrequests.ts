@@ -114,6 +114,11 @@ const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
       "the Repo's alarm sending the next CI dispatch (sendDue: admitCi at the Tenant, the placeholder, RunnerDomain) while the first one's runner reads its workflows; the read itself makes 1 call",
     owner: "sys-battery",
   },
+  "repo POST /pulls/:number(\\d+)/reviews": {
+    cause:
+      "the Repo's alarm delivering what opening the pull request recorded, while the review waits for its line comments' hunks; the review itself makes at most 3 calls, one after another (can(), a fork head's loan, the engine)",
+    owner: "plat-record",
+  },
 };
 
 /** A request over its bound that a waiver covers, with an alarm of its Worker running during it. */
