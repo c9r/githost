@@ -2526,7 +2526,7 @@ describe("the mirror", () => {
       }),
       "POST",
       "/use",
-      { mirror: true, uses, ...body },
+      { mirror: repoId, uses, ...body },
     );
   const pushes = async (repoId: number, uses: Keys.Use[]) =>
     (await ok(mirrorAsks(repoId, uses))).answers.map((a) => a.may);
@@ -2683,6 +2683,13 @@ describe("the mirror", () => {
     );
     expect(await pushes(elsewhere, [pushOf(key)])).toEqual([false]);
     expect(await pushes(repoId, [pushOf(own)])).toEqual([false]);
+    // Another repository's mirror reaching this object, even for this object's own key, is refused: the use
+    // names the mirror's repository, and only this one's is answered.
+    expect(
+      (
+        await ok(mirrorAsks(repoId, [pushOf(key)], { mirror: elsewhere }))
+      ).answers.map((a) => a.may),
+    ).toEqual([false]);
     // An agent's claim, or a job's, isn't the mirror's.
     const agent = await makeAgent(repoId);
     expect(await use(key, agent, pushOf(key))).toMatchObject({ may: false });

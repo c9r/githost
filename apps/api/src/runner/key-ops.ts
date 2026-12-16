@@ -12,7 +12,7 @@
 //     a container's that wait together, at most 32 → the keys object of the repository their keys are of (1),
 //     on the same claim: Keys.UseAnswer, one for each. A CI job's container asks on the engine's `job-key`
 //     claim instead, with the job's id in the body (Keys.JobUseBody); the keys object judges by the job's row.
-//     A repository's mirror asks on its `mirror-key` claim, with `mirror: true` (Keys.MirrorUseBody); the keys
+//     A repository's mirror asks on its `mirror-key` claim, with `mirror: <its repository id>` (Keys.MirrorUseBody); the keys
 //     object answers only for its own keys given to the mirror.
 //
 // The engine has no binding to repo, so it asks here as its Containers do. api opens the claim only to

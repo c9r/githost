@@ -390,7 +390,7 @@ void describe("a repository's mirror's key", () => {
     await AgentKeys.askUse(githost, MIRROR, question);
     const [call] = asked;
     assert.ok(call !== undefined);
-    assert.deepEqual(call.body, { mirror: true, uses: [question] });
+    assert.deepEqual(call.body, { mirror: 12, uses: [question] });
     const verify = await importIssuerKeys(
       keys.principalPublic,
       keys.servicePublic,

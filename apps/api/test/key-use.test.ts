@@ -108,7 +108,7 @@ describe("a CI job's question about a key", () => {
     const answer = { answers: [{ may: false, message: "no" }] };
     const w = fakeWorld({ keys: () => ({ status: 200, body: answer }) });
     const seal = await mirrorKeySeal();
-    const body = { mirror: true, uses: [USE] };
+    const body = { mirror: 501, uses: [USE] };
     const r = await call(w, "POST", PATH, { auth: "Bearer " + seal, body });
     expect(r.body).toEqual(answer);
     expect(
