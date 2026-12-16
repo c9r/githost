@@ -4480,7 +4480,7 @@ mod ref_delta_tests {
     use super::*;
 
     /// Run git in `dir` with `input` → its trimmed output.
-    fn git(dir: &Path, args: &[&str], input: &str) -> String {
+    pub(super) fn git(dir: &Path, args: &[&str], input: &str) -> String {
         let mut c = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -4711,6 +4711,7 @@ mod keepalive_tests {
 #[cfg(test)]
 mod merge_fetch_tests {
     use super::*;
+    use ref_delta_tests::git;
 
     /// A client that holds both sides of a merge gets the merge commit and its root tree, not what
     /// the merged side brought: gix's union over the parents sent githost/program's merged project
@@ -4741,6 +4742,35 @@ mod merge_fetch_tests {
         // Holding only main's side: the side's commit, its trees and the large file come too.
         let (objects, bytes) = pack(&[a]);
         assert!(objects >= 5 && bytes > 20_000, "{objects} objects, {bytes} bytes");
+    }
+
+    /// 150's shape (reclaim.rs `reach_tests`): `entries/` is just `.keep`, then `.keep` and `foo`,
+    /// then put back as it was. A clone's one walk must open every tree it marks seen: one that took
+    /// the restoring commit's diff for the directory (TreeAdditionsComparedToAncestor) left the empty
+    /// blob out of the clone.
+    #[test]
+    fn a_clone_of_a_directory_put_back_as_it_was_holds_what_it_holds() {
+        let r = crate::merge::tests::Repo::new("clone-back");
+        let blob = |s: &str| git(&r.dir, &["hash-object", "-w", "--stdin"], s);
+        let (keep, foo, readme) = (blob(""), blob("foo\n"), blob("hi\n"));
+        let tree = |lines: &str| git(&r.dir, &["mktree"], lines);
+        let entries1 = tree(&format!("100644 blob {keep}\t.keep\n"));
+        let entries2 = tree(&format!("100644 blob {keep}\t.keep\n100644 blob {foo}\tfoo\n"));
+        let root1 = tree(&format!("040000 tree {entries1}\tentries\n100644 blob {readme}\tREADME\n"));
+        let root2 = tree(&format!("040000 tree {entries2}\tentries\n100644 blob {readme}\tREADME\n"));
+        let c1 = git(&r.dir, &["commit-tree", &root1, "-m", "r"], "");
+        let c2 = git(&r.dir, &["commit-tree", &root2, "-p", &c1, "-m", "a"], "");
+        let c3 = git(&r.dir, &["commit-tree", &root1, "-p", &c2, "-m", "b"], "");
+        let db = crate::odb_at(&r.dir.join(".git/objects")).unwrap();
+        let mut out = Vec::new();
+        write_pack_between(&db, &[ObjectId::from_hex(c3.as_bytes()).unwrap()], &[], &mut out).unwrap();
+        let file = r.dir.join("sent.pack");
+        std::fs::write(&file, &out).unwrap();
+        git(&r.dir, &["index-pack", file.to_str().unwrap()], "");
+        let listed = git(&r.dir, &["verify-pack", "-v", r.dir.join("sent.idx").to_str().unwrap()], "");
+        let sent: HashSet<&str> = listed.lines().filter_map(|l| l.split_whitespace().next().filter(|id| id.len() == 40)).collect();
+        assert!(sent.contains(keep.as_str()), "the empty blob in entries/ is sent");
+        assert_eq!(sent.len(), 3 + 4 + 3, "3 commits, 4 trees, 3 blobs: {sent:?}");
     }
 
     /// A clone (nothing in common) walks the trees once with one seen set, instead of diffing each
