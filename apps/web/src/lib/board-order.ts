@@ -399,6 +399,12 @@ export function place(
     const now = rankNumber(card.rank);
     if (now !== undefined && (least === undefined || now < least))
       return undefined;
+    // Alone where top is counted (the open columns, or its own): it's first already.
+    const open = isOpen(board, card.column);
+    const beside = board.columns
+      .filter((c) => (open ? isOpen(board, c.value) : c.value === card.column))
+      .reduce((n, c) => n + c.cards.length, 0);
+    if (least === undefined && beside <= 1) return undefined;
     const rank = rankBetween(undefined, least);
     return rank !== undefined
       ? {
