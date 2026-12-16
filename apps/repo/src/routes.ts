@@ -8,6 +8,7 @@ import type { Consumer, Route } from "@githost/lib/route-table";
 import { CI_ROUTES, CI_SERVICE_ROUTES } from "./ci/ci-routes.ts";
 import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
 import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
+import { OBJECTS_ROUTES } from "./objects/objects-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import {
   IMPORTS_OBJECT_ROUTES,
@@ -63,6 +64,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
     ...COMMITS_ROUTES,
+    ...OBJECTS_ROUTES,
     ...RELEASES_ROUTES,
     ...WATCHES_ROUTES,
     ...OVERLAP_ROUTES,
