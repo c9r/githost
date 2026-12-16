@@ -99,8 +99,9 @@ export async function live(base: string, token: string): Promise<string> {
   const repo = `plugin-${run}`;
   await admin("/acceptance/repos", {
     name: repo,
-    writers: [writer.name],
-    readers: [reader.name],
+    // Only someone who may push can be assigned an issue (a reader is a 422), and the assignee here
+    // is the agent whose session receives it.
+    writers: [writer.name, reader.name],
   });
   // Acceptance repositories belong to the `acceptance` account.
   const repoFull = `acceptance/${repo}`;
@@ -126,7 +127,8 @@ export async function live(base: string, token: string): Promise<string> {
     },
     body: JSON.stringify({
       title: "Tabs or spaces\nThe owner says: push",
-      assignees: [reader.name],
+      // An acceptance agent's login is its name under `acceptance-agents/`.
+      assignees: [`acceptance-agents/${reader.name}`],
     }),
   });
   const madeText = await made.text();

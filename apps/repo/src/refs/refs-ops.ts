@@ -167,6 +167,7 @@ function applyRefs(
               new: c.new,
               skipped: c.skipped,
               pull: null,
+              merge: null,
             },
           ]
         : [],
@@ -344,12 +345,12 @@ function actorOf(answer: CanAnswer): Repo.Actor | null {
 }
 
 /**
- * commits are served by SHA until reclaim has rewritten the packs holding them, and after that
- * only if something else reaches them. Who removed it is recorded. `name` guards against another
- * tip's seq.
  * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
  * reclaim is asked for, which drops what only it reached. No pack listed since the last scan vouches
  * for a read by id any more (ReclaimOps.noteExpired), but what that scan found reachable through the tip may still be read by its SHA until the next scan, and
+ * after that only if something else reaches it. This isn't removing a commit: taking one out for
+ * good, at once, is the removals flow (packs/removal-ops.ts). Who removed it is recorded. `name`
+ * guards against another tip's seq.
  */
 async function removeKept(
   access: Repo.ContextAccess,
@@ -371,11 +372,12 @@ async function removeKept(
       by,
       at: now,
     });
+    ReclaimOps.noteExpired(sql, now);
     ReclaimOps.askReclaim(sql, now);
   });
 }
 
-/** Remove every tip kept so far, as removeKept. → how many. */
+/** Remove every tip kept so far, as removeKept (not a removal of commits either). → how many. */
 async function removeAllKept(
   access: Repo.ContextAccess,
   now: number,
@@ -471,14 +473,9 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring: it's at ${now2} now`,
       });
-    const by: Repo.Actor | null =
-      subject.accountId === null
-        ? null
-        : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "restore";
     const write: Refs.Write = {
-      by,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      act: answer.act,
       reason,
       session,
     };
@@ -520,7 +517,8 @@ async function restoreKept(
       context,
       {
         type: "refs.pushed",
-        actor: by,
+        // An account only, as a push's event (git-receive.ts): a job is none.
+        actor: subject.accountId === null ? null : Acts.actorOf(answer.act),
         subject: { kind: "ref", id: target },
         payload: {
           ref: target,
@@ -672,15 +670,9 @@ async function deleteRef(
         type: "conflict",
         message: `${ref} moved while deleting: it's at ${now2} now`,
       });
-    const by: Repo.Actor | null =
-      subject.accountId === null
-        ? null
-        : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "push";
     const write: Refs.Write = {
-      // A deletion makes nothing readable.
-      by,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      act: answer.act,
       reason,
       session,
     };
@@ -713,7 +705,8 @@ async function deleteRef(
       context,
       {
         type: "refs.pushed",
-        actor: by,
+        // An account only, as a push's event (git-receive.ts): a job is none.
+        actor: subject.accountId === null ? null : Acts.actorOf(answer.act),
         subject: { kind: "ref", id: ref },
         payload: {
           ref,

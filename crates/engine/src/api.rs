@@ -804,10 +804,18 @@ fn store(cfg: &Cfg, repo: &str, o: &Value, write: impl FnOnce(&mut dyn std::io::
         std::io::Write::flush(&mut file)?;
     }
     let bytes = std::fs::metadata(&path)?.len();
-    super::upload(cfg, key, &path)?;
-    let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
-    if let Some(i) = &indexed.index_path {
-        super::ranged::store_index(cfg, key, i);
+    // What was made, looked through whole before any of it is stored, as receive does a push, for
+    // githost's own tokens.
+    // Clean, it's uploaded, then moved into the repository's cache as the same pass indexed it.
+    let look = tmp.join(format!("look-{}", key.replace('/', "_")));
+    let into = super::objects_dir(cfg, repo).join("pack");
+    let indexed = super::look_made(&look, &path, &into, || super::upload(cfg, key, &path))?;
+    // Stored with its index, or not at all (the delete takes both).
+    if let Some(i) = &indexed.index_path
+        && let Err(e) = super::ranged::store_index(cfg, key, i)
+    {
+        super::delete_object(cfg, key);
+        return Err(e);
     }
     super::record(cfg, repo, key, &indexed)?;
     Ok(json!({"key": key, "objects": indexed.index.num_objects, "bytes": bytes}))

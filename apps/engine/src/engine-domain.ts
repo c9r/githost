@@ -18,6 +18,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import * as Uploads from "./uploads.ts";
+import type { EgressProps } from "./egress.ts";
 import {
   type EngineSecrets,
   engineInbound,
@@ -31,6 +32,7 @@ import {
 } from "./egress-auth.ts";
 import {
   JOB_DEADLINE_MS,
+  LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
 import type {
@@ -69,7 +71,8 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
-import { restartAt } from "./restart.ts";
+import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
+import { Ingest } from "./ingest.ts";
 import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
 import {
   packKey,
@@ -300,7 +303,7 @@ function jobOf(raw: unknown, v: Verified): Job {
       };
     }
     case "check":
-      return { kind, rootsKey: rootsKey() };
+      return { kind, rootsKey: rootsKey(), ...split() };
     case "reaches": {
       const commit = get("commit");
       const files = get("files");
@@ -324,12 +327,35 @@ function jobOf(raw: unknown, v: Verified): Job {
       const extra = newKey("extra");
       if (extra === key) return bad("A rewrite's extra key isn't its key");
       const s = split();
+      let extraKept: string | undefined;
+      if (get("extraKept") !== undefined) {
+        extraKept = newKey("extraKept");
+        if (
+          extraKept === key ||
+          extraKept === extra ||
+          get("kept") === extraKept ||
+          s.visible === undefined
+        )
+          return bad(
+            "A rewrite's extraKept key is one of its own, with visible roots",
+          );
+      }
+      const more = extraKept === undefined ? {} : { extraKept };
       if (get("kept") === undefined)
-        return { kind, pack, rootsKey: rootsKey(), key, extra, ...s };
+        return { kind, pack, rootsKey: rootsKey(), key, extra, ...more, ...s };
       const kept = newKey("kept");
       if (kept === key || kept === extra || s.visible === undefined)
         return bad("A rewrite's kept key is a third, with visible roots");
-      return { kind, pack, rootsKey: rootsKey(), key, extra, kept, ...s };
+      return {
+        kind,
+        pack,
+        rootsKey: rootsKey(),
+        key,
+        extra,
+        kept,
+        ...more,
+        ...s,
+      };
     }
     case "index": {
       const target = get("target");
@@ -532,17 +558,36 @@ function checkResult(value: unknown): CheckResult | undefined {
   const roots = get("roots");
   const total = get("missing_total");
   const complete = get("complete");
-  const listed = get("missing");
+  const missing = named(get("missing"));
+  // Absent from an engine from before the split's check: nothing set apart said.
+  const apartTotal = get("set_apart_total") ?? 0;
+  const apart = named(get("set_apart") ?? []);
   if (
     typeof objects !== "number" ||
     typeof roots !== "number" ||
     typeof total !== "number" ||
     typeof complete !== "boolean" ||
-    !Array.isArray(listed)
+    typeof apartTotal !== "number" ||
+    missing === undefined ||
+    apart === undefined
   )
     return undefined;
-  const missing: CheckResult["missing"] = [];
-  for (const m of listed) {
+  return {
+    objects,
+    roots,
+    missing_total: total,
+    complete,
+    missing,
+    set_apart_total: apartTotal,
+    set_apart: apart,
+  };
+}
+
+/** A check's list of named objects ({id, root, is_root}), or undefined when it isn't one. */
+function named(listed: unknown): CheckResult["missing"] | undefined {
+  if (!Array.isArray(listed)) return undefined;
+  const out: CheckResult["missing"] = [];
+  for (const m of listed as unknown[]) {
     if (typeof m !== "object" || m === null) return undefined;
     const id: unknown = Reflect.get(m, "id");
     const root: unknown = Reflect.get(m, "root");
@@ -553,9 +598,9 @@ function checkResult(value: unknown): CheckResult | undefined {
       typeof isRoot !== "boolean"
     )
       return undefined;
-    missing.push({ id, root, is_root: isRoot });
+    out.push({ id, root, is_root: isRoot });
   }
-  return { objects, roots, missing_total: total, complete, missing };
+  return out;
 }
 
 function errorOf(value: unknown, status: number): string {
@@ -584,10 +629,24 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   /** Requests in flight, and a stop waiting for them (engine-size.ts). */
   private readonly quiesce = new Quiesce();
   private stopping: Promise<void> | null = null;
-  /** The stop in progress, when one waits for calls in flight. */
-  private go: (() => void) | null = null;
+  /**
+   * The stop in progress, when one waits for calls in flight: `drain`, whether to wait first for
+   * the engine's own count of requests (restart.ts `drained`), which a stop that has already waited
+   * STOP_WAIT_MS doesn't.
+   */
+  private go: ((drain: boolean) => void) | null = null;
   /** A memory restart held for the jobs running (restart), and its deadline's timer. */
   private restartHeld: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * When this instance found the running Container on an engine image a deploy has since replaced
+   * (restart.ts staleStop); undefined while it runs the current one.
+   */
+  private staleSince: number | undefined;
+  /** Push bytes since the Container started: memory while a body streams, storage only at a call's start (ingest.ts). */
+  private readonly ingested = new Ingest({
+    get: () => this.ctx.storage.kv.get<number>("ingested"),
+    put: (total) => this.ctx.storage.kv.put("ingested", total),
+  });
 
   constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
@@ -599,8 +658,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           engineIdleMs(env),
           c.images.engine,
         );
-        // A deploy changed the engine: the next call starts the new one, once a job running ends.
-        if (stale) this.restart(c);
+        // A deploy changed the engine: a call starts the new one once nothing runs on the old
+        // (send, staleStop).
+        if (stale) this.staleSince = Date.now();
       });
   }
 
@@ -704,7 +764,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (set === null || set > at) await this.ctx.storage.setAlarm(at);
   }
 
-  private async route(req: Request): Promise<Response> {
+  protected async route(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (req.method !== "POST")
       throw new HttpError({ status: 405, message: "POST only" });
@@ -746,7 +806,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 
   /** `body`'s grant verified for `route`, for this Domain's repository. */
-  private async verified(
+  protected async verified(
     body: unknown,
     keys: IssuerKeys,
     route: string,
@@ -758,14 +818,22 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         : undefined;
     if (typeof grant !== "string")
       throw new HttpError({ status: 401, message: "No grant" });
-    // A grant serves only its own repository's Domain: another's Container never sees its packs.
+    this.servesGrant(v);
+    return { ...v, grant };
+  }
+
+  /**
+   * Whether this object serves `v`'s grant, thrown if not. A grant serves only its own repository's
+   * Domain: another's Container never sees its packs. (A reader serves any repository's reads:
+   * engine-reader.ts.)
+   */
+  protected servesGrant(v: Verified): void {
     if (v.claim.repo !== this.ctx.id.name)
       throw new HttpError({
         status: 403,
         type: "grant-repo",
         message: "The grant is for another repository",
       });
-    return { ...v, grant };
   }
 
   /** POST /code/:action: the action's parameters, with the packs and the egress grants added. */
@@ -814,7 +882,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           action +
           " writes only on a push grant, under its repository's prefix",
       });
-    return this.codeCall(v, action, own, repo);
+    return this.codeCall(v, action, own, repo, lazy);
   }
 
   /**
@@ -1024,7 +1092,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
             ? {
                 body: {
                   packs: v.scope.keys,
-                  ...(job.kind === "scan" ? splitBody(job) : {}),
+                  ...splitBody(job),
                   ...(job.kind === "scan" && job.reach !== undefined
                     ? { reach: job.reach }
                     : {}),
@@ -1057,6 +1125,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                         key: job.key,
                         extra: job.extra,
                         ...(job.kept === undefined ? {} : { kept: job.kept }),
+                        ...(job.extraKept === undefined
+                          ? {}
+                          : { extra_kept: job.extraKept }),
                         ...splitBody(job),
                         wait: true,
                       },
@@ -1064,6 +1135,21 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                     };
     const kv = this.ctx.storage.kv;
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
+    if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
+      const now = Date.now();
+      const record: JobRecord = {
+        jobId,
+        repo: v.claim.repo,
+        kind: job.kind,
+        startedAt: now,
+        launched: false,
+        polls: 0,
+        due: now + LAUNCH_MS,
+      };
+      kv.put(jobKey(jobId), record);
+      await this.armAt(record.due);
+      this.ctx.waitUntil(this.launch(v, record, headers, native));
+    }
     // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
     return Response.json(
       { job_id: jobId, forgotten: [] } satisfies JobAccepted,
@@ -1269,6 +1355,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       });
       return;
     }
+    await this.endJob(
+      record,
+      collected.status < 200 || collected.status >= 300
+        ? { ok: false, error: errorOf(collected.answer, collected.status) }
+        : jobResult(record.kind, collected.answer),
+    );
   }
 
   /**
@@ -1344,11 +1436,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         "x-githost-paths",
         encodeURIComponent(JSON.stringify(h.pathGrant)),
       );
+    if (Reflect.get(Object(head), "stored") === true)
+      headers.set("x-githost-stored", "1");
     const body = joined(
-      [
-        nativeHead(v.scope.keys, egress.grants),
-        commandList(h.commands),
-      ],
+      [nativeHead(v.scope.keys, egress.grants), commandList(h.commands)],
       rest,
     );
     return this.forward(v, "/receive-pack", headers, body);
@@ -1570,12 +1661,35 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 
   /** POST /upload-pack: framed (UploadPackHead, then the client's request, untouched). */
-  private async uploadPack(req: Request, keys: IssuerKeys): Promise<Response> {
+  protected async uploadPack(
+    req: Request,
+    keys: IssuerKeys,
+  ): Promise<Response> {
     if (req.body === null)
       throw new HttpError({ status: 400, message: "No body" });
     const { head, rest } = await readFramed(req.body);
     const v = await this.verified(head, keys, "upload-pack");
-    const h = head as UploadPackHead;
+    return await this.uploadPackVerified(v, head as UploadPackHead, rest, req);
+  }
+
+  /**
+   * How long the engine's gate may queue this build (eng-flight): a repository's own engine is
+   * always the last choice, nothing spills from it, so it queues rather than answer busy.
+   */
+  protected waitHeaders(
+    _v: Verified & { grant: string },
+    _req: Request,
+  ): Record<string, string> {
+    return { [LAST_CHOICE]: "1" };
+  }
+
+  /** An upload-pack whose grant verified: forwarded to the engine. */
+  protected async uploadPackVerified(
+    v: Verified & { grant: string },
+    h: UploadPackHead,
+    rest: ReadableStream<Uint8Array> | null,
+    req: Request,
+  ): Promise<Response> {
     const egress = await this.egressFor(v, false);
     const headers = new Headers({
       "x-githost-framed": "1",
@@ -1585,8 +1699,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     if (h.deepenNot.length > 0)
       headers.set("x-githost-deepen-not", h.deepenNot.join(","));
+    for (const [k, val] of Object.entries(this.waitHeaders(v, req)))
+      headers.set(k, val);
     const body = joined(
-      [nativeHead(v.scope.keys, egress.grants, { readable: h.readable })],
+      [nativeHead(v.scope.keys, egress.grants, h.readable)],
       rest,
     );
     return this.forward(v, "/upload-pack", headers, body);
@@ -1664,7 +1780,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   // ---- The Container's lifecycle (container.ts, copied), or the native stand-in ----
 
   /** The largest size this repository has been said to have (engine-size.ts). */
-  private size(): EngineSize {
+  protected size(): EngineSize {
     return this.ctx.storage.kv.get<EngineSize>("size") ?? {};
   }
 
@@ -1678,6 +1794,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   /** The Container, or undefined where none runs (the native stand-in). */
   private container(): Container | undefined {
     return this.ctx.container;
+  }
+
+  /** What this object's Container's egress is told at its start (egress.ts EgressProps). */
+  protected egressProps(): EgressProps {
+    return { repo: this.ctx.id.name };
   }
 
   /** One request to the engine: sized, started, counted in flight until its body is read. */
@@ -1713,6 +1834,21 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.jobRecords().length === 0
     )
       this.stop(c);
+    // On an engine image a deploy replaced: stopped once nothing runs on it, which this call waits
+    // for; until then it serves on, this call too.
+    if (c.running && this.staleSince !== undefined && this.stopping === null) {
+      const quiet =
+        this.quiesce.idle() &&
+        this.jobRecords().length === 0 &&
+        ((await this.busy(c).catch(() => undefined)) ?? 0) === 0;
+      const next = staleStop(this.staleSince, Date.now(), quiet);
+      if (next === "now") this.stop(c);
+      else if (next === "drain") this.restart(c);
+    }
+    // Past half its memory in push bytes (what earlier pushes streamed in, written now, at this
+    // call's start, since no stream touches storage): the memory restart, which this call waits for.
+    if (c.running && this.ingested.settle() >= restartAfter(this.running()))
+      this.restart(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
     // One start, however many calls arrive while the engine comes up (container-start.ts); a start
@@ -1727,7 +1863,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       res = await c.getTcpPort(PORT).fetch(`http://engine${path}`, {
         method: "POST",
         headers: withLimit(headers, this.running()),
-        body: this.pushBody(path, headers, body, c),
+        body: this.pushBody(path, headers, body),
       });
     } catch (e) {
       // A stop that cut this call (STOP_WAIT_MS passed: an outgrown class, or a key a rotation
@@ -1828,10 +1964,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         // The Container's only way out: EngineEgress, with this repository in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
-          const repo = this.ctx.id.name;
+          const props = this.egressProps();
           const fetcher: unknown =
             typeof egress === "function"
-              ? Reflect.apply(egress, undefined, [{ props: { repo } }])
+              ? Reflect.apply(egress, undefined, [{ props }])
               : egress;
           if (!isFetcher(fetcher))
             throw new Error("EngineDomain: no EngineEgress in ctx.exports");
@@ -1844,7 +1980,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         // The largest class when the size is unknown.
         const cls = classFor(this.size(), engineClasses(this.env));
         this.ctx.storage.kv.put("instance", cls.instance);
-        this.ctx.storage.kv.put("ingested", 0);
+        this.ingested.reset();
+        this.staleSince = undefined;
         // Which key this Container's secrets come from, for every call to it while it runs.
         const kid = kidOf(secrets[0]);
         if (kid !== undefined) this.ctx.storage.kv.put("container-kid", kid);
@@ -1870,38 +2007,24 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
   /**
    * A push's body, its bytes counted toward the restart (engine-size.ts `restartAfter`): by its
-   * declared length, else as it passes. Other calls' bodies pass as they are.
+   * declared length, else as it passes, in memory only (ingest.ts): a call that touches storage
+   * while a deploy resets this object is cut, and the next call's start writes the count and
+   * restarts if it's due. Other calls' bodies pass as they are.
    */
   private pushBody(
     path: string,
     headers: Headers,
     body: BodyInit | ReadableStream<Uint8Array> | null,
-    c: Container,
   ): BodyInit | ReadableStream<Uint8Array> | null {
     if (!(body instanceof ReadableStream) || !path.endsWith("/receive-pack"))
       return body;
     const declared = countOf(headers.get("content-length"));
     if (declared !== undefined) {
-      this.ingest(declared, c);
+      this.ingested.add(declared);
       return body;
     }
-    let n = 0;
-    // In 1 MiB slices: the count steps once a chunk, and the body arrives in pieces of about 4 KiB.
-    return counting(sliced(body), (k) => {
-      n += k;
-      // Counted at each MiB, not each chunk: a sync KV write per chunk is wasted work.
-      if (n >= 1 << 20) {
-        this.ingest(n, c);
-        n = 0;
-      }
-    });
-  }
-
-  /** Push bytes taken in since the container started; past half its memory, a stop is wanted. */
-  private ingest(n: number, c: Container): void {
-    const total = (this.ctx.storage.kv.get<number>("ingested") ?? 0) + n;
-    this.ctx.storage.kv.put("ingested", total);
-    if (total >= restartAfter(this.running())) this.restart(c);
+    // In 1 MiB slices: the body arrives in pieces of about 4 KiB, and a step per piece is wasted work.
+    return counting(sliced(body), (k) => this.ingested.add(k));
   }
 
   /**
@@ -1941,26 +2064,44 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     let timer: ReturnType<typeof setTimeout> | null = null;
     let gone = false;
-    this.go = () => {
+    this.go = (drain) => {
       if (gone) return;
       gone = true;
       if (timer !== null) clearTimeout(timer);
       this.go = null;
       this.quiesce.reset();
       this.starts.forget();
-      void c
-        .destroy()
+      // This instance's calls have ended, but a deploy's reset may have left the old instance's
+      // pushes and clones streaming through this Container: the engine's own count waits for them.
+      void (
+        drain
+          ? drained(() => this.busy(c), BUSY_WAITS_MS)
+          : Promise.resolve(false)
+      )
+        .then(() => c.destroy())
         .catch(() => {})
         .finally(() => {
           this.stopping = null;
           release();
         });
     };
-    if (this.quiesce.want()) this.go();
-    else timer = setTimeout(() => this.go?.(), STOP_WAIT_MS);
+    if (this.quiesce.want()) this.go(true);
+    else timer = setTimeout(() => this.go?.(false), STOP_WAIT_MS);
   }
 
   private ended(): void {
-    if (this.quiesce.end()) this.go?.();
+    if (this.quiesce.end()) this.go?.(true);
+  }
+
+  /**
+   * How many requests the engine process is serving, by its own count (`/busy`), or undefined where
+   * it can't say: not running, or an engine from before `/busy`.
+   */
+  private async busy(c: Container): Promise<number | undefined> {
+    if (!c.running) return undefined;
+    const res = await c.getTcpPort(PORT).fetch("http://engine/busy");
+    const text = await res.text();
+    if (!res.ok || !/^\d+$/.test(text)) return undefined;
+    return Number(text);
   }
 }

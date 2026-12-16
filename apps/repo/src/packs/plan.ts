@@ -292,6 +292,7 @@ function reclaimPick(
 export type { PackLive, StreamPlan };
 export {
   MAX_STREAM_PACKS,
+  isStray,
   RECLAIM_DUP_FLOOR,
   REPACK_MAX_BYTES,
   mergedCut,

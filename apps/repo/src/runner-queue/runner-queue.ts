@@ -234,6 +234,11 @@ interface StateBody {
   readonly state: "running" | "asleep";
   /** Asleep because its last turn failed for good, and how. Absent: it finished what it was doing. */
   readonly why?: string | undefined;
+  /**
+   * Asleep, with no why, because its turn met its owner's Claude limit: when that resets (ms, the
+   * limit's resetsAt). The agent isn't woken before it, and is woken then.
+   */
+  readonly until?: number | undefined;
 }
 
 /** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */
@@ -306,6 +311,8 @@ interface ViewAnswer {
   readonly openJobs: number;
   /** Done jobs at or before this (ms) may be gone. */
   readonly jobsPrunedBefore: number | null;
+  /** When the runner last asked for work (ms), as this object remembers it; absent since it restarted. */
+  readonly askedAt?: number | undefined;
 }
 
 interface CapacityBody {

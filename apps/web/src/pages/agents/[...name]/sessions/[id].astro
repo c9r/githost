@@ -1,9 +1,11 @@
 ---
 // One session of an agent's: what it is (state, goal, runner, who started it, how it ended) and its
 // transcript, tailed live as a CI job's log is (islands/Transcript.tsx), with each act it made placed
-// after the line it followed. Like a job page, its facts sit over the log. Calls: the agent's
-// sessions, the transcript's first page, the agent's latest activity, and the owner's runners (for
-// the runner's name): four, plus the shell's two.
+// after the line it followed. Like a job page, its facts sit over the log. Under a live session's
+// log is the agent's note box (program#379): what's written there reaches this session, and shows in
+// the log as it hears it. Calls: the agent's sessions, the transcript's first page, the agent's
+// latest activity, and the owner's runners (for the runner's name): four, plus the shell's two; a
+// note sent is one call, then a redirect.
 import Blankslate from "../../../../components/Blankslate.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -21,11 +23,31 @@ import { endedWords, failedWhy, budgetWords, goalWords, keptWords, usageWords, s
 import { anchor, parse } from "../../../../lib/transcript";
 import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
+import NoteBox from "../../../../components/agents/NoteBox.astro";
+import * as Inbox from "../../../../lib/inbox/read";
 
 const name = loginParam(Astro.params.name);
 const id = Astro.params.id!;
 const { services, me } = Astro.locals;
 const offset = Math.max(0, Number(Astro.url.searchParams.get("offset") ?? 0) || 0);
+const short = name.slice(name.indexOf("/") + 1);
+// A note that wasn't sent: shown again with why. The Inbox decides who may write to the agent.
+let noteRefused: { readonly text: string; readonly why: string } | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  if (String(form.get("action") ?? "") !== "message") return Astro.redirect(Astro.url.pathname, 303);
+  const text = String(form.get("text") ?? "");
+  if (text.trim() === "") noteRefused = { text, why: "Write a message first." };
+  else
+    try {
+      await Inbox.message(services, { login: name }, text);
+      return Astro.redirect(`${Astro.url.pathname}?sent=1#note-to-h`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      noteRefused = { text, why: e.status === 404 ? `${short} can't be reached by you.` : e.message };
+    }
+  Astro.response.status = 422;
+}
 let read: SessionPage;
 try {
   read = await sessionPage(services, name, id, offset);
@@ -43,6 +65,10 @@ const isCurrent = isLive && read.renewedBy === null;
 const budget = read.budget;
 const state = shownState(s, budget);
 const canAct = me?.name !== name && isLive && isCurrent;
+// The box shows to a signed-in person or agent other than this one, on the session that hears it.
+const canWrite = me !== null && canAct;
+// Just sent: said beside the box, where the redirect lands, not in the page's flash at the top.
+const sent = Astro.url.searchParams.get("sent") === "1";
 const limited = budget !== null && budget.budget !== null;
 const newer = read.renewedBy ?? undefined;
 const older = read.older;
@@ -139,6 +165,14 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         <Transcript client:load agent={name} session={id} page={here} api={`/-/read/transcript?${new URLSearchParams({ agent: name, session: id })}`} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.end} complete={page.final} acts={acts} turns={s.usage?.turns ?? 0} />
       )}
     </section>
+
+    {canWrite && (
+      <div class="stack">
+        {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+        {sent && noteRefused === null && <Flash variant="success" title="Sent." focus>It shows in the transcript above when {short} hears it.</Flash>}
+        <NoteBox to={name} short={short} action={here} draft={noteRefused?.text ?? ""} />
+      </div>
+    )}
   </div>
 </Layout>
 <style>

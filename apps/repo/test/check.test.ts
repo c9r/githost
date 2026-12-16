@@ -192,6 +192,8 @@ describe("the connectivity check (POST /packs/check, GET /packs/check/:id)", () 
     // E-18: the counts that pick an engine class able to hold the repository.
     expect([req.objects, req.bytes]).toEqual([20, 2000]);
     expect(stored.get(req.job.rootsKey)).toEqual([oid(1)]);
+    // The roots a clone may reach, and the packs it isn't given: what the check tells set apart by.
+    expect([req.job.visible, req.job.hidden]).toEqual([1, []]);
 
     const running = await check(9301, "GET", id);
     expect(running.status).toBe(202);
@@ -203,6 +205,8 @@ describe("the connectivity check (POST /packs/check, GET /packs/check/:id)", () 
       missing_total: 1,
       complete: true,
       missing: [{ id: oid(9), root: oid(1), is_root: false }],
+      set_apart_total: 1,
+      set_apart: [{ id: oid(8), root: oid(1), is_root: false }],
     };
     expect(
       (await report(9301, id, { ok: true, kind: "check", value })).status,

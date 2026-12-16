@@ -32,6 +32,15 @@ export const resources: ResourcesOf = (mode) => ({
             buildContext: "../..",
           },
           {
+            // The readers (engine-reader.ts): the engine's image, a pool of `reader-<i>`, as many as
+            // repo's ENGINE_READERS names.
+            name: "githost-engine-reader",
+            className: "EngineReader",
+            key: "engine",
+            dockerfile: "../../crates/engine/Dockerfile",
+            buildContext: "../..",
+          },
+          {
             // Retired (runner-domain.ts): kept, as it was, for the one release that ends it.
             name: "githost-runner",
             className: "RunnerDomain",
@@ -63,14 +72,41 @@ export const resources: ResourcesOf = (mode) => ({
             target: "web",
             buildContext: "../..",
           },
+          {
+            // The instance's scheduled backup (backup-domain.ts): node and the backup script.
+            name: "githost-backup",
+            className: "BackupDomain",
+            key: "backup",
+            dockerfile: "../../scripts/backup.Dockerfile",
+            buildContext: "../..",
+          },
         ]
       : [],
+  crons: [
+    {
+      schedule: "17 * * * *",
+      subrequests: 1,
+      summary:
+        "The instance's backup, a day apart (src/backup-domain.ts): hourly, one call to BackupDomain, which starts the backup Container when one is due (a day after a success, 3 h after a failure, at once after a deploy with none), so a new instance's first backup is within the hour.",
+    },
+  ],
+  // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
+  // CLAUDE_TOKEN: the operator's own Claude token, for CLAUDE_TOKEN_ACCOUNT's agents; optional.
+  // CLAUDE_KEYS: what opens a Claude key someone gave, for one call at a time (agent-githost.ts).
+  // KEYS_PRIVATE_KEYS: what opens a saved key, per request, and agents' stand-ins (agent-keys.ts); optional,
+  // and without it no container gets a key.
   secrets: [
     "SERVICE_KEYS",
     "RUNNER_SECRET",
     "CLAUDE_KEYS",
     "CLAUDE_TOKEN",
     "KEYS_PRIVATE_KEYS",
+    // The backup bucket's S3 endpoint, name and token, for the backup Container (backup-domain.ts);
+    // optional, and without them no scheduled backup starts.
+    "BACKUP_R2_ENDPOINT",
+    "BACKUP_R2_BUCKET",
+    "BACKUP_R2_ACCESS_KEY_ID",
+    "BACKUP_R2_SECRET_ACCESS_KEY",
   ],
   required: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.

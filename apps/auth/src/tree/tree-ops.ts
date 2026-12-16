@@ -28,6 +28,7 @@ import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as DeputyOps from "../agents/deputy-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as InboxClient from "@githost/repo/inbox";
 import * as RepoClient from "@githost/repo/repo-client";
@@ -345,12 +346,16 @@ async function restore(
 
 /**
  * Who may retire an agent: its person owner, an account in its chain (its creator first), an owner
- * of its organization (its Tenant, 1) or a site administrator (their own Account, 1), each asked
- * only when nothing nearer settles it. A session's
+ * of its organization (its Tenant, 1), an agent of the organization outside the chain whose grant
+ * covers this one's (DeputyOps, 2; 403 when it doesn't) or a site administrator (their own Account,
+ * 1), each asked only when nothing nearer settles it. A session's
  * principal may: retiring ends things and mints nothing that outlasts the session, and an agent
  * retiring the helpers it made is the usual case.
  */
-async function requireRetirer(access: Account.ContextAccess): Promise<void> {
+async function requireRetirer(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<void> {
   AccountOps.requireFullCredential(access);
   if (AccountOps.isPersonOwner(access)) return;
   const chain =
@@ -358,6 +363,15 @@ async function requireRetirer(access: Account.ContextAccess): Promise<void> {
       ?.chain ?? [];
   if (await AccountOps.isChainMember(access, chain)) return;
   if (await AccountOps.isOrgOwner(access)) return;
+  const deputy = await DeputyOps.deputyOf(access, now);
+  if (deputy !== undefined) {
+    DeputyOps.requireWithin(
+      deputy,
+      DeputyOps.grantHere(access.context),
+      "retire",
+    );
+    return;
+  }
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden(
     "Only an agent's owner, its chain or a site administrator retires it",
@@ -382,7 +396,7 @@ async function retire(
       type: "invalid",
       message: "Only an agent is retired",
     });
-  await requireRetirer(access);
+  await requireRetirer(access, now);
   const already = context.entity.retiredAt;
   const retiredAt = already ?? now;
   const actor = AuditActs.actorOf(access);
@@ -391,11 +405,13 @@ async function retire(
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);
       const by = AccountOps.principalOf(access);
-      if (
-        SessionOps.stopEnded(context, enderOf(access), now) &&
-        by !== undefined
-      )
-        StopOps.putRetired(context, by, now);
+      if (by !== undefined) TreeSql.setRetiredBy(context.sql, by.login);
+      const ender = enderOf(access);
+      // Its open session is retired on its runner, which reclaims its folder after; with none open,
+      // its last session's runner is told to reclaim it.
+      if (!SessionOps.stopEnded(context, ender, now))
+        SessionOps.reclaimFolder(context, ender);
+      else if (by !== undefined) StopOps.putRetired(context, by, now);
       // Its home stops listing it as its maker's. What its session may still save is judged by its
       // seal's chain, not by that list.
       StreamOps.record(
@@ -1140,11 +1156,13 @@ async function retirePage(
   if (state.retirePhase === "children") {
     const tree = AgentsSql.selectTree(sql, entity.accountId);
     if (tree === undefined) return false;
-    const children = TreeSql.pageChildren(sql, state.retireAfter, MOVE_PAGE);
+    // Read again after that await: a child may have joined and rewound the cursor meanwhile.
+    const page = TreeSql.selectState(sql);
+    const children = TreeSql.pageChildren(sql, page.retireAfter, MOVE_PAGE);
     const done = await Promise.all(
       children.map((id) => moveChild(context, tree, id, rid)),
     );
-    let after = state.retireAfter;
+    let after = page.retireAfter;
     let moved = 0;
     let failed = false;
     for (const [i, id] of children.entries()) {
@@ -1156,8 +1174,8 @@ async function retirePage(
       moved++;
     }
     TreeSql.advanceRetireChildren(sql, {
-      from: state.retireAfter,
       after,
+      gen: page.retireGen,
       moved,
     });
     return failed;

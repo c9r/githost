@@ -22,6 +22,8 @@
 // the same limit, so the refusal and the retry can be tested end to end (ENGINE_CLASS_OBJECTS), and
 // so can a class outgrown by bytes (ENGINE_CLASS_BYTES).
 
+import { READER_MEMORY } from "./reader-admission.ts";
+
 /** The repository's object count, on calls that know it. */
 export const OBJECTS = "x-githost-objects";
 /** The repository's pack bytes, on calls that know them. */
@@ -92,7 +94,8 @@ export const ENGINE_CLASSES: readonly EngineClass[] = [
     instance: "standard-4",
     maxObjects: null,
     maxBytes: null,
-    memory: 12 * 2 ** 30,
+    // A reader's, which is always this class (engine-reader.ts).
+    memory: READER_MEMORY,
   },
 ];
 

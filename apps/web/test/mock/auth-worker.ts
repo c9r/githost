@@ -396,6 +396,7 @@ function agents(): {
             },
             depth: 0,
             children: 3,
+            mayStart: true,
             goal: "acceptance/atlas#3",
           },
           {
@@ -403,6 +404,7 @@ function agents(): {
             creatorId: AGENT + 1,
             depth: 1,
             children: 1,
+            mayStart: true,
             goal: "secret/vault:projects/x/issues/hidden.md",
           },
           {
@@ -416,6 +418,7 @@ function agents(): {
             creatorId: AGENT + 4,
             depth: 2,
             children: 0,
+            mayStart: true,
             goal: "acceptance/atlas:projects/search/issues/reload.md",
           },
           {
@@ -423,12 +426,14 @@ function agents(): {
             creatorId: AGENT + 1,
             depth: 1,
             children: 2,
+            mayStart: true,
             goal: null,
           },
           {
             ...listed(AGENT + 3, 101, "ada/old-bot", true, "old-bot"),
             depth: 0,
             children: 0,
+            mayStart: true,
             goal: null,
           },
         ],
@@ -442,6 +447,7 @@ function agents(): {
             creatorId: AGENT + 5,
             depth: 2,
             children: 0,
+            mayStart: true,
             goal: "acceptance/atlas#3",
           },
           {
@@ -449,6 +455,7 @@ function agents(): {
             creatorId: AGENT + 5,
             depth: 2,
             children: 0,
+            mayStart: true,
             goal: null,
           },
         ],

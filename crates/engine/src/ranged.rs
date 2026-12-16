@@ -485,17 +485,22 @@ impl Ranges for Gateway<'_> {
 }
 
 /// Where the index of the pack under `key` (`<repo>/<id>.pack`) is stored: beside it.
-fn index_key(key: &str) -> Option<String> {
+pub(crate) fn index_key(key: &str) -> Option<String> {
     Some(format!("{}.idx", key.strip_suffix(".pack")?))
 }
 
-/// Store the index at `idx` of the pack under `key`. Best effort: without it, the next cold
-/// receive fills that pack whole and tries again.
-pub(crate) fn store_index(cfg: &Cfg, key: &str, idx: &Path) {
-    let Some(k) = index_key(key) else { return };
-    if let Err(e) = upload(cfg, &k, idx) {
-        eprintln!("index of {key}: not stored: {e}");
-    }
+/// Store the index at `idx` of the pack under `key`, beside it in R2, trying twice, 400 ms apart. Every listed
+/// pack needs its index there, or each cold reader downloads and indexes the whole pack
+/// (engine-reads.md I1), so a caller that stores a pack fails, and takes the pack back, when this
+/// does. A key that isn't a pack's has no index, and is Ok.
+pub(crate) fn store_index(cfg: &Cfg, key: &str, idx: &Path) -> Res<()> {
+    let Some(k) = index_key(key) else { return Ok(()) };
+    upload(cfg, &k, idx).or_else(|e| {
+        eprintln!("index of {key}: not stored ({e}); once more");
+        // A moment first, so one passing R2 failure doesn't fail the push.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        upload(cfg, &k, idx)
+    })
 }
 
 fn index_dir(cfg: &Cfg, repo: &str) -> PathBuf {
@@ -544,8 +549,8 @@ fn sweep(cfg: &Cfg, repo: &str) {
     }
 }
 
-/// Run `f` on each of `keys`, FETCHES at a time → the answers in order.
-fn each<T: Send>(keys: &[&String], f: impl Fn(&str) -> T + Sync) -> Vec<T> {
+/// Run `f` on each of `keys`, `at_once` at a time → the answers in order.
+pub(crate) fn each<K: Sync + ?Sized, T: Send>(keys: &[&K], at_once: usize, f: impl Fn(&K) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
         let run = || {
@@ -555,7 +560,7 @@ fn each<T: Send>(keys: &[&String], f: impl Fn(&str) -> T + Sync) -> Vec<T> {
             }
             got
         };
-        let all: Vec<_> = (0..FETCHES.min(keys.len())).map(|_| s.spawn(run)).collect();
+        let all: Vec<_> = (0..at_once.min(keys.len())).map(|_| s.spawn(run)).collect();
         all.into_iter().flat_map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
     });
     out.sort_by_key(|(i, _)| *i);
@@ -572,7 +577,7 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
     let remote: Vec<&String> = keys.iter().filter(|k| away(k)).collect();
     let mut found: HashMap<&str, gix_pack::index::File> = HashMap::new();
     let mut without = Vec::new();
-    for (k, i) in remote.iter().zip(each(&remote, |k| index(cfg, repo, k))) {
+    for (k, i) in remote.iter().zip(each(&remote, FETCHES, |k| index(cfg, repo, k))) {
         match i? {
             Some(i) => {
                 found.insert(k, i);
@@ -585,9 +590,10 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
         let _using = super::ensure_packs(cfg, repo, &without)?;
         let own = format!("{repo}/");
         let own: Vec<&String> = without.iter().filter(|k| k.starts_with(&own)).collect();
-        each(&own, |k| {
-            if let Ok((_, f)) = listed_index(cfg, repo, k) {
-                store_index(cfg, k, f.path());
+        each(&own, FETCHES, |k| {
+            // The receive goes on without it: the pack is filled now, and the next cold one tries again.
+            if let Err(e) = listed_index(cfg, repo, k).and_then(|(_, f)| store_index(cfg, k, f.path())) {
+                eprintln!("packs {repo}: index of {k} not stored: {e}");
             }
         });
     }
@@ -774,6 +780,13 @@ mod tests {
     /// The gateway's pack routes over `stored`, recording each request as "METHOD key range".
     #[allow(clippy::type_complexity)]
     fn gateway(stored: HashMap<String, Vec<u8>>) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<HashMap<String, Vec<u8>>>>) {
+        gateway_refusing(stored, |_| false)
+    }
+
+    /// `gateway`, answering 500 to a put of a key `refused` names. A delete of a pack takes its
+    /// index too, as the egress's does.
+    #[allow(clippy::type_complexity)]
+    fn gateway_refusing(stored: HashMap<String, Vec<u8>>, refused: fn(&str) -> bool) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<HashMap<String, Vec<u8>>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());
         let (log, stored) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(stored)));
@@ -785,6 +798,19 @@ mod tests {
                 lock(&l).push(format!("{} {key} {}", req.method(), range.as_deref().unwrap_or("whole")));
                 let mut body = Vec::new();
                 req.as_reader().read_to_end(&mut body).unwrap();
+                if req.method() == &tiny_http::Method::Put && refused(&key) {
+                    req.respond(tiny_http::Response::empty(500)).ok();
+                    continue;
+                }
+                if req.method() == &tiny_http::Method::Delete {
+                    let mut st = lock(&st);
+                    st.remove(&key);
+                    if let Some(i) = index_key(&key) {
+                        st.remove(&i);
+                    }
+                    req.respond(tiny_http::Response::empty(204)).ok();
+                    continue;
+                }
                 if req.method() == &tiny_http::Method::Put {
                     lock(&st).insert(key, body);
                     req.respond(tiny_http::Response::empty(201)).ok();
@@ -809,6 +835,11 @@ mod tests {
 
     /// A push of one commit on `tip` to a repository whose only pack is `r/old.pack`.
     fn push(cfg: &Cfg, src: &Path, tip: &str, key: &str) -> crate::ReceiveRes {
+        try_push(cfg, src, tip, key).unwrap()
+    }
+
+    /// `push`, answering what the receive did.
+    fn try_push(cfg: &Cfg, src: &Path, tip: &str, key: &str) -> Res<crate::ReceiveRes> {
         let tree = line(src, &["rev-parse", &format!("{tip}^{{tree}}")], b"");
         let new = line(src, &["commit-tree", &tree, "-p", tip, "-m", key], b"");
         let pack = git(src, &["pack-objects", "--revs", "-q", "--stdout"], format!("{new}\n^{tip}\n").as_bytes());
@@ -821,7 +852,7 @@ mod tests {
             protect: vec![(name, tip.to_owned(), new)],
             ..Default::default()
         };
-        crate::receive(cfg, "r", r, &mut &pack[..]).unwrap()
+        crate::receive(cfg, "r", r, &mut &pack[..])
     }
 
     /// On a cold cache a push reads the listed pack's index and a few ranges of the pack, never the
@@ -846,6 +877,48 @@ mod tests {
         assert!(gets.iter().all(|l| !(l.contains("old.pack") && l.ends_with("whole"))), "{log:?}");
         assert!(gets.len() <= 4, "{log:?}");
         assert!(lock(&stored).contains_key("r/new.idx"), "{log:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A pack already in R2 (push-via-r2.md): read from there, only its index written, nothing
+    /// deleted, and asked again (a retry after a cut) the same answer, with one index.
+    #[test]
+    fn a_stored_pack_is_received_from_r2_and_answers_the_same_when_asked_again() {
+        let root = scratch("stored");
+        let (src, pack, tip) = repository(&root, 3, &[]);
+        let tree = line(&src, &["rev-parse", &format!("{tip}^{{tree}}")], b"");
+        let new = line(&src, &["commit-tree", &tree, "-p", &tip, "-m", "stored"], b"");
+        let pushed = git(&src, &["pack-objects", "--revs", "-q", "--stdout"], format!("{new}\n^{tip}\n").as_bytes());
+        let stored = HashMap::from([
+            ("r/old.pack".to_owned(), std::fs::read(&pack).unwrap()),
+            ("r/old.idx".to_owned(), std::fs::read(pack.with_extension("idx")).unwrap()),
+            ("r/new.pack".to_owned(), pushed.clone()),
+        ]);
+        let (url, log, stored) = gateway(stored);
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let receive = || {
+            let r = crate::ReceiveReq {
+                // The body holds only what precedes the pack: here, nothing.
+                body_len: Some(0),
+                key: "r/new.pack".to_owned(),
+                packs: vec!["r/old.pack".to_owned()],
+                tips: vec![new.clone()],
+                protect: vec![("refs/heads/main".to_owned(), tip.clone(), new.clone())],
+                stored: true,
+                ..Default::default()
+            };
+            crate::receive(&cfg, "r", r, &mut &b""[..]).unwrap()
+        };
+        let first = receive();
+        assert!(first.stored && first.objects > 0);
+        let idx = lock(&stored).get("r/new.idx").cloned().expect("its index, beside it");
+        // The answer was lost (a cut): asked again, the same answer, and the same index.
+        let again = receive();
+        assert_eq!(serde_json::to_value(&again).unwrap(), serde_json::to_value(&first).unwrap());
+        assert_eq!(lock(&stored).get("r/new.idx"), Some(&idx));
+        assert_eq!(lock(&stored).get("r/new.pack"), Some(&pushed), "the pack as git sent it");
+        let log = lock(&log).clone();
+        assert!(!log.iter().any(|l| l.starts_with("PUT r/new.pack") || l.starts_with("DELETE") || l.contains("uploads")), "{log:?}");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -920,6 +993,55 @@ mod tests {
         let m = gix_pack::index::File::at(&at, gix::hash::Kind::Sha1).unwrap();
         made.sort();
         assert_eq!(m.iter().map(|e| e.oid.to_string()).collect::<Vec<_>>(), made);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A pushed pack whose index can't be stored isn't stored either: the push fails, and the pack
+    /// put is taken back, so no listed pack lacks its index.
+    #[test]
+    fn a_push_whose_index_isnt_stored_stores_nothing() {
+        let root = scratch("unindexed-push");
+        let (src, pack, tip) = repository(&root, 5, &[]);
+        let file = |p: &Path| std::fs::read(p).unwrap();
+        let stored = HashMap::from([("r/old.pack".to_owned(), file(&pack)), ("r/old.idx".to_owned(), file(&pack.with_extension("idx")))]);
+        let (url, log, stored) = gateway_refusing(stored, |k| k == "r/new.idx");
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        assert!(try_push(&cfg, &src, &tip, "r/new.pack").is_err());
+        let log = lock(&log).clone();
+        assert_eq!(log.iter().filter(|l| l.starts_with("PUT r/new.idx")).count(), 2, "tried twice: {log:?}");
+        assert!(log.iter().any(|l| l.starts_with("DELETE r/new.pack")), "{log:?}");
+        let mut left: Vec<String> = lock(&stored).keys().cloned().collect();
+        left.sort();
+        assert_eq!(left, ["r/old.idx", "r/old.pack"]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The same for a pack the engine writes (a repack): stored with its index, or not at all.
+    #[test]
+    fn a_written_pack_whose_index_isnt_stored_stores_nothing() {
+        let root = scratch("unindexed-write");
+        let (src, pack, tip) = repository(&root, 30, &[]);
+        let file = |p: &Path| std::fs::read(p).unwrap();
+        let mut stored = HashMap::from([("r/old.pack".to_owned(), file(&pack)), ("r/old.idx".to_owned(), file(&pack.with_extension("idx")))]);
+        let tree = line(&src, &["rev-parse", &format!("{tip}^{{tree}}")], b"");
+        for n in ["a", "b"] {
+            let c = line(&src, &["commit-tree", &tree, "-p", &tip, "-m", n], b"");
+            stored.insert(format!("r/{n}.pack"), git(&src, &["pack-objects", "-q", "--stdout"], format!("{c}\n{tree}\n").as_bytes()));
+        }
+        let before: Vec<String> = stored.keys().cloned().collect();
+        let (url, log, stored) = gateway_refusing(stored, |k| k == "r/m.idx");
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let body = br#"{"packs": ["r/old.pack", "r/a.pack", "r/b.pack"], "merge": ["r/a.pack", "r/b.pack"], "key": "r/m.pack"}"#;
+        assert!(crate::repack(&cfg, "r", body).is_err());
+        let log = lock(&log).clone();
+        assert!(log.iter().any(|l| l.starts_with("DELETE r/m.pack")), "{log:?}");
+        let mut left: Vec<String> = lock(&stored).keys().cloned().collect();
+        // The merged packs had no index stored: the fill made theirs and stored them (heal on fill).
+        let mut before = before;
+        before.extend(["r/a.idx".to_owned(), "r/b.idx".to_owned()]);
+        left.sort();
+        before.sort();
+        assert_eq!(left, before);
         std::fs::remove_dir_all(&root).ok();
     }
 

@@ -9,6 +9,8 @@ import migration0004 from "../../migrations/tree/0004-rechain.sql";
 import migration0005 from "../../migrations/tree/0005-narrow.sql";
 import migration0006 from "../../migrations/tree/0006-heard.sql";
 import migration0007 from "../../migrations/tree/0007-work.sql";
+import migration0008 from "../../migrations/tree/0008-retired-by.sql";
+import migration0009 from "../../migrations/tree/0009-retire-gen.sql";
 
 /** The tree aspect's migrations, spread into the Domain's list. Append only. */
 const treeMigrations: readonly Migration[] = [
@@ -19,11 +21,13 @@ const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 5, name: "narrow", sql: migration0005 },
   { aspect: "tree", version: 6, name: "heard", sql: migration0006 },
   { aspect: "tree", version: 7, name: "work", sql: migration0007 },
+  { aspect: "tree", version: 8, name: "retired-by", sql: migration0008 },
+  { aspect: "tree", version: 9, name: "retire-gen", sql: migration0009 },
 ];
 
 const STATE_COLUMNS =
   "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
-  "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen, " +
+  "retirePhase, retireAfter, retireGen, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen, " +
   "narrowAfter, narrowGen, workPending, workAfter, workHanded";
 
 /** Where a retirement's hand-back stands. */
@@ -41,6 +45,7 @@ type StateRow = {
   attempt: number;
   retirePhase: RetirePhase | null;
   retireAfter: number;
+  retireGen: number;
   reposCursor: string | null;
   moved: number;
   handed: number;
@@ -70,6 +75,8 @@ interface TreeState {
   readonly retirePhase: RetirePhase | null;
   /** Children with ids past this are still to move up. */
   readonly retireAfter: number;
+  /** Up by one with each child that joins during a retirement: a page that finds it moved keeps the rewound cursor. */
+  readonly retireGen: number;
   /** The owner's Tenant's listing cursor for the next page of repositories; null: the first. */
   readonly reposCursor: string | null;
   readonly moved: number;
@@ -102,6 +109,7 @@ function fromRow(row: StateRow): TreeState {
     attempt: row.attempt,
     retirePhase: row.retirePhase,
     retireAfter: row.retireAfter,
+    retireGen: row.retireGen,
     reposCursor: row.reposCursor,
     moved: row.moved,
     handed: row.handed,
@@ -157,6 +165,25 @@ function setRevokedByAdmin(sql: SqlStorage, admin: boolean): void {
       admin ? 1 : 0,
     )
     .toArray();
+}
+
+/** Who retired this agent, by login as it was then; once, the first retirement's. */
+function setRetiredBy(sql: SqlStorage, login: string): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET retiredBy = ? WHERE id = 1 AND retiredBy IS NULL RETURNING id",
+      login,
+    )
+    .toArray();
+}
+
+/** Who retired this agent; null when it isn't retired, or nobody named did it. */
+function selectRetiredBy(sql: SqlStorage): string | null {
+  return sql
+    .exec<{ retiredBy: string | null }>(
+      "SELECT retiredBy FROM TreeState WHERE id = 1",
+    )
+    .one().retiredBy;
 }
 
 /** This agent's chain changed: its children hear it from the first, whatever was told before. */
@@ -310,7 +337,8 @@ function startRetire(sql: SqlStorage): void {
 function rewindRetire(sql: SqlStorage, childId: number): void {
   sql
     .exec(
-      "UPDATE TreeState SET retirePhase = 'children', retireAfter = min(retireAfter, ?) " +
+      "UPDATE TreeState SET retirePhase = 'children', retireAfter = min(retireAfter, ?), " +
+        "retireGen = retireGen + 1 " +
         "WHERE id = 1 RETURNING id",
       childId - 1,
     )
@@ -318,20 +346,23 @@ function rewindRetire(sql: SqlStorage, childId: number): void {
 }
 
 /**
- * A page of children moved up: the cursor at `after` (never past a rewind meanwhile), `moved` more;
- * the repositories come next when no child is past it.
+ * A page of children moved up: the cursor at `after` unless a child joined meanwhile (`retireGen`
+ * moved, and the rewound cursor wins, wherever in the page's range the child's id fell), `moved`
+ * more; the repositories come next when no child is past it.
  */
 function advanceRetireChildren(
   sql: SqlStorage,
   page: {
-    readonly from: number;
     readonly after: number;
+    readonly gen: number;
     readonly moved: number;
   },
 ): void {
   const state = selectState(sql);
-  // A child that joined meanwhile rewound the cursor below where this page started: keep it.
-  const after = state.retireAfter < page.from ? state.retireAfter : page.after;
+  const after =
+    state.retireGen === page.gen
+      ? page.after
+      : Math.min(page.after, state.retireAfter);
   const more =
     sql
       .exec("SELECT childId FROM TreeChild WHERE childId > ? LIMIT 1", after)
@@ -461,9 +492,11 @@ export {
   rewindCascade,
   rewindRetire,
   selectHeard,
+  selectRetiredBy,
   selectState,
   setHeard,
   setQueued,
+  setRetiredBy,
   setRevokedByAdmin,
   advanceNarrow,
   startNarrow,

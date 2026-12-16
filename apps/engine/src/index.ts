@@ -10,12 +10,16 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { CLAIMS_MS } from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { agentEgress } from "./agent-egress.ts";
 import * as AgentKeys from "./agent-keys.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
+import { BACKUP_OBJECT } from "./backup-domain.ts";
+import { backupEgress } from "./backup-egress.ts";
 import { githostOf } from "./container-domain.ts";
-import { egress } from "./egress.ts";
+import { egress, type EgressProps } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
 import {
   logDeleteRoute,
@@ -31,15 +35,12 @@ import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
+export { EngineReader } from "./engine-reader.ts";
 export { ContainerDomain } from "./container-domain.ts";
 export { JobDomain } from "./job-domain.ts";
+export { BackupDomain } from "./backup-domain.ts";
 // Retired, exported for one more release (runner-domain.ts).
 export { RunnerDomain } from "./runner-domain.ts";
-
-/** What EngineDomain gives each Container start: the repository it serves. */
-interface EgressProps {
-  readonly repo?: string | undefined;
-}
 
 /** The Container's egress (egress.ts): one R2 call per request, under the call's egress token. */
 export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
@@ -48,6 +49,7 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
       packs: this.env.packs,
       secrets: engineSecrets(this.env.SERVICE_KEYS),
       repo: this.ctx.props.repo,
+      readOnly: this.ctx.props.reader === true,
       uploads: {
         own: (repo, key, uploadId, until) =>
           this.env.EngineDomain.getByName(repo).ownUpload(key, uploadId, until),
@@ -113,6 +115,50 @@ export class ContainerEgress extends WorkerEntrypoint<
   }
 }
 
+/** What BackupDomain gives its Container's start: that it's the backup's. */
+interface BackupEgressProps {
+  readonly run?: true | undefined;
+}
+
+/**
+ * The instance-export seal on one of the backup's calls (backup-egress.ts): the engine's, for api,
+ * anonymous, good for a minute. api acts on it as the instance's first site administrator, on the
+ * routes a backup reads and no others (apps/api/src/admin/instance-export.ts).
+ */
+async function instanceExportSeal(serviceKeys: string): Promise<string> {
+  const key = await importSigningKey(serviceKeys, {
+    iss: "engine",
+    ring: "service",
+  });
+  const now = Date.now();
+  return await signClaims(
+    key,
+    {
+      sub: { kind: "service", purpose: "instance-export", anonymous: true },
+      aud: ["api"],
+      exp: now + CLAIMS_MS,
+      rid: crypto.randomUUID(),
+    },
+    now,
+  );
+}
+
+/** The backup Container's calls to githost.internal (backup-egress.ts): per request, the call, and telling BackupDomain. */
+export class BackupEgress extends WorkerEntrypoint<
+  EngineEnv,
+  BackupEgressProps
+> {
+  override fetch(req: Request): Promise<Response> {
+    return backupEgress(req, {
+      run: this.ctx.props.run === true,
+      gateway: this.env.RUNNER_GATEWAY,
+      mint: () => instanceExportSeal(this.env.SERVICE_KEYS),
+      heard: () => this.env.BackupDomain.getByName(BACKUP_OBJECT).heard(),
+      send: (r) => fetch(r),
+    });
+  }
+}
+
 /** repo's seal on a planning call (routes.ts). */
 const PLAN = { iss: ["repo"], purpose: "ci.plan" } as const;
 
@@ -173,6 +219,12 @@ export class KeyDoor extends WorkerEntrypoint<
 
 /** EngineService: planning for repo (plan-route.ts), and streams and storage (service.ts: concat, tmp, delete, list, put; logs.ts: a CI log's put, range and get, and expired logs' delete. Imports' uploads are repo's, read back through EngineEgress). */
 export default class EngineService extends WorkerEntrypoint<EngineEnv> {
+  /** The backup (resources.ts crons): hourly, one call, to BackupDomain, which starts one when it's due. */
+  override async scheduled(): Promise<void> {
+    const r = await this.env.BackupDomain.getByName(BACKUP_OBJECT).run();
+    if (!r.started) console.log(`backup: not started: ${r.why}`);
+  }
+
   override async fetch(req: Request): Promise<Response> {
     try {
       const [, first, route] = new URL(req.url).pathname.split("/");

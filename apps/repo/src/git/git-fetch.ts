@@ -11,6 +11,7 @@
 import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { objectsOf, planClone, planStream } from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -19,7 +20,7 @@ import {
   REQUEST_GRANT_MS,
   mintPacksGrant,
 } from "../repo/mint.ts";
-import { readableFor } from "../packs/readable-ops.ts";
+import { packsFor, readableFor } from "../packs/readable-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { resolveDeepenNot } from "./deepen-not.ts";
 import * as GitSql from "./git-sql.ts";
@@ -55,7 +56,17 @@ async function planFetch(
     head.deepenNot.length === 0 &&
     head.filter === null &&
     borrowed.length === 0;
-  const grant = () => grantFor(context, "fetch", forId, packs, borrowed);
+  // What the engine fills before it answers: not the hidden packs unless the wants may need one,
+  // or the client's shallow commits do (a deepen walks from them, and one made before a rewrite may
+  // now be only in a hidden pack).
+  const grant = () =>
+    grantFor(
+      context,
+      "fetch",
+      forId,
+      packsFor(context, [...head.wants, ...head.shallow], packs),
+      borrowed,
+    );
 
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
   // so include-tag adds nothing the stream lacks.
@@ -145,8 +156,21 @@ async function planFetch(
     deepenNot: deepenNot.oids,
     protocol: head.protocol,
     ...(readable === undefined ? {} : { readable }),
+    // What the build weighs in a reader's admission (engine-reader.ts): a clone (no haves) sends
+    // about every object, so it weighs the repository's count; a fetch with haves walks and sends
+    // only what's past them, so it weighs the base alone (eng-load, 2026-12-16: the walk and the
+    // count scale with the fetch; the repository shows only as mmapped, reclaimable pages). The
+    // engine's own gate is the bound when this is wrong.
+    ...(head.haves.length === 0 ? { objects: objectsOf(packs) } : {}),
   };
-  return { engine };
+  const network = ForksSql.selectNetwork(sql);
+  return {
+    engine,
+    affinity:
+      network === undefined
+        ? storageKey(context.entity.repoId)
+        : "n" + String(network),
+  };
 }
 
 /**

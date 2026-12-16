@@ -170,6 +170,11 @@ agent's token, one made for you by someone else, or a connected app's. Nobody wh
 agent has chosen to let it hand their keys to others or send them somewhere new. Taking a use away needs
 only `secrets: write`, since it only makes things safer.
 
+A script gets a token that counts in either of two ways: make one in Settings → Tokens while you're signed in,
+or sign in by device, as `gh auth login` does ([Signing in](gh.md)): it asks `POST /login/device/code`, you
+approve the code in your signed-in browser, and the token it takes is yours, made signed in. Without one, saving
+or giving answers 403 `sign-in-needed`.
+
 ### Kept tips (`…/archived-refs`)
 
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref
@@ -279,9 +284,13 @@ with one table of what each action needs: roles are
 ### `GET /api/v3/repos/:owner/:repo/activity?ref=&direction=&per_page=`
 
 Every ref update, newest first, as GitHub's repository activities: `[{"id", "before", "after",
-"ref", "timestamp", "activity_type", "actor"}]`. `activity_type` is `push`, `force_push`,
+"ref", "timestamp", "activity_type", "actor", "reason"}]`. `activity_type` is `push`, `force_push`,
 `branch_creation`, `branch_deletion`, `pr_merge` or `merge_queue_merge`. `actor` is the account that
-made the update (for a merge, whoever merged), whatever the commits claim. `ref` keeps one ref's, newest
+made the update (for a merge, whoever merged; for the merge queue, whoever queued it or turned on
+auto-merge; for a CI job's token, `github-actions[bot]`), whatever the commits claim. `reason`,
+githost's own, says why the ref moved as the ref log records it: `push`, `merge`, `queue`, `review`,
+`release`, `fork`, `suggestion`, `restore`, or `bypass` for an update its branch protection would
+have refused but for the actor's bypass. `ref` keeps one ref's, newest
 first only. Follow `Link` for more.
 
 ### History and files

@@ -19,6 +19,7 @@ import migration0008 from "../../migrations/packs/0008-hidden.sql";
 import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
 import migration0010 from "../../migrations/packs/0010-covers.sql";
 import migration0011 from "../../migrations/packs/0011-reach.sql";
+import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -39,6 +40,12 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 9, name: "commit-removals", sql: migration0009 },
   { aspect: "packs", version: 10, name: "covers", sql: migration0010 },
   { aspect: "packs", version: 11, name: "reach", sql: migration0011 },
+  {
+    aspect: "packs",
+    version: 12,
+    name: "receive-upload",
+    sql: migration0012,
+  },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -68,6 +75,15 @@ interface PackVal {
 
 /** A stray tip nobody can name: only a scan or a rewrite clears it. */
 const UNKNOWN_TIP = "unknown";
+/**
+ * A deletion's or forced update's mark (ReclaimOps.noteHidden): the old tip is reached now only by
+ * its kept tip, which no clone may be streamed, so the pack is stray to streaming as UNKNOWN_TIP is.
+ * But what a kept tip reaches may be read by its id (a kept tip is a staying root, and the scan's set
+ * holds what it reaches), so a pack marked only this is still one a read by id may be given
+ * (selectReadable). Without it, every force-push or deletion on a busy repository made every commit
+ * pushed since the last scan unreadable by id until the next: a CI checkout of a main that had moved on.
+ */
+const MOVED_TIP = "moved";
 /** More stray tips than this aren't named: every fetch reads the row. */
 const MAX_STRAY = 64;
 
@@ -123,6 +139,8 @@ interface ReceiveVal {
   readonly reserved?: number | null;
   /** The packs listed when it opened (a push's, an import's): what its count was made against (Overlap). */
   readonly listed?: readonly string[] | undefined;
+  /** The multipart upload of its pack that it owns (push-via-r2.md); absent or null: none. */
+  readonly uploadId?: string | null | undefined;
 }
 
 type PackRow = {
@@ -146,6 +164,7 @@ type ReceiveRow = {
   readonly started_at: number | null;
   readonly reserved: number | null;
   readonly listed: string | null;
+  readonly upload_id: string | null;
 };
 
 const split = (s: string): string[] => (s === "" ? [] : s.split(","));
@@ -229,13 +248,25 @@ function insertPack(
 
 /**
  * Mark packs as holding what a clone mustn't be given, until reclaim's scan says they don't
- * (replaceLive) or its rewrite splits it off: every pack (`all`, after a deletion or a forced
- * update), or the hidden ones (after a ref moved to something they may hold).
+ * (replaceLive) or its rewrite splits it off: every pack (`all`, an administrator's expiry of kept
+ * tips), those that aren't hidden (`visible`, after a deletion or a forced update, which only takes
+ * reach away, so no ref comes to reach into a hidden pack), or the hidden ones (after a ref moved to
+ * something they may hold). `mark`: MOVED_TIP where a read by id may still be given what they hold,
+ * UNKNOWN_TIP (the default) where it mayn't.
  */
-function markUnknown(sql: SqlStorage, which: "all" | "hidden"): void {
+function markUnknown(
+  sql: SqlStorage,
+  which: "all" | "visible" | "hidden",
+  mark: typeof UNKNOWN_TIP | typeof MOVED_TIP = UNKNOWN_TIP,
+): void {
+  const only = {
+    all: "",
+    visible: " AND hidden = 0",
+    hidden: " AND hidden = 1",
+  }[which];
   sql.exec(
-    `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0${which === "hidden" ? " AND hidden = 1" : ""}`,
-    UNKNOWN_TIP,
+    `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0${only}`,
+    mark,
   );
 }
 
@@ -376,6 +407,19 @@ function selectGarbageOldest(sql: SqlStorage): number | undefined {
 }
 
 /** Garbage deleted from R2 (or handed to the network's ledger): its rows go. */
+/** Whether `key` is a pack's, or garbage already: either way something names it. */
+function isRecorded(sql: SqlStorage, key: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM packs WHERE key = ? UNION ALL SELECT 1 FROM pack_garbage WHERE key = ? LIMIT 1",
+        key,
+        key,
+      )
+      .toArray().length > 0
+  );
+}
+
 function deleteGarbage(sql: SqlStorage, keys: readonly string[]): void {
   for (const key of keys)
     sql.exec("DELETE FROM pack_garbage WHERE key = ?", key);
@@ -405,8 +449,8 @@ function setCount(sql: SqlStorage, name: string, n: number): void {
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
   sql.exec(
-    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed, upload_id) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     r.id,
     r.packKey,
     r.reservation,
@@ -415,6 +459,7 @@ function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
     r.startedAt,
     r.reserved ?? null,
     r.listed === undefined ? null : r.listed.join(","),
+    r.uploadId ?? null,
   );
 }
 
@@ -441,7 +486,7 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
   const [row] = sql
     .exec<ReceiveRow>(
       "DELETE FROM receives WHERE id = ? " +
-        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed",
+        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed, upload_id",
       id,
     )
     .toArray();
@@ -456,6 +501,7 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
         startedAt: row.started_at ?? 0,
         reserved: row.reserved,
         listed: row.listed === null ? undefined : split(row.listed),
+        uploadId: row.upload_id,
       };
 }
 
@@ -716,8 +762,9 @@ function setReach(sql: SqlStorage, reach: Reach, now: number): void {
 /**
  * What a read by id is checked against (engine.ts Readable, less its ids): the set in force, and the
  * packs whose every object may be read: those listed since it that hold no tip a ref refused or a
- * move may have let go (stray) and that it doesn't judge alone. Before any set, every pack that isn't
- * stray. Bounded by the packs listed, never by history.
+ * move may have let go (stray; MOVED_TIP alone isn't, since what a kept tip reaches may be read by
+ * id) and that it doesn't judge alone. Before any set, every such pack. Bounded by the packs listed,
+ * never by history.
  */
 function selectReadable(sql: SqlStorage): {
   reach: string | null;
@@ -726,8 +773,9 @@ function selectReadable(sql: SqlStorage): {
   const reach = selectReach(sql);
   const fresh = sql
     .exec<{ key: string }>(
-      "SELECT key FROM packs WHERE stray IS NULL AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
+      "SELECT key FROM packs WHERE (stray IS NULL OR stray = ?2) AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
       reach?.seq ?? null,
+      MOVED_TIP,
     )
     .toArray()
     .map((r) => r.key);
@@ -991,6 +1039,15 @@ function replaceLive(
       p.hidden ?? 0,
       p.key,
     );
+    // And it's set, after the clear, on a hidden pack a visible root reaches into, whatever listed
+    // it unmarked: while it's marked, a fetch's grant lists the hidden packs (readable-ops.ts
+    // packsFor), and reclaim's rewrite takes it apart (plan.ts reclaimPick).
+    if (p.live - (p.hidden ?? 0) > 0)
+      sql.exec(
+        `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE key = ?2 AND hidden = 1 AND instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0`,
+        UNKNOWN_TIP,
+        p.key,
+      );
   }
 }
 
@@ -1561,6 +1618,7 @@ export {
   selectCollectable,
   selectGarbageOldest,
   deleteGarbage,
+  isRecorded,
   selectCount,
   setCount,
   bumpCacheEpoch,
@@ -1624,6 +1682,7 @@ export {
   selectRootsPage,
   nameStray,
   markUnknown,
+  MOVED_TIP,
   hasHidden,
   reachStray,
   replaceInPlace,

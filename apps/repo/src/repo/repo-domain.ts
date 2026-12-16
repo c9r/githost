@@ -161,6 +161,7 @@ type AspectRouter = (
  */
 const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   issues: routeIssues,
+  subscriptions: routeIssues,
   labels: routeIssues,
   milestones: routeIssues,
   // The merge aspect's routes live under /pulls/:n (merge-routes.ts); the rest are pulls'.

@@ -17,6 +17,8 @@ interface GroupAsk {
   readonly method: Pulls.MergeMethod;
   readonly message: string;
   readonly enqueuer: Repo.Actor;
+  /** The act that entered it. */
+  readonly by: Acts.Def;
 }
 
 /**

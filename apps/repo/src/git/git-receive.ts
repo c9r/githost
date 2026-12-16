@@ -357,6 +357,12 @@ async function openReceive(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
+  // A staged push's pack goes to R2 before the engine sees it (push-via-r2.md): its upload is made
+  // here, and the receive owns it from the transaction that records both, so its expiry aborts it.
+  const upload =
+    req.staged && !deletes
+      ? await context.env.packs.createMultipartUpload(`packs/${key}`)
+      : undefined;
   const recorded = (): PacksSql.Val[] =>
     context.storage.transactionSync(() => {
       // Not the hidden packs (clone-carries.md, step 2): what a push builds on is then always in a
@@ -426,6 +432,7 @@ async function openReceive(
     started: {
       id,
       notice: held.notice,
+      uploadId: upload?.uploadId ?? null,
       engine: {
         grant,
         scope,
@@ -502,7 +509,22 @@ function applyReceive(
   const { context } = access;
   const { sql } = context;
   const subject = subjectOf(access);
+  /** The receive's pack key, once it's taken. */
+  let stagedKey: string | undefined;
   return context.storage.transactionSync((): Report => {
+    const report = applyIn();
+    // A pack written to R2 before the engine saw it is there whatever the engine answered: garbage
+    // unless this commit listed it, in this same transaction, so no refusal, duplicate or early end
+    // leaves an object nothing names. A reason given on the way (a refusal's) stays.
+    if (
+      req.staged &&
+      stagedKey !== undefined &&
+      !PacksSql.isRecorded(sql, stagedKey)
+    )
+      PacksSql.insertGarbage(sql, stagedKey, "not taken", Date.now());
+    return report;
+  });
+  function applyIn(): Report {
     const now = Date.now();
     // The engine retired the grant's forget keys before it checked anything, whatever it answered.
     if (req.outcome.kind === "received")
@@ -516,6 +538,7 @@ function applyReceive(
         WINDOW_PASSED,
         tookTooLong(),
       );
+    stagedKey = receive.packKey;
     const end = (
       reason: string,
       rest: string,
@@ -675,22 +698,20 @@ function applyReceive(
       subject.login,
       claims !== undefined && "session" in claims ? claims.session : null,
     );
+    // The ref log names a job's push github-actions[bot] (can()'s act); what follows (events, pulls'
+    // provenance, overlap lines) is for an account, and a job is none.
     const actor: Repo.Actor | null =
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const write: Refs.Write = {
-      by: actor,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      act: req.act,
       reason: "push",
       session,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      login: subject.login,
-      // Every ref going was checked whole against its pusher's paths (updateRefusal).
-      accepted: true,
       // Its check saw no hidden pack.
       visibleOnly: true,
     };
@@ -811,6 +832,12 @@ function applyReceive(
               // Why it moved, as the ref log says it (the feed reads it).
               reason: write.reason,
               session,
+              // Provenance (the push webhook's): the pusher's kind and chain, and the pack's
+              // trailer sessions (≤20, the engine's; `sessionsTruncated`: it had more).
+              kind: Acts.kindOf(write.act),
+              chain: [...write.act.chain],
+              ...(o.sessions.length === 0 ? {} : { sessions: [...o.sessions] }),
+              ...(o.sessionsTruncated ? { sessionsTruncated: true } : {}),
               ...(fanout.runless.has(u.name) ? { workflowsSkipped: true } : {}),
             },
           },
@@ -923,7 +950,7 @@ function applyReceive(
       ...(told.link === null ? {} : { link: told.link }),
       ...(links.length === 0 ? {} : { links }),
     };
-  });
+  }
 }
 
 /**

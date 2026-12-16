@@ -101,6 +101,12 @@ export interface ReceiveHead extends Granted, Sizing {
   hooks: HookSpec | null;
   /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][], n: paths[]}`), for one only. */
   pathGrant: { s: string[][]; n?: string[] } | null;
+  /**
+   * The pack is already in R2 at `key` (push-via-r2.md): the body holds only the commands, and the
+   * engine reads the pack from there, writes only its index, and answers the same when asked again.
+   * Absent: false, the pack follows in the body.
+   */
+  stored?: boolean | undefined;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -283,6 +289,11 @@ export interface UploadPackHead extends Granted {
   protocol: 0 | 2;
   /** The wants repo couldn't vouch for, checked before any is served (main.rs upload_pack). */
   readable?: Readable;
+  /**
+   * The objects the listed packs hold: a reader's admission weighs the build by it
+   * (engine-reader.ts). Absent, the build weighs its base alone.
+   */
+  objects?: number | undefined;
 }
 
 /**
@@ -772,14 +783,6 @@ export type CodeRecordAnswer =
       }[];
       branches_total: number;
       activity: (CodeRecordCommit & { branch: string; project: string })[];
-      for_you: {
-        path: string;
-        branch: string;
-        project: string | null;
-        line: number;
-        text: string;
-        last: CodeRecordCommit | null;
-      }[];
       issues: CodeRecordIssues | null;
     }
   | {
@@ -1246,6 +1249,11 @@ export interface CodeActions {
       author?: { name: string; email: string };
       now?: number;
       /**
+       * Squash only: the pull's stored sessions (push option, API), ≤20. The squash commit's
+       * message gains an `Agent-Session:` trailer for each, beside its commits' trailer sessions.
+       */
+      sessions?: readonly string[] | undefined;
+      /**
        * Push hooks (api.rs merge_hooks): the answer's `hooks` is push-hooks' for `ref` moving to
        * the merge's tip, from the objects it just wrote. `spec`: the matchers, percent-encoded
        * JSON; `head`: the default branch and its tip. Never on a dry run.
@@ -1468,13 +1476,20 @@ export type Job =
        * hidden: stored only when there are some. Only with `visible`.
        */
       kept?: string;
+      /**
+       * Key for a pack of what kept roots (past `visible`) that moved since the engine's record
+       * newly reach and only `pack` holds, which repo lists hidden (reclaim.rs collect): stored only
+       * then. Only with `visible`; without it such a collect fails rather than list them for clones.
+       */
+      extraKept?: string;
     } & Split)
   /**
-   * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check): every
-   * object they reach that no live pack holds, named with its root. Writes nothing; an
-   * administrator's, to say of a repository that lost objects which ids to push back.
+   * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check), over
+   * exactly the listed packs: every object they reach that no listed pack holds, and with the split,
+   * every object a visible root reaches that only a hidden pack holds (set apart), each named with
+   * its root. Writes nothing; an administrator's, to say of a repository which objects it lost.
    */
-  | { kind: "check"; rootsKey: string }
+  | ({ kind: "check"; rootsKey: string } & Split)
   /**
    * What still holds `commit`, of the roots stored at `rootsKey` (reaches.rs): read-only, for
    * removing a commit for good. With `files`, also exact copies of the files it brought in, held by
@@ -1529,7 +1544,6 @@ export interface MirrorKey {
   hosts: string[];
 }
 
-  digest: string;
 /** A code search index segment in R2 (search.rs SegRef): `search/<repo>/<name>.seg`. */
 export interface SearchSegment {
   key: string;
@@ -1599,10 +1613,16 @@ export interface CheckResult {
   roots: number;
   /** Objects missing, all of them. */
   missing_total: number;
-  /** False when more were missing than `missing` names (CHECK_MISSING, 500). */
+  /** False when more were missing or set apart than the lists name (CHECK_MISSING, 250 each). */
   complete: boolean;
   /** The first missing objects, each with the root it hangs from (`is_root`: the root itself). */
   missing: { id: string; root: string; is_root: boolean }[];
+  /**
+   * Objects a visible root reaches that only a hidden pack holds: stored, but a clone or a push that
+   * needs one fails. 0 and [] from an engine from before the split's check.
+   */
+  set_apart_total: number;
+  set_apart: { id: string; root: string; is_root: boolean }[];
 }
 /** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
 export type ReachesResult = HoldsResult | NotCommitResult;
@@ -1691,8 +1711,11 @@ export interface ScanResult {
 export interface RewriteResult extends RepackResult {
   /** Reachable entries left to an older pack holding them: the copy has no cut then. */
   deduplicated: number;
-  /** Packs of what roots that moved during the job reach that only the rewritten pack held. */
-  extras: RepackResult[];
+  /**
+   * Packs of what roots that moved during the job reach that only the rewritten pack held; `hidden`
+   * for what only kept roots reach (the job's `extraKept`), which repo lists hidden.
+   */
+  extras: (RepackResult & { hidden?: boolean })[];
   /**
    * The pack of what only roots past `visible` reach, null when there was none: present only when
    * the job asked for it (`kept`) and the engine knows how. Absent, the output holds it all.
@@ -1992,6 +2015,31 @@ export type EgressRoute =
 export interface DomainAccess {
   EngineDomain: DurableObjectNamespace;
 }
+/** The header that marks a reader's try with no second choice after it (RepoService's spill). */
+export const LAST_CHOICE = "x-githost-last-choice";
+/** The refusal's type when a reader has no room: RepoService tries its second choice on it. */
+export const READER_BUSY = "reader-busy";
+
+/** repo's access to the readers (engine-reader.ts), addressed by name (`reader-<i>`). */
+export interface ReaderAccess {
+  EngineReader: DurableObjectNamespace;
+}
+
+/**
+ * A reader, chosen by RepoService (repo's git/readers.ts): POST /upload-pack, as EngineDomain's.
+ * `lastChoice`: nothing comes after this try, so a full reader waits for room rather than refuse
+ * at once. A refusal for room is an HttpError 503 of type `reader-busy`.
+ */
+export interface EngineReaderClient {
+  uploadPack(
+    access: ReaderAccess,
+    reader: string,
+    head: UploadPackHead,
+    request: ReadableStream<Uint8Array> | Uint8Array,
+    lastChoice: boolean,
+  ): Promise<UploadPackResult & Forgotten>;
+}
+
 /** repo's access to EngineService. */
 export interface ServiceAccess {
   EngineService: Fetcher;

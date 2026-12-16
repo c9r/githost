@@ -70,7 +70,11 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
     }
     let t = std::time::Instant::now();
     let _using = ensure_packs(cfg, repo, &r.packs)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
+    // The gate (flight.rs), once the fill has given its permit back: a cover is a whole clone's
+    // pack, weighed as one. A job, so it waits as long as it takes.
+    let _permit = crate::flight::builds().admit(crate::flight::build_weight(crate::flight::objects_in(&crate::objects_dir(cfg, repo).join("pack"))), crate::flight::JOB_WAIT_CAP)?;
     let up = Upload::new(
         cfg,
         &format!("{}/internal/packs/{}", cfg.gateway, r.key),
