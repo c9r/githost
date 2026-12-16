@@ -739,7 +739,16 @@ function repoAnswer(s: Sent): Answer {
   if (s.path.startsWith("/record/board"))
     return {
       status: 200,
-      body: { project: "projects/web", schema: null, columns: [], outside: [] },
+      body: {
+        project: "projects/web",
+        schema: null,
+        pending: true,
+        columns: [
+          { value: "todo", count: 3, cards: [{ path: "issues/a.md" }] },
+          { value: "done", count: 0, cards: [] },
+        ],
+        outside: [],
+      },
     };
   if (s.path.startsWith("/record/schema"))
     return {
@@ -3370,9 +3379,16 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(repoSent(w).map((c) => [c.name, c.method, c.path])).toEqual([
       ["r501", "GET", "/record/board?project=projects%2Fweb"],
     ]);
-    expect(at(b.body, "result", "structuredContent", "page")).toMatch(
-      /\/mona\/kiosk\/board\/projects\/web$/,
+    const board = at(b.body, "result", "structuredContent");
+    expect(at(board, "page")).toMatch(/\/mona\/kiosk\/board\/projects\/web$/);
+    // Nothing missing silently: a column past its page says how many more and where; a board
+    // behind the latest push says it's updating.
+    expect(at(board, "columns", 0, "more")).toBe(2);
+    expect(at(board, "columns", 0, "rest")).toMatch(
+      /\/mona\/kiosk\/board\/projects\/web\?layout=table#todo$/,
     );
+    expect(at(board, "columns", 1, "more")).toBe(undefined);
+    expect(at(board, "updating")).toBe(true);
     const s = await callTool(w, w.accounts.person.token, "schema", {
       repo: "mona/kiosk",
     });

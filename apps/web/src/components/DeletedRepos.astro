@@ -1,9 +1,10 @@
 ---
 /**
  * An owner's deleted repositories, newest deletion first (Settings › Repositories, a person's or
- * an org's): each with when it was deleted and until when it can be restored, and Restore… behind
- * the Confirm pattern (`?confirm=restore&id=`). Shown only to who may restore them: the owner, or
- * an org's owners. Neutral, since a restore brings it back as it was and can be deleted again.
+ * an org's): each with when it was deleted and until when it can be restored, Restore… and Delete
+ * for good… each behind the Confirm pattern (`?confirm=restore&id=`, `?confirm=purge&id=`). Shown
+ * only to who may restore them: the owner, or an org's owners. Restore is neutral, since it can be
+ * deleted again; deleting for good is the danger one, and asks for the name typed, as a delete does.
  *
  * @example <DeletedRepos owner="ada" rows={rows} here="/settings/repositories" confirming={null} />
  */
@@ -20,8 +21,8 @@ interface Props {
   rows: readonly DeletedRow[];
   /** The page's own path, where Restore… links and posts. */
   here: string;
-  /** The id being confirmed, or null. */
-  confirming: number | null;
+  /** What's being confirmed, of which repository; `typed`, what was typed when it didn't match. */
+  confirming: { readonly id: number; readonly action: "restore" | "purge"; readonly typed: string | null } | null;
 }
 const { owner, rows, here, confirming } = Astro.props;
 ---
@@ -29,7 +30,7 @@ const { owner, rows, here, confirming } = Astro.props;
   <h2 id="deleted-h">Deleted repositories</h2>
   <div class="set-sheet">
     {rows.length === 0 ? (
-      <p class="set-empty"><Icon name="repo" /> No deleted repositories. A deleted repository stays here for 90 days, where it can be restored.</p>
+      <p class="set-empty"><Icon name="repo" /> No deleted repositories. A deleted repository stays here for 90 days, where it can be restored, and counts toward storage until it's gone for good.</p>
     ) : (
       <ul class="set-rows" aria-labelledby="deleted-h">
         {rows.map((r) => (
@@ -42,9 +43,28 @@ const { owner, rows, here, confirming } = Astro.props;
                   <p class="set-row-d">Deleted <Time at={r.deletedAt} />{r.deletedBy !== null && <> by <a href={profilePath(r.deletedBy)}>{r.deletedBy}</a></>} · restorable until <Time at={r.until} format="long" /></p>
                 </div>
               </div>
-              {confirming !== r.id && <div class="set-row-side"><Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "restore", id: String(r.id) })}#restore`} aria-label={`Restore ${owner}/${r.name}`}>Restore…</Button></div>}
+              {confirming?.id !== r.id && (
+                <div class="set-row-side dr-acts">
+                  <Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "restore", id: String(r.id) })}#restore`} aria-label={`Restore ${owner}/${r.name}`}>Restore…</Button>
+                  <Button size="sm" variant="outline-danger" href={`${here}?${new URLSearchParams({ confirm: "purge", id: String(r.id) })}#purge`} aria-label={`Delete ${owner}/${r.name} for good`}>Delete for good…</Button>
+                </div>
+              )}
             </div>
-            {confirming === r.id && (
+            {confirming?.id === r.id && confirming.action === "purge" && (
+              <Confirm id="purge" title={`Delete ${owner}/${r.name} for good?`} action={here} value="purge" confirm="Delete it for good" cancel={here}>
+                Nothing brings it back: its branches, tags, pull requests, issues and runs go now, not in 90 days. Its storage stops counting, and its name is free for anyone within moments. Clones elsewhere keep their copies.
+                <Fragment slot="fields">
+                  <input type="hidden" name="id" value={String(r.id)} />
+                  <input type="hidden" name="name" value={r.name} />
+                  <div class="dr-verify">
+                    <label for="purge-verify">To confirm, type <strong class="mono">{owner}/{r.name}</strong></label>
+                    <input id="purge-verify" name="verify" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" value={confirming.typed ?? undefined} aria-invalid={confirming.typed !== null ? "true" : undefined} aria-describedby={confirming.typed !== null ? "purge-wrong" : undefined} />
+                    {confirming.typed !== null && <p id="purge-wrong" class="dr-wrong">That isn't its name. Type {owner}/{r.name} exactly.</p>}
+                  </div>
+                </Fragment>
+              </Confirm>
+            )}
+            {confirming?.id === r.id && confirming.action === "restore" && (
               <Confirm id="restore" title={`Restore ${owner}/${r.name}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
                 It comes back as it was when it was deleted: its branches, tags, pull requests, issues and runs, and who could reach it.
                 <input slot="fields" type="hidden" name="id" value={String(r.id)} />
@@ -56,3 +76,9 @@ const { owner, rows, here, confirming } = Astro.props;
     )}
   </div>
 </section>
+<style>
+  .dr-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
+  .dr-verify { display: flex; flex-direction: column; gap: var(--space-1); }
+  .dr-wrong { margin: 0; color: var(--fg-danger); font-size: var(--text-sm); }
+  .dr-verify input[aria-invalid="true"] { border-color: var(--border-danger); } /* As RestoreConfirm's. */
+</style>
