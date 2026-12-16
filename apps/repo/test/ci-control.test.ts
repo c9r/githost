@@ -8,6 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it, vi } from "vitest";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
+import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
@@ -203,6 +204,10 @@ describe("run control", () => {
       lint: ["completed", "success"],
     });
     expect((await runNow(w)).conclusion).toBe("failure");
+    // lint's log is stored, as its runner would.
+    await withAccess(w, (a) =>
+      CiRunsSql.setJobLog(a.context.sql, idOf("lint"), 1234, Date.now()),
+    );
 
     const before = (await eventTypes(w)).length;
     expect(await rerun(w, runId, { kind: "failed" })).toMatchObject({
@@ -237,6 +242,15 @@ describe("run control", () => {
       test: ["queued", null],
       lint: ["completed", "success"],
     });
+    // lint, carried over, reads the log it stored the first time: the same key, nothing copied.
+    const carried = (await jobsNow(w))["lint"]?.id ?? 0;
+    expect(carried).not.toBe(idOf("lint"));
+    expect(
+      await withAccess(w, async (a) => {
+        const plan = await CiLogsOps.downloadPlan(a, carried, Date.now());
+        return [plan.key, plan.size];
+      }),
+    ).toEqual([CiLogsOps.logKey(w.repoId, idOf("lint")), 1234]);
     // The first attempt's jobs are over: nothing more is heard of them.
     expect(
       (await says(w, idOf("build"), { status: "in_progress" })).status,

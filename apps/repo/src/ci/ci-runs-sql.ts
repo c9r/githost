@@ -881,6 +881,20 @@ function setJobLog(
   );
 }
 
+/**
+ * Job `jobId`, carried over by a re-run from job `from`, shows `from`'s stored log: the same key
+ * (log_of, the job that stored it), size and times. A log `from` never stored stays none.
+ */
+function carryJobLog(sql: SqlStorage, jobId: number, from: number): void {
+  sql.exec(
+    "UPDATE ci_checks SET (log_bytes, log_at, log_gone_at, log_of) = " +
+      "(SELECT log_bytes, log_at, log_gone_at, coalesce(log_of, check_id) FROM ci_checks WHERE check_id = ?) " +
+      "WHERE check_id = ? AND kind = 'job'",
+    from,
+    jobId,
+  );
+}
+
 /** Who approved a held run, and when (CiControlOps.approve): the run's `approved`. */
 function setApproved(
   sql: SqlStorage,
@@ -907,6 +921,7 @@ export {
   setApproved,
   RUN_WINDOW,
   setJobLog,
+  carryJobLog,
   MAX_JOBS_PAGE,
   registerWorkflow,
   selectWorkflow,
