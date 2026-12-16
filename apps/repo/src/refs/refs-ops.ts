@@ -437,6 +437,7 @@ async function restoreKept(
       session,
       chain: subject.chain,
       countsAs: answer.countsAs,
+      refs: answer.refs,
       login: subject.login,
       accepted: true,
     };
@@ -642,6 +643,7 @@ async function deleteRef(
       session,
       chain: subject.chain,
       countsAs: answer.countsAs,
+      refs: answer.refs,
       login: subject.login,
     };
     const [result] = applyRefs(
