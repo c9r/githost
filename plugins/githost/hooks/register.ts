@@ -1,7 +1,7 @@
 // githost's plugin for Claude Code: githost inside an agent's session.
 //
-// It long-polls githost for what has settled for this agent (asked of you, said
-// to you, watched, you're next) through the session's own `githost` MCP
+// It long-polls githost for what has settled for this agent (requests, what's said
+// to it, watches, you're next) through the session's own `githost` MCP
 // connection, and submits each delivery into the session as one message. The
 // engine labels it "The githost plugin sent a message", so it never reads as the
 // person's words. Each line is a pointer: the subject, why it's yours, the net
@@ -316,7 +316,7 @@ const WHY: Record<string, string> = {
   watch: "your watch",
   watch_done: "you asked to be told",
   next: "you're next",
-  goal_closed: "a goal you set was closed: confirm it",
+  goal_closed: "a goal you set was closed",
   goal: "your goal changed",
 };
 
@@ -720,6 +720,8 @@ export interface Budget {
   budget: number;
   spent: number;
   headroom: number;
+  /** Who last lowered it, and when (ms), when someone has. */
+  lowered?: { by: string; at: number };
 }
 
 /** Sends turns; resolves to the budget as it stands: null for none, undefined when not said. */
@@ -760,7 +762,11 @@ export function parseBudget(x: unknown): Budget | null | undefined {
     typeof headroom !== "number"
   )
     return undefined;
-  return { budget, spent, headroom };
+  const by = b.lowered_by;
+  const at = typeof b.lowered_at === "string" ? Date.parse(b.lowered_at) : NaN;
+  return typeof by === "string" && Number.isFinite(at)
+    ? { budget, spent, headroom, lowered: { by, at } }
+    : { budget, spent, headroom };
 }
 
 /**
@@ -925,10 +931,12 @@ export class Meter {
 
   /**
    * Report what the turn has used so far, without waiting for its end, and hear the budget as it
-   * stands. While an earlier report is still unsent, the sums stay here: nothing used is dropped.
+   * stands: an earlier report still unsent first, then this one's sums with it. While githost
+   * still hasn't taken the earlier one, the sums stay here: nothing used is dropped.
    */
   async flush(): Promise<void> {
-    if (this.pending.some(used)) return await this.send();
+    if (this.pending.some(used)) await this.send();
+    if (this.pending.some(used)) return;
     const usage = [...this.sums.values()];
     this.sums = new Map();
     await this.close("working", usage);
@@ -1047,10 +1055,28 @@ export const SPENT =
 export const HELPER_STOPPED =
   "Stopped before finishing: the agent's budget is spent. Whatever was already written to files is still there.";
 
+/**
+ * What a refused request answers when the budget is spent: SPENT, then who lowered it when that's
+ * why, which the transcript keeps for whoever reads it (the model hears nothing more). SPENT comes
+ * first, since githostd knows a held session by its first words.
+ */
+export function renderSpent(b: Budget, now = Date.now()): string {
+  if (b.lowered === undefined || now - b.lowered.at >= LOWERED_RECENT_MS)
+    return SPENT;
+  return `${SPENT} ${b.lowered.by} lowered its budget to ${asSet(b.budget)}.`;
+}
+
+/** A lowering this recent is named in the warning as the reason it's near the end. */
+const LOWERED_RECENT_MS = 600_000;
+
 /** Said once as the end nears, while there's still enough left to act on it. */
-export function renderLow(b: Budget, left: number): string {
+export function renderLow(b: Budget, left: number, now = Date.now()): string {
+  const by =
+    b.lowered !== undefined && now - b.lowered.at < LOWERED_RECENT_MS
+      ? `${b.lowered.by} lowered your budget to ${asSet(b.budget)}. `
+      : "";
   return [
-    `githost budget: about ${down(left)} of your ${asSet(b.budget)} is left, a few more steps.`,
+    `githost budget: ${by}${by === "" ? "about" : "About"} ${down(left)} of your ${asSet(b.budget)} is left, a few more steps.`,
     "Save your work now: commit and push what you have, finished or not, say where it stands where the next person will look, and end your turn.",
     "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept.",
   ].join("\n");
@@ -1186,7 +1212,7 @@ export class Purse {
     const b = this.budget;
     if (b === null || b === undefined) return undefined;
     const left = this.left(b);
-    if (left <= 0) return helper ? HELPER_STOPPED : SPENT;
+    if (left <= 0) return helper ? HELPER_STOPPED : renderSpent(b, this.now());
     const low = this.low(b);
     if (left > low) this.said = false;
     else if (!helper && !this.said) {

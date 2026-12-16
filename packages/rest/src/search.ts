@@ -672,9 +672,15 @@ export async function searchIssues(
         ? query.sort
         : invalid("sort must be created, updated or comments");
   const q = issueQuery(query.q, { filter: "all", kind: null, state: "all" });
-  const repos = [
+  const named0 = [
     ...new Set(parse(query.q).repos.map((r) => r?.toLowerCase() ?? null)),
   ];
+  // parent-issue: reads its parent's repository alone (a sub-issue is in it): with a repo: that
+  // isn't that one, nothing matches.
+  const parentRepo = q.parent?.repo.toLowerCase() ?? null;
+  if (parentRepo !== null && named0.some((r) => r !== parentRepo))
+    return { total_count: 0, incomplete_results: false, items: [] };
+  const repos = parentRepo === null ? named0 : [parentRepo];
   if (repos.length > MAX_REPO_QUALIFIERS)
     return failed(
       "invalid",
@@ -762,6 +768,8 @@ export async function searchIssues(
         involvesId: id("involves"),
         labels: q.labels.length > 0 ? q.labels : undefined,
         noLabel: q.noLabel ? true : undefined,
+        parent: q.parent?.number,
+        type: q.issueType ?? undefined,
         merged: q.merged,
         draft: q.draft,
         comments: q.comments,

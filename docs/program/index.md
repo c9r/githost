@@ -48,7 +48,7 @@ every field githost builds from the files.
 
 The repository's **Overview** tab shows them: the root status, each project with its status line,
 plan, branch and who has been working in it, recently changed notes, activity across every branch,
-and a "For you" list for the repository's administrators. It's a view of the files at the default
+and the open issues assigned to you. It's a view of the files at the default
 branch's tip, rebuilt a second or two after each push.
 
 Everything else in the repository (notebooks, scripts, briefs, templates) is ordinary files that

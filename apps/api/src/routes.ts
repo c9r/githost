@@ -211,6 +211,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "POST",
+    path: "/api/admin/repos/:repo/reclaim",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Reclaim's next step due now and nothing else changed, for operators (a scan looks at every pack again, and a rewrite follows where one is due), after the caller and auth's site-admin (1): the directory's repository (1), repo's POST /packs/reclaim with S(api, reclaim-due) for the caller (1). 202 with reclaim's state; 404 for no such repository.",
+  },
+  {
+    aspect: "admin",
     method: "GET",
     path: "/api/admin/repos/:repo/check",
     accepts: [raw],
@@ -623,6 +632,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/orgs/:org/audit-log",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's org audit log, newest first (`?per_page=≤100&before=&what=&why=`), Link-paged: for its owners and site administrators, 404 outside, 403 for a member (rest-org-people getAuditLog: the org from the directory 1, the caller's standing 1, auth's site-admin 1 for someone not an owner, the Tenant's GET /audit 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/orgs/:org/teams",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
@@ -690,6 +708,42 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "The org's plan and this month's usage (billing.md), for those auth's reader rule lets read it (others, and plans off, 404): org-v3 getOrgPlan (≤2: the org from the directory, auth's GET /plan/usage on the caller's seal).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/issue-types",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The organization's issue types, oldest first: org-v3 getIssueTypes (≤2: the org from the directory, the Tenant's GET /issue-types).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/orgs/:org/issue-types",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, is_enabled, description?, color?} (owners): the type; at most 25, a taken name 422: org-v3 postIssueType (≤2: the org from the directory, the Tenant's POST /issue-types).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/issue-types/:issue_type_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, is_enabled, description?, color?} (owners): the type, replaced whole: org-v3 putIssueType (≤2: the org from the directory, the Tenant's PUT /issue-types/:id).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/issue-types/:issue_type_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204 (owners); its issues are left with no type: org-v3 deleteIssueType (≤2: the org from the directory, the Tenant's DELETE /issue-types/:id).",
   },
   {
     aspect: "rest",
@@ -3798,6 +3852,51 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issues",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The issue's sub-issues in their order, as issues: rest listSubIssues (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issues",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{sub_issue_id, replace_parent?}: that issue (its id, which is its number here) made the last sub-issue, the parent after (201): rest addSubIssue (≤3). 422 for a pull request, an issue file, one that has a parent without replace_parent, a loop, past 100 sub-issues or 8 levels.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issue",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{sub_issue_id}: that sub-issue taken off, the parent after: rest removeSubIssue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{sub_issue_id, after_id | before_id}: a sub-issue moved among its siblings, the parent after: rest reprioritizeSubIssue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/parent",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The issue's parent, as an issue; 404 for none: rest getParent (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/issues/:number/assignees",
     accepts: [raw],
@@ -4065,7 +4164,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{text, issue?, assuming?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it. 403 for a person, 422 for a repository it can't read.",
+      "{text, issue?, assuming?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it, and `dropped`: the beliefs of its last status on that issue it no longer says, which it's asked about once and answers in its next status. 403 for a person, 422 for a repository it can't read.",
   },
   {
     aspect: "principals",

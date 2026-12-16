@@ -5793,7 +5793,7 @@ jobs:
         "Reading the ferry",
         ">What the agents are assuming<",
         "I haven't asked the harbor.",
-        ">Ready for you<",
+        ">Open questions and reviews<",
         "Add the ferry times",
       ].map((t) => Math.max(at(t), at(t.replaceAll("'", "&#39;"))));
       expect(
@@ -5810,7 +5810,7 @@ jobs:
       // Agents: guide is ready for her with its words; builder, an agent of someone else's with
       // nothing open for her, isn't in that group.
       const agents = await b.get("/agents");
-      const readyAt = agents.html.indexOf(">Ready for you<");
+      const readyAt = agents.html.indexOf(">With something open<");
       const readyGroup = agents.html.slice(
         readyAt,
         agents.html.indexOf(">Everyone else<"),
@@ -5819,7 +5819,7 @@ jobs:
         readyAt >= 0 &&
           readyGroup.includes("Reading the ferry") &&
           readyGroup.includes("asked the harbor.") &&
-          readyGroup.includes("Ready for your review") &&
+          readyGroup.includes("Review requested") &&
           readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
           readyGroup.includes(">Ferry times</a>") &&
           !readyGroup.includes("Drawing the"),
@@ -5896,7 +5896,7 @@ jobs:
   );
 
   await check(
-    "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and For you lists yours",
+    "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and Assigned to you lists yours",
     async () => {
       const { url: burl } = await api<{ url: string }>(
         "POST",
@@ -5994,7 +5994,7 @@ jobs:
       expect(
         rec.html.includes('href="/acceptance/brd/projects/launch"') &&
           rec.html.includes("Warm the tiles"),
-        "the project's Record links its board, and For you lists the issue assigned to ada",
+        "the project's Record links its board, and Assigned to you lists the issue assigned to ada",
       );
       // A project with issues reads as a project: its title (its status heading) as the page's one h1 with how much is
       // open, the status kept short, then what's being worked, each open column's top card Next.

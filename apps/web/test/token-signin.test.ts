@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mint } from "@githost/auth/credential";
+import type * as Credential from "@githost/auth/credential";
+import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
 import { answered } from "./fake-domain.ts";
 import type { AccountNamespace } from "../src/lib/services/identity.ts";
 import { signInWithToken } from "../src/lib/services/token-signin.ts";
@@ -53,12 +55,18 @@ function world(answer: (call: Call) => Response, allow = 60) {
 const TOKEN = mint("p", 101);
 const SESSION = mint("s", 101);
 
+/** auth's answer to a sign-in with mona's full token (its fixture), as `login` and with our session. */
 const opened = (login: string) =>
   Response.json({
+    ...CREDENTIAL_FIXTURES.signInWithAFullPersonalToken.answer,
     session: SESSION,
     expiresAt: 1_900_000_000_000,
-    account: { id: 101, login, type: "User" },
-  });
+    account: {
+      ...CREDENTIAL_FIXTURES.signInWithAFullPersonalToken.answer.account,
+      accountId: 101,
+      login,
+    },
+  } satisfies Credential.SessionOpened);
 const refuse = () =>
   Response.json(
     { type: "bad_credentials", message: "Bad credentials" },

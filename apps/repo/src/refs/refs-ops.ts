@@ -167,6 +167,7 @@ function applyRefs(
               new: c.new,
               skipped: c.skipped,
               pull: null,
+              merge: null,
             },
           ]
         : [],

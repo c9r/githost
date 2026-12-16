@@ -30,6 +30,8 @@ import {
   guideSection,
   parseBudget,
   parseSession,
+  renderLow,
+  renderSpent,
   renderGoal,
   mark,
   parseDelivery,
@@ -399,7 +401,7 @@ void describe("the message", () => {
     );
   });
 
-  void test("an issue file is named by its path; a goal closed asks you to confirm it", () => {
+  void test("an issue file is named by its path; a goal closed says so", () => {
     const d = parseDelivery({
       delivery: {
         id: "f",
@@ -423,7 +425,7 @@ void describe("the message", () => {
     assert.ok(d !== null && d !== undefined);
     assert.equal(
       render(d).split("\n")[1],
-      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed: confirm it; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
+      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
     );
   });
 
@@ -1669,6 +1671,28 @@ void describe("the budget", () => {
     assert.equal(await ask(false), undefined);
   });
 
+  void test("refused at its number, githost has already counted it spent, though a report was left over from a blip", async () => {
+    // sh-sysdog's break-it run: an agent on $0.15, held by its plugin for 92 s while githost
+    // showed it running with $0.023 left, because what took it over was never sent.
+    const { g, p, ask, done } = purse(0.15);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(await ask(false), undefined);
+      done(false, 0.03);
+    }
+    // githost misses two reports: the first turn waits, and the next request's use stays open.
+    g.down = true;
+    assert.equal(await ask(false), undefined);
+    done(false, 0.03);
+    assert.equal(await ask(false), undefined);
+    done(false, 0.03);
+    // Back, with $0.06 it hasn't heard of: the waiting turn goes, and the open one must go too.
+    g.down = false;
+    assert.equal(await ask(false), SPENT);
+    // The refusal came after githost heard all of it: spent, so it says so and tells the funder.
+    assert.ok(g.spent >= 0.15 - 1e-9, `githost counted $${String(g.spent)}`);
+    assert.equal(p.meter.unreported, 0);
+  });
+
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {
     for (const cost of [0.1, 0.3, 0.5001, 0.7, 1.1]) {
       const { g, run } = purse(cost * 20);
@@ -1705,6 +1729,39 @@ void describe("the budget", () => {
       null,
     );
     assert.equal(parseBudget({ recorded: 1 }), undefined);
+  });
+
+  void test("names who lowered the budget in its warning, while that's recent", () => {
+    const at = Date.parse("2026-12-15T10:00:00Z");
+    const b = parseBudget({
+      budget: {
+        budget_usd: 1.6,
+        spent_usd: 1.2,
+        headroom_usd: 0.4,
+        lowered_by: "ines",
+        lowered_at: new Date(at).toISOString(),
+      },
+    });
+    assert.deepEqual(b, {
+      budget: 1.6,
+      spent: 1.2,
+      headroom: 0.4,
+      lowered: { by: "ines", at },
+    });
+    assert.match(
+      renderLow(b, 0.4, at + 5_000),
+      /^githost budget: ines lowered your budget to \$1\.60\. About \$0\.40 of your \$1\.60 is left/,
+    );
+    assert.equal(
+      renderSpent(b, at + 5_000),
+      SPENT + " ines lowered its budget to $1.60.",
+    );
+    assert.equal(renderSpent(b, at + 3_600_000), SPENT);
+    // An hour on, the end is near for the spending, not the lowering.
+    assert.match(
+      renderLow(b, 0.4, at + 3_600_000),
+      /^githost budget: about \$0\.40 of your \$1\.60 is left/,
+    );
   });
 });
 

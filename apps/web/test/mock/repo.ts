@@ -877,7 +877,6 @@ function legacyRepo(request: Request): Response {
           branches: [],
           branchesTotal: 0,
           activity: [],
-          forYou: [],
           pending: false,
           computedAt: LEGACY_PUSH,
           project: null,
@@ -1449,6 +1448,9 @@ const issue = (
   labels: o.labels ?? [],
   assignees: o.assignees ?? [],
   milestone: null,
+  parent: null,
+  subIssues: { total: 0, completed: 0 },
+  type: null,
   comments: o.comments ?? 0,
   reactions: { total: 0, counts: NO_REACTIONS },
   createdAt: (o.at ?? now) - 24 * H,
@@ -2837,7 +2839,6 @@ export class RepoDomain {
             project: "csv",
           },
         ],
-        forYou: [],
         pending: false,
         computedAt: now - H,
         project: csv ? csvProject : null,
@@ -2858,7 +2859,7 @@ export class RepoDomain {
         decisions: null,
         issues: csv
           ? {
-              forYou: [
+              assigned: [
                 {
                   path: "issues/csv/quoting.md",
                   project: "csv",
@@ -2880,7 +2881,7 @@ export class RepoDomain {
                   pastDue: false,
                 },
               ],
-              forYouMore: false,
+              assignedMore: false,
             }
           : null,
       });
@@ -4351,6 +4352,7 @@ const TENANTS: Record<
             repos: 2,
             shared: [{ repoId: 10, name: "ada/notes", role: "writer" }],
             sharedMore: true,
+            now: null,
           },
         ],
       });

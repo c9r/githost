@@ -11,6 +11,8 @@
 // A POST 2 (agentAct). Signed out: pages/-/profile.
 import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
+import NoteBox from "../../components/agents/NoteBox.astro";
+import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
@@ -61,6 +63,8 @@ const confirm = Astro.url.searchParams.get("confirm");
 // itself); its refusal comes back as a flash. A person's profile takes one: an administrator signs
 // them out everywhere (auth refuses anyone else).
 let startRefused: StartOutcome | null = null;
+// A message to it (components/agents/NoteBox.astro) that wasn't sent: shown again with why.
+let noteRefused: { readonly text: string; readonly why: string } | null = null;
 if (Astro.request.method === "POST") {
   if (!isAgent) {
     const form = await Astro.request.formData();
@@ -76,6 +80,21 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const field = (k: string) => String(form.get(k) ?? "").trim();
   const action = field("action");
+  // A message from the viewer, into its running session or waking it (the Inbox decides who may).
+  if (action === "message") {
+    const text = String(form.get("text") ?? "");
+    const shortName = name.slice(name.indexOf("/") + 1);
+    if (text.trim() === "") noteRefused = { text, why: "Write a message first." };
+    else
+      try {
+        await Inbox.message(s, { login: name }, text);
+        return Astro.redirect(`${here}?${new URLSearchParams({ done: `Sent to ${shortName}.` })}#note-to-h`, 303);
+      } catch (e) {
+        if (!(e instanceof HttpError) || e.status >= 500) throw e;
+        noteRefused = { text, why: e.status === 404 ? `${shortName} can't be reached by you.` : e.message };
+      }
+    Astro.response.status = 422;
+  }
   if (action === "fund") {
     const raw = field("amount").replace(/^\$/, "");
     const amount = Number(raw);
@@ -160,7 +179,7 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
     }
   }
-  if (startRefused === null) try {
+  if (startRefused === null && noteRefused === null) try {
     if (action !== "revoke") throw new HttpError({ status: 400, type: "invalid", message: "not something this page does" });
     await agentAct(s, name, { kind: "revoke" });
     return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name} is revoked. Nothing it holds works any more; its history stays.` })}`, 303);
@@ -213,6 +232,8 @@ const canFund = sess !== null && !isSelf;
 const ledger = limited ? (sess?.ledger ?? []) : [];
 // What it bought: its spend by the goal its sessions were set on, and what nobody said it was for.
 const spentOn = limited ? (sess?.goals ?? null) : null;
+// Who paid for it, when more than its maker did, in the order spending draws on them.
+const funded = limited ? (sess?.funded ?? []) : [];
 // What's over, at the ledger's precision rather than the card's cents.
 const over = budget !== null && budget.budget !== null ? Math.max(0, budget.spent + budget.allotted - budget.budget) : 0;
 // A spend's session by its goal, or by its short id when it had none or isn't in the list.
@@ -221,7 +242,7 @@ const sessionLabel = (id: string) => {
   return g !== null ? goalWords(g) : `session ${id.slice(0, 7)}`;
 };
 const fundForm = tab === "sessions" && canFund && limited && Astro.url.searchParams.get("fund") !== null;
-const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to its creator", returned: "Returned by" };
+const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to", returned: "Returned by" };
 // A revoked agent starts nothing, whatever the address asks.
 const sessionForm = tab === "sessions" && canAct && a?.revoked !== true ? (startRefused !== null || Astro.url.searchParams.get("start") !== null ? "start" : Astro.url.searchParams.get("goal") !== null && live !== undefined ? "goal" : null) : null;
 // The start form (StartForm): its owner's Claude key, read only when it's open (1), and for an
@@ -349,6 +370,12 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && (
     <div class="pf">
+      {a !== null && canAct && !revoked && (
+        <>
+          {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+          <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />
+        </>
+      )}
       <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {who}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
         {counts.size === 0 ? (
@@ -554,6 +581,23 @@ const haltRunner = live === undefined ? null : (() => {
         <div><dt>Left</dt><dd>{usdDown(Math.max(0, budget.headroom ?? 0))}{over > 0 && <span class="out-ink">· {usd(over)} over</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
         {budget.unpriced.length > 0 && <div><dt>Priced at the dearest model</dt><dd>{budget.unpriced.join(", ")}</dd></div>}
       </dl>
+      {funded.length > 0 && (
+        <>
+          <h3 class="ledger-sub" id="funded-h">Paid for by</h3>
+          <ul class="sheet sheet-rows ledger" aria-labelledby="funded-h">
+            {funded.map((f) => (
+              <li class="item-row ledger-row">
+                <span class="ledger-what ink-links">
+                  {f.by === null ? "People, directly" : <a href={agentPath(f.by)}>{f.by}</a>}
+                  {f.made && <span class="muted"> · made it</span>}
+                </span>
+                <span class="ledger-amt" title={usdExact(f.part)}>{usdRow(f.part)}</span>
+                <span class="ledger-when" />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {ledger.length > 0 && (
         <ul class="sheet sheet-rows ledger" aria-label="Budget changes, newest first">
           {ledger.map((e) => {
@@ -565,7 +609,7 @@ const haltRunner = live === undefined ? null : (() => {
             return (
               <li class="item-row ledger-row">
                 <span class="ledger-what ink-links">
-                  {set !== null ? <>{set.verb} {set.to}</> : LEDGER[e.kind]}{(e.kind === "allot" || e.kind === "release" || e.kind === "returned") && e.agent !== null && <> <a href={agentPath(e.agent)}>{e.agent}</a></>}
+                  {set !== null ? <>{set.verb} {set.to}</> : LEDGER[e.kind]}{(e.kind === "allot" || e.kind === "release" || e.kind === "return" || e.kind === "returned") && e.agent !== null && <> <a href={agentPath(e.agent)}>{e.agent}</a></>}
                   {e.kind === "spend" && e.agent !== null && <> by <a href={agentPath(e.agent)}>{e.agent}</a></>}
                   {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(e.agent ?? name, e.session)}>{sessionLabel(e.session)}</a></>}
                   {e.tokens !== null && <span class="muted"> · {usageWords([e.tokens])}</span>}
