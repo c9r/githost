@@ -45,8 +45,9 @@ import {
 } from "./actions.ts";
 import {
   JOB_SCOPE,
+  heldScope,
   pathGate,
-  workflowsScope,
+  type HeldBy,
   type PathGate,
   type PathScope,
 } from "./path-gate.ts";
@@ -692,6 +693,9 @@ function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {
 }
 
 /** The caller's path limits, each named for the refusal. */
+/** What a narrowed credential needs to change some paths (path-gate.ts heldScope). */
+const HELD: readonly HeldBy[] = ["workflows", "administration"];
+
 function pathScopes(f: CanFacts): PathScope[] {
   const out: PathScope[] = [];
   const me = f.subject.login ?? "this caller";
@@ -707,24 +711,15 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
-  // Workflows and hooks run with the repository's secrets: a narrowed credential changes them only
-  // with workflows: write, as GitHub's fine-grained tokens do.
-  if (f.token !== null && f.token.scopes["workflows"] !== "write")
-    out.push(
-      workflowsScope(
-        "this token",
-        "create a token with workflows: write",
-        "token_limit",
-      ),
-    );
-  if (f.grant !== null && f.grant.scopes["workflows"] !== "write")
-    out.push(
-      workflowsScope(
-        `${me}'s agent grant`,
-        "the agent's creator can give its grant workflows: write",
-        "agent_grant",
-      ),
-    );
+  // Workflows and hooks run with the repository's secrets, and .githost/config is its policy: a
+  // narrowed credential changes them only with workflows: write and administration: write, as
+  // GitHub's fine-grained tokens change workflows and rulesets.
+  for (const permission of HELD) {
+    if (f.token !== null && f.token.scopes[permission] !== "write")
+      out.push(heldScope(permission, "this token", "token"));
+    if (f.grant !== null && f.grant.scopes[permission] !== "write")
+      out.push(heldScope(permission, `${me}'s agent grant`, "grant"));
+  }
   if (f.jobPerms !== null) out.push(JOB_SCOPE);
   if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;
