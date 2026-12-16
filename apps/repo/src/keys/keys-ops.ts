@@ -89,8 +89,32 @@ const viewOf = (
       null,
     users: users.map(userView(lastSent)),
     workflows,
+    taken: takenOf(context, key.number),
   };
 };
+
+/** The last use of key `number` that ended, as its audit log has it. */
+function takenOf(context: Keys.Context, number: number): Keys.TakenView | null {
+  const entry = AuditSql.lastEnded(
+    context.sql,
+    { kind: "key", id: idOf(context, number) },
+    "key-use",
+  );
+  if (entry?.who == null) return null;
+  const who: Keys.TakenView["who"] | null =
+    entry.who.kind === "workflows"
+      ? { kind: "workflows" }
+      : typeof entry.who.id === "number"
+        ? { kind: "agent", id: entry.who.id }
+        : null;
+  if (who === null) return null;
+  return {
+    who,
+    by: entry.by?.id ?? null,
+    at: entry.at,
+    why: entry.from?.why === "repository-transferred" ? entry.from.why : null,
+  };
+}
 
 /** Who the call is for: the person or agent Repo let manage keys, or the agent the engine names. */
 function actingFor(access: Keys.ContextAccess): number {
