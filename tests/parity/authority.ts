@@ -2504,7 +2504,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1244",
+      system: "apps/auth/src/session/session-ops.ts:1248",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
