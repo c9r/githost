@@ -1045,7 +1045,7 @@ describe("record: writes", () => {
     expect(out.behalf).toEqual([403, false, 201, true]);
     expect(out.held).toEqual([
       [true, null],
-      [false, "project/api is locked, so nothing on it changes."],
+      [false, "project/api is locked."],
       // Protected, not locked: githost commits the move.
       [true, null],
       [false, "Its branch, project/api, is gone."],

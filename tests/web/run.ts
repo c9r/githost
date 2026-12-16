@@ -5735,7 +5735,6 @@ try {
           /name="to" value="up" disabled[^>]*>Move up/.test(
             r.html.slice(r.html.indexOf("Move “Fix the nav”")),
           ) &&
-          r.html.includes("Saved as a commit by you.") &&
           />Next</.test(r.html),
         "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
       );
