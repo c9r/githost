@@ -297,9 +297,9 @@ void describe("a session's start on serve:system", () => {
     strictEqual(field(refused.body, "final"), true);
   });
 
-  void it("refuses the start when the goal's repository has a config that doesn't parse", async () => {
-    // A push that breaks the default branch's config is refused, so it arrives as another branch
-    // that then becomes the default (an import or a restore can bring one too).
+  // What a start says of one that's there anyway (an import or a restore can bring one) is auth's
+  // session.test.ts.
+  void it("a config that doesn't parse can't become a goal's repository's, by a switch of its default branch", async () => {
     await repository("broken", {
       ".githost/config": "status: MARK.md\ntranscripts: off\n",
     });
@@ -321,20 +321,8 @@ void describe("a session's start on serve:system", () => {
     const moved = await call("PATCH", "/api/v3/repos/ines/broken", {
       default_branch: "next",
     });
-    strictEqual(moved.status, 200);
-    let error: unknown = null;
-    for (let i = 0; i < 100 && typeof error !== "string"; i++) {
-      await new Promise((r) => setTimeout(r, 300));
-      const record = await call("GET", "/api/repos/ines/broken/record");
-      error = field(record.body, "config_error");
-    }
-    await made("/api/v3/user/agents", { name: "b1" });
-    const refused = await call("POST", "/api/v3/users/ines%2Fb1/sessions", {
-      runner: runner.id,
-      goal: { repo: "ines/broken", path: "issues/a.md" },
-    });
-    strictEqual(refused.status, 422);
-    ok(JSON.stringify(refused.body).includes("line 3"));
+    strictEqual(moved.status, 422, JSON.stringify(moved.body));
+    ok(JSON.stringify(moved.body).includes("line 3"), JSON.stringify(moved.body));
   });
 
   void it("keeps one for the days it says, as the config is really parsed", async () => {

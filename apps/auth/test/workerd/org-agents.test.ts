@@ -476,7 +476,10 @@ describe("a token with an end", () => {
   it("gives an agent that can't outlast it by any token of its own", async () => {
     const at = Date.now() + 30 * DAY;
     const { seal } = await makeToken("person", { expires: { kind: "at", at } });
-    const { id, token } = await makeAgent(seal, "worker");
+    const { id, token } = await makeAgent(seal, "worker", {
+      ...GRANT,
+      scopes: { ...GRANT.scopes, agents: "write" },
+    });
     const own = await sealFor(id, token);
     const mint = (expires: unknown) =>
       call(id, own, "POST", "/tokens", { ...FINE, expires });
