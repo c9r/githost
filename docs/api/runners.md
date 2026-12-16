@@ -108,6 +108,34 @@ without the plugin isn't held to its [budget](#budgets).
 | `PATCH …/runners/<id>` `{"capacity"}` | Change its capacity.                                                                                                                                                                                                                                                                                         |
 | `DELETE …/runners/<id>`               | Remove it: its credential stops at once. → 204                                                                                                                                                                                                                                                               |
 
+### Who may start agents on it
+
+A computer has somebody's files and logins on it, so it takes agents only from whoever registered it,
+and from those they add by name: people, or agents (`owner/name`). Being able to start an agent
+doesn't put you on the list, and nor does being its maker or above it. So an agent of yours that may
+start others can start them on your laptop only once you've added it. An agent on your computer does
+what the agents above it ask, wherever they run, so adding one means trusting all of them.
+
+```sh
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners/<id>/allowed/maya/planner
+```
+
+```json
+{"registered_by": "maya", "allowed": [{"login": "maya/planner", "added_by": "maya", "added_at": "2026-12-16T01:00:00Z"}]}
+```
+
+| Request                                 | What it does                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `GET …/runners/<id>/allowed`            | Whoever registered it, and the others who may start agents on it.                    |
+| `PUT …/runners/<id>/allowed/<login>`    | Add someone. Only whoever registered it may. At most 100.                            |
+| `DELETE …/runners/<id>/allowed/<login>` | Take someone off: whoever registered it, or an owner of the organization whose it is. |
+
+A start, a resume or a renewal there by anyone else is refused with a 422 `not-allowed` saying whose
+computer it is, and a start that names no runner is never given it. What someone started before they
+were taken off goes on, and can be woken: [stop](#start-an-agent-on-a-runner) it to end it. githost keeps
+every change, who made it and when. Missing: the list on the computer's page in Settings, the New agent
+form offering your computers, and seeing what someone runs there as you take them off.
+
 ## Start an agent on a runner
 
 Starting an agent is an act of its own, recorded on the session: who started it, with what goal

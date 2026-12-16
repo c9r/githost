@@ -3699,6 +3699,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/runners/:runner_id/allowed",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who may start agents on a computer: auth's list (1), the names (1).",
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    aspect: "principals",
+    method,
+    path: "/api/v3/user/runners/:runner_id/allowed/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Let a person or an agent (owner/name) start agents on a computer, or take them off its list: the account's id from the directory (1), auth's change (1), the names (1).",
+  })),
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/orgs/:org/runners",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -3741,6 +3759,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     summary:
       "Remove: auth revokes the credential (1), an org's id from the directory (1), then the RunnerQueue is revoked (1), so it takes nothing more. 204.",
   },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/runners/:runner_id/allowed",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Who may start agents on a computer: auth's list (1), an org's id from the directory (1), the names (1).",
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    aspect: "principals",
+    method,
+    path: "/api/v3/orgs/:org/runners/:runner_id/allowed/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Let a person or an agent (owner/name) start agents on a computer, or take them off its list: the account's id from the directory (1), an org's id (1), auth's change (1), the names (1).",
+  })),
   {
     aspect: "principals",
     method: "GET",

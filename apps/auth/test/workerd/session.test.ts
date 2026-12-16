@@ -290,6 +290,23 @@ async function wakeCheck(
   return answer.body;
 }
 
+/** Let `who` start agents on the person's computer, r1, as the person would on its page. */
+async function allowOnLaptop(who: number): Promise<void> {
+  await inAccount(ACCOUNTS.person, (context) => {
+    RunnerSql.changeAllowed(
+      context.sql,
+      { accountId: ACCOUNTS.person, id: "r1" },
+      {
+        allowedId: who,
+        change: "added",
+        changedBy: ACCOUNTS.person,
+        through: "session",
+        at: Date.now(),
+      },
+    );
+  });
+}
+
 function inAccount<R>(
   id: number,
   run: (context: Account.Context) => R | Promise<R>,
@@ -613,7 +630,7 @@ describe("starting", () => {
     expect(await jobs()).toHaveLength(1);
   });
 
-  it("a stranger is told there's no such agent; a site administrator may start it", async () => {
+  it("a stranger is told there's no such agent; a site administrator may start it, on a computer that lets them", async () => {
     await world();
     const stranger = await call(
       AGENT,
@@ -623,6 +640,17 @@ describe("starting", () => {
       startBody(),
     );
     expect(stranger.status).toBe(404);
+    // Not on the person's laptop, which takes only those the person adds.
+    const refused = await call(
+      AGENT,
+      await seal("admin"),
+      "POST",
+      "/session",
+      startBody(),
+    );
+    expect(refused.status).toBe(422);
+    expect(field(refused.body, "type")).toBe("not-allowed");
+    await allowOnLaptop(ACCOUNTS.admin);
     const admin = await call(
       AGENT,
       await seal("admin"),
@@ -2939,6 +2967,7 @@ describe("each route's calls, within its row", () => {
     await world();
     // The worst a guard asks: the chain's membership (1), then the administrator's check (1).
     await setChain("agent", ["admin"]);
+    await allowOnLaptop(ACCOUNTS.admin);
     const repo = await site({ days: null });
     const admin = await seal("admin");
     const self = "a" + String(ACCOUNTS.admin);

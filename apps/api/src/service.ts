@@ -485,6 +485,35 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (s.length === 3 || s.length === 4)
   )
     return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
+  // Who may start agents on a computer (runners-ops.ts): a login, or an agent's owner/name.
+  if (
+    a === "user" &&
+    b === "runners" &&
+    c !== undefined &&
+    s[3] === "allowed" &&
+    s.length <= 6
+  )
+    return await RunnersOps.allowedRoute(
+      call,
+      { kind: "user" },
+      c,
+      s.length === 4 ? undefined : s.slice(4).join("/"),
+    );
+  if (
+    a === "orgs" &&
+    b !== undefined &&
+    c === "runners" &&
+    s[3] !== undefined &&
+    s[4] === "allowed" &&
+    s.length >= 5 &&
+    s.length <= 7
+  )
+    return await RunnersOps.allowedRoute(
+      call,
+      { kind: "org", login: b },
+      s[3],
+      s.length === 5 ? undefined : s.slice(5).join("/"),
+    );
   // The Claude key its agents run on in githost's containers (claude-key-ops.ts).
   if (a === "user" && b === "claude-key" && s.length === 2)
     return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "user" });
