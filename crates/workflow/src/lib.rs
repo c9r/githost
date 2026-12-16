@@ -587,7 +587,14 @@ impl P {
                             self.err(k.line, format!("unknown key on.release.{} (allowed: types)", k.key()));
                             continue;
                         }
+                        // Left empty (`types:`), it's GitHub's default: every type.
+                        if v.is_null() {
+                            continue;
+                        }
                         let ts = self.strings(v, "on.release.types");
+                        if ts.is_empty() {
+                            self.err(v.line, "on.release.types: empty, so nothing would start it (leave types out for every type)");
+                        }
                         if let Some(bad) = ts.iter().find(|t| !RELEASE_TYPES.contains(&t.as_str())) {
                             self.err(v.line, format!("on.release.types: {bad:?} isn't a release type (allowed: {})", RELEASE_TYPES.join(", ")));
                         }
