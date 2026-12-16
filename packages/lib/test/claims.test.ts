@@ -142,7 +142,7 @@ const connector: Principal = {
     expiresAt: T0 + 86_400_000,
     agentsOrg: null,
   },
-  credential: { kind: "connector" },
+  credential: { kind: "connector", app: "Claude" },
   session: null,
   grantVersion: null,
 };
@@ -1239,6 +1239,8 @@ void describe("a principal seal carries no authority", () => {
       { ...user, credential: { kind: "token", id: "" } },
       { ...user, credential: { kind: "signed-in", id: "tok-1" } },
       { ...user, credential: { kind: "password" } },
+      { ...connector, credential: { kind: "connector" } },
+      { ...connector, credential: { kind: "connector", app: "" } },
     ])
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),

@@ -3039,6 +3039,7 @@ export class RepoDomain {
           string,
           {
             pushedBy: { accountId: number; ownerId: number | null } | null;
+            app: string | null;
             title: string;
             value: string;
           }
@@ -3046,13 +3047,22 @@ export class RepoDomain {
       > = {
         "decisions/launch.md": {
           pushedBy: { accountId: BUILDER, ownerId: ADA },
+          app: null,
           title: "Launch on Monday?",
           value: "Ship",
         },
         "decisions/naming.md": {
           pushedBy: null,
+          app: null,
           title: "Call it atlas?",
           value: "atlas",
+        },
+        // Ada's, from a connected chat.
+        "decisions/pricing.md": {
+          pushedBy: { accountId: ADA, ownerId: null },
+          app: "Claude (claude.ai)",
+          title: "Charge for seats?",
+          value: "Wait",
         },
       };
       const settled = decidedIn[path];
@@ -3100,7 +3110,11 @@ export class RepoDomain {
           },
           decision: {
             oid: oid(0xb2),
-            decided: { ...deciding, pushedBy: settled.pushedBy },
+            decided: {
+              ...deciding,
+              pushedBy: settled.pushedBy,
+              app: settled.app,
+            },
             known: true,
             feedback: null,
           },

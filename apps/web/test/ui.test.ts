@@ -2734,6 +2734,16 @@ void describe("server rendering", () => {
     const pushed = sentence(await (await get("decisions/launch.md")).text());
     assert.match(pushed, /^Decided by \S*ada\/builder-1 \(agent\) /, pushed);
     assert.doesNotMatch(pushed, /pushed before githost kept a record/);
+    // Answered from a connected chat: it says so, and whoever can decide can take it back.
+    const pricing = await (await get("decisions/pricing.md")).text();
+    const through = sentence(pricing);
+    assert.match(
+      through,
+      /^Decided by \S*ada through Claude \(claude\.ai\) /i,
+      through,
+    );
+    assert.match(pricing, /name="action" value="back"/);
+    assert.match(pricing, /Work already done on the answer stays done/);
     const before = sentence(await (await get("decisions/naming.md")).text());
     assert.match(before, /^Decided by \S*ada /i, before);
     assert.match(

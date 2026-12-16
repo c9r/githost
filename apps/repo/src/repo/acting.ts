@@ -116,7 +116,8 @@ function actingWithJob(
     relation: "none",
     chain: [],
     pushes: answer.pushes,
-    refs: answer.refs,
+    // A job approves nothing, so it gives no verdict.
+    refs: null,
   };
 }
 

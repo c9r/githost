@@ -368,13 +368,17 @@ its page on githost.
 | `program_status(repo, brief?)`           | Where a repository's work stands: the same answer as an agent's `record`.                                                                                                                                                                                                                                   |
 | `record(repo, read, …)`                  | Reads the repository: `read` is `file` (`path`, `ref`), `tree` (`path`, `ref`, `recursive`, `limit`), `history` (`ref`, `path`, `limit`, `after` or `cursor`) or `diff` (`base`, `head`, `page`, `per_page`). Each answers as the agent tool of the same kind (`read_file`, `list_tree`, `log`, `compare`). |
 | `project`, `board`, `decision`, `search` | As for an agent.                                                                                                                                                                                                                                                                                            |
-| `decide(repo, item, choice)`             | Decides the decision file `item` for you, as an agent's `decide` does: refused unless it asks you, and committed against the file as read.                                                                                                                                                                  |
+| `decide(repo, item, choice, oid)`        | Decides the decision file `item` for you: refused unless it asks you (403, with the `page` to decide it on), and unless the file is still the version you read, `decision`'s `oid` (409, `reason: "stale"`). It takes no message.                                                                           |
 
 **What you do through a connection is yours, and says how it came.** The commit `decide` makes is
 yours: you're its pusher in the log and in provenance. githost writes its message, `Decided:
-<choice>`, and ends it with two trailers that only githost sets: `Via: claude-chat` and
-`Via-Client: <the app's name>`, from the app's own metadata document. You can't pass a message of
-your own here, so nothing a chat writes can change the label.
+<choice>`, and ends it with two trailers: `Via: claude-chat` and `Via-Client: <app> (<host>)`, the
+app's name from its own metadata document and the host that document is on. You can't pass a message
+of your own here. The trailers are for git's readers, and anyone can write them in a commit of their
+own, so githost's pages, `decided_by.app` in REST and the Inbox go by its record of who made the
+commit. The person it answered as is told in their Inbox, and can take the answer back on the
+decision's page. `decide` writes only a decision file: it approves no merge, review, delegation or
+fork's run. It's marked `destructiveHint: true`, so a client asks before it calls it.
 
 The server describes itself in `serverInfo`: `title`, `description`, `websiteUrl` (githost's
 origin) and `icons` served from that origin. Its `instructions` are written for the user
@@ -390,7 +394,7 @@ A client that draws views (MCP Apps) also sees two more tools, and a page:
   nothing itself.
 - **`view_decide(binding, option)`** is the view's button, hidden from the model
   (`_meta.ui.visibility: ["app"]`). It commits `decided: <option>` to the file the view showed, as
-  you, with the message `Decided: <option>` and the trailers `Via: view` and `Via-Client: <the app>`.
+  you, with the message `Decided: <option>` and the trailers `Via: view` and `Via-Client: <app> (<host>)`.
   It answers `{decided, commit, page, binding}`: `binding` is a new one for the file as it now
   is, with the same options, so the view can change the answer without showing it again.
 - **What's decided is what was shown.** The binding is sealed by githost over the connection, the
