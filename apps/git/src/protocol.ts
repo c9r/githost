@@ -131,17 +131,26 @@ export function infoRefsBody(
   });
 }
 
-/** A v2 ls-refs answer. */
+/**
+ * A v2 ls-refs answer. crates/wire finds HEAD's target among the refs it's given, which a
+ * ref-prefix has already narrowed: `git fetch origin HEAD` asks `ref-prefix HEAD` alone, so the
+ * branch HEAD names isn't among them, and HEAD went unanswered ("couldn't find remote ref HEAD").
+ * The target goes in too; wire lists only the refs the prefixes want, so it shows only as HEAD.
+ */
 export function lsRefsBody(args: string[], r: RefsResult): Uint8Array {
-  return lsRefs({
-    refs: r.refs.map((x) => ({
-      name: x.name,
-      oid: x.oid,
-      peeled: x.peeled ?? null,
-    })),
-    head: headOf(r),
-    args,
-  });
+  const refs = r.refs.map((x) => ({
+    name: x.name,
+    oid: x.oid,
+    peeled: x.peeled ?? null,
+  }));
+  const head = headOf(r);
+  if (
+    head !== null &&
+    r.head.oid !== null &&
+    !refs.some((x) => x.name === head)
+  )
+    refs.push({ name: head, oid: r.head.oid, peeled: null });
+  return lsRefs({ refs, head, args });
 }
 
 // ---- upload-pack ----

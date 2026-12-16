@@ -1572,8 +1572,8 @@ async function retirePage(
       moved++;
     }
     TreeSql.advanceRetireChildren(sql, {
-      from: state.retireAfter,
       after,
+      gen: state.retireGen,
       moved,
     });
     return failed;
