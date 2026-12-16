@@ -302,6 +302,7 @@ function createCheck(
         payload: payloadOf(made),
       },
       now,
+      { act: ActsSql.put(context.sql, acting.act) },
     );
     MergeQueueOps.checksChanged(
       access,
@@ -386,6 +387,7 @@ function updateCheck(
           payload: payloadOf(after),
         },
         now,
+        { act: ActsSql.put(context.sql, acting.act) },
       );
     if (
       CiSql.checkRank(after.status, after.conclusion) !==
@@ -467,6 +469,7 @@ function createStatus(
         payload: { oid: at, context, state: made.state },
       },
       now,
+      { act: ActsSql.put(ctx.sql, acting.act) },
     );
     MergeQueueOps.checksChanged(access, MergeQueuePath.domainPath, at, now);
     return made;

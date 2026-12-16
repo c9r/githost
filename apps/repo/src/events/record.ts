@@ -8,22 +8,18 @@ import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
-import type { Role } from "../repo/actions.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import * as EventsSql from "./events-sql.ts";
 import type * as Events from "./events.ts";
 
-/**
- * Record `event`: its seq in the repository's log. `role`: its actor's here as they did it, when the
- * caller has it, for register.ts's hooks (which hear only writers unless they say otherwise).
- */
+/** Record `event`, done by `by`'s act: its seq in the repository's log. */
 function recordEvent(
   context: ReplicationOps.Recording,
   event: Events.Def,
   now: number,
-  role: Role | null = null,
+  by: Events.By,
 ): number {
   const seq = EventsSql.append(context.sql, event, now);
   // The repository's row as the change left it (a rename, a transfer): what the recorders report.
@@ -36,13 +32,13 @@ function recordEvent(
     ReplicationOps.inboxOutbox(context, repo, now),
   );
   // CI triggers on the event as recorded: a push to a branch or tag becomes a pending dispatch.
-  CiDispatchOps.record(context, repo.repoId, { ...event, seq }, now);
+  CiDispatchOps.record(context, repo.repoId, { ...event, seq }, standing, now);
   // And what the default branch's workflows listen for besides: schedules, issues and comments.
-  CiDefaultOps.recorded(context, repo, { ...event, seq }, now);
+  CiDefaultOps.recorded(context, repo, { ...event, seq }, now, by);
   // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
   WebhooksOps.recorded(context, seq, event, now);
-  // register.ts's `issues` hooks: a reaction queued when one reacts to it.
-  PushHooksOps.recorded(context.sql, seq, event, role, now);
+  // register.ts's hooks: a reaction queued for each of GitHub's events it is that one reacts to.
+  PushHooksOps.recorded(context.sql, seq, event, by, now);
   // Watches that answer once: whoever waits on what this finished is told (watches/done).
   WatchesOnceArm.eventRecorded(
     context.sql,
