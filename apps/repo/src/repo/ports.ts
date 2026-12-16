@@ -146,12 +146,21 @@ function tenantPort(env: Env): Tenant.Port {
         body,
       );
     },
-    async unlist(tenantId, repoId) {
+    async unlist(tenantId, repoId, cause) {
       const ref = { tenantId };
       await TenantClient.unlist(
         await tenantAccess(env, ref, "unlist"),
         ref,
         repoId,
+        cause,
+      );
+    },
+    async audit(tenantId, body) {
+      const ref = { tenantId };
+      await TenantClient.audit(
+        await tenantAccess(env, ref, "audit"),
+        ref,
+        body,
       );
     },
     async teamIds(orgId, slugs) {

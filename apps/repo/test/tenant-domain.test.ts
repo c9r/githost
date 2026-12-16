@@ -3480,7 +3480,14 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     });
     // The repository is purged: its grant goes with it, and with that the stranger's only standing.
     await deliver(org(), { kind: "repo", id: REPOS.orgRepo }, [
-      { type: "repo/removed", seq: 2, at: 0, repoId: REPOS.orgRepo },
+      {
+        type: "repo/removed",
+        seq: 2,
+        at: 0,
+        repoId: REPOS.orgRepo,
+        why: "repository-purged",
+        cause: null,
+      },
     ]);
     await drainOrg();
     expect(await sources()).toEqual({ sources: [], total: 0 });
@@ -7538,7 +7545,14 @@ describe("search facts", () => {
     expect(await sums()).toEqual({ docs: 0, names: 0, descriptions: 0 });
     // Removed from this Tenant: its row goes.
     await deliver(t(), stream, [
-      { type: "repo/removed", seq: 5, at: 0, repoId: REPOS.personRepo },
+      {
+        type: "repo/removed",
+        seq: 5,
+        at: 0,
+        repoId: REPOS.personRepo,
+        why: "repository-purged",
+        cause: null,
+      },
     ]);
     await settle();
     expect(await row()).toBeNull();
@@ -8635,6 +8649,7 @@ describe("the record of who was given access", () => {
           at: 0,
           repoId,
           makers: [A.orgAgent, ...above],
+          cause: null,
         },
       ]),
     );
@@ -8711,6 +8726,7 @@ describe("the record of who was given access", () => {
         "DELETE",
         "/directory/repos/" + String(REPOS.orgRepo),
         repoSvc("unlist"),
+        { cause: null },
       ),
     );
     expect(gone.length).toBeGreaterThan(0);
@@ -8797,6 +8813,35 @@ describe("the record of who was given access", () => {
     );
   });
 
+  it("keeps what a repository sends it, once, with the names it came with, and only from Repo", async () => {
+    const entry = JSON.stringify({ v: 1, what: "visibility" });
+    const body = {
+      origin: "r" + String(REPOS.orgRepo),
+      copies: [{ seq: 4, entry, names: [{ id: 990, name: "gone-soon" }] }],
+    };
+    const send = (caller: Caller, sent: unknown): Promise<Response> =>
+      call(t(), "POST", "/audit/copies", caller, sent);
+    const kept = await added(async () => {
+      expect((await send(repoSvc("audit"), body)).status).toBe(204);
+      expect((await send(repoSvc("audit"), body)).status).toBe(204);
+    });
+    expect(kept).toEqual([JSON.parse(entry)]);
+    expect(
+      await runInDurableObject(
+        env.TenantDomain.getByName(t()),
+        (_: TenantDomain, state: DurableObjectState) =>
+          AuditSql.nameAt(state.storage.sql, "account", 990, Date.now()),
+      ),
+    ).toBe("gone-soon");
+    expect((await send(as("person"), body)).status).toBeGreaterThanOrEqual(401);
+    for (const wrong of [
+      { ...body, origin: "the repository" },
+      { ...body, copies: [{ seq: 4, entry }] },
+      { ...body, copies: Array.from({ length: 101 }, () => body.copies[0]) },
+    ])
+      expect((await send(repoSvc("audit"), wrong)).status).toBe(400);
+  });
+
   it("sends copies to the Tenant each was written for, once, and waits for them", async () => {
     await runInDurableObject(
       env.TenantDomain.getByName(t()),
@@ -8831,8 +8876,8 @@ describe("the record of who was given access", () => {
           act: "a1",
           on: { kind: "key", id: "r7/k1" },
         });
-        AuditSql.insertCopy(sql, "k7", copy);
-        AuditSql.insertCopy(sql, "k7", copy);
+        AuditSql.insertCopy(sql, "k7", copy, 1);
+        AuditSql.insertCopy(sql, "k7", copy, 1);
         expect(
           sql.exec("SELECT 1 FROM audit_log WHERE origin = 'k7'").toArray(),
         ).toHaveLength(1);

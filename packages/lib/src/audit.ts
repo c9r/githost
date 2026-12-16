@@ -6,7 +6,7 @@
 // objects. An entry is JSON text and is never changed. It holds ids, and what the access is, with
 // its limits as they were given (branches, folders, a key's hosts). A name goes in audit_names, and
 // free text (what something is for) and secrets go nowhere.
-import type { OpenedClaims } from "./claims.ts";
+import type { Claims, OpenedClaims } from "./claims.ts";
 
 /** Who acted, as their seal has it. `account`: known by id alone (a service acting for someone). */
 interface AuditBy {
@@ -35,6 +35,8 @@ type AuditWhy =
   | "repository-made"
   | "repository-purged"
   | "repository-transferred"
+  /** A deleted repository's window ended; `act` is the deletion's. */
+  | "window-ended"
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"
@@ -63,7 +65,62 @@ interface AuditAct {
   readonly from: AuditFrom | null;
 }
 
+/** An act as it goes with the work it causes in another object, whose entries carry it. */
+type AuditCause = Pick<AuditAct, "act" | "by" | "admin" | "through">;
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const BY_KINDS: readonly AuditBy["kind"][] = [
+  "user",
+  "agent",
+  "connector",
+  "account",
+];
+const THROUGH_KINDS: readonly AuditThrough["kind"][] = [
+  "signed-in",
+  "token",
+  "session",
+  "connector",
+];
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v);
+const textOrNull = (v: unknown): string | null =>
+  typeof v === "string" ? v : null;
+
+/** Who acted, as another object sent it: only the fields an AuditBy has, so nothing else reaches an entry. */
+function parseBy(v: unknown): AuditBy | null {
+  if (!isRecord(v) || !isId(v["id"])) return null;
+  const kind = BY_KINDS.find((k) => k === v["kind"]);
+  const chain = v["chain"];
+  if (kind === undefined || !Array.isArray(chain) || !chain.every(isId))
+    return null;
+  const owner = v["owner"];
+  return { kind, id: v["id"], owner: isId(owner) ? owner : null, chain };
+}
+
+function parseThrough(v: unknown): AuditThrough | null {
+  if (!isRecord(v)) return null;
+  const kind = THROUGH_KINDS.find((k) => k === v["kind"]);
+  return kind === undefined
+    ? null
+    : { kind, id: textOrNull(v["id"]), session: textOrNull(v["session"]) };
+}
+
+/** A cause as another object sent it; null for one this version can't read, which names nobody. */
+function parseCause(v: unknown): AuditCause | null {
+  if (!isRecord(v) || typeof v["act"] !== "string") return null;
+  return {
+    act: v["act"],
+    by: parseBy(v["by"]),
+    admin: v["admin"] === true,
+    through: parseThrough(v["through"]),
+  };
+}
+
 type AuditWhat =
+  /** The repository itself: made (whose, and who could see it then), deleted, restored, purged. */
+  | "repository"
   | "role"
   | "shut-out"
   | "member"
@@ -114,6 +171,26 @@ type AuditEntry = AuditAct & AuditDef;
 /** What a name in audit_names names. */
 type AuditNamed = "account" | "repository" | "team" | "token" | "key";
 
+/** A copy on its way to a Tenant: the entry's text as it was written, and its seq here. */
+interface AuditCopy {
+  readonly seq: number;
+  readonly home: number;
+  readonly entry: string;
+  /** What the accounts in it were called then, as far as this object knows. */
+  readonly names: readonly AuditNamedAccount[];
+}
+
+/** What an object sends a Tenant (`POST /audit/copies`): `origin`, its own name, as `r7`. */
+interface AuditCopiesBody {
+  readonly origin: string;
+  readonly copies: readonly Omit<AuditCopy, "home">[];
+}
+
+interface AuditNamedAccount {
+  readonly id: number;
+  readonly name: string;
+}
+
 /** What the claims say about who acts, and their login now (for audit_names). */
 interface AuditActor {
   readonly by: AuditBy | null;
@@ -123,9 +200,12 @@ interface AuditActor {
 
 const NOBODY: AuditActor = { by: null, through: null, login: null };
 
-/** Who `opened` says is acting: a principal's seal, one nested in a service's claim, or a bare id. */
-function actorOf(opened: OpenedClaims | undefined): AuditActor {
-  const outer = opened?.claims;
+/** Who `opened` says is acting: actorOfClaims for its claims. */
+const actorOf = (opened: OpenedClaims | undefined): AuditActor =>
+  actorOfClaims(opened?.claims);
+
+/** Who `outer` says is acting: a principal's seal, one nested in a service's claim, or a bare id. */
+function actorOfClaims(outer: Claims | undefined): AuditActor {
   if (outer?.kind === "service" && outer.acting.kind === "for")
     return {
       ...NOBODY,
@@ -151,12 +231,19 @@ function actorOf(opened: OpenedClaims | undefined): AuditActor {
   };
 }
 
+/** A new act by whoever `outer` says is acting, for work that begins in another object. */
+function causeOf(outer: Claims | undefined, admin = false): AuditCause {
+  const { by, through } = actorOfClaims(outer);
+  return { act: crypto.randomUUID(), by, admin, through };
+}
+
 export type {
   AuditBy as By,
   AuditThrough as Through,
   AuditFrom as From,
   AuditWhy as Why,
   AuditAct as Act,
+  AuditCause as Cause,
   AuditWhat as What,
   AuditWho as Who,
   AuditOn as On,
@@ -165,5 +252,8 @@ export type {
   AuditEntry as Entry,
   AuditNamed as Named,
   AuditActor as Actor,
+  AuditCopy as Copy,
+  AuditCopiesBody as CopiesBody,
+  AuditNamedAccount as NamedAccount,
 };
-export { NOBODY, actorOf };
+export { NOBODY, actorOf, actorOfClaims, causeOf, parseCause };

@@ -14,6 +14,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../../src/webhooks/webhooks-sql.ts";
 import * as EventsSql from "../../src/events/events-sql.ts";
@@ -110,6 +111,7 @@ const ports: Repo.Ports = {
     expandTeams: () => Promise.resolve({ members: [], next: null }),
     owns: async () => false,
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
+    audit: () => Promise.resolve(),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
   engine: noEngine,
@@ -145,6 +147,7 @@ async function withCollab<T>(
     (_instance: RepoDomain, state: DurableObjectState) => {
       applyAspectMigrations(state.storage, [
         ...QueueSql.migrations,
+        ...AuditSql.migrations,
         ...EventsSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,

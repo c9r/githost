@@ -90,13 +90,22 @@ const TENANT_ROUTES: readonly Route[] = [
     summary: "Search the Tenant's repositories (?q=&cursor=&limit=), ranked.",
   },
   {
+    aspect: "audit",
+    method: "POST",
+    path: "/audit/copies",
+    accepts: [service(["repo"], "audit")],
+    subrequests: 0,
+    summary:
+      "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing.",
+  },
+  {
     aspect: "directory",
     method: "DELETE",
     path: "/directory/repos/:repoId",
     accepts: [service(["repo"], "unlist")],
     subrequests: 0,
     summary:
-      "Unlist (Repo's delete saga). 204 also when already gone; a newer repoId under the same name is untouched.",
+      "Unlist (Repo's delete saga), with the act that purged it ({cause}). 204 also when already gone; a newer repoId under the same name is untouched.",
   },
   {
     aspect: "directory",
