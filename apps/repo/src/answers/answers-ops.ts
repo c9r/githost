@@ -432,6 +432,11 @@ function after(sql: SqlStorage, ref: Answers.Ref): Answers.After | null {
   };
 }
 
+const mayWrite = (acting: Issues.Acting): boolean =>
+  acting.role === "write" ||
+  acting.role === "maintain" ||
+  acting.role === "admin";
+
 /** Whether `acting` takes part in this answer: can write here, asked the question, or was told. */
 function mayTakePart(
   sql: SqlStorage,
@@ -440,9 +445,7 @@ function mayTakePart(
 ): boolean {
   const id = acting.actor.accountId;
   return (
-    acting.role === "write" ||
-    acting.role === "maintain" ||
-    acting.role === "admin" ||
+    mayWrite(acting) ||
     id === d.askerId ||
     AnswersSql.selectTold(sql, d.answer, Answers.TOLD_MAX).some(
       (t) => t.accountId === id,
@@ -606,7 +609,14 @@ function tell(
           path: input.path,
           title: d.row.title,
           number: null,
-          tell: [{ accountId, reason: "answer", reach: "now" }],
+          // Waking an agent costs its owner: as with a comment, only whoever may write here can.
+          tell: [
+            {
+              accountId,
+              reason: "answer",
+              reach: mayWrite(acting) ? "now" : "send",
+            },
+          ],
           own: {
             [String(accountId)]: NotifyState.payloadOf(
               NotifyState.facet(
