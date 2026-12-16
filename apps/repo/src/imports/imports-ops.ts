@@ -31,6 +31,7 @@ import { opened, type RefReport, type Report } from "../git/git.ts";
 import { storageKey, readPrefixes } from "../git/git-fetch.ts";
 import {
   applyReceive,
+  leakedSent,
   MAX_REF_UPDATES,
   refCheck,
   REVIEWS_NOT_YET,
@@ -457,6 +458,7 @@ async function commit(
   // All or nothing: a refusal refuses the rest, and the receive ends with nothing applied (its
   // pack goes to collection), as a push's atomic start does before the engine.
   const all = refused.length === 0;
+  const named = await toldOf(access, req.outcome);
   const report: Report = applyReceive(
     access,
     {
@@ -485,6 +487,7 @@ async function commit(
       propose: { title: null, description: null, topic: null },
       staged: false,
     },
+    named,
   );
   const by = new Map(
     report.refs.map((r) => [r.ref, "error" in r ? r.error : null]),
