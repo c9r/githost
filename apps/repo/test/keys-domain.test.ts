@@ -1689,11 +1689,11 @@ describe("what's written down", () => {
 });
 
 describe("what's refused", () => {
-  it("an address that has a key of its own, and githost's", async () => {
+  it("an address that has a key of its own, and githost's own host, but not a sibling instance under its domain", async () => {
     const repoId = await makeRepo();
-    const at = (host: string) =>
+    const at = (host: string, name = "ELSEWHERE") =>
       asPerson<{ type: string }>(repoId, "POST", "/keys", {
-        name: "ELSEWHERE",
+        name,
         value: VALUE,
         where: { ...WHERE, hosts: [HOST, host] },
       });
@@ -1711,11 +1711,12 @@ describe("what's refused", () => {
       status: 422,
       body: { type: "claude-key" },
     });
-    for (const host of [own, "api." + own])
-      expect(await at(host)).toMatchObject({
-        status: 422,
-        body: { type: "own-address" },
-      });
+    expect(await at(own)).toMatchObject({
+      status: 422,
+      body: { type: "own-address" },
+    });
+    // Another instance beside it, as try.githost.ai is beside githost.ai (#378): kept like any service's key.
+    expect((await at("try." + own, "SIBLING")).status).toBe(201);
     expect((await at("not-" + own)).status).toBe(201);
   });
 

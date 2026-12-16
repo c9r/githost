@@ -342,8 +342,11 @@ function requireElsewhere(context: Keys.Context, place: KeyPlace.Place): void {
         Keys.CLAUDE_HOST +
         " takes your Claude key, which has a page of its own",
     });
+  // The host this instance serves (MCP_ORIGIN is the same host, config/check.ts), and no other: a sibling under
+  // its domain (try.githost.ai beside githost.ai, staging.example.com beside example.com) is another instance,
+  // with accounts of its own, and its keys are kept here like any service's.
   const own = new URL(context.env.PUBLIC_ORIGIN).hostname;
-  if (place.hosts.some((host) => host === own || host.endsWith("." + own)))
+  if (place.hosts.includes(own))
     throw new HttpError({
       status: 422,
       type: "own-address",
