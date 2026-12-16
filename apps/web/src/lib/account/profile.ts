@@ -468,6 +468,8 @@ export type StreamEntry =
       readonly text: string;
       /** One belief each, as it put them. */
       readonly assuming: readonly string[];
+      /** Which of them someone has answered since, by place in `assuming` from 1. */
+      readonly answered: readonly number[];
       /** The issue it's on, by its repository's name now; null for none, or one the viewer doesn't read. */
       readonly issue:
         | { readonly repo: string; readonly number: number }
@@ -483,7 +485,7 @@ export type StreamEntry =
       readonly why: Tenant.Timeline.SessionEvent["why"];
       readonly until: number | null;
       readonly detail: string | null;
-      /** Who stopped or retired it, by login: an ended moment's, when someone did. */
+      /** Who stopped or retired it, for an end that says; null otherwise. */
       readonly by: string | null;
     };
 
@@ -1125,6 +1127,7 @@ export async function agentProfile(
                     at: e.at,
                     text: e.status.text,
                     assuming: e.status.assuming,
+                    answered: e.status.answered.map((m) => m.n),
                     issue:
                       on === null || repoName === undefined || !reads(repoName)
                         ? null
