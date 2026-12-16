@@ -5744,7 +5744,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:309",
       check:
         "An engine conflict refuses the merge 405 with conflicts; an engine that made a merge commit for a squash/rebase request is refused 422.",
-      system: "apps/repo/src/merge/merge-path.ts:485",
+      system: "apps/repo/src/merge/merge-path.ts:502",
       anchor: "if (out.conflicts.length > 0 && out.pack === undefined)",
       status: "same",
       how: "",
@@ -5985,7 +5985,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: "apps/repo/src/merge/merge-path.ts:554",
+      system: "apps/repo/src/merge/merge-path.ts:571",
       anchor:
         "if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))",
       status: "same",
@@ -6140,7 +6140,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:495",
       check:
         "Landing a queue entry re-authorizes the enqueuer now (can(pulls:merge) on the base, fresh teams) and re-checks their path grants over the change; a refusal removes the entry (BRANCH_PROTECTIONS).",
-      system: "apps/repo/src/merge/merge-path.ts:930",
+      system: "apps/repo/src/merge/merge-path.ts:948",
       anchor: "async function queuePrepareLand(",
       status: "same",
       how: "queuePrepareLand re-asks can(pulls:merge) on the base as the enqueuer now (canStill, fresh teams) and their path grants over the change (queuePathsRefusal); a refusal is the verdict that removes the entry with BRANCH_PROTECTIONS (merge-queue-ops.ts land). The queue's path is wired (domainPath).",
@@ -6164,7 +6164,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:592",
       check:
         "A queue group's build is judged by push hooks as the enqueuer, never as admin, and a .githost/ change through the queue is refused (adminOnly).",
-      system: "apps/repo/src/merge/merge-path.ts:726",
+      system: "apps/repo/src/merge/merge-path.ts:743",
       anchor: "async function queueGroup(",
       status: "different",
       how: "queueGroup judges the base moving to the group with the push hooks (PushHooksWrite.judgeWrite) as the enqueuer, never as admin; a refusal removes the entry (BRANCH_PROTECTIONS). A .githost/ change goes through the queue and is registered as it lands: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",

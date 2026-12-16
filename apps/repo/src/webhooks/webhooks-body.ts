@@ -774,7 +774,53 @@ async function push(
     }),
     // Ours: why the ref moved (a push, a merge, a release's tag).
     reason: text(ev.payload, "reason") ?? null,
+    provenance: pushProvenance(s, ev),
   });
+}
+
+/**
+ * Ours (provenance.md, "Where it shows"): who pushed, for whom, and the agent's chain up to a
+ * person, by id as the push recorded them; the push option's session; and the new commits'
+ * trailer sessions (≤20, then `sessions_truncated`). Null when nobody is known to have pushed.
+ */
+function pushProvenance(s: PullShaping, ev: Events.Val) {
+  if (ev.actor === null) return null;
+  const by = s.people(ev.actor.accountId);
+  const agent = ev.payload["kind"] === "agent" || by.type === "Bot";
+  const owner =
+    agent && ev.actor.ownerId !== null ? s.people(ev.actor.ownerId) : null;
+  const chain = ev.payload["chain"];
+  const sessions = ev.payload["sessions"];
+  return {
+    pushed_by: {
+      login: by.login,
+      id: by.id,
+      type: by.type,
+      kind: agent ? "agent" : "user",
+    },
+    on_behalf_of: owner === null ? null : { login: owner.login, id: owner.id },
+    chain: (chain instanceof Array ? chain : []).flatMap((id) => {
+      if (typeof id !== "number") return [];
+      const a = s.people(id);
+      return [{ login: a.login, id: a.id, type: a.type }];
+    }),
+    session: text(ev.payload, "session") ?? null,
+    sessions: (sessions instanceof Array ? sessions : []).filter(
+      (u): u is string => typeof u === "string",
+    ),
+    sessions_truncated: ev.payload["sessionsTruncated"] === true,
+  };
+}
+
+/** Ours: `session_attached`, the session and the commits it was attached to (≤ the API's 100). */
+function provenanceAttached(ev: Events.Val) {
+  const session = text(ev.payload, "session");
+  const commits = ev.payload["commits"];
+  if (session === undefined || !(commits instanceof Array)) return null;
+  return {
+    session,
+    commits: commits.filter((c): c is string => typeof c === "string"),
+  };
 }
 
 function repository(
@@ -872,6 +918,8 @@ async function shapedOf(
       return fork(access, ev);
     case "repository":
       return repository(access, ev, action);
+    case "provenance":
+      return () => provenanceAttached(ev);
     default:
       return () => null;
   }

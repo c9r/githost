@@ -75,7 +75,9 @@ export type SubjectKind =
   | "suite"
   | "check"
   | "status"
-  | "webhook";
+  | "webhook"
+  /** A commit: provenance's session attached by API. */
+  | "commit";
 
 /** The parts of Repo's Events.Val a delivery body reads. */
 export interface EventFacts {
@@ -251,6 +253,8 @@ export const WEBHOOK_EVENTS = {
   workflow_job: ["queued", "waiting", "in_progress", "completed"],
   check_suite: ["requested", "completed"],
   check_run: ["created", "completed", "rerequested"],
+  // Ours (provenance.md): a session attached to commits by API.
+  provenance: ["session_attached"],
 } as const;
 
 export type WebhookEventName = keyof typeof WEBHOOK_EVENTS;
@@ -455,6 +459,11 @@ const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
   status: () => [{ event: "status", action: null }],
   // A hook's own changes are no delivery.
   webhook: () => [],
+  // provenance.session_attached: ours, as provenance.md names it.
+  commit: named<"provenance">(
+    (action) => ({ event: "provenance", action }),
+    WEBHOOK_EVENTS.provenance,
+  ),
 };
 
 /**

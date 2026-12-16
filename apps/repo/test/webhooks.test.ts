@@ -59,6 +59,8 @@ const OWNER = 11;
 const STRANGER = 22;
 const WRITER = 33;
 const ADMIN = 44;
+/** ADMIN's agent. */
+const AGENT = 55;
 
 const HOOK_URL = "https://hooks.example.com/githost";
 const SECRET = "It's a Secret to Everybody";
@@ -101,6 +103,7 @@ const PEOPLE: ReadonlyMap<number, Account> = new Map([
   [OWNER, { id: OWNER, login: "octo", type: "Organization" }],
   [ADMIN, { id: ADMIN, login: "ada", type: "User" }],
   [WRITER, { id: WRITER, login: "wren", type: "User" }],
+  [AGENT, { id: AGENT, login: "ada/fixer", type: "Bot" }],
 ]);
 const FORK = 900;
 
@@ -1672,6 +1675,35 @@ describe("delivery bodies are GitHub's", () => {
   });
 });
 
+describe("provenance bodies", () => {
+  it("sends a session attached by API as `provenance`'s session_attached, with its session and commits", async () => {
+    const made = await conversation();
+    const [d, ...more] = await delivered(made, (access) => {
+      RecordEvent.event(
+        access.context,
+        {
+          type: "provenance.session_attached",
+          actor: { accountId: AGENT, ownerId: ADMIN },
+          subject: { kind: "commit", id: OID.new },
+          payload: {
+            session: "https://claude.ai/code/session_01Attached",
+            commits: [OID.new],
+          },
+        },
+        3000,
+      );
+    });
+    expect(more).toEqual([]);
+    expect(d?.event).toBe("provenance");
+    expect(at(d?.body, "action")).toBe("session_attached");
+    expect(at(d?.body, "session")).toBe(
+      "https://claude.ai/code/session_01Attached",
+    );
+    expect(at(d?.body, "commits")).toEqual([OID.new]);
+    expect(at(d?.body, "sender.login")).toBe("ada/fixer");
+  });
+});
+
 describe("push bodies", () => {
   it("lists the commits it brought and what they changed, for one engine read", async () => {
     const made = await conversation();
@@ -1688,10 +1720,51 @@ describe("push bodies", () => {
     expect(at(d?.body, "commits.0.modified")).toEqual(["a.ts"]);
     expect(at(d?.body, "head_commit.message")).toBe("Fix it");
     expect(at(d?.body, "pusher.name")).toBe("ada");
+    // A person's own push, as one without provenance facts recorded it.
+    expect(at(d?.body, "provenance")).toEqual({
+      pushed_by: { login: "ada", id: ADMIN, type: "User", kind: "user" },
+      on_behalf_of: null,
+      chain: [],
+      session: null,
+      sessions: [],
+      sessions_truncated: false,
+    });
     expect(d?.asked.map((a) => a.split(" ").slice(0, 2).join(" "))).toEqual([
       "engine compare",
       "names 11,44",
     ]);
+  });
+
+  it("gives an agent's push its provenance: who pushed, for whom, the chain, the option and the trailers", async () => {
+    const made = await conversation();
+    made.calls.engine.set("compare", { commits: [], files: [] });
+    const [d] = await delivered(made, (access) => {
+      RecordEvent.event(
+        access.context,
+        {
+          ...PUSH,
+          actor: { accountId: AGENT, ownerId: ADMIN },
+          payload: {
+            ...PUSH.payload,
+            session: "https://claude.ai/code/session_01Option",
+            kind: "agent",
+            chain: [ADMIN],
+            sessions: ["https://claude.ai/code/session_01Trailer"],
+            sessionsTruncated: true,
+          },
+        },
+        3000,
+      );
+    });
+    expect(d?.event).toBe("push");
+    expect(at(d?.body, "provenance")).toEqual({
+      pushed_by: { login: "ada/fixer", id: AGENT, type: "Bot", kind: "agent" },
+      on_behalf_of: { login: "ada", id: ADMIN },
+      chain: [{ login: "ada", id: ADMIN, type: "User" }],
+      session: "https://claude.ai/code/session_01Option",
+      sessions: ["https://claude.ai/code/session_01Trailer"],
+      sessions_truncated: true,
+    });
   });
 
   it("compares a new branch with the default branch, and sends create with it", async () => {
