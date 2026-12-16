@@ -1575,33 +1575,15 @@ export async function run(t: Helpers): Promise<void> {
         expect(c.out.isError !== true, `commit: ${c.out.content[0]?.text}`);
         return c.out.structuredContent.commit;
       };
-      // The tool answers the Inbox's threads (threadId, updatedAt, watch.watchId), not docs/api/v3.md's
-      // (id, updated_at, watch.id): read as the system's, and the docs' shape is asserted last.
-      type Raw = {
-        threadId: number;
-        updatedAt: number;
-        watch?: { watchId: string; after: string };
-      };
-      let rawLast: unknown;
-      const inbox = async (): Promise<Th[]> => {
-        const out = (
-          await tool<{ threads: Raw[] }>(rd, "notifications", {
+      // The tool answers docs/api/v3.md's GET /notifications names: `id`, `updated_at`, `watch.id`.
+      const inbox = async (): Promise<Th[]> =>
+        (
+          await tool<{ threads: Th[] }>(rd, "notifications", {
             reason: "watch",
           })
         ).out.structuredContent.threads.filter(
-          (x) => x.watch?.watchId === "agents-md",
+          (x) => x.watch?.id === "agents-md",
         );
-        rawLast = out[0];
-        return out.map((x) => ({
-          id: String(x.threadId),
-          unread: true,
-          updated_at: String(x.updatedAt).padStart(16, "0"),
-          reason: "watch",
-          ...(x.watch === undefined
-            ? {}
-            : { watch: { id: x.watch.watchId, after: x.watch.after } }),
-        }));
-      };
       const wait = async (done: (l: Th[]) => boolean, what: string) => {
         // A watch rings once the pushes settle, about a minute here (docs/api/overlaps.md).
         for (let i = 0; i < 750; i++) {
@@ -1637,17 +1619,11 @@ export async function run(t: Helpers): Promise<void> {
         gone.out.isError !== true,
         `unwatch: ${gone.out.content[0]?.text}`,
       );
-      // Last: the thread as the tool answers it, against docs/api/v3.md's `id`, `updated_at` and
-      // `watch.id` (apps/mcp/src/tools/inbox-tools.ts passes the Inbox's rows through).
+      // `watches` answers GET /user/watches' names: `id`, `last_rang_at`.
       expect(
-        typeof (rawLast as { id?: unknown }).id === "string" &&
-          (rawLast as { watch?: { id?: unknown } }).watch?.id === "agents-md",
-        `a watch's thread: ${JSON.stringify(rawLast)}`,
-      );
-      // Then: `watches` answers the Repo's rows (watchId, lastRangAt), not docs/api/mcp.md's
-      // `{id, last_rang_at}` of GET /user/watches. (A gap: apps/mcp/src/tools watches.)
-      expect(
-        listed.out.structuredContent.watches.some((x) => x.id === "agents-md"),
+        listed.out.structuredContent.watches.some(
+          (x) => x.id === "agents-md" && x.last_rang_at !== null,
+        ),
         `watches lists it: ${listed.out.content[0]?.text?.slice(0, 300)}`,
       );
     },
