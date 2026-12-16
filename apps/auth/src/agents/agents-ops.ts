@@ -739,7 +739,14 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     creatorId: tree.creatorId,
     chain: tree.chain,
     ownerId: entity.ownerId,
-    retiredAt: entity.retiredAt,
+    retired:
+      entity.retiredAt === null
+        ? null
+        : {
+            at: entity.retiredAt,
+            by: TreeSql.selectRetiredBy(context.sql),
+            returned: BudgetOps.returnedOf(context),
+          },
     // A revocation running through its children; retirement's and stops come with their sagas.
     cascade: cascadeOf(context.sql, entity.retiredAt),
     stopped: await stoppedOf(access, entity.ownerId, tree.chain),

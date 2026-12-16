@@ -732,7 +732,17 @@ describe("retiring an agent", () => {
     // The hand-back is done: GET /tree shows nothing running.
     const after = await call(agentStub(lead.id), "person", "GET", "/tree");
     expect(field(after.body, "cascade")).toBeNull();
-    expect(typeof field(after.body, "retiredAt")).toBe("number");
+    // It says it's retired, when and by whom, and that it had no budget to give back.
+    const gone = field(after.body, "retired");
+    expect(typeof field(gone, "at")).toBe("number");
+    expect(typeof field(gone, "by")).toBe("string");
+    expect(field(gone, "returned")).toBeNull();
+    // A retired agent's reads still answer: its budget and ledger, its sessions and its tree.
+    for (const path of ["/budget", "/session/list", "/tree"])
+      expect(
+        (await call(agentStub(lead.id), "person", "GET", path)).status,
+        path,
+      ).toBe(200);
   });
 });
 

@@ -99,8 +99,16 @@ async function resolve(
       type: "unauthenticated",
       message: "Requires authentication",
     });
+  // A retired agent is read as it was left (its budget and ledger, its sessions and what they said),
+  // so whoever comes back can see what it spent and why; nothing is written to it.
   const found = [
-    ...(await agentsByLogins(reads(call.env.directory), [login])).values(),
+    ...(
+      await agentsByLogins(
+        reads(call.env.directory),
+        [login],
+        write ? "live" : "retired-too",
+      )
+    ).values(),
   ][0];
   if (found === undefined) throw notFound();
   return {

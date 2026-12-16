@@ -373,6 +373,7 @@ async function retire(
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);
       const by = AccountOps.principalOf(access);
+      if (by !== undefined) TreeSql.setRetiredBy(context.sql, by.login);
       if (
         SessionOps.stopEnded(context, enderOf(access), now) &&
         by !== undefined

@@ -270,7 +270,9 @@ administrator may retire it (a session or a full-access token; anyone else: `403
 `404`).
 
 - **At once:** every token of the agent ends, but a stopping session's own (git and the API answer `401`), and it is
-  marked `retired_at`. It stays retired: `…/restore` answers `404`, and its login is never freed,
+  marked `retired_at`, with `retired_by` (who retired it, by login) and `returned_usd` (what its
+  budget had left, given back to its creator when that's an agent; `null`: it had no budget) beside
+  it on `GET /api/v3/users/:agent`. It stays retired: `…/restore` answers `404`, and its login is never freed,
   so its history keeps its name. The answer is `202` with the agent and `retired: true`;
   retiring it again answers the same and changes nothing.
 - **Then, a page at a time** (on the agent's own schedule, typically within seconds), shown on
