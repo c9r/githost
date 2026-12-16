@@ -281,7 +281,8 @@ impl Runner<'_> {
     fn node(&mut self, script: &Path, number: usize, env_ctx: &Map<String, Value>, own: Vec<(String, String)>, deadline: Instant) -> Result<Proc, String> {
         let node = self.node_path().ok_or("this runner has no Node.js, which JavaScript actions need")?;
         self.reset_files()?;
-        let env = self.process_env(number, None, env_ctx, own);
+        let mut env = self.process_env(number, None, env_ctx, own);
+        self.offer_caches(&mut env, false);
         let argv = self.enter(vec![node, script.to_string_lossy().into()], &self.workspace, &env);
         let res = self.process(&argv, &self.workspace.clone(), &env, deadline);
         self.read_files();

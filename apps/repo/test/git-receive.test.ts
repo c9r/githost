@@ -60,6 +60,7 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as GitSql from "../src/git/git-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
@@ -80,6 +81,7 @@ import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
 const TREE = "d".repeat(40);
 
 const OWNER_ID = 11;
@@ -1611,6 +1613,46 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("marks a pack that holds a refused ref's commits, so no fetch streams it, until a ref reaches them", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) => stored(h));
+    const claim = await pushClaim(OWNER);
+    const strays = () =>
+      sql(r.repoId, (s) => PacksSql.select(s).map((p) => p.stray));
+    const stale = { ref: "refs/heads/main", old: B, new: C };
+    await push(
+      claim,
+      r.name,
+      [stale, { ref: "refs/heads/topic", old: ZERO_OID, new: B }],
+      engine,
+    );
+    expect(await strays()).toEqual([[C]]);
+    expect(
+      await sql(r.repoId, (s) => PacksSql.selectWork(s, "reclaim")),
+      "a scan is due",
+    ).toBeDefined();
+    // The same commit by another ref: nothing in the pack is out of reach.
+    const { engine: none } = fakeEngine((h) => stored(h, { stored: false }));
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/heads/again", old: ZERO_OID, new: C }],
+      none,
+    );
+    expect(await strays()).toEqual([undefined]);
+    // Refused before the engine had the push (a ref nobody may write): its tip has no name here.
+    await push(
+      claim,
+      r.name,
+      [
+        { ref: "refs/archive/x", old: ZERO_OID, new: C },
+        { ref: "refs/heads/other", old: ZERO_OID, new: B },
+      ],
+      engine,
+    );
+    expect(await strays()).toEqual([undefined, [PacksSql.UNKNOWN_TIP]]);
+  });
+
   it("tells the pusher of other work already changing the paths it changed, in the report's messages", async () => {
     const r = await repository("private", [
       ["refs/heads/main", A],
@@ -2116,6 +2158,81 @@ describe("RepoService POST /git/receive", () => {
       engine,
     );
     expect(await kept()).toEqual({ author: lead, pushers: [lead, null] });
+  });
+
+  it("keeps another's auto-merge when the pusher may land the change, and turns it off past their branches or paths", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    let paths_outside: PathsOutside[] = [];
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside,
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add the thing",
+        })),
+      }),
+    );
+    const claim = await pushClaim(OTHER);
+    /** Push `head` to the proposal, and whether its auto-merge is still on. */
+    const keeps = async (head: string) => {
+      const answer = await push(
+        claim,
+        r.name,
+        [{ ref: "refs/for/main", old: ZERO_OID, new: head }],
+        engine,
+      );
+      expect(answer).toMatchObject({
+        report: { refs: [{ ref: "refs/for/main", ok: true }] },
+      });
+      return sql(r.repoId, (s) => ({
+        head: PullsSql.selectRow(s, 1)?.headOid,
+        on: MergeSql.selectAutoMerge(s, 1) !== null,
+      }));
+    };
+    const arm = () =>
+      sql(r.repoId, (s) => {
+        MergeSql.putAutoMerge(
+          s,
+          1,
+          {
+            enabledBy: { accountId: OWNER_ID, ownerId: null },
+            method: "merge",
+            commitTitle: null,
+            commitMessage: null,
+          },
+          actOf(OWNER_ID),
+          Date.now(),
+        );
+      });
+    await keeps(B);
+    await arm();
+    expect(await keeps(C)).toEqual({ head: C, on: true });
+    r.tenant.refs = ["refs/heads/agent/*"];
+    expect(await keeps(D)).toEqual({ head: D, on: false });
+
+    // A proposal may hold anything, so a path-limited pusher's is judged by what it changes.
+    r.tenant.refs = [];
+    r.tenant.paths = ["docs/"];
+    await arm();
+    paths_outside = [{ ref: "refs/for/main" }];
+    expect(await keeps("e".repeat(40))).toEqual({
+      head: "e".repeat(40),
+      on: true,
+    });
+    paths_outside = [{ ref: "refs/for/main", outside: ["src/x.ts"], count: 1 }];
+    expect(await keeps("f".repeat(40))).toEqual({
+      head: "f".repeat(40),
+      on: false,
+    });
+    // Unread paths count as outside.
+    await arm();
+    paths_outside = [];
+    expect(await keeps("9".repeat(40))).toEqual({
+      head: "9".repeat(40),
+      on: false,
+    });
   });
 
   it("opens a pull request from a push to refs/for/<branch>, titled by the commit, and updates it on the next", async () => {
