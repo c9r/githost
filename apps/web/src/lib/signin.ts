@@ -32,6 +32,8 @@ export const SIGNIN_ERRORS: Record<string, string> = {
   linked_full:
     "You've linked as many sign-in methods as an account may have. Unlink one first.",
   busy: "Too many attempts from here. Wait a minute, then try again.",
+  agent_code:
+    "That agent's sign-in link was used already, has expired, or its session has stopped. Ask for a new one.",
 };
 
 export const errorText = (code: string | null): string | null =>
