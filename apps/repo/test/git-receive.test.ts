@@ -398,6 +398,9 @@ function fakeEngine(
         },
       },
       service: { concat: unused },
+      reader: {
+        uploadPack: () => Promise.reject(new Error("not a reader call")),
+      },
     },
   };
 }
@@ -3881,6 +3884,9 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
         },
       },
       service: { concat: unused },
+      reader: {
+        uploadPack: () => Promise.reject(new Error("not a reader call")),
+      },
     },
   };
 }

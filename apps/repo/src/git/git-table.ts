@@ -25,7 +25,7 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["git"], "fetch")],
     subrequests: 4,
     summary:
-      "A fetch (framed FetchHead → NDJSON FetchLines, then the pack): the directory D1, RepoDomain /git/fetch's plan, then one engine call: EngineService concat of the stored packs, or EngineDomain upload-pack.",
+      "A fetch (framed FetchHead → NDJSON FetchLines, then the pack): the directory D1, RepoDomain /git/fetch's plan, then the engine: EngineService concat of the stored packs (1); or a reader's upload-pack (1), and its second choice when the first is busy (1); or, with no readers or a build too large for one, EngineDomain upload-pack (1).",
   },
   {
     aspect: "git",

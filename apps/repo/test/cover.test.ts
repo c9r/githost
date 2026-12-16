@@ -263,7 +263,7 @@ describe("a clone's cover", () => {
     const old = await (
       await fetchPlan(951, cloneHead(951), false)
     ).json<object>();
-    expect(Object.keys(old)).toEqual(["engine"]);
+    expect(Object.keys(old)).toEqual(["engine", "affinity"]);
     expect(
       await inRepo(951, (c) => CoverSql.selectCoverBuilding(c.sql)?.jobId),
     ).toBe(cover.jobId);
@@ -338,7 +338,7 @@ describe("a clone's cover", () => {
     const after = await (
       await fetchPlan(952, cloneHead(952, [NEXT, BASE]), false)
     ).json<object>();
-    expect(Object.keys(after)).toEqual(["engine"]);
+    expect(Object.keys(after)).toEqual(["engine", "affinity"]);
     await inRepo(952, (c) => {
       expect(CoverSql.selectCoverByJob(c.sql, jobId)?.state).toBe("dropped");
       expect(
@@ -530,6 +530,7 @@ function concatOnly(concats: ConcatRequest[]): EnginePort {
   const no = (): Promise<never> => Promise.reject(new Error("not a concat"));
   return {
     domain: { receivePack: no, uploadPack: no, code: no, importPack: no },
+    reader: { uploadPack: no },
     service: {
       concat: (_, req) => {
         concats.push(req);
