@@ -96,7 +96,7 @@ function fakeTenant(): FakeTenant {
           warnings: [],
         }),
       teamIds: async () => [],
-      expandTeams: async () => [],
+      expandTeams: async () => ({ members: [], next: null }),
       owns: async () => false,
     },
   };

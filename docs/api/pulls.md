@@ -110,12 +110,21 @@ review_requested, review_request_removed, and the issue actions), `issue_comment
 edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `title`, `pull`,
 action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
 "title"}, "participants": [{"login", "reason", "reach"?}]}` (reason: `author`, `assign`, `mention` for
-`@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
-the notify consumer expands it to every member who reads the repository), `comment`,
-`review_requested`, `state_change`; the actor is left out). Every participant and every member of
-a mentioned team is notified, however many: the consumer delivers them in pages of 50 recipients and
-50 of each team's members, in login order, each page a moment after the last. One text mentions at
-most 10 teams.
+`@login` in a body, `team_mention` for `@org/team`, `comment`, `review_requested`, `state_change`;
+the actor is left out).
+
+**Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
+the repository is the organization's and the writer is its member (so a CI job's own token tells none). It counts in an issue's or a pull
+request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
+submitted. An edited body tells only the teams it adds, and an edited comment tells no one. Everyone
+on a team is told: the first 100 people with the write, the rest within moments.
+
+**How many one text tells.** The first 20 people it names, and the first 10 agents and teams written
+as `@owner/name`. A review and its line comments share one limit of 10 teams. A text naming more is
+still posted, and the answer says who wasn't told: REST in `x-githost-not-told` (the first 50 of
+their logins, comma-separated), MCP and the web in words. GraphQL doesn't say. A review also tells at
+most 50 people by name in all, and no answer says who was past that yet. Submitting a pending review
+reports its summary's names, and not its line comments'.
 
 ### Issues
 
@@ -352,11 +361,13 @@ newest commits, `unstable` when a check that isn't required fails, else `clean`.
 
 #### `PATCH /api/v3/repos/:owner/:repo/pulls/:number`
 
-`{"title"?, "body"?, "state"?: "open"|"closed"}` (the author, or triage).
+`{"title"?, "body"?, "state"?: "open"|"closed", "base"?}`: the author or triage; for a new `base`,
+the author or someone with write access. `base` is a branch of this repository, and the pull request has to be open. `422` for
+a branch that doesn't exist, the head's own branch, one already at the head's commit, or one the head has
+another open pull request into.
 
-**Not in this route yet:** a new `base` is `422`, and `draft` is ignored. Change either with MCP's
-`update_pull_request` or on the pull request's page, and the draft state with GraphQL too, as on GitHub
-(`gh pr ready`). Marking one ready lets an auto-merge it was waiting for go ahead. Converting it to a
+**`draft` is ignored here,** as on GitHub: change it with GraphQL (`gh pr ready`), MCP's
+`update_pull_request`, or on the pull request's page. Marking one ready lets an auto-merge it was waiting for go ahead. Converting it to a
 draft turns auto-merge off and takes it out of the merge queue.
 
 **A new base** dismisses every approval: each was given to what the pull request changed on the old one,

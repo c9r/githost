@@ -94,7 +94,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch, and until it's started again it can only read
   and save its work; **`retire_agent`** ends the agent for
-  good. Stop it first: retiring doesn't end a session that's running.
+  good, and its session with it, once its work is kept the same way.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US

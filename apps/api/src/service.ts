@@ -1230,6 +1230,22 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await CiOps.postWorkflowDispatch(call, b, c, tail[2]);
     }
     if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "workflows" &&
+      tail[2] !== undefined &&
+      (tail[3] === "enable" || tail[3] === "disable")
+    ) {
+      if (routing.request.method !== "PUT") return notAllowed();
+      return await CiOps.putWorkflowEnabled(
+        call,
+        b,
+        c,
+        tail[2],
+        tail[3] === "enable",
+      );
+    }
+    if (
       tail.length === 3 &&
       tail[0] === "actions" &&
       tail[1] === "permissions" &&

@@ -1426,6 +1426,41 @@ describe("agents' grants", () => {
     ).toBe(404);
   });
 
+  it("holds an agent to its own grant on a repository it administers", async () => {
+    const t = tenantName("person");
+    const path = "/reach/repos/" + String(REPOS.personRepo) + "/grants";
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "admin" },
+    );
+    // The grant as the home holds it, at the version the agent's seal says.
+    const asked = async (grant: Partial<Reach.AgentGrant>): Promise<number> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_i: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql
+            .exec(
+              "UPDATE agent_grants SET limits = ? WHERE account_id = ? RETURNING account_id",
+              JSON.stringify({ ...AGENT_GRANT, ...grant }),
+              A.agent,
+            )
+            .toArray();
+        },
+      );
+      return (await call(t, "GET", path, as("agent"))).status;
+    };
+    const administration = { administration: "write" } as const;
+    expect({
+      lacking: await asked({}),
+      allowed: await asked({ scopes: administration }),
+      elsewhere: await asked({ scopes: administration, repos: [1] }),
+      expired: await asked({ scopes: administration, expiresAt: 1 }),
+    }).toEqual({ lacking: 403, allowed: 200, elsewhere: 404, expired: 401 });
+  });
+
   it("answers 404 for an account that isn't an agent homed there", async () => {
     const res = await call(
       tenantName("person"),
@@ -2806,6 +2841,22 @@ describe("lists", () => {
 
 describe("team slugs", () => {
   beforeEach(buildWorld);
+
+  it("lets an owner rename a team, and no other member", async () => {
+    const o = tenantName("org");
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const path = "/reach/teams/" + String(Reflect.get(Object(team), "teamId"));
+    const renamed = { slug: "core", name: "Mine now" };
+    expect((await call(o, "PUT", path, as("member"), renamed)).status).toBe(
+      403,
+    );
+    expect((await call(o, "PUT", path, as("person"), renamed)).status).toBe(
+      200,
+    );
+  });
 
   it("resolves slugs to the org's team ids, leaves out unknown ones, and refuses past 100", async () => {
     const o = tenantName("org");
@@ -7094,24 +7145,19 @@ describe("team mentions, expanded live", () => {
     return String(Reflect.get(Object(made), "teamId"));
   }
 
+  const expand = (slugs: readonly string[], actorId: number, after?: number) =>
+    ok(t(), "POST", "/reach/teams/expand", notify, {
+      slugs,
+      actorId,
+      ...(after === undefined ? {} : { after }),
+    });
+
   it("answers a team's members as they stand, a member who just joined included", async () => {
     const core = await team("core");
     await team("empty");
-    expect(
-      await ok(t(), "POST", "/reach/teams/expand", notify, {
-        slugs: ["core", "empty", "nobody"],
-        actorId: A.person,
-      }),
-    ).toEqual({
-      teams: [
-        { slug: "core", teamId: Number(core), members: [], truncated: false },
-        {
-          slug: "empty",
-          teamId: Number(core) + 1,
-          members: [],
-          truncated: false,
-        },
-      ],
+    expect(await expand(["core", "empty", "nobody"], A.person)).toEqual({
+      members: [],
+      next: null,
     });
     // Joined, then mentioned at once: the next expansion has them, with nothing to wait for.
     await ok(
@@ -7120,64 +7166,50 @@ describe("team mentions, expanded live", () => {
       "/reach/teams/" + core + "/members/" + String(A.member),
       as("person"),
     );
-    expect(
-      await ok(t(), "POST", "/reach/teams/expand", notify, {
-        slugs: ["core"],
-        actorId: A.member,
-      }),
-    ).toEqual({
-      teams: [
-        {
-          slug: "core",
-          teamId: Number(core),
-          members: [A.member],
-          truncated: false,
-        },
-      ],
+    expect(await expand(["core"], A.member)).toEqual({
+      members: [A.member],
+      next: null,
     });
     // Someone outside the org mentions no team (main's readersOf).
-    expect(
-      await ok(t(), "POST", "/reach/teams/expand", notify, {
-        slugs: ["core"],
-        actorId: A.stranger,
-      }),
-    ).toEqual({ teams: [] });
+    expect(await expand(["core"], A.stranger)).toEqual({
+      members: [],
+      next: null,
+    });
   });
 
-  it("answers at most 50 members a team, truncated, and refuses more than 10 teams", async () => {
+  it("answers whom the teams hold between them, 100 a page and each once, and refuses more than 10 teams", async () => {
     const big = await team("big");
-    // 101 members, written directly: the routes would take 202 calls to make them.
+    const also = await team("also");
+    // Written directly: the routes would take hundreds of calls to make them.
     await runInDurableObject(
       env.TenantDomain.getByName(t()),
       (_i: unknown, state: DurableObjectState) => {
-        for (let i = 1; i <= 101; i++) {
+        const join = (id: string, account: number) =>
+          state.storage.sql.exec(
+            "INSERT INTO team_members (team_id, account_id) VALUES (?, ?)",
+            Number(id),
+            account,
+          );
+        for (let i = 1; i <= 200; i++) {
           state.storage.sql.exec(
             "INSERT INTO members (account_id, role) VALUES (?, 'member')",
             9000 + i,
           );
-          state.storage.sql.exec(
-            "INSERT INTO team_members (team_id, account_id) VALUES (?, ?)",
-            Number(big),
-            9000 + i,
-          );
+          if (i <= 150) join(big, 9000 + i);
+          if (i > 90) join(also, 9000 + i);
         }
       },
     );
-    const answer: unknown = await ok(
-      t(),
-      "POST",
-      "/reach/teams/expand",
-      notify,
-      {
-        slugs: ["big"],
-        actorId: A.person,
-      },
-    );
-    const teams: unknown = Reflect.get(Object(answer), "teams");
-    if (!Array.isArray(teams)) throw new Error("not an expansion");
-    const only: unknown = teams[0];
-    expect(only).toMatchObject({ slug: "big", truncated: true });
-    expect(Reflect.get(Object(only), "members")).toHaveLength(50);
+    const ids = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => 9000 + from + i);
+    expect(await expand(["big", "also"], A.person)).toEqual({
+      members: ids(1, 100),
+      next: 9100,
+    });
+    expect(await expand(["big", "also"], A.person, 9100)).toEqual({
+      members: ids(101, 200),
+      next: null,
+    });
     const tooMany = await call(t(), "POST", "/reach/teams/expand", notify, {
       slugs: Array.from({ length: 11 }, (_, i) => "t" + String(i)),
       actorId: A.person,
