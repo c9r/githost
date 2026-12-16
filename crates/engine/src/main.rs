@@ -1971,6 +1971,8 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let in_live = |id: &gix::oid| live_idx.iter().any(|i| i.lookup(id).is_some());
             for id in &found.refs {
                 if idx.lookup(id).is_none() && !in_listed(id) {
+                    // Said with what there was to find it in: the pusher sees only the id.
+                    eprintln!("receive {repo}: missing object {id}: not among the pack's {} objects, nor in {} of {} listed packs", idx.num_objects(), live_idx.len(), r.packs.len());
                     return Err(format!("missing object {id}").into());
                 }
             }
@@ -3293,8 +3295,14 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
     } else {
         Vec::new()
     };
+    let wants = parse_oids(&parsed.wants);
+    // git's own refusal, while it can still be one: past the headers a failure only cuts the body.
+    // Every pack the request lists is here (ensure_packs), so what isn't found isn't stored.
+    if let Some(id) = wants.iter().find(|id| !db.exists(*id)) {
+        return refuse(req, &format!("upload-pack: not our ref {id}"));
+    }
     let spec = FetchSpec {
-        wants: parse_oids(&parsed.wants),
+        wants,
         common: parse_oids(&parsed.haves).into_iter().filter(|id| db.exists(id)).collect(),
         client_shallow: parse_oids(&parsed.shallow).into_iter().collect(),
         deepen,
@@ -3396,7 +3404,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         socket,
         "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
     );
-    let mut out = std::io::BufWriter::with_capacity(1 << 16, Chunked(socket));
+    let mut out = Chunked::buffered(socket);
     let sent = started
         .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })
         .and_then(|()| Ok(out.write_all(&head)?))
@@ -3404,18 +3412,32 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
         .and_then(|()| Ok(out.flush()?));
     match sent {
-        // The last chunk: only a pack written whole ends the body, so a failure reads as one.
-        Ok(()) => {
-            if let Ok(mut c) = out.into_inner() {
-                c.0.write_all(b"0\r\n\r\n").and_then(|()| c.0.flush()).ok();
-            }
+        Ok(()) => Chunked::end(out, true),
+        Err(e) => {
+            eprintln!("engine: upload-pack {repo}: {e}");
+            Chunked::end(out, false);
         }
-        Err(e) => eprintln!("engine: upload-pack {repo}: {e}"),
     }
 }
 
 /// HTTP/1.1 chunked transfer, each write one chunk, sent at once.
 struct Chunked<W: Write>(W);
+
+impl<W: Write> Chunked<W> {
+    fn buffered(w: W) -> std::io::BufWriter<Self> {
+        std::io::BufWriter::with_capacity(1 << 16, Chunked(w))
+    }
+
+    /// End the body: `whole`, with the last chunk; else with a line that is no chunk's size, which
+    /// the reader takes as a broken body at once. tiny_http keeps the connection open after its
+    /// writer is dropped, so a body that just stopped would leave the reader waiting for ever.
+    fn end(out: std::io::BufWriter<Self>, whole: bool) {
+        if let Ok(mut c) = out.into_inner() {
+            let last: &[u8] = if whole { b"0\r\n\r\n" } else { b"!cut short\r\n\r\n" };
+            c.0.write_all(last).and_then(|()| c.0.flush()).ok();
+        }
+    }
+}
 
 impl<W: Write> Write for Chunked<W> {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
@@ -3552,6 +3574,59 @@ mod drop_merged_tests {
         assert!(!pack.exists(), "the retire it held goes once the request ends");
         drop(client);
         std::fs::remove_dir_all(data).ok();
+    }
+
+    /// One request to upload-pack's port, answered by `serve`: its status, and its body or why
+    /// reading it failed. A body nobody ends would fail the test by the client's own timeout.
+    fn asked(body: &str, serve: impl FnOnce(tiny_http::Request) + Send + 'static) -> (u16, Result<String, String>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/repos/r/upload-pack", server.server_addr().to_ip().unwrap());
+        let (over, until) = std::sync::mpsc::channel::<()>();
+        let serving = thread::spawn(move || {
+            serve(server.recv().unwrap());
+            // As the engine does: the server, and so the connection, outlives the answer.
+            until.recv().ok();
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
+        let started = std::time::Instant::now();
+        let mut res = agent.post(url).send(body.as_bytes()).unwrap();
+        let read = res.body_mut().read_to_string().map_err(|e| e.to_string());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the answer never ended");
+        over.send(()).unwrap();
+        serving.join().unwrap();
+        (res.status().as_u16(), read)
+    }
+
+    /// A want that isn't stored is refused as git does, before the answer's headers: after them, the
+    /// client could only be cut off.
+    #[test]
+    fn a_want_that_isnt_stored_is_refused_before_the_answer_starts() {
+        let data = std::env::temp_dir().join(format!("not-our-ref-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let want = "1".repeat(40);
+        let pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
+        let body = pkt(&format!("want {want} side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
+        let asks = body.clone();
+        let (status, read) = asked(&body, move |req| upload_pack(&cfg, "r", asks.as_bytes(), false, "", None, req));
+        assert_eq!((status, read), (200, Ok(pkt(&format!("ERR upload-pack: not our ref {want}\n")))));
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// A pack that fails while it streams breaks the body, so its reader knows at once; one written
+    /// whole ends it.
+    #[test]
+    fn a_body_cut_short_reads_as_broken_and_never_waits() {
+        for whole in [true, false] {
+            let (status, read) = asked("", move |req| {
+                let mut socket = writer(req);
+                write!(socket, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+                let mut out = Chunked::buffered(socket);
+                out.write_all(b"half a pack").unwrap();
+                Chunked::end(out, whole);
+            });
+            assert_eq!(status, 200);
+            assert_eq!(read.ok(), whole.then(|| "half a pack".to_owned()));
+        }
     }
 
     /// Back-date a file, as one an earlier process left.
