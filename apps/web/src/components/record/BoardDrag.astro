@@ -28,6 +28,16 @@
 ---
 <div id="board-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <script>
+  // A move by the Move menu comes back as a page whose address names its outcome: take that out, so a
+  // reload shows no old flash. The carry of recent moves stays (as after a drag).
+  {
+    const u = new URL(location.href);
+    const outcome = ["moved", "said", "now", "first", "uc", "ur"].filter((k) => u.searchParams.has(k));
+    if (outcome.length > 0) {
+      for (const k of outcome) u.searchParams.delete(k);
+      history.replaceState(history.state, "", u);
+    }
+  }
   const ITEM = "[data-path][data-movable]";
   const LIST = "[data-column]";
   const live = document.getElementById("board-live");
