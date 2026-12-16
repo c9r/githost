@@ -895,6 +895,24 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, layout, filter?, visible_fields?, sort_by?, group_by?, vertical_group_by?}: 201 the view (a writer's): the directory (1), the Project's POST /views (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "As the org's, the owner named by id as GitHub's path does (a login works too): the owner's login and the Project from the directory (2), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
