@@ -28,6 +28,10 @@ const MOST: Readonly<Record<string, number>> = {
   CreateProjectV2: 3,
   // The issue's repository opened (2), its issue read (2).
   GetIssueOrPullRequest: 4,
+  // gh issue view / gh pr view: the repository opened (2), the issue read (2), its Projects
+  // (issueProjectItems: its Repo, the directory's rows, the owner's Tenant) (3).
+  IssueProjectItems: 7,
+  PullRequestProjectItems: 7,
   // The content's repository opened (2), the Project's one write (1).
   AddItem: 3,
   // The Project's one write.
@@ -63,8 +67,33 @@ describe("gh project's GraphQL", () => {
     });
   }
 
-  it("has every operation gh project sent in its catalog", () => {
+  it("has every operation gh project (and gh issue view's Projects) sent in its catalog", () => {
     expect([...seen].sort()).toEqual(Object.keys(MOST).sort());
+  });
+
+  it("answers an issue's items' Status from its Repo, and refuses what only each Project has", () => {
+    const ask = (item: string) => {
+      const { doc, op } = operation(
+        'query{repository(owner:"mona",name:"pin"){issue(number:1){projectItems(first:100){nodes{' +
+          item +
+          "}}}}}",
+      );
+      return planOf(schema, doc, op, {}).errors.map(
+        (e) => e.extensions["type"],
+      );
+    };
+    expect(
+      ask(
+        'id project{id title} status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{optionId name}}',
+      ),
+    ).toEqual([]);
+    expect(ask("content{__typename}")).toContain("RESOURCE_LIMITS_EXCEEDED");
+    expect(ask('fieldValueByName(name:"Due"){__typename}')).toContain(
+      "RESOURCE_LIMITS_EXCEEDED",
+    );
+    expect(ask("project{fields(first:5){nodes{__typename}}}")).toContain(
+      "RESOURCE_LIMITS_EXCEEDED",
+    );
   });
 
   it("refuses a Project's fields read on every Project of a list", () => {
