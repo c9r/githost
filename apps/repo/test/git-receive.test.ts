@@ -23,6 +23,7 @@ import type { SandboxEventInput } from "@githost/hooks/types";
 import * as OverlapOps from "../src/overlap/overlap-ops.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
+import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type {
   CodeAction,
@@ -542,10 +543,48 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => ({
         packs: PacksSql.select(s).length,
-        garbage: s.exec("SELECT key, reason FROM pack_garbage").toArray(),
+        garbage: s.exec("SELECT key FROM pack_garbage").toArray(),
       })),
-    ).toEqual({ packs: 0, garbage: [{ key, reason: "not taken" }] });
+    ).toEqual({ packs: 0, garbage: [{ key }] });
     await env.packs.delete(`packs/${key}`);
+  });
+
+  it("aborts the upload of a push its client left mid-pack when the receive expires", async () => {
+    // RepoService's own abort goes with an invocation its client cancelled: the receive owns the
+    // upload, and its expiry ends it.
+    const r = await repository("private");
+    const key = `${String(r.repoId)}/1-abandoned.pack`;
+    const upload = await env.packs.createMultipartUpload(`packs/${key}`);
+    await upload.uploadPart(1, "a part, then the client went away");
+    await sql(r.repoId, (s) => {
+      PacksSql.insertReceive(s, {
+        id: "abandoned",
+        packKey: key,
+        reservation: "r-abandoned",
+        exp: Date.now(),
+        sealHash: null,
+        startedAt: Date.now(),
+        reserved: 0,
+        uploadId: upload.uploadId,
+      });
+      QueueSql.enqueue(
+        s,
+        { type: "packs/receive-expire", id: "abandoned" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: Date.now() },
+      );
+    });
+    await drain(r.repoId);
+    // An aborted upload takes no more parts.
+    await expect(
+      env.packs
+        .resumeMultipartUpload(`packs/${key}`, upload.uploadId)
+        .uploadPart(9, "probe"),
+    ).rejects.toThrow();
+    expect(
+      await sql(r.repoId, (s) =>
+        s.exec("SELECT key FROM pack_garbage").toArray(),
+      ),
+    ).toEqual([{ key }]);
   });
 
   it("calls the engine again after a cut, a large pack from R2 and a small one from what it holds", async () => {
@@ -565,7 +604,7 @@ describe("RepoService POST /git/receive", () => {
           engine,
           false,
           [],
-          null,
+          pack === LARGE ? null : pack.length,
           undefined,
           pack,
         ),

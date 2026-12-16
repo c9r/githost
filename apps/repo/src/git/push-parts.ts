@@ -131,12 +131,6 @@ export async function writeParts<Part>(
   }
 }
 
-/** R2's bucket, as far as a push's pack uses it. */
-export interface PackBucket<Part> {
-  put(key: string, value: Uint8Array): Promise<unknown>;
-  createMultipartUpload(key: string): Promise<PackUpload<Part>>;
-}
-
 export interface PackUpload<Part> {
   uploadPart(partNumber: number, value: Uint8Array): Promise<Part>;
   complete(parts: Part[]): Promise<unknown>;
@@ -144,34 +138,30 @@ export interface PackUpload<Part> {
 }
 
 /**
- * The pack in `body` written to R2 at `key`: one put when it's within a part, else a multipart
- * upload made at its first part and completed after its last, or aborted when anything fails (R2's
- * lifecycle rule takes one this Worker never got to abort). → its bytes.
+ * The pack in `body` written to `upload` (the receive's, which owns it: its expiry aborts it) in
+ * parts, then completed; aborted here at once when anything fails. → its bytes.
  */
 export async function stagePack<Part>(
-  bucket: PackBucket<Part>,
-  key: string,
+  upload: PackUpload<Part>,
   body: ReadableStream<Uint8Array>,
   most: number,
   pool: BufferPool = partBuffers,
   partSize: number = PUSH_PART,
 ): Promise<number> {
-  let upload: PackUpload<Part> | undefined;
+  let parts1: Part | undefined;
   const sink: PartSink<Part> = {
-    async uploadPart(n, value) {
-      upload ??= await bucket.createMultipartUpload(key);
-      return await upload.uploadPart(n, value);
-    },
-    async whole(value) {
-      await bucket.put(key, value);
+    uploadPart: (n, value) => upload.uploadPart(n, value),
+    // A pack within one part is that one part: the last may be any size.
+    whole: async (value) => {
+      parts1 = await upload.uploadPart(1, value);
     },
   };
   try {
     const { parts, bytes } = await writeParts(body, sink, pool, partSize, most);
-    if (upload !== undefined) await upload.complete(parts);
+    await upload.complete(parts1 === undefined ? parts : [parts1]);
     return bytes;
   } catch (e) {
-    await upload?.abort().catch(() => undefined);
+    await upload.abort().catch(() => undefined);
     throw e;
   }
 }

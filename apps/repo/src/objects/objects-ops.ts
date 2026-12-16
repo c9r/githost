@@ -315,6 +315,7 @@ async function push(
     atomic: true,
     declared: EMPTY_PACK_BYTES,
     hooksOption: null,
+    staged: false,
   });
   if ("overLimit" in opened) throw overLimit(opened.overLimit);
   if ("refused" in opened) return fail(403, "forbidden", opened.message);

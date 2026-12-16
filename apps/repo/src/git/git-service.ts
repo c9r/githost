@@ -47,7 +47,6 @@ import {
 import type {
   ConcatRequest,
   ReceiveAnswer,
-  ReceiveHead,
   TipPaths,
 } from "@githost/engine/contract";
 import { CHANGED_MAX } from "../watches/watches.ts";
@@ -332,13 +331,16 @@ async function postReceive(
       atomic,
       declared: head.declared,
       hooksOption: hooksOption(head.options.pushOptions),
+      // A pack past MAX_DIRECT, or of a length git didn't say (it chunks a body past 1 MiB), goes to
+      // R2 first, to an upload start makes and the receive owns.
+      staged: head.declared === null || head.declared > MAX_DIRECT,
     })
   ).json<ReceiveStarted>();
   if ("refused" in started) return answer([line(started)]);
   if ("report" in started)
     return answer([line({ report: inOrder(head.commands, started.report) })]);
   const s = started.started;
-  const engineAnswer = await received(env, engine, s.engine, rest);
+  const engineAnswer = await received(env, engine, s, rest);
   const verdict =
     engineAnswer === STALLED ? null : await judgePush(hooks, s, engineAnswer);
   const committed = await (
@@ -384,36 +386,52 @@ async function postReceive(
  * sent its pack nothing short of losing R2 loses it. `staged`: the pack is in R2 whatever the
  * engine answered, which the commit garbages unless it lists it.
  */
+/** Start's receive, open. */
+type Started = Extract<ReceiveStarted, { started: unknown }>["started"];
+
 async function received(
   env: Env,
   engine: EnginePort,
-  head: ReceiveHead,
+  s: Started,
   pack: ReadableStream<Uint8Array>,
 ): Promise<(ReceiveAnswer & { staged: boolean }) | typeof STALLED> {
+  const head = s.engine;
+  const staged = s.uploadId !== null;
   // Held to progress, not to a total time (main's push-deadline.ts): each chunk re-arms the watch.
   // A client that stops sending ends the push, and no ref moves.
-  const held = await watched(
-    pack,
-    (body) => peek(body, MAX_DIRECT),
-    ENGINE_STALL_MS,
-  );
-  if (held === STALLED) return STALLED;
-  const staged = !held.ended;
+  let held: Uint8Array = new Uint8Array(0);
   if (staged) {
-    const written = await watched(
-      held.rest,
+    const upload = env.packs.resumeMultipartUpload(
       // Where the engine's egress reads it: a pack's R2 key is `packs/<key>` (engine packstore.ts).
-      (body) =>
-        stagePack(env.packs, `packs/${head.key}`, body, MAX_STAGED_BYTES),
+      `packs/${head.key}`,
+      s.uploadId,
+    );
+    const written = await watched(
+      pack,
+      (body) => stagePack(upload, body, MAX_STAGED_BYTES),
       ENGINE_STALL_MS,
     );
     if (written === STALLED) return STALLED;
+  } else {
+    const read = await watched(
+      pack,
+      (body) => peek(body, MAX_DIRECT),
+      ENGINE_STALL_MS,
+    );
+    if (read === STALLED) return STALLED;
+    // Longer than git said: the git Worker counts the body against its declared length, so never.
+    if (!read.ended)
+      throw new HttpError({
+        status: 400,
+        message: "The pack is longer than its declared length",
+      });
+    held = read.head;
   }
   const call = { ...head, stored: staged };
   for (let attempt = 1; ; attempt++) {
     try {
       const answer = await watched(
-        bytesBody(staged ? new Uint8Array(0) : held.head),
+        bytesBody(held),
         (body) =>
           engine.domain.receivePack(
             { EngineDomain: env.EngineDomain },

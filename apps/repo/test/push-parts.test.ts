@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BufferPool,
-  type PackBucket,
+  type PackUpload,
   type PartSink,
   peek,
   stagePack,
@@ -127,64 +127,40 @@ describe("writeParts", () => {
 });
 
 describe("stagePack", () => {
-  /** A bucket that records its calls, and fails part `failPart`. */
-  function bucket(failPart = 0): PackBucket<number> & { calls: string[] } {
+  /** An upload that records its calls, and fails part `failPart`. */
+  function upload(failPart = 0): PackUpload<number> & { calls: string[] } {
     const calls: string[] = [];
     return {
       calls,
-      put(key, value) {
-        calls.push(`put ${key} ${String(value.byteLength)}`);
+      uploadPart(n, value) {
+        calls.push(`part ${String(n)} ${String(value.byteLength)}`);
+        return n === failPart
+          ? Promise.reject(new Error("part failed"))
+          : Promise.resolve(n);
+      },
+      complete(parts) {
+        calls.push(`complete ${parts.join(",")}`);
         return Promise.resolve();
       },
-      createMultipartUpload(key) {
-        calls.push(`create ${key}`);
-        return Promise.resolve({
-          uploadPart(n, value) {
-            calls.push(`part ${String(n)} ${String(value.byteLength)}`);
-            return n === failPart
-              ? Promise.reject(new Error("part failed"))
-              : Promise.resolve(n);
-          },
-          complete(parts) {
-            calls.push(`complete ${parts.join(",")}`);
-            return Promise.resolve();
-          },
-          abort() {
-            calls.push("abort");
-            return Promise.resolve();
-          },
-        });
+      abort() {
+        calls.push("abort");
+        return Promise.resolve();
       },
     };
   }
 
-  it("puts a pack within one part whole, with no upload", async () => {
-    const b = bucket();
-    const n = await stagePack(
-      b,
-      "k",
-      body(7, 3),
-      100,
-      new BufferPool(10, 1),
-      10,
-    );
+  it("writes a pack within one part as that one part", async () => {
+    const u = upload();
+    const n = await stagePack(u, body(7, 3), 100, new BufferPool(10, 1), 10);
     expect(n).toBe(7);
-    expect(b.calls).toEqual(["put k 7"]);
+    expect(u.calls).toEqual(["part 1 7", "complete 1"]);
   });
 
-  it("uploads a larger one in parts and completes it", async () => {
-    const b = bucket();
-    const n = await stagePack(
-      b,
-      "k",
-      body(25, 4),
-      100,
-      new BufferPool(10, 1),
-      10,
-    );
+  it("writes a larger one in parts and completes it", async () => {
+    const u = upload();
+    const n = await stagePack(u, body(25, 4), 100, new BufferPool(10, 1), 10);
     expect(n).toBe(25);
-    expect(b.calls).toEqual([
-      "create k",
+    expect(u.calls).toEqual([
       "part 1 10",
       "part 2 10",
       "part 3 5",
@@ -193,12 +169,12 @@ describe("stagePack", () => {
   });
 
   it("aborts the upload when a part fails, its buffer back", async () => {
-    const b = bucket(2);
+    const u = upload(2);
     const pool = new BufferPool(10, 2);
-    await expect(stagePack(b, "k", body(25, 4), 100, pool, 10)).rejects.toThrow(
+    await expect(stagePack(u, body(25, 4), 100, pool, 10)).rejects.toThrow(
       "part failed",
     );
-    expect(b.calls.at(-1)).toBe("abort");
+    expect(u.calls.at(-1)).toBe("abort");
     expect(pool.available()).toBe(2);
   });
 });

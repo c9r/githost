@@ -209,6 +209,8 @@ function parseReceiveStart(body: unknown): ReceiveStart {
       body.hooksOption === undefined
         ? null
         : nullableStr(body.hooksOption, "hooksOption"),
+    // Absent from an older RepoService: the engine stores the pack.
+    staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };
 }
 

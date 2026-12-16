@@ -281,6 +281,11 @@ starts that fails or is abandoned. Each one has an owner that ends it:
 - **A CI artifact's or cache entry's upload** belongs to its row. `ci/abandon-artifact` or
   `ci/abandon-cache` is queued when it's reserved, and aborts the upload once every claim of the job
   that could finish it is dead (`apps/repo/src/ci/`).
+- **A push's upload** belongs to its receive in the repository's RepoDomain. A pack over 256 KiB, or
+  one whose length git didn't send, goes to R2 before the engine reads it (program
+  `notebooks/push-via-r2.md`). The receive's start makes the upload and records it. RepoService aborts it
+  when a write fails, and the receive's expiry aborts it when the client went away mid-pack
+  (`apps/repo/src/packs/packs-actor.ts`).
 - **A fetch stores nothing.** The engine streams its pack, and EngineEgress refuses a fetch pack's
   key.
 

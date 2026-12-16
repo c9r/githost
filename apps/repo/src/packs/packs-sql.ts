@@ -19,6 +19,7 @@ import migration0008 from "../../migrations/packs/0008-hidden.sql";
 import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
 import migration0010 from "../../migrations/packs/0010-covers.sql";
 import migration0011 from "../../migrations/packs/0011-reach.sql";
+import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -39,6 +40,12 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 9, name: "commit-removals", sql: migration0009 },
   { aspect: "packs", version: 10, name: "covers", sql: migration0010 },
   { aspect: "packs", version: 11, name: "reach", sql: migration0011 },
+  {
+    aspect: "packs",
+    version: 12,
+    name: "receive-upload",
+    sql: migration0012,
+  },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -123,6 +130,8 @@ interface ReceiveVal {
   readonly reserved?: number | null;
   /** The packs listed when it opened (a push's, an import's): what its count was made against (Overlap). */
   readonly listed?: readonly string[] | undefined;
+  /** The multipart upload of its pack that it owns (push-via-r2.md); absent or null: none. */
+  readonly uploadId?: string | null | undefined;
 }
 
 type PackRow = {
@@ -146,6 +155,7 @@ type ReceiveRow = {
   readonly started_at: number | null;
   readonly reserved: number | null;
   readonly listed: string | null;
+  readonly upload_id: string | null;
 };
 
 const split = (s: string): string[] => (s === "" ? [] : s.split(","));
@@ -376,6 +386,19 @@ function selectGarbageOldest(sql: SqlStorage): number | undefined {
 }
 
 /** Garbage deleted from R2 (or handed to the network's ledger): its rows go. */
+/** Whether `key` is a pack's, or garbage already: either way something names it. */
+function isRecorded(sql: SqlStorage, key: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM packs WHERE key = ? UNION ALL SELECT 1 FROM pack_garbage WHERE key = ? LIMIT 1",
+        key,
+        key,
+      )
+      .toArray().length > 0
+  );
+}
+
 function deleteGarbage(sql: SqlStorage, keys: readonly string[]): void {
   for (const key of keys)
     sql.exec("DELETE FROM pack_garbage WHERE key = ?", key);
@@ -405,8 +428,8 @@ function setCount(sql: SqlStorage, name: string, n: number): void {
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
   sql.exec(
-    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed, upload_id) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     r.id,
     r.packKey,
     r.reservation,
@@ -415,6 +438,7 @@ function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
     r.startedAt,
     r.reserved ?? null,
     r.listed === undefined ? null : r.listed.join(","),
+    r.uploadId ?? null,
   );
 }
 
@@ -441,7 +465,7 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
   const [row] = sql
     .exec<ReceiveRow>(
       "DELETE FROM receives WHERE id = ? " +
-        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed",
+        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed, upload_id",
       id,
     )
     .toArray();
@@ -456,6 +480,7 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
         startedAt: row.started_at ?? 0,
         reserved: row.reserved,
         listed: row.listed === null ? undefined : split(row.listed),
+        uploadId: row.upload_id,
       };
 }
 
@@ -1550,6 +1575,7 @@ export {
   selectCollectable,
   selectGarbageOldest,
   deleteGarbage,
+  isRecorded,
   selectCount,
   setCount,
   bumpCacheEpoch,

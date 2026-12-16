@@ -81,6 +81,11 @@ interface ReceiveStart {
   readonly declared: number | null;
   /** The push's last `-o githost.hooks=`, null without one: start refuses any but an admin's skip. */
   readonly hooksOption: string | null;
+  /**
+   * The pack goes to R2 before the engine sees it (push-via-r2.md): start makes its multipart upload,
+   * which the receive owns, and answers its id.
+   */
+  readonly staged: boolean;
 }
 
 /**
@@ -95,6 +100,8 @@ type ReceiveStarted =
         readonly id: string;
         /** The payer is past 80% of its plan's storage: said with the push's report. */
         readonly notice?: string | undefined;
+        /** The upload of a staged push's pack, at `packs/<engine.key>`, which the receive owns; null: not staged. */
+        readonly uploadId: string | null;
         /** The engine's call: the commands can() allowed, the grant, the sizing. */
         readonly engine: EngineReceiveHead;
         /** The commands can() refused, reported as they are. */
