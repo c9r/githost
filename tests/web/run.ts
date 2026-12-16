@@ -484,10 +484,18 @@ async function until<T>(
 ): Promise<T> {
   const t = Date.now();
   for (;;) {
-    const v = await f().catch(() => null);
-    if (v !== null && okf(v)) return v;
+    let last: unknown;
+    try {
+      const v = await f();
+      if (okf(v)) return v;
+      last = v;
+    } catch (e) {
+      last = e instanceof Error ? e.message : e;
+    }
     if (Date.now() - t > 15_000)
-      throw new Error(`${what}: not caught up after 15 s`);
+      throw new Error(
+        `${what}: not caught up after 15 s; last saw ${(JSON.stringify(last) ?? "nothing").slice(0, 600)}`,
+      );
     await new Promise((r) => setTimeout(r, 250));
   }
 }
@@ -7904,53 +7912,50 @@ try {
       );
       const inv = await b.post(page, {
         action: "member",
-        login: "critic",
+        login: "hale",
         role: "member",
       });
-      ok(inv, "invite critic");
+      ok(inv, "invite hale");
       expect(
         decodeURIComponent(inv.location!).includes("invited"),
-        `critic isn't invited: ${inv.location}`,
+        `hale isn't invited: ${inv.location}`,
       );
-      // critic accepts guild's invitation with its own token.
-      await api("PATCH", "/api/v3/user/memberships/orgs/guild", {
-        auth: `Bearer ${critic.token}`,
-        body: { state: "active" },
-      });
+      // Only a person joins an organization: hale accepts with their own token.
+      await joinOrg("guild", hale);
       ok(
         await b.post(page, {
           action: "member",
-          login: "critic",
+          login: "hale",
           role: "owner",
         }),
-        "make critic an owner",
+        "make hale an owner",
       );
       const people =
         (await b.get(page)).html
           .split('id="people-h"')[1]
           ?.split('id="teams-h"')[0] ?? "";
-      const row = people.split("<li").find((l) => l.includes(">critic<")) ?? "";
+      const row = people.split("<li").find((l) => l.includes(">hale<")) ?? "";
       expect(
         row.includes(">owner<") && row.includes("Make member"),
-        "critic isn't listed as an owner",
+        "hale isn't listed as an owner",
       );
       expect(
-        (
-          await b.get(`${page}?confirm=remove-member&login=critic`)
-        ).html.includes("Yes, remove them"),
+        (await b.get(`${page}?confirm=remove-member&login=hale`)).html.includes(
+          "Yes, remove them",
+        ),
         "no confirmation",
       );
       ok(
-        await b.post(page, { action: "remove-member", login: "critic" }),
-        "remove critic",
+        await b.post(page, { action: "remove-member", login: "hale" }),
+        "remove hale",
       );
       expect(
         !(
           (await b.get(page)).html
             .split('id="people-h"')[1]
             ?.split('id="teams-h"')[0] ?? ""
-        ).includes(">critic<"),
-        "critic is still a member",
+        ).includes(">hale<"),
+        "hale is still a member",
       );
       const t = await b.post(page, { action: "team", name: "reviewers" });
       ok(t, "create a team");
@@ -8287,26 +8292,11 @@ try {
         "still revoked after a restore",
       );
       // A member sees the list, read-only, and can't change it.
-      const member = await api<Principal>("POST", "/acceptance/agents", {
-        body: { name: "guild-reader" },
-      });
-      await api("PUT", "/api/admin/orgs/guild/members/guild-reader", {
+      await api("PUT", "/api/admin/orgs/guild/members/hale", {
         body: { role: "member" },
       });
-      await api("PATCH", "/api/v3/user/memberships/orgs/guild", {
-        auth: `Bearer ${member.token}`,
-        body: { state: "active" },
-      });
-      const mb = browser();
-      expect(
-        (
-          await mb.post("/signin", {
-            name: "guild-reader",
-            token: member.token,
-          })
-        ).status === 303,
-        "guild-reader can't sign in",
-      );
+      await joinOrg("guild", hale);
+      const mb = hb;
       const seen = await mb.get(page);
       expect(
         seen.status === 200 && seen.html.includes(">guild/guild-triage<"),
@@ -8356,7 +8346,7 @@ try {
       );
       v = await audit(page, seen.html);
       expect(v.length === 0, v.join("\n    "));
-      await api("DELETE", "/api/orgs/guild/members/guild-reader");
+      await api("DELETE", "/api/orgs/guild/members/hale");
       // An outsider: no tab, and a 404.
       const ob = browser();
       await ob.post("/signin", {

@@ -264,6 +264,26 @@ export async function countSubrequests(base: string): Promise<Count> {
   return { invocations, over, waived, unrouted, unreached };
 }
 
+/**
+ * Wait until no alarm has run for half a second on the counting serve at `base`, or ten seconds. A
+ * test that writes just after a push (whose CI dispatch an alarm sends) waits first, so the trace
+ * doesn't count the alarm's calls against its request (see WAIVERS) and the bound stays strict.
+ */
+export async function alarmsQuiet(base: string): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    const { invocations } = await countSubrequests(base);
+    const since = Date.now() - 500;
+    if (
+      !invocations.some(
+        (i) => i.name === "alarm" && (i.end === null || i.end > since),
+      )
+    )
+      return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 /** Rows of the collector's answer: `{result: {columns, rows}}`. */
 function rowsOf(body: unknown):
   | {
