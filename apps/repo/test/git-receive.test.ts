@@ -12,7 +12,6 @@ import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type * as Inbox from "../src/inbox/inbox.ts";
-import { HttpError } from "@githost/lib/http-error";
 import type {
   DurableObjectState,
   DurableObjectStub,
@@ -444,6 +443,21 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
   });
 }
 
+/** `text` in chunks of `size`, as git's chunked body comes. */
+function chunked(text: string, size: number): ReadableStream<Uint8Array> {
+  const bytes = encoder.encode(text);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (at >= bytes.byteLength) c.close();
+      else {
+        c.enqueue(bytes.slice(at, at + size));
+        at += size;
+      }
+    },
+  });
+}
+
 async function push(
   claim: string,
   name: string,
@@ -492,6 +506,11 @@ describe("RepoService POST /git/receive", () => {
   // push-via-r2.md: a pack past MAX_DIRECT (256 KiB) is written to R2 at the receive's key before
   // the engine sees it, and every call of the engine after that can be made again.
   const LARGE = "P".repeat(300 * 1024);
+  // Past a 5 MiB part, and every 8 bytes its own (its offset in base 36): a byte lost, doubled or
+  // moved, at the prefix MAX_DIRECT read or at a part's edge, shows in the compare.
+  const PATTERNED = Array.from({ length: (6 * 1024 * 1024) / 8 }, (_, i) =>
+    i.toString(36).padStart(8, "0"),
+  ).join("");
 
   it("writes a large pack to R2 first, and the engine reads it from there", async () => {
     const r = await repository("private");
@@ -506,7 +525,7 @@ describe("RepoService POST /git/receive", () => {
         [],
         null,
         undefined,
-        LARGE,
+        PATTERNED,
       ),
     ).toEqual({
       report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
@@ -517,7 +536,10 @@ describe("RepoService POST /git/receive", () => {
       pack: "",
     });
     const key = call?.head.key ?? "";
-    expect(await (await env.packs.get(`packs/${key}`))?.text()).toBe(LARGE);
+    expect(
+      (await (await env.packs.get(`packs/${key}`))?.text()) === PATTERNED,
+      "the R2 object is the pack, byte for byte",
+    ).toBe(true);
     expect(
       await sql(r.repoId, (s) => ({
         packs: PacksSql.select(s).map((p) => p.key),
@@ -605,12 +627,14 @@ describe("RepoService POST /git/receive", () => {
       engine,
       s.engine,
       () => Promise.resolve("unknown" as const),
-      streamOf(LARGE),
+      chunked(PATTERNED, 64 * 1024),
     );
     expect(answer).toMatchObject({ staged: false, stored: true });
+    expect(calls.map((c) => c.head.stored)).toEqual([false]);
     expect(
-      calls.map((c) => ({ stored: c.head.stored, length: c.pack.length })),
-    ).toEqual([{ stored: false, length: LARGE.length }]);
+      calls[0]?.pack === PATTERNED,
+      "the engine got the pack, byte for byte",
+    ).toBe(true);
     expect(await env.packs.head(`packs/${s.engine.key}`)).toBeNull();
   });
 
