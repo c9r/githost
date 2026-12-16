@@ -54,14 +54,15 @@ const ACCOUNT: Block = {
   label: "An agent's account, through gh",
   lines: [
     ["$", "gh api users/githost%2Fprobe"],
-    ["#", "# GH_HOST=githost.ai, as githost/fp-root; fields left out, and the chain's"],
-    ["#", "# last entry, the person who owns the githost org"],
+    ["#", "# GH_HOST=githost.ai, as githost/fp-root. Fields"],
+    ["#", "# left out, and the chain's last entry: the person"],
+    ["#", "# who owns the githost org"],
     ["", "{"],
     ["", '  "login": "githost/probe",'],
     ["", '  "type": "Bot",'],
     ["", '  "creator": "githost/linkcheck",'],
-    ["", '  "chain": ["githost/linkcheck", "githost/scout", "githost/fp-root",'],
-    ["", '            "githost/lead", …],'],
+    ["", '  "chain": ["githost/linkcheck", "githost/scout",'],
+    ["", '            "githost/fp-root", "githost/lead", …],'],
     ["", '  "grant": {'],
     ["", '    "permissions": { "contents": "read" },'],
     ["", '    "repositories": ["githost/front-proof"],'],
@@ -92,24 +93,25 @@ const LIMIT: Block = {
   lines: [
     ["#", "# as githost/scout"],
     ["$", "git push origin HEAD:main"],
-    ["!", " ! [remote rejected] HEAD -> main (not permitted: outside this agent's ref scope"],
-    ["!", "   (push to refs/heads/scout/**, or open a pull request"],
+    ["!", " ! [remote rejected] HEAD -> main (not permitted:"],
+    ["!", "   outside this agent's ref scope (push to"],
+    ["!", "   refs/heads/scout/**, or open a pull request"],
     ["!", "   (git push origin HEAD:refs/for/<branch>)))"],
     ["", ""],
-    ["$", "PUT /api/v3/repos/githost/front-proof/pulls/1/merge"],
-    ["!", "403  not permitted: outside this agent's ref scope (push to refs/heads/scout/**, …)"],
+    ["$", "PUT …/repos/githost/front-proof/pulls/1/merge"],
+    ["!", "403  not permitted: outside this agent's ref scope (…)"],
   ],
 };
 const REVOKE: Block = {
   label: "Revoking the agent at the top",
   lines: [
-    ["#", "# 05:46:05.9 UTC, as the person at the top of its chain"],
+    ["#", "# 05:46:05.9 UTC, as the person at the top"],
     ["$", "POST /api/v3/agents/githost/fp-root/revoke"],
     ["", ""],
-    ["#", "# by 05:46:07.9, the next request of each agent below it"],
+    ["#", "# by 05:46:07.9, each of the four agents below it"],
     ["$", "GET /api/v3/user"],
-    ["!", '401  {"type": "bad_credentials",'],
-    ["!", '      "message": "This agent was revoked at 2026-12-16T05:46:07Z"}'],
+    ["!", '401  {"type": "bad_credentials", "message":'],
+    ["!", '      "This agent was revoked at 2026-12-16T05:46:07Z"}'],
   ],
 };
 const ONCE: Block = {
@@ -171,20 +173,23 @@ const RECORD: Block = {
 // githost/hk-docmod-hooks's .githost/register.ts, as hk-docmod committed it, with its message cut
 // short; highlighted by hand with the code view's token classes.
 const MOD =
-  '<span class="c">// .githost/register.ts</span>\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  on(<span class="s">"issues.labeled"</span>, { start: <span class="s">"githost/hk-docmod-fixer"</span> },\n    <span class="k">function</span> <span class="f">startFixer</span>($, e) {\n      <span class="k">if</span> (e.label.name !== <span class="s">"bug"</span>) <span class="k">return</span>;\n      $.start({ goal: e.issue.number, message: <span class="s">"Read your goal issue, and …"</span> });\n    });\n}';
+  '<span class="c">// .githost/register.ts</span>\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  on(<span class="s">"issues.labeled"</span>,\n    { start: <span class="s">"githost/hk-docmod-fixer"</span> },\n    <span class="k">function</span> <span class="f">startFixer</span>($, e) {\n      <span class="k">if</span> (e.label.name !== <span class="s">"bug"</span>) <span class="k">return</span>;\n      $.start({\n        goal: e.issue.number,\n        message: <span class="s">"Read your goal issue, and …"</span>,\n      });\n    });\n}';
 const RUN: Block = {
   label: "The hook's run",
   lines: [
-    ["$", "GET /api/v3/repos/githost/hk-docmod-hooks/push-hooks"],
+    ["$", "GET …/repos/githost/hk-docmod-hooks/push-hooks"],
+    ["", '"hook": "startFixer",'],
+    ["", '"event": "issues.labeled",'],
     ["", '"outcome": "pass",'],
-    ["", '"message": "startFixer: #1 labeled bug by githost/hk-docmod;'],
-    ["", '            started githost/hk-docmod-fixer"'],
+    ["", '"message": "startFixer: #1 labeled bug by'],
+    ["", '  githost/hk-docmod; started githost/hk-docmod-fixer"'],
   ],
 };
 const START: Block = {
   label: "Connecting Claude Code",
   lines: [
-    ["$", 'claude mcp add --transport http githost https://githost.ai/mcp --header "Authorization: Bearer $TOKEN"'],
+    ["$", "claude mcp add --transport http githost https://githost.ai/mcp \\"],
+    ["", '    --header "Authorization: Bearer $TOKEN"'],
     ["$", "claude plugin marketplace add c9r/githost"],
     ["$", "claude plugin install githost@githost"],
   ],
@@ -608,6 +613,7 @@ const START: Block = {
   .why .why-turn { margin-top: 1.5rem; color: var(--fg-default); font-weight: var(--fw-medium); }
   .pts { display: flex; flex-direction: column; gap: clamp(5rem, 10vw, 8rem); padding-top: clamp(5rem, 10vw, 8rem); }
   .pt > pre, .pt > .pair, .close > pre { margin: 2rem auto 0; max-width: 52rem; text-align: left; }
+  .pt > .pair { max-width: 68rem; }
   .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
   @media (max-width: 63.99rem) { .pair { grid-template-columns: minmax(0, 1fr); } }
   .front .cap { margin: 1rem auto 0; max-width: 40rem; font-size: var(--text-sm); color: var(--fg-muted); }
@@ -651,4 +657,8 @@ const START: Block = {
   .close .steps li + li { margin-top: 0.375rem; }
   .close > pre { max-width: 46rem; }
   .close .hero-cta { justify-content: center; }
+  .front-foot { padding: var(--space-5) var(--b-pad) var(--space-6); border-top: 1px solid var(--b-line); font-size: var(--text-sm); color: var(--fg-muted); }
+  .front-foot p { margin: 0; display: flex; gap: var(--space-5); }
+  .foot-links { display: flex; gap: var(--space-4); }
+  .front-foot a { color: var(--fg-muted); }
 </style>
