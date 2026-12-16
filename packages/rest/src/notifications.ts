@@ -169,6 +169,7 @@ async function threadPage(
     // A thread whose repository has left the directory (a deletion in flight) is left out.
     items: answer.threads.flatMap((t) => shapeThread(deps, t, names) ?? []),
     next: answer.next === null ? null : cursorOf("threads", answer.next),
+    ...(answer.withheld === undefined ? {} : { withheld: answer.withheld }),
   };
 }
 
@@ -352,6 +353,8 @@ export async function countNotifications(deps: Deps): Promise<CountAnswer> {
 /** What the agents' channel answers: one delivery of lines, or null when nothing's ready. */
 export interface DeliveryAnswer {
   readonly delivery: ReturnType<typeof deliveryShape>;
+  /** What the caller's token or grant keeps from it; absent when nothing is. */
+  readonly withheld?: readonly string[];
 }
 
 /**
@@ -377,6 +380,7 @@ export async function namedDelivery(
       },
       people: (id) => names.accounts.get(id),
     }),
+    ...(taken.withheld === undefined ? {} : { withheld: taken.withheld }),
   };
 }
 

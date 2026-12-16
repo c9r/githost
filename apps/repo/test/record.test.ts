@@ -208,7 +208,6 @@ function push(
         act: actOf(1),
         reason: "push",
         session: null,
-        chain: [],
       },
       at,
       true,
@@ -793,7 +792,6 @@ describe("record: whom a diff tells", () => {
           act: actOf(11),
           reason: "push",
           session: null,
-          chain: [],
         },
         1,
         T0,
@@ -909,7 +907,6 @@ describe("record: whom a diff tells", () => {
           act: actOf(11),
           reason: "push",
           session: null,
-          chain: [],
         },
         1,
         T0,
@@ -2109,7 +2106,8 @@ describe("record: the board, similar issues, and decision files", () => {
       // Open again: Dave did it, so isn't told it's asked of them.
       both,
     ]);
-    const passedOn = [21, "Your reader opens the SQLite file.", null];
+    // Why the first answer reached them isn't said again of the next.
+    const passedOn = [21, null, null];
     expect(out.after).toEqual([
       null,
       [
@@ -3622,6 +3620,7 @@ describe("record: who pushed a decision's deciding commit", () => {
           reason: "push",
           session: null,
           chain: [7],
+          countsAs: null,
         },
         1,
         T0,

@@ -833,7 +833,7 @@ const replyToDecision: Tool = {
   name: "reply_to_decision",
   title: "Reply to an answer",
   description:
-    "Says something back about a decision's answer, in your own words, beside it on its page, where whoever answered reads it. When you asked: a sentence or two on where you looked for work resting on the old understanding, and what you haven't looked at. When you were told of it: what it changes in your work, or that it changes nothing.",
+    "Says something back about a decision's answer, in your own words, beside it on its page, where whoever answered reads it. When you asked: a sentence or two on where you looked for work resting on the old understanding, naming the repositories, and what you haven't looked at or can't see, such as other repositories and work that isn't pushed. When you were told of it: what it changes in your work, or that it changes nothing.",
   inputSchema: object(
     {
       repo: S.repo,

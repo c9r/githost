@@ -244,6 +244,10 @@ function isIssuers(v: unknown): v is IssuerName[] {
   );
 }
 
+/** A token of an agent since revoked, and what auth says to it. */
+export const REVOKED_TOKEN = "ghp_of-a-revoked-agent";
+export const REVOKED_MESSAGE = "This agent was revoked at 2026-12-15T22:40:04Z";
+
 /** The fake auth's verify: S(mcp, verify) as the caller, the credential in the body. */
 async function fakeVerify(
   s: Sent,
@@ -269,6 +273,11 @@ async function fakeVerify(
     return { status: 400, body: { message: "no body" } };
   const credential: unknown = Reflect.get(body, "credential");
   const aud: unknown = Reflect.get(body, "aud");
+  if (credential === REVOKED_TOKEN)
+    return {
+      status: 401,
+      body: { type: "agent-revoked", message: REVOKED_MESSAGE },
+    };
   const account = accounts.find((a) => a.token === credential);
   if (account === undefined || !isIssuers(aud))
     return {

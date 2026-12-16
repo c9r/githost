@@ -146,7 +146,9 @@ interface Answered extends Answers.Ref {
 
 /**
  * Keep a changed answer and whom the pass tells of it: the asker, and everyone who had been told the
- * one it replaces, about the same work. In the pass's transaction.
+ * one it replaces, about the same work. Why the old one reached them isn't said again: it was about the
+ * old one. Whoever passed that on can say why this one does (AnswersSql.insertTold). In the pass's
+ * transaction.
  */
 function answered(sql: SqlStorage, a: Answered, now: number): void {
   const before = AnswersSql.select(sql, a);
@@ -166,20 +168,20 @@ function answered(sql: SqlStorage, a: Answered, now: number): void {
   if (a.given === undefined) return;
   const tell = (
     accountId: Repo.AccountId,
-    work: Pick<Answers.ToldVal, "number" | "repo" | "why">,
+    work: Pick<Answers.ToldVal, "number" | "repo">,
     reached = true,
   ) =>
     AnswersSql.insertTold(sql, answer, {
       accountId,
       number: work.number,
       repo: work.repo,
-      why: work.why,
+      why: null,
       byId: null,
       reached,
       at: now,
     });
   if (a.askerId !== null)
-    tell(a.askerId, { number: null, repo: null, why: null }, !a.askerGone);
+    tell(a.askerId, { number: null, repo: null }, !a.askerGone);
   for (const t of was)
     if (t.accountId !== a.askerId && a.toldIds.has(t.accountId))
       tell(t.accountId, t);
@@ -570,15 +572,19 @@ function tell(
           String(Answers.TOLD_MAX) +
           " times, the most it can be",
       );
-    const told = AnswersSql.insertTold(sql, d.answer, {
-      accountId,
-      number: input.number,
-      repo: input.repo,
-      why: input.why,
-      byId: acting.actor.accountId,
-      reached: !target.gone,
-      at: now,
-    });
+    // Whoever asked has it already, and their own row says so: that one is never rewritten.
+    const asked = accountId === d.askerId && input.number === null;
+    const told = asked
+      ? undefined
+      : AnswersSql.insertTold(sql, d.answer, {
+          accountId,
+          number: input.number,
+          repo: input.repo,
+          why: input.why,
+          byId: acting.actor.accountId,
+          reached: !target.gone,
+          at: now,
+        });
     const answer = {
       accountId,
       number: input.number,

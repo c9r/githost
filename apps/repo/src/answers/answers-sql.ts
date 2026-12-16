@@ -189,7 +189,10 @@ function countTold(
     .one().n;
 }
 
-/** Record one account told; undefined when it already was, about the same work. */
+/**
+ * Record one account told; undefined when it already was, about the same work. Where githost told it
+ * itself, of an answer that replaced another, the first to say why this one reaches it still can.
+ */
 function insertTold(
   sql: SqlStorage,
   answer: Pick<Answers.Val, "path" | "version">,
@@ -197,8 +200,12 @@ function insertTold(
 ): Answers.ToldVal | undefined {
   const row = sql
     .exec<ToldRow>(
-      "INSERT OR IGNORE INTO answer_told (path, version, account_id, number, repo, why, by_id, reached, at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING told_id AS toldId, account_id AS accountId, " +
+      "INSERT INTO answer_told (path, version, account_id, number, repo, why, by_id, reached, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (path, version, account_id, ifnull(number, 0), ifnull(repo, '')) DO UPDATE " +
+        "SET why = excluded.why, by_id = excluded.by_id, at = excluded.at " +
+        "WHERE answer_told.by_id IS NULL AND excluded.by_id IS NOT NULL " +
+        "RETURNING told_id AS toldId, account_id AS accountId, " +
         "number, repo, why, by_id AS byId, reached, at",
       answer.path,
       answer.version,

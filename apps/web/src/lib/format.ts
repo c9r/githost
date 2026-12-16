@@ -139,12 +139,13 @@ export const plural = (n: number, one: string, many = `${one}s`) =>
 export const counted = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
+/** What a ref update did; an id is null where it was taken back and the reader can't write. */
 export function describeUpdate(
-  old: string,
-  neu: string,
+  old: string | null,
+  neu: string | null,
 ): "created" | "deleted" | "updated" {
-  if (isZero(old)) return "created";
-  if (isZero(neu)) return "deleted";
+  if (old !== null && isZero(old)) return "created";
+  if (neu !== null && isZero(neu)) return "deleted";
   return "updated";
 }
 
@@ -314,13 +315,14 @@ export const refLogPath = (
     confirm?: string;
     archive?: string;
     done?: string;
+    failed?: string;
   } = {},
 ) => {
   const p = new URLSearchParams();
   if (ref !== null && ref !== undefined && ref !== "") p.set("ref", ref);
   if (q.before !== undefined && q.before !== 0)
     p.set("before", String(q.before));
-  for (const k of ["confirm", "archive", "done"] as const) {
+  for (const k of ["confirm", "archive", "done", "failed"] as const) {
     const v = q[k];
     if (v !== undefined && v !== "") p.set(k, v);
   }
