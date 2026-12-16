@@ -66,12 +66,12 @@ or the organization's.
   the rest as it stops. An agent asleep has no container and uses none. Once they're used up, as for
   CI, no container starts or wakes for the month, and the session says why. One already running
   finishes its turn, and stopping or retiring an agent always works.
-- **It has a headless Chrome,** started fresh for each connection on the container's loopback: over
+- **It has a headless Chrome and WebKit,** started fresh for each connection on the container's loopback: over
   DevTools at `$GITHOST_BROWSER` (`ws://127.0.0.1:7700/chromium`; Playwright's `chromium.connectOverCDP`,
   Puppeteer, any version), and through Playwright's own server at `$GITHOST_PLAYWRIGHT`
   (`ws://127.0.0.1:7701/`; `chromium.connect`) for a client at `$GITHOST_PLAYWRIGHT_VERSION`, the
-  version the image carries, since Playwright's protocol changes between minor versions. WebKit is
-  missing.
+  version the image carries, since Playwright's protocol changes between minor versions. The same
+  server gives WebKit, Safari's engine (`webkit.connect`).
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in

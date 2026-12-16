@@ -5,7 +5,7 @@
 //                                  as does Puppeteer: DevTools doesn't care about the client's version.
 //   ws://127.0.0.1:7701/           Playwright's own server (`playwright run-server`), at the version
 //                                  this image carries: a browser per connection, chosen by the
-//                                  client (`chromium.connect`, and `webkit.connect` where the image has WebKit). Its protocol changes
+//                                  client (`chromium.connect`, `webkit.connect`). Its protocol changes
 //                                  between minor versions, so the client must be at
 //                                  $GITHOST_PLAYWRIGHT_VERSION.
 //

@@ -33,11 +33,10 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
       > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/* && gh --version
-# Headless Chrome for web work, from Playwright at the workspace catalog's version, with the
-# libraries it needs; browsers.ts serves it on loopback, a browser per connection (githostd starts
-# it). Playwright's protocol changes between minor versions, so a session is told this one. WebKit
-# (another ~770 MB of libraries) waits on measuring what image size costs a cold start
-# (program projects/runner/notebooks/kit.md); added here, Playwright's server serves it as is.
+# Headless Chrome and WebKit (Safari's engine) for web work, from Playwright at the workspace
+# catalog's version, with the libraries they need; browsers.ts serves them on loopback, a browser
+# per connection (githostd starts it). Playwright's protocol changes between minor versions, so a
+# session is told this one. WebKit's libraries are ~770 MB of the layer.
 ARG PLAYWRIGHT=1.66.0
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/githost/browsers/ms-playwright \
     GITHOSTD_BROWSERS=/opt/githost/browsers/browsers.ts \
@@ -46,7 +45,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/githost/browsers/ms-playwright \
     GITHOST_PLAYWRIGHT_VERSION=${PLAYWRIGHT}
 RUN mkdir -p /opt/githost/browsers && cd /opt/githost/browsers \
  && npm install --no-save --no-audit --no-fund playwright-core@${PLAYWRIGHT} \
- && node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
+ && node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium webkit \
  && rm -rf /var/lib/apt/lists/* && npm cache clean --force
 COPY crates/githostd/browsers/browsers.ts /opt/githost/browsers/browsers.ts
 # Pinned, so an image is one version of Claude Code; it never updates itself in here.
