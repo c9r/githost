@@ -1494,7 +1494,17 @@ export function register(on: On): void {
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
       // Then, in the background, what an earlier session couldn't report.
-      void resend($.store, reporter($), c.session?.id).catch(() => 0);
+      // Claude Code loads a hooks module only where $ is spelled $.noun.event(...) at each call:
+      // the store's calls are made here, never `$.store` handed on.
+      void resend(
+        {
+          get: (key) => $.store.get(key),
+          keys: () => $.store.keys(),
+          delete: (key) => $.store.delete(key),
+        },
+        reporter($),
+        c.session?.id,
+      ).catch(() => 0);
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
         if (purse?.waiting === true)
