@@ -3345,6 +3345,7 @@ export class RepoDomain {
         pending: null,
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        types: [],
       });
     }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
@@ -3459,6 +3460,26 @@ export class RepoDomain {
         },
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        types: [
+          {
+            typeId: 1,
+            name: "Task",
+            description: "A specific piece of work",
+            color: "yellow",
+            isEnabled: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            typeId: 2,
+            name: "Bug",
+            description: "An unexpected problem or behavior",
+            color: "red",
+            isEnabled: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
       });
     }
     // The viewer's watches in atlas (the repository keeps them): src/ on main, and README.md on the
@@ -4407,6 +4428,18 @@ const TENANTS: Record<
       });
       return json({
         events: [
+          {
+            id: "se2",
+            at: at + 50 * 60_000,
+            agentId: BUILDER,
+            kind: "session",
+            session: "s2",
+            moment: "ended",
+            why: "stopped",
+            until: null,
+            detail: null,
+            by: 101,
+          },
           message(
             "m3",
             40,
@@ -4445,6 +4478,7 @@ const TENANTS: Record<
             why: null,
             until: null,
             detail: null,
+            by: null,
           },
         ],
         next: null,

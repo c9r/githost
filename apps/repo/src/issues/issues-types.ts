@@ -34,6 +34,19 @@ async function freshTypes(
 }
 
 /**
+ * Before the issue page, whose picker lists them: the held types read again when they're stale,
+ * whether or not an issue carries one. At most 1 subrequest, once a minute.
+ */
+async function pickerTypes(
+  access: Repo.ContextAccess,
+  now: number,
+): Promise<void> {
+  const at = IssuesSql.selectTypesReadAt(access.context.sql);
+  if (at !== undefined && now - at < Issues.TYPES_HELD_MS) return;
+  await readTypes(access, now);
+}
+
+/**
  * Before a write that names a type: the types read again unless the name is held and fresh, so a
  * type made a moment ago can be set. At most 1 subrequest; none when no type is named.
  */
@@ -70,4 +83,4 @@ function mustType(
   return t;
 }
 
-export { freshTypes, typesFor, mustType };
+export { freshTypes, pickerTypes, typesFor, mustType };

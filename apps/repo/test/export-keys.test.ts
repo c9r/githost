@@ -318,6 +318,23 @@ describe("a repository's keys in its export and restore (program#364)", () => {
     expect(given).toEqual([{ agent: AGENT_ID, by: OWNER_ID }]);
   });
 
+  it("leave out a key its export says a person saved when an agent did, by who saved it", async () => {
+    const out = await exported();
+    const { dst, send } = await restoreInto(OWNER, out);
+    // A hand-edited export: the key names the agent as its saver, yet says no agent saved it.
+    const forged = out.keys.keys.map((k) => ({
+      ...k,
+      savedBy: "kacme/kbot",
+      byAgent: false,
+    }));
+    expect(await body<Restored>(await send("keys", forged))).toEqual({
+      restored: 0,
+      skipped: 1,
+      dropped: [],
+    });
+    expect(await sealedIn(dst.repoId)).toEqual([]);
+  });
+
   it("come back only under the owner the export's repository had", async () => {
     const out = await exported();
     const { dst, send } = await restoreInto(OTHER, out);

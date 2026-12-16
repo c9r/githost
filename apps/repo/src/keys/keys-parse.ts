@@ -89,12 +89,20 @@ function parseWrite(body: Body): Keys.Write {
 }
 
 type Saved = Omit<Keys.SaveBody, keyof Keys.Write>;
-type Changed = Omit<Keys.ChangeBody, keyof Keys.Write>;
+/** `admin` is Repo's to say, from its can(): never a caller's body. */
+type Changed = Omit<Keys.ChangeBody, keyof Keys.Write | "admin">;
 type Given = Omit<Keys.GiveBody, keyof Keys.Write | "admin">;
+
+/** `sure`: as an answer's (readAnswer), for an agent's value that looks like another service's key. */
+const sureOf = (value: unknown): boolean => {
+  const sure = value ?? false;
+  return typeof sure === "boolean" ? sure : invalid("sure: true or false");
+};
 
 const readSave = (body: Body): Saved => {
   const workflows = body.workflows ?? false;
   return {
+    sure: sureOf(body.sure),
     name: nameOf(body.name),
     about: aboutOf(body.about),
     value: valueOf(body.value),
@@ -137,6 +145,7 @@ function readChange(body: Body): Changed {
     about: about === null ? null : aboutOf(about),
     value: value === null ? null : valueOf(value),
     where: where === null ? null : whereOf(where),
+    sure: sureOf(body.sure),
   };
 }
 
@@ -163,6 +172,7 @@ const parseSave = (body: Body): Keys.SaveBody => ({
 const parseChange = (body: Body): Keys.ChangeBody => ({
   ...readChange(body),
   ...parseWrite(body),
+  admin: adminOf(body),
 });
 /** What an agent sends to ask for a key: {name, where, why}. */
 const readAsk = (body: Body): Omit<Keys.AskBody, "ownerId"> => ({
@@ -184,9 +194,8 @@ function readAnswer(
   const value = body.value ?? null;
   const where = body.where ?? null;
   const until = body.until ?? null;
-  const sure = body.sure ?? false;
   return {
-    sure: typeof sure === "boolean" ? sure : invalid("sure: true or false"),
+    sure: sureOf(body.sure),
     value: value === null ? null : valueOf(value),
     where: where === null ? null : whereOf(where),
     until:
@@ -242,6 +251,14 @@ function parseJobUse(body: Body): Keys.JobUseBody {
   const { job } = body;
   if (!isInt(job) || job < 1) return contract("job must be a job's id");
   return { job, ...parseUse(body) };
+}
+
+/** POST /use on the engine's mirror claim: the mirror's repository's id beside the uses, as the engine sends it. */
+function parseMirrorUse(body: Body): Keys.MirrorUseBody {
+  const { mirror } = body;
+  if (!isInt(mirror) || mirror < 1)
+    return contract("mirror must be the mirror's repository's id");
+  return { mirror, ...parseUse(body) };
 }
 
 const namesOf = (v: unknown, field: string): readonly string[] =>
@@ -339,6 +356,7 @@ function readExportedKey(row: Body, at: string): Keys.ExportedKey<number> {
     changedAt: timeOf(row.changedAt, at + ".changedAt"),
     sentDespite: textOrNull(row.sentDespite, MAX_DESPITE, at + ".sentDespite"),
     restored: row.restored === true,
+    byAgent: row.byAgent === true,
     workflows:
       workflows === null
         ? null
@@ -424,6 +442,7 @@ export {
   parseGive,
   parseJob,
   parseJobUse,
+  parseMirrorUse,
   parseAnswer,
   parseAsk,
   readAnswer,

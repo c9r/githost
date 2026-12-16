@@ -43,6 +43,7 @@ import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
+import * as UntakenActor from "./jobs/untaken-actor.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
 import type * as Ctx from "./runner-queue-context.ts";
@@ -68,7 +69,8 @@ const MIGRATIONS: readonly Migration[] = [
 type RunnerQueueMessage =
   | OutboxActor.Message
   | BootActor.Message
-  | ForgetActor.Message;
+  | ForgetActor.Message
+  | UntakenActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -81,6 +83,8 @@ async function receive(
       return BootActor.receive(access, message);
     case "boot/forget":
       return ForgetActor.receive(access, message);
+    case "jobs/untaken":
+      return UntakenActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -92,6 +96,7 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...OutboxActor.policies,
   ...BootActor.policies,
   ...ForgetActor.policies,
+  ...UntakenActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -234,6 +239,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const answer = storage.transactionSync(() => {
           const queued = JobsOps.enqueue(context, enqueued, now);
           BootActor.queueAsk(context, now);
+          if (["start", "resume", "fresh"].includes(enqueued.spec.kind))
+            UntakenActor.queueDeadline(context, queued.jobId, now);
           return queued;
         });
         this.ready(context);
