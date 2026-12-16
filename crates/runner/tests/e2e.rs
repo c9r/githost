@@ -1937,6 +1937,7 @@ jobs:
       - run: sudo apt-get install -y sl && test -x /usr/games/sl && echo installed
       - run: sudo apt-get install -y redis-server && sudo service redis-server start
       - run: redis-cli ping
+      - run: sudo service redis-server stop
       - run: sudo sh -c 'echo root-made > made' && cat made
       - uses: actions/setup-node@v4
         with: {node-version: 22}
