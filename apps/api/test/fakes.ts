@@ -496,14 +496,19 @@ async function fakeAcceptanceAgent(s: Sent): Promise<Answer> {
   };
 }
 
-/** auth's `/service/signin/links`: S(api, admin) acting `for` a site administrator. */
+/** auth's `/service/signin/links`: S(api, admin): a link is made `on` the administrator's seal, revoked `for` them. */
 async function fakeSignInLinks(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
   if (isAnswer(opened)) return opened;
   const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
-  if (acting?.kind !== "for")
-    return { status: 403, body: { message: "Forbidden" } };
-  if (!SITE_ADMINS.has(acting.id))
+  const by =
+    acting?.kind === "on" && s.method === "POST" && "id" in acting.claims
+      ? acting.claims.id
+      : acting?.kind === "for" && s.method !== "POST"
+        ? acting.id
+        : undefined;
+  if (by === undefined) return { status: 403, body: { message: "Forbidden" } };
+  if (!SITE_ADMINS.has(by))
     return {
       status: 403,
       body: { message: "Must be a site administrator" },
@@ -1191,6 +1196,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
             ref: "refs/heads/topic",
             old: "0".repeat(40),
             new: "c".repeat(40),
+          }),
+          // As the feed answers one whose commits were taken back, to who can't write.
+          event(4, 2, "refs.pushed", {
+            ref: "refs/heads/main",
+            old: null,
+            new: null,
           }),
           event(3, 3, "pulls.opened", {}, { kind: "pull", id: "5" }, "Pins"),
           event(2, 4, "pulls.thread_resolved", { pull: 5 }),
@@ -2269,6 +2280,23 @@ async function fakeRepo(
           },
         ],
         next: "6",
+      },
+    };
+  if (s.method === "GET" && path === "/refs/kept/removed")
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            id: 3,
+            ref: "refs/heads/topic",
+            replacedAt: 0,
+            removed: 1,
+            by: { accountId: 101, ownerId: null },
+            at: 60_000,
+          },
+        ],
+        next: null,
       },
     };
   if (s.method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(path))

@@ -300,6 +300,7 @@ const REPO_FIXTURES = {
           chain: [],
           at: 0,
           kept: false,
+          replaced: false,
         },
       ],
       next: "2",

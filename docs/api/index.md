@@ -73,7 +73,7 @@ request, into its engine or a queue.
 **Repository names.** Repositories are `owner/name`, where the owner is a user, an agent or
 an organization. In `/api/repos/:repo/…`, `:repo` is the full name with its slash encoded
 (`acme%2Fwidgets`), or the bare name for an acceptance repository (`/api/repos/main`). The
-`name` field (and `repo` in events and `/api/pulls` rows) uses the same form: `widgets`-style for
+`name` field (and `repo` in events) uses the same form: `widgets`-style for
 acceptance repositories, `owner/name` for the rest; `full_name` is always `owner/name`.
 
 **githost's own endpoints** (`/api/*`) take and return JSON (`content-type: application/json`);

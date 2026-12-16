@@ -13,6 +13,7 @@ import type { Key as AgentKey, Tree } from "@githost/auth/agents";
 import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import type * as Refs from "@githost/repo/refs";
 import type * as Repo from "@githost/repo/repo";
 import type {
   Answer as TenantAnswer,
@@ -1210,6 +1211,7 @@ function collabHandler(calls: CollabCall[]): Handler {
             chain: [MONA],
             at: Date.UTC(2026, 11, 14, 9, 0, 0),
             kept: false,
+            replaced: false,
           },
           {
             seq: 7,
@@ -1223,6 +1225,7 @@ function collabHandler(calls: CollabCall[]): Handler {
             chain: [],
             at: Date.UTC(2026, 11, 14, 9, 5, 0),
             kept: false,
+            replaced: false,
           },
         ],
         next: url.searchParams.get("limit") === "2" ? "7" : null,
@@ -1248,6 +1251,21 @@ function collabHandler(calls: CollabCall[]): Handler {
         ],
         next: url.searchParams.get("limit") === "1" ? 41 : null,
       };
+    if (method === "GET" && url.pathname === "/refs/kept/removed")
+      return {
+        items: [
+          {
+            id: 3,
+            ref: "refs/heads/topic",
+            replacedAt: 0,
+            removed: 1,
+            by: { accountId: MONA, ownerId: null },
+            at: 60_000,
+          },
+          { id: 2, ref: null, replacedAt: null, removed: 9, by: null, at: 0 },
+        ],
+        next: url.searchParams.get("limit") === "2" ? "2" : null,
+      } satisfies Repo.Page<Refs.KeptRemoval>;
     if (method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(url.pathname))
       return { removed: url.pathname === "/refs/kept" ? 3 : 1 };
     if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))
