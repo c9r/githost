@@ -316,7 +316,10 @@ const DIRECTORY = {
     { id: 101, login: "mona", type: "User" },
     { id: 102, login: "hubot", type: "User" },
   ],
-  agents: [{ id: 2 ** 40 + 1, owner_id: 101, name: "scout" }],
+  agents: [
+    { id: 2 ** 40 + 1, owner_id: 101, name: "scout" },
+    { id: 2 ** 40 + 2, owner_id: 101, name: "lookout" },
+  ],
   repos: [
     { id: 501, owner_id: 101, name: "kiosk" },
     { id: 502, owner_id: 102, name: "kiosk" },
