@@ -333,7 +333,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:724",
     check:
       'Ref name validity per ref (crates/wire); a bad one is refused alone as "funny refname".',
-    system: "apps/repo/src/refs/refs.ts:239",
+    system: "apps/repo/src/refs/refs.ts:250",
     anchor: "utf8.encode(name).length >= MAX_REF_BYTES",
     status: "same",
     how: '[G-git-27] Same since refname-bytes-1: repo\'s isRefName refuses a name of 1024 UTF-8 bytes or more, as crates/wire did, and a bad ref is refused alone as "funny refname" (git-receive.ts), the rest of the push applying.',
@@ -2133,7 +2133,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1769",
     check: "Fork PR runs get a read-only job token whatever the workflow asks.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:156",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:179",
     anchor: "function readOnly(",
     status: "same",
     how: "[G-ci-8] ",
@@ -2475,7 +2475,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:199",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:221",
     anchor: "if (event.actor === null) return;",
     status: "same",
     how: "[G-ci-38] Holds because job writes carry no actor.",
@@ -2497,7 +2497,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:105",
     check: "At most 20 dispatches in flight per repository, the rest held.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:325",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:347",
     anchor:
       "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
     status: "same",
@@ -2639,7 +2639,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:843",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:865",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2676,7 +2676,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:814",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:836",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
@@ -2710,7 +2710,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:371",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:393",
     anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
     status: "same",
     how: "[G-ci-58] Metering details: fork B.",
@@ -3181,7 +3181,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:371",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:393",
     anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
     status: "same",
     how: "[G-ci-98] ",
@@ -3228,7 +3228,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:105",
     check:
       "at most MAX_INFLIGHT_DISPATCHES (20, or CI_MAX_INFLIGHT_DISPATCHES) dispatches in flight per repository; the rest wait.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:325",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:347",
     anchor:
       "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
     status: "same",
@@ -4736,7 +4736,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: "apps/repo/src/commits/commits-ops.ts:245",
+    system: "apps/repo/src/commits/commits-ops.ts:260",
     anchor: "answer.paths.check(",
     status: "same",
     how: "[G-rest-118] Same: commitFiles checks the edited paths, known whole, against the caller's path grants, and on the default branch refuses .githost/register.ts to a non-admin without a grant naming .githost/ (path-gate.ts pathGate), as main's pathsWritable did.",
@@ -4748,7 +4748,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: "apps/repo/src/commits/commits-ops.ts:429",
+    system: "apps/repo/src/commits/commits-ops.ts:452",
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -4760,7 +4760,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:176",
     check:
       "Push hooks judge the server-side commit; a change to the hooks registration (register.ts or builtins in .githost/config) by a non-admin without a .githost/ grant is refused.",
-    system: "apps/repo/src/commits/commits-ops.ts:360",
+    system: "apps/repo/src/commits/commits-ops.ts:381",
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "same",
     how: "[G-rest-120] Same since rev-git's hooks-wire: commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: registered hooks, builtins, and a change to the registration by a non-admin without a .githost/ grant refused), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite).",
@@ -4867,7 +4867,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5472",
     check:
       "A new branch must not exist (422); without from, a missing branch is a 404 unless the repository is empty.",
-    system: "apps/repo/src/commits/commits-ops.ts:166",
+    system: "apps/repo/src/commits/commits-ops.ts:170",
     anchor: 'req.branch + " exists: commit to it, or name a new branch"',
     status: "same",
     how: "The Repo's parentAt: a new branch (from) that exists is 422; without from, a missing branch is 404 unless the repository is empty and expect is null.",
@@ -4879,7 +4879,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5491",
     check:
       "Compare-and-swap: the tip must equal expect when any edit has no base, else 409.",
-    system: "apps/repo/src/commits/commits-ops.ts:189",
+    system: "apps/repo/src/commits/commits-ops.ts:204",
     anchor: "if (!based && req.expect !== tip)",
     status: "same",
     how: "The Repo's parentAt: when any edit has no base, the tip must be expect, else 409; with every base given the commit goes on the tip now and the bases are checked there.",
@@ -4902,7 +4902,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5569",
     check: "Per-edit base conflict, 409 naming the files.",
-    system: "apps/repo/src/commits/commits-ops.ts:336",
+    system: "apps/repo/src/commits/commits-ops.ts:357",
     anchor: 'fail(409, "changed", "changed since you read it: " + named);',
     status: "same",
     how: "The commit crate checks each edit's base against the tip it commits on: 409 naming the files, nothing written. Typed changed, or gone when none of the files is there now, so a contents delete can answer 404.",
