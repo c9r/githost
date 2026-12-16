@@ -2655,7 +2655,7 @@ describe("a session's moments, for its supervisors", () => {
         .toArray()
         .map((r): unknown => JSON.parse(r.event))
         .filter((e) => Reflect.get(Object(e), "type") === "account/session")
-        .map((e) => [
+        .map((e): unknown[] => [
           Reflect.get(Object(e), "moment"),
           Reflect.get(Object(e), "by"),
         ]),
