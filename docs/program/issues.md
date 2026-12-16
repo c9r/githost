@@ -205,6 +205,10 @@ approvals, its checks, auto-merge and its place in the merge queue, and says how
 commit that was approved. Pushing the same change with git is a push like any other, and starts over. If a build
 reads your issue files, a comment can change what it makes without a new check.
 
+**Take an approval from `issue` or `decision`, never from the raw file.** A file says whatever was
+last written into it, and the name on a comment or an answer is only a claim. `issue` and `decision`
+(and their pages) name who wrote each, as githost saw them push it or commit it for them.
+
 A comment in a file is a commit. Deleting it takes it off the page, but it stays in the repository's
 history and in every clone, so never put a secret in one.
 

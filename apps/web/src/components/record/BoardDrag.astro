@@ -28,6 +28,16 @@
 ---
 <div id="board-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <script>
+  // A move by the Move menu comes back as a page whose address names its outcome: take that out, so a
+  // reload shows no old flash. The carry of recent moves stays (as after a drag).
+  {
+    const u = new URL(location.href);
+    const outcome = ["moved", "said", "now", "first", "uc", "ur"].filter((k) => u.searchParams.has(k));
+    if (outcome.length > 0) {
+      for (const k of outcome) u.searchParams.delete(k);
+      history.replaceState(history.state, "", u);
+    }
+  }
   const ITEM = "[data-path][data-movable]";
   const LIST = "[data-column]";
   const live = document.getElementById("board-live");
@@ -479,36 +489,6 @@
       link?.focus();
     } else document.querySelector<HTMLElement>("[data-board-flash] [data-kind]")?.focus();
   }
-
-  // ---- The phone's column strip: marks the column in view, and jumps without a page jump.
-
-  function strips() {
-    for (const nav of document.querySelectorAll<HTMLElement>(".board-jump")) {
-      if (nav.dataset.ready === "1") continue;
-      nav.dataset.ready = "1";
-      const links = [...nav.querySelectorAll<HTMLAnchorElement>("a[data-jump]")];
-      const cols = links.map((a) => document.getElementById(a.dataset.jump ?? ""));
-      const io = new IntersectionObserver((entries) => {
-        for (const en of entries) {
-          if (!en.isIntersecting) continue;
-          const i = cols.indexOf(en.target as HTMLElement);
-          links.forEach((a, j) => a.setAttribute("aria-current", j === i ? "true" : "false"));
-          links[i]?.scrollIntoView({ block: "nearest", inline: "nearest" });
-        }
-      }, { threshold: 0.6 });
-      cols.forEach((c) => c && io.observe(c));
-      links[0]?.setAttribute("aria-current", "true");
-      nav.addEventListener("click", (e) => {
-        const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[data-jump]") : null;
-        const col = a !== null ? document.getElementById(a.dataset.jump ?? "") : null;
-        if (a === null || col === null) return;
-        e.preventDefault();
-        col.parentElement?.scrollTo({ left: col.offsetLeft - (col.parentElement.firstElementChild as HTMLElement).offsetLeft, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-      });
-    }
-  }
-  strips();
-  new MutationObserver(strips).observe(document.body, { childList: true, subtree: true });
 </script>
 <style is:global>
   /* These outrank the card's and row's own scoped styles (a class and a data attribute each). */
