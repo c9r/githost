@@ -6,6 +6,7 @@
 import type * as Answers from "../answers/answers.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
+import type { JobKit } from "../runner-queue/runner-queue.ts";
 import type * as ViewsFile from "./record-views-file.ts";
 
 /** Front matter as the index reads it: top-level strings and lists. */
@@ -155,6 +156,8 @@ interface Guide {
   /** It was longer than the limit, and cut. */
   readonly cut: boolean;
   readonly text: string;
+  /** What the program gives its agents beyond githost's own, read at the same commit; null for nothing. */
+  readonly kit: JobKit | null;
 }
 
 /** GET /record/transcripts: days kept, 0 for none, null for githost's default. */
