@@ -27,7 +27,7 @@ pub enum Out {
     Bytes(Vec<u8>, String),
     /// A blob's bytes (or their encoding), its id and its decoded size; a large one's gate permit
     /// (flight.rs `blob_permit`), held until it's answered.
-    Blob { data: Vec<u8>, oid: String, size: usize, permit: Option<crate::flight::Permit> },
+    Blob { data: Vec<u8>, oid: String, size: usize, permit: crate::flight::BlobPermit },
     /// A 200 JSON body already serialized (the gateway streams it through without parsing).
     JsonBytes(Vec<u8>),
 }

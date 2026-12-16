@@ -1144,7 +1144,7 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
             Ok(p) => p,
             Err(busy) => return Ok(api::busy_answer(&busy)),
         },
-        _ => None,
+        _ => crate::flight::BlobPermit(None),
     };
     let Ok(obj) = g.find_object(id) else { return Ok(api::not_found("object")) };
     match kind {

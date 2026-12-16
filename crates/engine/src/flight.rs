@@ -101,12 +101,22 @@ pub(crate) const BLOB_FREE: u64 = 1 << 20;
 /// A whole blob's read (the API's file and git-blob reads, up to 100 MB), past [`BLOB_FREE`]:
 /// its bytes inflated, its delta base beside them, and its answer's copy (a third more again when
 /// sent as base64), held until it's answered. None for a small one. Busy past the cap.
-pub(crate) fn blob_permit(size: u64, base64: bool) -> Result<Option<Permit>, Busy> {
+pub(crate) fn blob_permit(size: u64, base64: bool) -> Result<BlobPermit, Busy> {
     if size <= BLOB_FREE {
-        return Ok(None);
+        return Ok(BlobPermit(None));
     }
     let weight = if base64 { size * 3 + size * 4 / 3 } else { size * 3 };
-    builds().admit(weight, WAIT_CAP).map(Some)
+    builds().admit(weight, WAIT_CAP).map(|p| BlobPermit(Some(p)))
+}
+
+/// A blob read's permit, carried in its answer (api.rs `Out::Blob`) until it's sent. Its Debug is
+/// its weight alone: an answer read cold and warm prints the same.
+pub(crate) struct BlobPermit(pub(crate) Option<Permit>);
+
+impl std::fmt::Debug for BlobPermit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} MiB", self.0.as_ref().map_or(0, |p| p.weight / MIB))
+    }
 }
 
 /// Threads one count or index may use: half the cores, at least one. Concurrent builds share the
@@ -1271,11 +1281,11 @@ mod tests {
     /// a third as base64) of the builds' memory until it's answered.
     #[test]
     fn a_large_blob_read_takes_a_permit_of_about_its_size() {
-        assert!(blob_permit(BLOB_FREE, true).expect("free").is_none());
-        let p = blob_permit(10 * MIB, false).expect("room").expect("a permit");
+        assert!(blob_permit(BLOB_FREE, true).expect("free").0.is_none());
+        let p = blob_permit(10 * MIB, false).expect("room").0.expect("a permit");
         assert_eq!(p.weight, 30 * MIB);
         drop(p);
-        let p = blob_permit(3 * MIB, true).expect("room").expect("a permit");
+        let p = blob_permit(3 * MIB, true).expect("room").0.expect("a permit");
         assert_eq!(p.weight, 13 * MIB);
         drop(p);
     }
