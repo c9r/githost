@@ -1394,6 +1394,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await routeCi(call, routing.request.method, b, c, tail);
     return await routeIssues(call, routing.request.method, b, c, tail);
   }
+  // An owned agent named in two segments, `/users/ana/reviewer`, as gh and Octokit send it.
+  // Last, so every `/users/<login>/<what>` route above wins over an agent's name.
+  if (
+    s.length === 3 &&
+    a === "users" &&
+    b !== undefined &&
+    c !== undefined &&
+    !b.includes("/")
+  )
+    return await get(() => RestOps.getUser(call, b + "/" + c));
   return notFound();
 }
 
