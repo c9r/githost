@@ -443,7 +443,7 @@ function compactOf(live: Session.Detail | undefined): Compact {
   return { state: live.state, since: live.since, session: live.id };
 }
 
-function ledgerOf(e: Budget.Entry, who: (id: number) => string): LedgerEntry {
+function ledgerOf(e: Budget.Line, who: (id: number) => string): LedgerEntry {
   const usd = (n: number) => n / 1_000_000;
   return {
     id: String(e.id),
@@ -460,6 +460,14 @@ function ledgerOf(e: Budget.Entry, who: (id: number) => string): LedgerEntry {
     budget: e.budget === null ? null : usd(e.budget),
     spent: usd(e.spent),
     allotted: usd(e.allotted),
+    before:
+      e.before === null
+        ? null
+        : {
+            budget: e.before.budget === null ? null : usd(e.before.budget),
+            spent: usd(e.before.spent),
+            allotted: usd(e.before.allotted),
+          },
   };
 }
 

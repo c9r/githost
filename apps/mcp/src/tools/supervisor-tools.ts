@@ -1087,15 +1087,32 @@ const transcript: Tool = {
 // ---- budget, fund ----
 
 /** A ledger row as a supervisor reads it: USD, and who acted. */
-function ledgerView(e: Budget.Entry, named: Named): Record<string, unknown> {
+function ledgerView(e: Budget.Line, named: Named): Record<string, unknown> {
+  const usd = (n: number) => n / 1_000_000;
+  const before = e.before;
   return {
     id: e.id,
     at: iso(e.at),
     kind: e.kind,
-    amount_usd: e.amount / 1_000_000,
+    amount_usd: usd(e.amount),
     by: loginOf(named, e.by),
     ...(e.other === null ? {} : { with: loginOf(named, e.other) }),
     ...(e.session === null ? {} : { session: e.session }),
+    ...(e.kind === "spend"
+      ? {
+          uncached_input_tokens: e.uncached,
+          cached_input_tokens: e.cached,
+          output_tokens: e.output,
+        }
+      : {}),
+    // A set says what it moved the budget from.
+    ...(e.kind === "set" && before !== null
+      ? { from_usd: before.budget === null ? null : usd(before.budget) }
+      : {}),
+    // What came back is amount_usd.
+    ...(e.kind === "returned" && before !== null
+      ? { spent_usd: usd(e.spent - before.spent) }
+      : {}),
   };
 }
 
@@ -1103,7 +1120,7 @@ const budget: Tool = {
   name: "budget",
   title: "A budget and its ledger",
   description:
-    "An agent's budget (yours, or a report's): what it may spend in US dollars at list prices, what its sessions reported spending, what it handed down to the agents it made, and its headroom; with its ledger, newest first: each change and the state after it.",
+    "An agent's budget (yours, or a report's): what it may spend in US dollars at list prices, what it and the agents without a budget of their own below it have spent, what it handed down to agents with one, and what's left (`headroom_usd`); with its ledger, newest first. A `spend` is what an agent spent in one session on one day, with its tokens: `with` names it when it's another agent spending from this budget. A `set` says what it moved the budget from (`from_usd`); `returned` is what came back from an agent this one gave it to, with what that one spent (`spent_usd`). `budget_usd` is null for an agent with no budget of its own: it spends from `spends_from`'s.",
   inputSchema: object(
     {
       agent: AGENT,
