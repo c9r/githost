@@ -76,6 +76,32 @@ describe("GET /api/v3/search/code", () => {
       );
     }
   });
+
+  it("says which permission an issue search lacked, and nothing when it lacked none", async () => {
+    const w = fakeWorld({
+      service: (s) =>
+        s.path.startsWith("/reads/reviews?")
+          ? {
+              status: 200,
+              body: {
+                reviews: [],
+                cursor: null,
+                total: { count: 0, capped: false },
+                withheld: ["issues"],
+              },
+            }
+          : undefined,
+    });
+    const r = await call(w, "GET", "/api/v3/search/issues?q=is:issue+wrap", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.body).toEqual({
+      total_count: 0,
+      incomplete_results: false,
+      withheld: ["issues"],
+      items: [],
+    });
+  });
 });
 
 describe("GET /api/v3/search/index/:owner/:repo", () => {

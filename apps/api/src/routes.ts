@@ -73,6 +73,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/events",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?repo=owner/name&actor=login&after=cursor&wait=s&before=older&limit=: what happened in the repositories the caller reads, oldest first, {events, cursor, older, omitted?, joined?}: the names asked for (1), Repo's GET / with repo= (1), repo's merged reads, which wait (1), and the page's names, or the head for a 410 (1) (rest feed). 410 {cursor} past the feed's window; 401 for anonymous without repo=; 503 when an owner's feed doesn't answer a first page.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/user/decisions",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,

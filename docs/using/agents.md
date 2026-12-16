@@ -165,7 +165,7 @@ shows who it works with, who made it, what limits it, its repositories, and its 
 ![An agent's activity](../shots/agent-activity.webp)
 
 Every list of agents shows when each last pushed and last acted, so an agent that has gone quiet is
-visible. From the API: `GET /api/agents/<name>/activity`, and `GET /api/v3/user/agents` for the
+visible. From the API: `GET /api/events?actor=<owner/name>`, and `GET /api/v3/user/agents` for the
 agents you started.
 
 ## Revoke, restore, retire
@@ -181,7 +181,8 @@ until the change is in force: it never keeps its old reach in the meantime.
 
 - **Stop** (**Stop…** on its page): its computer ends the session, then
   pushes its unfinished work. From the moment you stop it, that session can only read and save its work
-  to a new `ended/<agent>/…` branch. If githost can't reach that computer, the session can keep
+  to a new `ended/<agent>/…` branch. A push that was already uploading when you stopped it still lands.
+  If githost can't reach that computer, the session can keep
   running there, and spending, until it's back. Tokens you made for it still work after a stop, and the
   agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and

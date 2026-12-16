@@ -31,7 +31,13 @@ import { publicOrigin, wwwAuthenticate } from "../metadata/metadata.ts";
 import * as SessionClient from "../session/session-client.ts";
 import * as Session from "../session/session.ts";
 import { ALL_TOOLS, describe, toolsFor } from "../tools/tools.ts";
-import { failed, type Tool, type ToolContext } from "../tools/tool.ts";
+import {
+  badArguments,
+  failed,
+  named,
+  type Tool,
+  type ToolContext,
+} from "../tools/tool.ts";
 import { viewAt, viewResources, VIEW_MIME, VIEW_META } from "../ui/ui.ts";
 import {
   CAPS_META,
@@ -357,9 +363,11 @@ async function callTool(call: McpCall): Promise<Response> {
       -32602,
       "unknown tool: " + (name !== "" ? name : "(none)"),
     );
-  const args = isRecord(call.rpc.params.arguments)
-    ? call.rpc.params.arguments
-    : {};
+  const args = named(
+    tool.inputSchema,
+    isRecord(call.rpc.params.arguments) ? call.rpc.params.arguments : {},
+  );
+  if (typeof args === "string") return ok(call, { ...badArguments(args) });
   try {
     return ok(call, { ...(await tool.handler(args, toolContext(call, tool))) });
   } catch (error) {

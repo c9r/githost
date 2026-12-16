@@ -11,6 +11,7 @@ import {
   SUPERVISOR_TOOLS,
   VIEW_TOOLS,
 } from "../src/tools/tools.ts";
+import { named } from "../src/tools/tool.ts";
 import type * as Account from "@githost/auth/account";
 import type * as Session from "@githost/auth/session";
 import type * as Inbox from "@githost/repo/inbox";
@@ -239,6 +240,69 @@ const PULL: Pulls.Stored = {
   revision: 1,
   sessions: null,
   sessionsTotal: null,
+};
+
+/** hubot's review of #7, given on an older head, and the line comment it carried. */
+const SENT_BACK: Pulls.ReviewVal = {
+  repoId: 501,
+  reviewId: 3,
+  pull: 7,
+  author: { accountId: 102, ownerId: null },
+  authorRelation: "member",
+  state: "CHANGES_REQUESTED",
+  body: "Keep the old name as an alias.",
+  commitOid: BASE,
+  revision: 1,
+  submittedAt: Date.UTC(2026, 11, 3),
+  delegatedBy: [],
+  version: "v1",
+};
+const lineComment = (
+  commentId: number,
+  accountId: number,
+  body: string,
+): Pulls.ReviewCommentVal => ({
+  repoId: 501,
+  commentId,
+  pull: 7,
+  reviewId: commentId === 1 ? 3 : null,
+  author: { accountId, ownerId: null },
+  authorRelation: "member",
+  body,
+  path: "src/name.ts",
+  line: null,
+  side: "RIGHT",
+  startLine: null,
+  startSide: null,
+  commitOid: BASE,
+  originalCommitOid: BASE,
+  originalLine: 12,
+  originalStartLine: null,
+  diffHunk: "@@ -1 +1 @@",
+  inReplyTo: commentId === 1 ? null : 1,
+  reactions: ISSUE.reactions,
+  createdAt: Date.UTC(2026, 11, 3),
+  updatedAt: null,
+  version: "v1",
+});
+/** A thread longer than one answer shows: its first comment and twelve replies. */
+const THREAD: Pulls.ReviewThreadVal = {
+  threadId: 1,
+  pull: 7,
+  path: "src/name.ts",
+  resolved: {
+    at: Date.UTC(2026, 11, 4),
+    by: { accountId: 101, ownerId: null },
+  },
+  outdated: true,
+  comments: [
+    lineComment(1, 102, "This breaks callers."),
+    ...Array.from({ length: 12 }, (_, i) =>
+      lineComment(i + 2, SCOUT, "Reply " + String(i + 1)),
+    ),
+  ],
+  more: false,
+  replies: 12,
 };
 
 /** What auth's Account answers scout's whoami: its row, a live session on issue 7, its budget. */
@@ -730,6 +794,10 @@ function repoAnswer(s: Sent): Answer {
   }
   if (s.path === "/pulls" || s.path === "/pulls/7")
     return { status: s.method === "POST" ? 201 : 200, body: PULL };
+  if (s.method === "GET" && s.path.startsWith("/pulls/7/reviews?"))
+    return { status: 200, body: { items: [SENT_BACK], next: "3" } };
+  if (s.method === "GET" && s.path.startsWith("/pulls/7/threads?"))
+    return { status: 200, body: { items: [THREAD], next: null } };
   if (s.path === "/pulls/7/reviews")
     return {
       status: 200,
@@ -1195,6 +1263,24 @@ describe("each tool", () => {
       threads: [{ threadId: 1, reason: "watch" }],
       next: "n",
     });
+    // What the Inbox kept back is passed on.
+    const held = fakeWorld({
+      inbox: () => ({
+        status: 200,
+        body: { threads: [], next: null, withheld: ["issues"] },
+      }),
+    });
+    const quiet = await callTool(
+      held,
+      held.accounts.person.token,
+      "notifications",
+      {},
+    );
+    expect(at(quiet.body, "result", "structuredContent")).toEqual({
+      threads: [],
+      next: null,
+      withheld: ["issues"],
+    });
     // `next` reads on, a smaller page if asked.
     await callTool(w, w.accounts.person.token, "notifications", {
       cursor: "n",
@@ -1275,6 +1361,7 @@ describe("each tool", () => {
         message: {
           from: "mona/scout",
           kind: "agent",
+          yourPerson: false,
           text: "Purge on delete, please.",
         },
       },
@@ -1471,6 +1558,55 @@ describe("the issue tools", () => {
     expect(at(bad.body, "result", "isError")).toBe(true);
   });
 
+  it("takes a text as markdown or body, whichever the tool names it, and refuses two different ones", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const at7 = { repo: "mona/kiosk", number: 7 };
+    const call = (tool: string, args: Readonly<Record<string, unknown>>) =>
+      callTool(w, w.accounts.person.token, tool, args);
+    await call("comment", { ...at7, body: "on it" });
+    await call("edit_comment", {
+      repo: "mona/kiosk",
+      comment: 9,
+      body: "done",
+    });
+    await call("review_pull_request", {
+      repo: "mona/kiosk",
+      number: 8,
+      event: "COMMENT",
+      markdown: "looks right",
+    });
+    await call("comment", { ...at7, body: "same", markdown: "same" });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => at(s.body, "body")),
+    ).toEqual(["on it", "done", "looks right", "same"]);
+    const two = await call("comment", { ...at7, body: "one", markdown: "two" });
+    expect(at(two.body, "result", "isError")).toBe(true);
+    const none = await call("comment", at7);
+    expect(at(none.body, "result", "isError")).toBe(true);
+  });
+
+  it("names a text in each item of a list too", () => {
+    const schema = {
+      properties: {
+        title: {},
+        markdown: {},
+        issues: { items: { properties: { title: {}, markdown: {} } } },
+      },
+    };
+    expect(
+      named(schema, { issues: [{ title: "A", body: "a" }, { title: "B" }] }),
+    ).toEqual({ issues: [{ title: "A", markdown: "a" }, { title: "B" }] });
+    expect(
+      typeof named(schema, { issues: [{ body: "a", markdown: "b" }] }),
+    ).toBe("string");
+    // A tool that has no text to take leaves it as it is.
+    const other = { properties: { repo: {} } };
+    expect(named(other, { body: "a" })).toEqual({ body: "a" });
+  });
+
   it("refuses names the directory doesn't know before calling the Repo", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const who = await callTool(w, w.accounts.person.token, "update_issue", {
@@ -1552,6 +1688,8 @@ describe("the pull request tools", () => {
     expect(w.repoCalls().map((s) => [s.to, s.method, s.path])).toEqual([
       ["directory", "BATCH", "3"],
       ["repo", "GET", "/pulls/7"],
+      ["repo", "GET", "/pulls/7/reviews?limit=20&order=desc"],
+      ["repo", "GET", "/pulls/7/threads?limit=20&order=desc"],
       ["directory", "BATCH", "2"],
       ["inbox", "POST", "/subjects/read"],
     ]);
@@ -1563,6 +1701,77 @@ describe("the pull request tools", () => {
     });
     expect(at(out, "head")).toEqual({ ref: "fix", sha: HEAD, repo_id: 501 });
     expect(at(out, "url")).toMatch(/\/mona\/kiosk\/pull\/7$/);
+  });
+
+  it("pull_request says what reviewers wrote: who, the verdict, the words, and each line's thread", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "pull_request", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "reviews")).toEqual({
+      items: [
+        {
+          id: 3,
+          author: "hubot",
+          state: "CHANGES_REQUESTED",
+          body: "Keep the old name as an alias.",
+          commit_id: BASE,
+          on_current_head: false,
+          submitted_at: "2026-12-03T00:00:00.000Z",
+        },
+      ],
+      next: "3",
+    });
+    expect(at(out, "line_comments")).toMatchObject({
+      items: [
+        {
+          id: 1,
+          path: "src/name.ts",
+          line: 12,
+          side: "RIGHT",
+          outdated: true,
+          resolved: true,
+          resolved_by: "mona",
+          comments_omitted: 3,
+        },
+      ],
+      next: null,
+    });
+    // The first comment says what it's about; then the latest.
+    const [thread] = at(out, "line_comments", "items") as unknown[];
+    const said = at(thread, "comments") as unknown[];
+    expect(said.map((c) => [at(c, "author"), at(c, "body")])).toEqual([
+      ["hubot", "This breaks callers."],
+      ...[4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => [
+        "mona/scout",
+        "Reply " + String(n),
+      ]),
+    ]);
+    expect(at(said[0], "review")).toBe(3);
+  });
+
+  it("pull_request pages one list by its own cursor, and refuses one that isn't", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const pull = { repo: "mona/kiosk", number: 7 };
+    const r = await callTool(w, w.accounts.person.token, "pull_request", {
+      ...pull,
+      reviews_cursor: "3",
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => s.path),
+    ).toEqual(["/pulls/7", "/pulls/7/reviews?cursor=3&limit=20&order=desc"]);
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "line_comments")).toBeUndefined();
+    const bad = await callTool(w, w.accounts.person.token, "pull_request", {
+      ...pull,
+      line_comments_cursor: "x",
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
   });
 
   it("open_pull_request names this repository's branches, and reads a fork's head from the fork", async () => {
