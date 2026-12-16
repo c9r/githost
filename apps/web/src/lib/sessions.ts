@@ -674,6 +674,21 @@ export function goalWords(g: Goal): string {
     : `${repo}: ${g.path.split("/").at(-1) ?? g.path}`;
 }
 
+/** A goal as auth keys its spend (goalKey): `owner/repo#12` or `owner/repo:path`; undefined if neither. */
+export function goalOfKey(key: string): Goal | undefined {
+  const n = /^([^/\s#:]+\/[^/\s#:]+)#(\d+)$/.exec(key);
+  if (n !== null) return { repo: n[1]!, number: Number(n[2]) };
+  const p = /^([^/\s#:]+\/[^/\s#:]+):(.+)$/.exec(key);
+  return p === null ? undefined : { repo: p[1]!, path: p[2]! };
+}
+
+/** What an agent spent on each goal, in dollars, as its Sessions tab lists it. */
+export interface GoalSpend {
+  goal: Goal;
+  spent: number;
+  lastAt: number;
+}
+
 /**
  * The goal as typed in a form: `owner/repo#12`, or `owner/repo/path/to/issue.md` (an issue file).
  * Empty: no goal. undefined: not a goal.

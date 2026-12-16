@@ -191,6 +191,13 @@ interface AgentsInTree extends AgentsListed {
   readonly depth: number;
   readonly children: number;
   readonly goal: string | null;
+  /**
+   * Whether the caller may start it (StopOps.standingOf, judged once for the page): its person
+   * owner; an owner of its organization, signed in; a member heading its chain; an agent above it.
+   * A site administrator's isn't counted here. Its start may still be refused, as when a stop only
+   * someone else may lift stands, or an agent lacks `agents: write`.
+   */
+  readonly mayStart: boolean;
 }
 
 /** GET /agents?tree=1: a page of a tree, depth first by name. */

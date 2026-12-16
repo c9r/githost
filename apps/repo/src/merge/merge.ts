@@ -190,6 +190,8 @@ interface MergeDone {
   readonly oid: Repo.Oid;
   readonly method: Pulls.MergeMethod | "fast-forward";
   readonly merged: true;
+  /** What of the base's rule the merger skipped (an admin's or a listed bypasser's); null: nothing. */
+  readonly bypass: Issues.Bypass | null;
 }
 
 /**

@@ -1,5 +1,5 @@
-// Build the MCP views: each <name>.ts here, bundled for the browser with its <name>.css into one
-// self-contained <name>.html beside it (inline style and script, nothing fetched), which mcp serves
+// Build the MCP views: each <name>.ts here, bundled for the browser with views.css and its
+// <name>.css into one self-contained <name>.html beside it (inline style and script, nothing fetched), which mcp serves
 // as a ui:// resource (src/ui/ui.ts). The .html files are build output and gitignored. Moved from
 // apps/gateway/src/mcp/views as it was.
 //
@@ -13,13 +13,12 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** The views, by name: decision (show_decision), for-you (show_for_you), project (show_project). */
-export const VIEWS = ["decision", "for-you", "project"] as const;
+/** The views, by name: open (show_open), project (show_project). */
+export const VIEWS = ["open", "project"] as const;
 
 /** Each view's page title. */
 const TITLES: Record<(typeof VIEWS)[number], string> = {
-  decision: "A decision",
-  "for-you": "What needs you",
+  open: "What's open",
   project: "A project",
 };
 
@@ -38,12 +37,10 @@ export async function buildView(name: (typeof VIEWS)[number]): Promise<string> {
   });
   const [js] = out.outputFiles;
   if (js === undefined) throw new Error(`${name}: esbuild wrote nothing`);
-  // The decision view's stylesheet is the views' design system; a view adds its own after it.
+  // views.css is the views' design system; a view adds its own after it.
   const css = [
-    readFileSync(join(here, "decision.css"), "utf8"),
-    ...(name === "decision"
-      ? []
-      : [readFileSync(join(here, `${name}.css`), "utf8")]),
+    readFileSync(join(here, "views.css"), "utf8"),
+    readFileSync(join(here, `${name}.css`), "utf8"),
   ].join("\n");
   // Inline, a closing tag inside the script or style would end it early.
   const script = js.text.replace(/<\/(script)/gi, "<\\/$1");

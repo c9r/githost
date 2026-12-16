@@ -134,6 +134,17 @@ interface SessionView {
   readonly unheardAt: number | null;
   /** Why its runner last refused to wake it, while it's asleep. */
   readonly wakeRefused: string | null;
+  /**
+   * Asleep on its owner's Claude limit until then (ms): nothing wakes it before, and githost wakes it
+   * then to carry on. Null otherwise.
+   */
+  readonly waitsUntil: number | null;
+  /**
+   * What it can't get past by itself, while that lasts: its last turn failed for good (`turn`), its
+   * runner refused to wake it (`wake-refused`), or it never got going (`start`), with the runner's own
+   * words and when. Null otherwise.
+   */
+  readonly failed: SessionFailed | null;
   readonly goalSetAt: number;
   readonly goalSetBy: number;
   readonly goalVersion: number;
@@ -145,6 +156,55 @@ interface SessionView {
   readonly wokenAt: number | null;
   readonly kept: readonly Inbound.KeptWork[] | null;
   readonly guide: SessionGuide | null;
+}
+
+/** Why a session can't go on by itself, as its supervisors read it (the home's session moments). */
+type SessionFailedWhy = "turn" | "wake-refused" | "start";
+
+interface SessionFailed {
+  readonly why: SessionFailedWhy;
+  /** The runner's own words, at most MAX_FAILED_DETAIL characters; null when none. */
+  readonly detail: string | null;
+  readonly at: number;
+}
+
+const MAX_FAILED_DETAIL = 200;
+
+/** The runner's own words, cut to MAX_FAILED_DETAIL; null when there are none. */
+const wordsOf = (text: string): string | null =>
+  text === "" ? null : text.slice(0, MAX_FAILED_DETAIL);
+
+/**
+ * A refused wake's why (RunnerQueue's "failed: …") as its supervisors read it: its last turn, which
+ * githostd says as "its last turn failed: …", or its runner's refusal.
+ */
+function refusalOf(why: string): Omit<SessionFailed, "at"> {
+  const text = why.replace(/^failed: /, "");
+  const turn = /^its last turn failed: ?/;
+  return turn.test(text)
+    ? { why: "turn", detail: wordsOf(text.replace(turn, "")) }
+    : { why: "wake-refused", detail: wordsOf(text) };
+}
+
+/** What a session can't get past by itself, while that lasts (SessionView.failed). */
+function failedOf(
+  session: Pick<
+    SessionView,
+    "state" | "wakeRefused" | "since" | "endedWhy" | "endedAt"
+  >,
+): SessionFailed | null {
+  if (session.state === "asleep" && session.wakeRefused !== null)
+    return { ...refusalOf(session.wakeRefused), at: session.since };
+  if (
+    session.state === "ended" &&
+    session.endedWhy?.startsWith("failed: ") === true
+  )
+    return {
+      why: "start",
+      detail: wordsOf(session.endedWhy.slice("failed: ".length)),
+      at: session.endedAt ?? session.since,
+    };
+  return null;
 }
 
 /** What lists show of an agent's session. */
@@ -352,8 +412,16 @@ type SessionWakeCheck =
     }
   | {
       readonly wake: false;
-      /** `running`: nothing takes its deliveries, so it's marked unheard; never woken twice. */
-      readonly why: "no-session" | "not-trusted" | "budget" | "running";
+      /**
+       * `running`: nothing takes its deliveries, so it's marked unheard; never woken twice.
+       * `waiting`: asleep on its owner's Claude limit, until githost wakes it when that resets.
+       */
+      readonly why:
+        | "no-session"
+        | "not-trusted"
+        | "budget"
+        | "running"
+        | "waiting";
     };
 
 /** POST /session/heard. */
@@ -432,6 +500,31 @@ interface UsageRecorded {
   readonly budget: Budget.State;
   /** Who last lowered it, and when; null when nobody has. */
   readonly lowered: Budget.Lowered | null;
+}
+
+/** What an agent spent on one goal (goalKey), in micro-dollars: each turn credited when reported. */
+interface UsageGoalSpend {
+  /** `owner/name#12` or `owner/name:path`. */
+  readonly goal: string;
+  readonly microUsd: number;
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
+/**
+ * GET /usage/goals?limit=: the agent's spend by what its sessions were set on, the top `limit`, and the
+ * rest summed. A turn counts for the goal its session had when it was reported: one changed mid-turn
+ * counts for the new one. What it spent with no goal is `notSaid`: nobody said what it was for.
+ */
+interface UsageGoals {
+  /** The goals it spent most on, most first. */
+  readonly goals: readonly UsageGoalSpend[];
+  /** What it spent on every goal after those. */
+  readonly others: number;
+  /** What it spent with no goal set. */
+  readonly notSaid: number;
+  /** All it spent, as its turns were priced. */
+  readonly total: number;
 }
 
 /** What an agent used and spent on a day (UTC, `YYYY-MM-DD`). */
@@ -535,6 +628,7 @@ type SessionRow = {
   readonly lastMoveSeq: number;
   readonly wakeRefused: string | null;
   readonly cause: string | null;
+  readonly waitsUntil: number | null;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -736,6 +830,7 @@ function fromSessionRow(row: SessionRow): SessionVal {
     endedWhy: row.endedWhy,
     unheardAt: row.unheardAt,
     wakeRefused: row.wakeRefused,
+    waitsUntil: row.waitsUntil,
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -757,6 +852,7 @@ function fromSessionRow(row: SessionRow): SessionVal {
         : null,
     metered: row.metered === 1,
     cause: row.cause === null ? null : (JSON.parse(row.cause) as SessionCause),
+    failed: failedOf({ ...row, state: row.state }),
   };
 }
 
@@ -783,6 +879,8 @@ function viewOfSession(session: SessionVal): SessionView {
     endedWhy: session.endedWhy,
     unheardAt: session.unheardAt,
     wakeRefused: session.wakeRefused,
+    waitsUntil: session.waitsUntil,
+    failed: session.failed,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,
     goalVersion: session.goalVersion,
@@ -921,6 +1019,8 @@ export type {
   UsageTurn as Turn,
   UsageBody,
   UsageRecorded,
+  UsageGoalSpend as GoalSpend,
+  UsageGoals as Goals,
   UsageListed as Listed,
   TranscriptCheckBody,
   TranscriptRefusal,
@@ -928,6 +1028,9 @@ export type {
   TranscriptAppended,
   TranscriptPage,
 };
+
+export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
+export { MAX_FAILED_DETAIL, failedOf, refusalOf, wordsOf };
 export {
   NO_SESSION,
   compactOfRow,

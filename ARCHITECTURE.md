@@ -126,6 +126,8 @@ The git engine (`crates/engine`) is Rust, built on [gitoxide](https://github.com
 
 A background job never blocks reads or pushes. The repository's object starts it, carries on, and swaps the result in when the engine reports back. Packs that were replaced are deleted later, once no clone can still be reading them.
 
+**Under load, the engine waits rather than dies.** Building a pack, filling the disk, indexing a push, a cover and a repack each hold memory that grows with the objects involved. Each one waits its turn for its share of the Container's memory: half for builds, a fifth for pushes, so a push never waits behind a long clone. The rest is the process's own. Turns come in order. The rule is checked against what the Container actually holds, so a wrong estimate still can't overfill it. A request that waits two minutes gets git's own "server is busy, try again", never a cut stream. Identical whole clones, like a wave of agents restoring after a deploy, share one build: the engine writes that pack to disk once, and every clone streams it as it grows. Each pack build logs the Container's memory. The numbers and the reasons are in `crates/engine/src/flight.rs`.
+
 The Container's size follows the repository's, from 1 GiB of memory to 12 GiB. **There's a ceiling today:** the engine's disk has to hold every pack its work needs, and past about 15 GB of packs the largest size can run out of room.
 
 Two small pieces of Rust run inside Workers instead, as WebAssembly, because their work doesn't grow with the repository: git's wire format (`crates/wire`), and building the commit for an edit made on the web or through the API (`crates/commit`).

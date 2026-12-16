@@ -20,8 +20,6 @@ subject, and each section moved with it (code comments that cite
 - Comments on an issue file: [api/issues.md](issues.md#comments-on-an-issue-file)
 - Reading and writing issues: [api/issues.md](issues.md#reading-and-writing-issues)
 - Numbers for issue files: [api/issues.md](issues.md#numbers-for-issue-files)
-- Decisions in files: [api/decisions.md](decisions.md#decisions-in-files)
-- Decisions asked of you: GET /api/user/decisions?state=open&per_page=30&page=1: [api/decisions.md](decisions.md#decisions-asked-of-you-get-apiuserdecisionsstateopenper_page30page1)
 - Overlaps: who else is changing these files (ours; GitHub has none): [api/overlaps.md](overlaps.md#overlaps-who-else-is-changing-these-files-ours-github-has-none)
 - GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50: [api/overlaps.md](overlaps.md#get-apiv3reposownerrepooverlapsrefbranchrefpathpathper_page50)
 - Watches: hear when someone else changes a path (ours; GitHub has none): [api/overlaps.md](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none)

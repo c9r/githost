@@ -453,6 +453,19 @@ describe("the tree below an agent", () => {
       ["worker", 2, 1],
       ["helper", 3, 0],
     ]);
+    // Its person may start every one of them; an agent, those below it.
+    expect(
+      [field(all.body, "agents")].flat().map((g) => field(g, "mayStart")),
+    ).not.toContain(false);
+    const below = await send(
+      ACCOUNTS.person,
+      await verified(worker.id, worker.token),
+      "GET",
+      "/agents?tree=1&under=" + String(worker.id),
+    );
+    expect(
+      [field(below.body, "agents")].flat().map((g) => field(g, "mayStart")),
+    ).toEqual([true]);
     // Its maker retired and the worker not yet moved up: the worker is a root, never in neither place.
     await within(ACCOUNTS.person, (context) =>
       context.sql.exec(
