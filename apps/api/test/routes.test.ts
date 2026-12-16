@@ -54,6 +54,7 @@ import {
   SCOUT_ID,
   dispatchSeal,
   fakeWorld,
+  keyUseSeal,
   update,
   type FakeWorld,
 } from "./fakes.ts";
@@ -2654,6 +2655,23 @@ const CASES: readonly Case[] = [
   })),
   {
     method: "POST",
+    route: "/api/runner/keys/use",
+    name: "the engine's question about a saved key",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        keys: () => ({ status: 200, body: { may: false, message: "no" } }),
+      });
+      const r = await call(w, "POST", "/api/runner/keys/use", {
+        auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
+        body: { key: "r501.1" },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
     name: "a runner's cache call, POST /lookup, on its dispatch's claims",
     exact: true,
@@ -3716,6 +3734,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
+      "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,
       "PUT /api/runner/sessions/:id/transcript": 3,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts": 1,

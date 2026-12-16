@@ -2382,7 +2382,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/api.ts:904",
     check:
       "workflow_dispatch: actions:write; ref required; ≤25 inputs, ≤65535 bytes; workflow path `.github/workflows/*.yml`; ref must be a branch/tag not a sha.",
-    system: "apps/repo/src/ci/ci-control-ops.ts:217",
+    system: "apps/repo/src/ci/ci-control-ops.ts:215",
     anchor:
       "const found = SHA.test(ask.ref) ? undefined : refOf(sql, ask.ref);",
     status: "same",
@@ -2464,7 +2464,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1231",
     check: "Fork runs get no secrets.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:100",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:101",
     anchor: "const fork = row.headRepoId !== repoId;",
     status: "different",
     how: "[G-ci-37] As strong as main: no run gets secrets, a fork's or not. The system keeps no CI secrets (G-211), and a dispatch's wire (ci-dispatch.ts DispatchWire) has no field that could carry one. A fork pull's dispatch is still marked `fork` here, the mark main's runner reads to withhold secrets and give the jobs read-only tokens, so the rule holds the day secrets come (their owner adds them to the wire only where `fork` is absent).",
@@ -2497,7 +2497,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:105",
     check: "At most 20 dispatches in flight per repository, the rest held.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:361",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:365",
     anchor:
       "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
     status: "same",
@@ -2639,7 +2639,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:896",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:905",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2676,7 +2676,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:867",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:876",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
@@ -2710,7 +2710,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:407",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:411",
     anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
     status: "same",
     how: "[G-ci-58] Metering details: fork B.",
@@ -3180,7 +3180,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:407",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:411",
     anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
     status: "same",
     how: "[G-ci-98] ",
@@ -3227,7 +3227,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:105",
     check:
       "at most MAX_INFLIGHT_DISPATCHES (20, or CI_MAX_INFLIGHT_DISPATCHES) dispatches in flight per repository; the rest wait.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:361",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:365",
     anchor:
       "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
     status: "same",
@@ -3965,7 +3965,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/index.ts:613",
     check: "Subrequest budget enforced per request on the JSON API.",
-    system: "apps/api/src/routes.ts:44",
+    system: "apps/api/src/routes.ts:48",
     anchor: "accepts: [raw],",
     status: "same",
     how: "[G-rest-53] SYSTEM declares each route's bound and sets the Worker's limit to the worst; the runtime enforces it.",
@@ -5688,7 +5688,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/actions.ts:122",
     check:
       "settings:write = min role maintain, token permission administration:write.",
-    system: "apps/repo/src/repo/actions.ts:134",
+    system: "apps/repo/src/repo/actions.ts:143",
     anchor: '"settings:write": {',
     status: "same",
     how: "[G-rest-200] Table copied verbatim.",

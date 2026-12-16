@@ -31,6 +31,7 @@ import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 import * as CiTriggers from "./ci-triggers.ts";
+import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 
 /**
  * Dispatches sent per step: each is a Tenant admission, a read of its workflow files on its first
@@ -424,8 +425,9 @@ const GROUP_GONE =
  */
 function groupGone(sql: Repo.Context["sql"], ref: string, now: number): void {
   for (const d of CiDispatchSql.selectGroup(sql, ref)) {
-    for (const runId of CiPlaceholderSql.takeAll(sql, d))
-      CiPlaceholderSql.cancelRun(sql, runId, now);
+    const ended = CiPlaceholderSql.takeAll(sql, d);
+    for (const runId of ended) CiPlaceholderSql.cancelRun(sql, runId, now);
+    WatchesOnceArm.dispatchMoved(sql, d.body, ended);
     if (CiDispatchSql.cancelUnstarted(sql, d, GROUP_GONE)) continue;
     for (const runId of CiDispatchSql.selectOpenRuns(sql, d))
       CiRunsSql.requestCancel(sql, runId, now);
@@ -584,6 +586,8 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
     }
   }
   context.storage.transactionSync(() => {
+    // One refused, failed, or found to start nothing records no event: its watchers look again.
+    for (const d of due) WatchesOnceArm.dispatchMoved(sql, d.body);
     const at: number[] = [];
     const next = CiDispatchSql.selectNextDue(sql);
     // At the cap (this step took the last room), look again in a while rather than at once.
@@ -622,6 +626,8 @@ function sweep(context: Repo.Context, now: number): boolean {
       if (failOpen(context, d, { title: LOST_TITLE, why: LOST }, now) > 0)
         CiDispatchSql.markLost(sql, d, LOST);
       CiDispatchSql.unwatch(sql, d);
+      const body = CiDispatchSql.select(sql, d)?.body;
+      if (body !== undefined) WatchesOnceArm.dispatchMoved(sql, body);
     }
     return silent.length === SWEEP_BATCH;
   });
@@ -897,6 +903,7 @@ function fail(
       const failed = failOpen(context, ref, failure, now);
       CiDispatchSql.markLost(sql, ref, report.reason);
       CiDispatchSql.unwatch(sql, ref);
+      WatchesOnceArm.dispatchMoved(sql, d.body);
       return { failed };
     }
     const path = report.workflow;
@@ -950,6 +957,8 @@ function settle(
   return context.storage.transactionSync(() => {
     const gone = CiPlaceholderSql.takeOthers(sql, ref, keep);
     for (const runId of gone) CiPlaceholderSql.dropRun(sql, runId);
+    const body = CiDispatchSql.select(sql, ref)?.body;
+    if (body !== undefined) WatchesOnceArm.dispatchMoved(sql, body, gone);
     return { dropped: gone.length };
   });
 }

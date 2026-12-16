@@ -18,6 +18,9 @@ import * as KeysSql from "./keys-sql.ts";
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "validation", message });
+/** A refusal the pages answer in their own way, by its type: the message may be reworded. */
+const refusal = (status: 409 | 422, type: string, message: string): HttpError =>
+  new HttpError({ status, type, message });
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
@@ -44,6 +47,7 @@ const viewOf = (
   name: key.name,
   about: key.about,
   where: key.place,
+  version: key.version,
   savedBy: key.savedBy,
   savedAt: key.savedAt,
   changedBy: key.changedBy,
@@ -81,11 +85,11 @@ function settled(context: Keys.Context, owner: Keys.Owner): boolean {
 /** Before any write: one sent before the repository changed hands is the last owner's, so it's refused. */
 function settle(context: Keys.Context, owner: Keys.Owner): void {
   if (!settled(context, owner))
-    throw new HttpError({
-      status: 409,
-      type: "conflict",
-      message: "This repository changed hands meanwhile: look again",
-    });
+    throw refusal(
+      409,
+      "repo-moved",
+      "This repository changed hands meanwhile: look again",
+    );
 }
 
 /** PUT /owner, from Repo at each transfer. One that has no keys has nothing to end. */
@@ -144,6 +148,7 @@ function list(access: Keys.ContextAccess): Keys.Answer {
   const { context } = access;
   const users = KeysSql.selectFirstUsers(context.sql, Keys.LISTED_USERS);
   return {
+    canSave: canSeal(context.env.KEYS_PUBLIC_KEYS),
     keys: KeysSql.selectKeys(context.sql).map((key) => {
       const first = users.filter((u) => u.number === key.number);
       return {
@@ -178,13 +183,17 @@ async function save(
   requireElsewhere(context, body.where);
   const judge = (): void => {
     if (KeysSql.hasName(sql, body.name))
-      throw new HttpError({
-        status: 409,
-        type: "conflict",
-        message: "There's already a key called " + body.name + " here",
-      });
+      throw refusal(
+        409,
+        "name-taken",
+        "There's already a key called " + body.name + " here",
+      );
     if (KeysSql.countKeys(sql) >= Keys.MAX_KEYS)
-      throw invalid("At most " + String(Keys.MAX_KEYS) + " keys a repository");
+      throw refusal(
+        422,
+        "keys-full",
+        "At most " + String(Keys.MAX_KEYS) + " keys a repository",
+      );
   };
   judge();
   const number = storage.transactionSync(() => {
@@ -208,6 +217,13 @@ async function save(
   });
 }
 
+const changedMeanwhile = (): HttpError =>
+  refusal(
+    409,
+    "key-changed",
+    "This key has changed since you looked at it: look again",
+  );
+
 /**
  * PUT /keys/:number: another key under the same name, another place for it, or what it's for. Its users stay. A
  * place that takes more than before takes the key again, so nobody gets someone else's key by sending it
@@ -225,6 +241,7 @@ async function change(
   const by = actingFor(access);
   const held = KeysSql.selectKey(sql, ref);
   if (held === undefined) throw notFound();
+  if (held.version !== body.version) throw changedMeanwhile();
   const place = body.where ?? held.place;
   requireElsewhere(context, place);
   const id = idOf(context, ref.number);
@@ -250,12 +267,7 @@ async function change(
     settle(context, body);
     const current = KeysSql.selectKey(sql, ref);
     if (current === undefined) throw notFound();
-    if (current.version !== held.version)
-      throw new HttpError({
-        status: 409,
-        type: "conflict",
-        message: "Someone else changed this key meanwhile: look again",
-      });
+    if (current.version !== body.version) throw changedMeanwhile();
     const key = KeysSql.updateKey(sql, {
       ...current,
       about: body.about ?? current.about,
@@ -328,7 +340,7 @@ async function give(
   if (!stands.may)
     throw new HttpError({
       status: 422,
-      type: "agent-cant",
+      type: stands.why === "agent" ? "agent-stopped" : "agent-no-access",
       message: "It can't use this key: " + CUT_OFF[stands.why],
     });
   return storage.transactionSync(() => {
@@ -340,7 +352,11 @@ async function give(
       KeysSql.selectUser(sql, at) === undefined &&
       KeysSql.selectUsers(sql, ref).length >= Keys.MAX_USERS
     )
-      throw invalid("At most " + String(Keys.MAX_USERS) + " agents a key");
+      throw refusal(
+        422,
+        "users-full",
+        "At most " + String(Keys.MAX_USERS) + " agents a key",
+      );
     KeysSql.upsertUser(sql, {
       ...at,
       ownerId: body.ownerId,

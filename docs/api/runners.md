@@ -187,6 +187,8 @@ the repository where the agent can too; one only sent (`"send"`) never wakes it,
 Whoever made an organization's agent wakes it by a change only in the organization's
 repositories, and only while they hold a role there: they may have left since. Nothing its grant
 keeps from it wakes it.
+The answer to [one thing it waits for](overlaps.md#wait-for-one-thing-ours) wakes it whoever did
+the thing, if it has a budget; without one, only if it or its own tree did it, or the wait ran out.
 Any other delivery from outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
 the runner is the wake.
 

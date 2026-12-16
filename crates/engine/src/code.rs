@@ -1880,7 +1880,9 @@ mod tests {
         let pr = json!({"base": main.to_string(), "head": side.to_string()});
         let (status, v) = json(api::diff(&cfg, &g, &pr).unwrap());
         assert_eq!((status, v["mergeBase"].as_str()), (200, Some(main.to_string().as_str())), "{v}");
-        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 10)).unwrap());
+        // Any walk reads the merge, the side's five and main's tip. Past those it varies with the second
+        // each commit was made in, so the cap is below them.
+        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 5)).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
         assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");

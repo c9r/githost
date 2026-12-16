@@ -7,6 +7,7 @@
 // credential (the Inbox's FULL_CREDENTIAL).
 //
 // Subrequests: the caller (CALLER_CALLS), then @githost/rest's watches functions (its BOUNDS, 3).
+import { thingOf } from "@githost/github-shapes/notifications";
 import { signedIn } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import * as Overlaps from "@githost/rest/overlaps";
@@ -86,7 +87,8 @@ function watchDefOf(body: Readonly<Record<string, unknown>>): {
     throw new HttpError({
       status: 422,
       type: "validation",
-      message: "paths is required: a list of path globs",
+      message:
+        "paths is required: a list of path globs (or one of run, commit, issue or pull_request, to be told once when it's done)",
     });
   const ref = body["ref"] ?? null;
   if (ref !== null && typeof ref !== "string")
@@ -125,7 +127,23 @@ async function watches(
   if (method === "PUT") {
     const deps = await depsOf(call, WRITE_METER);
     signedIn(deps);
-    const def = watchDefOf(await bodyOf(call.request));
+    const body = await bodyOf(call.request);
+    const named = thingOf(body);
+    if (named !== undefined) {
+      if ("wrong" in named)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: named.wrong,
+        });
+      const why = body["why"];
+      const once = await Watches.putRepoOnce(deps, owner, name, id, {
+        thing: named.thing,
+        why: typeof why === "string" ? why : "",
+      });
+      return json(once, "done" in once ? 200 : 201);
+    }
+    const def = watchDefOf(body);
     const put = await Watches.putRepoWatch(deps, owner, name, id, def);
     return json(put.watch, put.created ? 201 : 200);
   }

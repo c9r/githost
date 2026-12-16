@@ -22,7 +22,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
-import { decisionEntryOf, deliveryOf } from "../inbox/inbox-json.ts";
+import { decisionEntryOf, deliveryOf, onceOf } from "../inbox/inbox-json.ts";
 import type * as Stream from "../inbox/stream/stream.ts";
 import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -161,6 +161,7 @@ function inboxEvent(v: unknown): Stream.Event | null {
         !isStrs(w.paths)
       )
         return null;
+      const once = onceOf(w.once);
       return {
         seq,
         at,
@@ -170,6 +171,7 @@ function inboxEvent(v: unknown): Stream.Event | null {
           watchId: w.watchId,
           ref: w.ref,
           paths: w.paths,
+          ...(once === undefined ? {} : { once }),
         },
       };
     }
