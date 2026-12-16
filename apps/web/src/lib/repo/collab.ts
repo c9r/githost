@@ -1147,7 +1147,14 @@ export function withMergeBox(
             }
           : !q.mayMerge
             ? { reason: "not permitted", hint: "you can't merge here" }
-            : pull.draft === true
+            : !box.canAutoMerge
+              ? {
+                  // Merge when ready is auto-merge, which the repository's settings turn off and on
+                  // (MergeBox links to them; Repo: canAutoMerge = writer && allowAutoMerge).
+                  reason: "auto-merge off",
+                  hint: "Merge when ready needs auto-merge, which is off for this repository. Its admins turn it on in Settings › General, under Pull requests",
+                }
+              : pull.draft === true
               ? { reason: "draft", hint: "mark it ready for review first" }
               : conflict
                 ? {

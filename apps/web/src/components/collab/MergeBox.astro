@@ -13,7 +13,7 @@ import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
 import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
-import { commitPath, pullCommitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
+import { commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
@@ -287,7 +287,9 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
           <button type="submit" class="btn btn-merge"><Icon name="clock" />Merge when ready</button>
           <p class="hint">{ready ? `It joins the ${base} merge queue now.` : `It joins the ${base} merge queue once it's ready.`} The merge is attributed to you.</p>
         </form>
-      ) : Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>
+      ) : Astro.locals.me !== null && (pull.viewer?.reasons?.can_enqueue?.reason === "auto-merge off"
+        ? <p class="mb-why ink-links"><Icon name="info" /> <span>Merge when ready needs auto-merge, which is off for this repository. Its admins turn it on in <a href={`${repoSettingsPath(repo)}#pulls-h`}>Settings › General</a>, under Pull requests.</span></p>
+        : <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>)
     ) : can.ok ? (
       <form method="post" class="stack mb-form">
         <input type="hidden" name="action" value="merge" />
