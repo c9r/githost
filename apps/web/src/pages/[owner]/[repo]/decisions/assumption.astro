@@ -14,6 +14,7 @@ import Layout from "../../../../layouts/Layout.astro";
 import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
+import Guess from "../../../../components/standing/Guess.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
@@ -132,9 +133,11 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
   <article class="as stack-lg" aria-labelledby="as-h">
     <header class="stack">
       <Breadcrumbs items={[{ label: "Projects", href: projectsPath(name) }]} />
-      <PageHeader title={belief} id="as-h">
-        <span slot="description" class="muted small"><Who name={ref.agent} kind="agent" saidFor={me.name} size={16} />{removed ? <> said what it was assuming <Time at={status.at} />, and the words have been removed since.</> : <> said it was assuming this <Time at={status.at} />, while on: {status.text}</>}</span>
-      </PageHeader>
+      {removed ? (
+        <PageHeader title={belief} id="as-h">
+          <span slot="description" class="muted small"><Who name={ref.agent} kind="agent" saidFor={me.name} size={16} /> said what it was assuming <Time at={status.at} />, and the words have been removed since.</span>
+        </PageHeader>
+      ) : <Guess agent={ref.agent} text={belief} id="as-h">Said <Time at={status.at} />, while on: {status.text}</Guess>}
     </header>
     {typeof keptSaid === "string" ? (
       <Flash variant="success" title="Sent." focus>
