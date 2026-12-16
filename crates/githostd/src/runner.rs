@@ -1777,6 +1777,7 @@ impl Runner {
         )
     }
 
+    // By login, not session: a retired agent's name is never given again (auth's retiredNameHeld).
     fn retire(&self, job: &Job) -> Res<serde_json::Value> {
         let login = &job.agent.login;
         let live = self

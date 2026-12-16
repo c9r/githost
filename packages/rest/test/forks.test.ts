@@ -47,8 +47,12 @@ void describe("forks", () => {
       },
     ]);
     assert.equal(fork.repository.full_name, "hubber/blank");
-    // The parent's row, the new row and its Repo; the create is the front's, not counted here.
-    within(counts, BOUNDS.createFork, 3);
+    // GitHub's answer names what it's a fork of; a fork of an original is its own source.
+    assert.equal(fork.repository.parent?.full_name, "hubber/web");
+    assert.equal(fork.repository.source?.full_name, "hubber/web");
+    // The parent's row, the new row, its Repo and the parent's; the create is the front's, not
+    // counted here.
+    within(counts, BOUNDS.createFork, 4);
   });
 
   void it("forks into an org, under a name asked, its default branch only", async () => {
@@ -67,7 +71,7 @@ void describe("forks", () => {
         defaultBranchOnly: true,
       },
     ]);
-    within(counts, BOUNDS.createFork, 4);
+    within(counts, BOUNDS.createFork, 5);
   });
 
   void it("names a fork in the parent's own owner after the caller, where the parent's name is taken", async () => {
@@ -75,7 +79,7 @@ void describe("forks", () => {
     const { asked, create } = creating(BLANK);
     await createFork(deps, create, "mona", "kiosk", {});
     assert.equal(asked.at(0)?.name, "kiosk-mona");
-    within(counts, BOUNDS.createFork, 4);
+    within(counts, BOUNDS.createFork, 5);
   });
 
   void it("refuses a stranger to the call, an empty name, an unknown parent or org, creating nothing", async () => {

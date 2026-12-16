@@ -331,6 +331,27 @@ describe("merge queue: entering", () => {
     expect(out.timeline).toEqual(["merge_queue.added", "merge_queue.added"]);
   });
 
+  it("keeps an agent enqueuer's chain with its entry, and builds its group with it", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const agent: MergeQueueOps.Enterer = {
+        acting: { ...acting(AGENT, "write", OWNER), chain: [OWNER] },
+        bypass: false,
+        version: 3,
+      };
+      MergeQueueOps.enqueue(access, path, agent, a, {}, T0);
+      await drain(access, path, 1);
+      return {
+      };
+    });
+    expect(out.entry).toEqual([OWNER]);
+    expect(out.group).toEqual([[OWNER]]);
+  });
+
   it("lists each pull's place in its base's queue, in one read, and its revision", async () => {
     const out = await withCollab((access) => {
       world(access);

@@ -41,6 +41,7 @@ import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as DeputyOps from "../agents/deputy-ops.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
@@ -53,8 +54,8 @@ import * as RunnerClient from "../runner/runner-client.ts";
 import type * as Runner from "../runner/runner.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService } from "../sign.ts";
+import * as Stop from "../stop/stop.ts";
 import * as StopOps from "../stop/stop-ops.ts";
-import type * as Stop from "../stop/stop.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
@@ -338,12 +339,15 @@ function chainOf(context: Account.Context): readonly number[] {
 }
 
 /**
- * mayRun: the principal acting when it is this agent's person owner, an account in its chain, or a
- * site administrator (one call to its own Account, only when nothing nearer settles it). 404
- * otherwise, as if there were no such agent.
+ * mayRun: the principal acting when it is this agent's person owner, an account in its chain, an
+ * agent of its organization outside the chain whose grant covers this one's (DeputyOps, 2; 403 when
+ * it doesn't), or a site administrator (one call to its own Account, only when nothing nearer
+ * settles it). 404 otherwise, as if there were no such agent. `what` is said in a refusal.
  */
 async function requireMayRun(
   access: Account.ContextAccess,
+  what: string,
+  now: number,
 ): Promise<Principal> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw notFound();
@@ -356,6 +360,11 @@ async function requireMayRun(
   if (AccountOps.isPersonOwner(access)) return principal;
   if (await AccountOps.isChainMember(access, chainOf(context)))
     return principal;
+  const deputy = await DeputyOps.deputyOf(access, now);
+  if (deputy !== undefined) {
+    DeputyOps.requireWithin(deputy, DeputyOps.grantHere(context), what);
+    return principal;
+  }
   if (await AccountOps.isSiteAdmin(access)) return principal;
   throw notFound();
 }
@@ -860,7 +869,7 @@ async function startSession(
 ): Promise<Session.View> {
   const { context } = access;
   const mark = StopOps.markOf(context);
-  const by = await StopOps.standingOf(access);
+  const by = await StopOps.standingOf(access, "start", now);
   if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
   if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
@@ -1383,7 +1392,7 @@ async function stopAgent(
   params: SessionStopParams,
 ): Promise<Session.Stopped> {
   const { now } = params;
-  const by = await StopOps.standingOf(access);
+  const by = await StopOps.standingOf(access, "stop", now);
   const { context } = access;
   const agent = refreshAgent(context);
   // Its session was stopped as it was retired, and its runs were left to finish: "stopped" would say
@@ -1400,7 +1409,7 @@ async function stopAgent(
   // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
   const overdue = open !== undefined && isOverdue(open, now);
   const changed = AuditActs.byCaller(access, now, () => {
-    const stopped = StopOps.putStop(context, by, now);
+    const stopped = StopOps.putStop(context, by, params.why, now);
     const stopping = open !== undefined && open.state !== "stopping";
     if (stopping)
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
@@ -1415,7 +1424,11 @@ async function stopAgent(
   if (open !== undefined && !overdue) await queueStop(access, open, by.login);
   if (delivered === "failed") throw undelivered("The agent is stopped");
   // Whose stop stands: this one, or one above it made before.
-  const stopped = StopOps.factOf(context) ?? { at: now, by: by.login };
+  const stopped = StopOps.saidOf(context) ?? {
+    at: now,
+    by: by.login,
+    why: params.why,
+  };
   const last =
     open === undefined ? undefined : SessionSql.select(context.sql, open);
   return {
@@ -1461,6 +1474,21 @@ function endGrant(context: Account.Context, now: number): void {
 interface SessionStopParams {
   readonly now: number;
   readonly sessionOnly: boolean;
+  /** In the stopper's words: '' when they gave none. */
+  readonly why: string;
+}
+
+/** PUT /stop's body: none, or `{why}` (a string of at most Stop.MAX_WHY characters, or null). */
+function parseStopBody(body: unknown): { readonly why: string } {
+  if (body === null) return { why: "" };
+  if (!Session.isRecord(body)) throw invalid("Expected an object");
+  const { why } = body;
+  if (why === undefined || why === null) return { why: "" };
+  if (typeof why !== "string" || why.length > Stop.MAX_WHY)
+    throw invalid(
+      "why: at most " + String(Stop.MAX_WHY) + " characters, or null",
+    );
+  return { why: why.trim() };
 }
 
 const undelivered = (saved: string): HttpError =>
@@ -1484,7 +1512,7 @@ async function liftStop(
 ): Promise<void> {
   const { context } = access;
   const held = StopOps.markOf(context);
-  const by = await StopOps.standingOf(access);
+  const by = await StopOps.standingOf(access, "start", now);
   if (held === undefined) return;
   StopOps.requireMayLift(context, by, held);
   const lifted = AuditActs.byCaller(access, now, () => {
@@ -1521,7 +1549,8 @@ type RunnerAccess = Pick<Account.ContextAccess, "context" | "rid">;
 
 /**
  * Queue the stop of `open` on its runner (1), which keeps one waiting; nothing there to stop ends it.
- * `by`: the login of who stopped it, undefined when githost did.
+ * A retired agent's is a retire: the runner ends it the same way, then reclaims the agent's folder
+ * once its work is kept. `by`: the login of who stopped it, undefined when githost did.
  */
 async function queueStop(
   access: RunnerAccess,
@@ -1537,7 +1566,7 @@ async function queueStop(
       { runnerId: open.runner },
       {
         spec: {
-          kind: "stop",
+          kind: agent.retiredAt === null ? "stop" : "retire",
           agent: jobAgentOf(context, agent),
           session: open.id,
           by,
@@ -1656,6 +1685,91 @@ async function tellStop(
 }
 
 /**
+ * Retired with no session open (stopEnded found none): its newest session's runner still holds its
+ * folder, so that runner is told from the agent's queue (session/retire). Call it in the retire's
+ * transaction.
+ */
+function reclaimFolder(
+  context: Account.Context,
+  by: { readonly login: string | undefined },
+): void {
+  const last = SessionSql.selectNewest(context.sql, context.entity.accountId);
+  if (last === undefined) return;
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/retire", session: last.id, by: by.login },
+    { priority: Queue.PRIORITY_FOREGROUND },
+  );
+}
+
+/**
+ * The session/retire message, at a retired agent with no open session: queue a retire job for its
+ * newest session on that session's runner (1), which reclaims the agent's folder there once its work
+ * is kept, and notes the session again if it has forgotten it. Tried again with backoff until the job
+ * is in or refused for good. Never throws.
+ */
+async function tellRetire(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly by?: string | undefined;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const agent = refreshAgent(context);
+  const session = SessionSql.select(context.sql, {
+    accountId: agent.accountId,
+    id: message.session,
+  });
+  if (session === undefined || agent.retiredAt === null) return;
+  let done: boolean;
+  try {
+    const queue = await runnerQueueAccess(
+      { context, rid: crypto.randomUUID() },
+      "session",
+    );
+    await RunnerQueueClient.enqueue(
+      queue,
+      { runnerId: session.runner },
+      {
+        spec: {
+          kind: "retire",
+          agent: jobAgentOf(context, agent),
+          session: session.id,
+          by: message.by,
+        },
+        agentId: agent.accountId,
+        ownerId: agent.ownerId,
+      },
+    );
+    done = true;
+  } catch (error) {
+    done = isFinalRefusal(error);
+    console.error(
+      done ? "session/retire: refused" : "session/retire: failed",
+      error,
+    );
+  }
+  if (done) return;
+  const attempt = message.attempt ?? 0;
+  context.storage.transactionSync(() => {
+    QueueSql.enqueue(
+      context.sql,
+      {
+        type: "session/retire",
+        session: message.session,
+        by: message.by,
+        attempt: attempt + 1,
+      },
+      {
+        priority: Queue.PRIORITY_FOREGROUND,
+        scheduled: Date.now() + Session.listedRetryMs(attempt),
+      },
+    );
+  });
+}
+
+/**
  * PUT /session/goal: its live session's goal (and words) set anew, an act recorded as when and by
  * whom. An asleep session is woken to hear it (1); a running one reads it at its next turn.
  */
@@ -1664,7 +1778,7 @@ async function setGoal(
   body: Session.GoalBody,
   now: number,
 ): Promise<Session.View> {
-  const by = await requireMayRun(access);
+  const by = await requireMayRun(access, "set the goal of", now);
   const { context } = access;
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
@@ -1722,7 +1836,7 @@ async function setRole(
   body: Session.RoleBody,
   now: number,
 ): Promise<Session.View> {
-  const by = await requireMayRun(access);
+  const by = await requireMayRun(access, "recast", now);
   const { context } = access;
   const agent = refreshAgent(context);
   const accountId = agent.accountId;
@@ -1821,8 +1935,11 @@ function lineDelivery(
 }
 
 /** POST /session/wake: wake its asleep (or running) session now (1), unless nothing is left of its budget. */
-async function wakeSession(access: Account.ContextAccess): Promise<void> {
-  const by = await requireMayRun(access);
+async function wakeSession(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<void> {
+  const by = await requireMayRun(access, "wake", now);
   const { context } = access;
   const budget = await BudgetSpendOps.standing(context, access.rid);
   const agent = refreshAgent(context);
@@ -2550,6 +2667,7 @@ export {
   parseHeardBody,
   parseListedBody,
   parseRoleBody,
+  parseStopBody,
   parseStartBody,
   parseUndoBody,
   parseWakeCheckBody,
@@ -2566,7 +2684,9 @@ export {
   startSession,
   liftStop,
   stopAgent,
+  reclaimFolder,
   stopEnded,
+  tellRetire,
   tellLine,
   tellStop,
   tellListed,
