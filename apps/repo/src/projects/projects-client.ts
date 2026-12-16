@@ -261,6 +261,26 @@ async function deleteItem(
   ).text();
 }
 
+/**
+ * githost's own: `PUT /folder` (the Project becomes the board of folder `path` in `repoId`) or
+ * `DELETE /folder` (null). The web and the cutover's import call it; GitHub has no such field.
+ */
+async function setFolder(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  to: { readonly repoId: number; readonly path: string } | null,
+): Promise<Projects.ProjectVal> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      to === null ? "DELETE" : "PUT",
+      "/folder",
+      to ?? undefined,
+    )
+  ).json<Projects.ProjectVal>();
+}
+
 export type { ItemWrite };
 export {
   addDraft,
@@ -281,4 +301,5 @@ export {
   patchField,
   patchItem,
   patchProject as patch,
+  setFolder,
 };
