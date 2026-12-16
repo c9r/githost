@@ -378,6 +378,7 @@ and auto-merge turns off unless whoever changed the base is its enabler. The bas
 changes nothing.
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`, `GET …/files`
+
 Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
 `{"filename", "status", "additions", "deletions", "changes", "patch"?, "previous_filename"?,
 "blob_url", "raw_url", "contents_url"}`. Paged (`per_page` ≤ 100): the engine builds only the

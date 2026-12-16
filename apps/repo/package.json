@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./answers": "./src/answers/answers.ts",
+    "./answers-client": "./src/answers/answers-client.ts",
     "./code-client": "./src/code/code-client.ts",
     "./ci": "./src/ci/ci.ts",
     "./ci-client": "./src/ci/ci-client.ts",
@@ -59,6 +61,8 @@
     "./repo": "./src/repo/repo.ts",
     "./repo-client": "./src/repo/repo-client.ts",
     "./repo-service-client": "./src/repo/repo-service-client.ts",
+    "./said": "./src/said/said.ts",
+    "./said-client": "./src/said/said-client.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
     "./tenant": "./src/tenant/index.ts",
     "./watches": "./src/watches/watches.ts",

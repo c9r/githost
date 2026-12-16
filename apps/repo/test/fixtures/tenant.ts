@@ -756,18 +756,19 @@ const TENANT_FIXTURES = {
     },
     match: ["type"],
   } satisfies Fixture<null, null>,
-  anAgentCantBeAMember: {
-    name: "an agent can't be a member",
+  anAgentCantOwnAnOrg: {
+    name: "an agent can't own an organization",
     method: "PUT",
     route: "/reach/members/:accountId",
     path: "/reach/members/" + String(ACCOUNTS.orgAgent),
     object: tenant("org"),
     caller: { kind: "seal", as: "person" },
-    body: { role: "member" },
+    body: { role: "owner" },
     status: 422,
     answer: {
       type: "not-a-user",
-      message: "Only people are members of an organization.",
+      message:
+        "Only a person can own an organization: add the agent as a member",
     },
     match: ["type"],
   } satisfies Fixture<Reach.MemberPut, Reach.Member>,

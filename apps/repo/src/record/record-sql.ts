@@ -504,6 +504,18 @@ function selectIssueChanges(
     .toArray();
 }
 
+/** Every decision file in an index, with its front matter. */
+function selectDecisionFronts(
+  sql: SqlStorage,
+  table: "record_files" | "record_files_next",
+): { readonly path: string; readonly front: string }[] {
+  return sql
+    .exec<{ path: string; front: string }>(
+      "SELECT path, front FROM " + table + " WHERE kind = 'decision'",
+    )
+    .toArray();
+}
+
 /**
  * A rebuild's last page: the staged files replace the live ones, except where githost wrote a file
  * (record_noted) after the tips the rebuild read: there the live row (or its absence, for a file it
@@ -794,6 +806,24 @@ function deleteRenamesFrom(sql: SqlStorage, path: string): void {
     .exec(
       "DELETE FROM record_renames WHERE old_path = ? RETURNING old_path",
       path,
+    )
+    .toArray();
+}
+
+/** The issue files at `paths`, with what their schema reads their state from. One read. */
+function selectIssueTitles(
+  sql: SqlStorage,
+  paths: readonly string[],
+): {
+  readonly path: string;
+  readonly project: string;
+  readonly title: string;
+  readonly front: string;
+}[] {
+  return sql
+    .exec<{ path: string; project: string; title: string; front: string }>(
+      "SELECT path, project, title, front FROM record_files WHERE kind = 'issue' AND path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
     )
     .toArray();
 }
@@ -1485,6 +1515,7 @@ export {
   putWorkers,
   selectWorkers,
   selectIssueChanges,
+  selectIssueTitles,
   selectNumberedIssues,
   selectIssueProjects,
   selectNumbered,
@@ -1526,6 +1557,7 @@ export {
   deleteFile,
   selectFileRow,
   clearNext,
+  selectDecisionFronts,
   swapNext,
   clearFiles,
   pruneHistory,

@@ -393,6 +393,19 @@ function selectFilePath(sql: SqlStorage, number: number): string | undefined {
   );
 }
 
+/** The issue files holding any of `numbers`, on whichever branch each is. One read. */
+function selectFilePaths(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): { readonly number: number; readonly path: string }[] {
+  return sql
+    .exec<{ number: number; path: string }>(
+      "SELECT number, path FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      JSON.stringify(numbers),
+    )
+    .toArray();
+}
+
 /** Which of `numbers` an issue file holds (issue_numbers' kind 'file' with a path). One read. */
 function selectFileNumbers(
   sql: SqlStorage,
@@ -564,6 +577,28 @@ function selectHeadlines(
         { title: r.title, author: actorOf(r.authorId, r.authorOwnerId) },
       ]),
   );
+}
+
+/** Each of `numbers`' title and whether it's open, in one read. An issue file's number has no row here. */
+function selectTitles(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly title: string;
+  readonly open: boolean;
+}[] {
+  return sql
+    .exec<{ number: number; title: string; state: string }>(
+      "SELECT number, title, state FROM issues WHERE number IN (SELECT value FROM json_each(?))",
+      JSON.stringify(numbers),
+    )
+    .toArray()
+    .map((r) => ({
+      number: r.number,
+      title: r.title,
+      open: r.state === "open",
+    }));
 }
 
 /** The whole issue: its row, labels, assignees, milestone and reactions. */
@@ -2368,8 +2403,10 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 }
 
 export {
+  selectFilePaths,
   selectRepoComments,
   selectHeadlines,
+  selectTitles,
   putClosing,
   selectClosing,
   startClosing,

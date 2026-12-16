@@ -1670,12 +1670,19 @@ mod tests {
         r.git(&["merge", "-q", "--no-ff", "-m", "Merge side", "side"]);
         let i = ask(json!({"from": base, "sig": sig}));
         assert_eq!(file(&i, "decisions/other.md")["decided_by"]["sha"], json!(side.to_string()));
+        // A reason is part of the answer: whoever gave it is who decided, so nobody else's later
+        // words are shown as the first decider's.
+        let base = i["built_from"].as_str().unwrap().to_string();
+        let why = decide("decisions/other.md", "---\noptions: [a, b]\ndecided: b\nbecause: It's simpler: one file.\n---\n# Other\n", "say why");
+        let i = ask(json!({"from": base, "sig": sig}));
+        let other = file(&i, "decisions/other.md");
+        assert_eq!((other["decided_by"]["sha"].clone(), other["front"]["because"].clone()), (json!(why.to_string()), json!("It's simpler: one file.")));
         // Removing `decided` reopens it.
         let base = i["built_from"].as_str().unwrap().to_string();
         r.commit("decisions/other.md", "---\noptions: [a, b]\n---\n# Other\n", "reopen");
         let i = ask(json!({"from": base, "sig": sig}));
         let other = file(&i, "decisions/other.md");
-        assert_eq!((other["decided_by"].clone(), other["known"].clone(), other["changed_keys"].clone()), (Value::Null, json!(true), json!(["decided"])));
+        assert_eq!((other["decided_by"].clone(), other["known"].clone(), other["changed_keys"].clone()), (Value::Null, json!(true), json!(["because", "decided"])));
         // A rebuild finds the setter in history.
         let i = ask(Value::Null);
         assert_eq!(i["mode"], "page");
