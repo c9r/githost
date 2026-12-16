@@ -1436,6 +1436,8 @@ export interface Host {
       isError: boolean;
       structuredContent?: unknown;
     }>;
+    /** Connects a server the session lists, if it isn't yet; resolves once it is, or why not. */
+    connect(server: string): Promise<{ isConnected: boolean }>;
   };
   prompt: {
     submit(args: {
@@ -1609,6 +1611,16 @@ const HOLD_MS = 7_000;
 /** The longest a session's end waits for its last use to be reported. */
 const END_MS = 1_000;
 
+/**
+ * The longest a session's start waits for githost's server to connect. Claude Code composes the
+ * system prompt once for a thread (a resumed one keeps it, until a compaction), so a goal not known
+ * by the first request isn't in it at all: run.githost.ai, 2026-12-16, the server still connecting.
+ */
+const CONNECT_MS = 4_000;
+
+/** The longest the system prompt waits for the session, where the start didn't settle it. */
+const COMPOSE_MS = 3_000;
+
 /** The main conversation's event, not a subagent's. */
 const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
 
@@ -1627,6 +1639,12 @@ export function register(on: On): void {
         () => Date.now(),
         keeper($),
       );
+      // githost's server first: until it's connected the session can't be read, and the system
+      // prompt is composed without the goal. A Claude Code without `connect` goes on as before.
+      const connected = (async () => await $.mcp.connect(SERVER))().catch(
+        () => undefined,
+      );
+      await Promise.race([connected, $.clock.sleep(CONNECT_MS)]);
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
@@ -1653,7 +1671,10 @@ export function register(on: On): void {
   });
 
   // The goal stays in the system prompt, so compaction never loses it.
-  on("prompt.compose", async (_$, e, next) => {
+  on("prompt.compose", async ($, e, next) => {
+    // Composed once for the thread: worth a moment for the session, where the start didn't read it.
+    if (courier !== undefined && courier.session === undefined)
+      await Promise.race([courier.known(), $.clock.sleep(COMPOSE_MS)]);
     const composed = await next(e);
     const guide = guideSection(courier?.session);
     const goal = goalSection(courier?.session);
