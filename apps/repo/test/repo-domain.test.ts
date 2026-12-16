@@ -306,6 +306,10 @@ function storePacks(f: Fakes, repoId: number): void {
   // A code search segment of its own, and another repository's.
   f.stored.add(`search/r${String(repoId)}/1-a.seg`);
   f.stored.add("search/r999999/1-b.seg");
+  // A flight's parts (clone-via-r2.md), and another repository's.
+  f.stored.add(`flights/r${String(repoId)}/f1/0`);
+  f.stored.add(`flights/r${String(repoId)}/f1/1`);
+  f.stored.add("flights/r999999/f2/0");
 }
 
 /** Run the alarm until nothing due is left (or the object is wiped): each scheduled step made due. */
@@ -1017,7 +1021,7 @@ describe("Repo shell", () => {
       // The name is free at once; the packs wait out the grace (a fetch planned before the purge
       // may still be reading them), then go a page a step. Another repository's stay.
       expect(f.packCalls, how).toEqual([]);
-      expect(f.stored.size, how).toBe(6);
+      expect(f.stored.size, how).toBe(9);
       await runInDurableObject(
         stub,
         (_instance: RepoDomain, state: DurableObjectState) => {
@@ -1031,11 +1035,15 @@ describe("Repo shell", () => {
       expect([...f.stored], how).toEqual([
         "r999999/other.pack",
         "search/r999999/1-b.seg",
+        "flights/r999999/f2/0",
       ]);
       expect(f.packCalls, how).toEqual([
         "list search",
         "delete",
         "list search",
+        "list flights",
+        "delete",
+        "list flights",
         "list",
         "delete",
         "list",
