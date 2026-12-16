@@ -31,6 +31,8 @@ export async function session(base: string, token: string) {
   const logs: string[] = [];
   const kept = new Map<string, unknown>();
   const host: Host = {
+    // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
+    fs: { write: async () => undefined, rename: async () => undefined },
     mcp: {
       async call(server, name, args) {
         assert.equal(server, "githost");
