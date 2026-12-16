@@ -409,7 +409,10 @@ describe("a push to a pull's head", () => {
           ...plain.context,
           entity: {
             ...plain.context.entity,
-            settings: { ...plain.context.entity.settings, allowAutoMerge: true },
+            settings: {
+              ...plain.context.entity.settings,
+              allowAutoMerge: true,
+            },
           },
         },
       };
