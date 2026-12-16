@@ -11,9 +11,10 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import type { Env } from "../cloudflare.ts";
-import { matchRoute, requireAccepted } from "../route-guard.ts";
+import { matchRoute, requireAccepted, type Matched } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import type * as Keys from "./keys.ts";
+import * as KeysAudit from "./keys-audit.ts";
 import * as KeysOps from "./keys-ops.ts";
 import * as KeysParse from "./keys-parse.ts";
 import { KEYS_ROUTES } from "./keys-routes.ts";
@@ -60,6 +61,13 @@ class KeysDomain extends DurableObject<Env> {
     return { repoId };
   }
 
+  private migrate(): void {
+    applyAspectMigrations(this.ctx.storage, [
+      ...AuditSql.migrations,
+      ...KeysSql.migrations,
+    ]);
+  }
+
   private async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const keys = await importIssuerKeys(
@@ -67,21 +75,9 @@ class KeysDomain extends DurableObject<Env> {
       this.env.SERVICE_PUBLIC_KEYS,
     );
     const opened = await getAuthClaims(request, { keys, self: "repo" });
-    const { route, params } = matchRoute(
-      KEYS_ROUTES,
-      request.method,
-      url.pathname,
-    );
-    requireAccepted(route, opened);
-    if (route.method === "DELETE" && route.path === "/") {
-      // Before the tables: a purge tried again makes none in an object that's empty already.
-      await this.ctx.storage.deleteAll();
-      return noContent();
-    }
-    applyAspectMigrations(this.ctx.storage, [
-      ...AuditSql.migrations,
-      ...KeysSql.migrations,
-    ]);
+    const matched = matchRoute(KEYS_ROUTES, request.method, url.pathname);
+    requireAccepted(matched.route, opened);
+    this.migrate();
     const access: Keys.ContextAccess = {
       context: {
         env: this.env,
@@ -92,13 +88,54 @@ class KeysDomain extends DurableObject<Env> {
       },
       opened,
     };
+    if (matched.route.method === "DELETE" && matched.route.path === "/")
+      return await this.purge(access, await readObject(request));
+    try {
+      return await this.answer(request, matched, access);
+    } finally {
+      // What a write left to copy is sent from the alarm.
+      await KeysAudit.ensureSending(this.ctx.storage);
+    }
+  }
+
+  /** DELETE /: 204 once the object is empty; 409 `audit-not-sent` until the copies of its log have arrived. */
+  private async purge(
+    access: Keys.ContextAccess,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const { storage } = this.ctx;
+    if (!KeysOps.purged(access, KeysParse.parsePurge(body), Date.now())) {
+      await KeysAudit.ensureSending(storage);
+      throw new HttpError({
+        status: 409,
+        type: "audit-not-sent",
+        message: "The keys' audit log is still being copied to its owner",
+      });
+    }
+    await storage.deleteAlarm();
+    await storage.deleteAll();
+    return noContent();
+  }
+
+  /** Copies of the audit log, a page an alarm (keys-audit.ts). */
+  override async alarm(): Promise<void> {
+    const { storage } = this.ctx;
+    this.migrate();
+    await KeysAudit.sendCopies(this.env, storage);
+  }
+
+  private async answer(
+    request: Request,
+    { route, params }: Matched,
+    access: Keys.ContextAccess,
+  ): Promise<Response> {
     const ref = { number: Number(params["number"]) };
     const agentId = Number(params["agentId"]);
     switch (route.method + " " + route.path) {
       case "PUT /owner":
         KeysOps.moved(
           access,
-          KeysParse.parseOwner(await readObject(request)),
+          KeysParse.parseMoved(await readObject(request)),
           Date.now(),
         );
         return noContent();
@@ -139,13 +176,28 @@ class KeysDomain extends DurableObject<Env> {
         return json(KeysOps.givenTo(access, agentId, Date.now()));
       case "GET /held":
         return json(await KeysOps.held(access));
-      case "POST /use":
+      case "POST /use": {
+        const body = await readObject(request);
+        // The engine says whose uses these are by its claim: an agent's (`key`, for it) or a job's.
         return json(
-          await KeysOps.use(
+          access.opened?.claims.kind === "service" &&
+            access.opened.claims.purpose === "job-key"
+            ? KeysOps.jobUse(access, KeysParse.parseJobUse(body), Date.now())
+            : await KeysOps.use(access, KeysParse.parseUse(body)),
+        );
+      }
+      case "PUT /jobs/:jobId(\\d+)":
+        return json(
+          KeysOps.startJob(
             access,
-            KeysParse.parseUse(await readObject(request)),
+            Number(params["jobId"]),
+            KeysParse.parseJob(await readObject(request)),
+            Date.now(),
           ),
         );
+      case "DELETE /jobs/:jobId(\\d+)":
+        KeysOps.endJob(access, Number(params["jobId"]));
+        return noContent();
       default:
         throw new HttpError({
           status: 404,

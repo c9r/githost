@@ -267,6 +267,23 @@ void describe("repositories and profiles", () => {
       createUserRepo(deps, create, { name: "x", auto_init: true }),
       status(422),
     );
+    // What it can't do is refused, unless it's asked not to; its homepage and settings are passed on.
+    await createUserRepo(deps, create, {
+      name: "x",
+      auto_init: false,
+      license_template: "",
+      homepage: "https://x.test",
+      has_issues: false,
+      delete_branch_on_merge: true,
+    });
+    assert.deepEqual(asked.at(-1), {
+      owner: { id: mona.accountId },
+      name: "x",
+      visibility: "private",
+      description: undefined,
+      homepage: "https://x.test",
+      settings: { hasIssues: false, deleteBranchOnMerge: true },
+    });
     await assert.rejects(
       createUserRepo(world(undefined).deps, create, { name: "x" }),
       status(401),

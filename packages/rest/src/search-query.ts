@@ -55,20 +55,20 @@ const DAY = 86_400_000;
 export const MAX_LABELS = 10;
 
 /**
- * A word, or a qualifier whose value has quoted pieces (label:"good first issue",docs), spaces
- * and all.
+ * A quoted phrase (a colon in it is the phrase's), a qualifier whose value has quoted pieces
+ * (label:"good first issue",docs), spaces and all, or a word.
  */
-const TOKEN = /[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
+const TOKEN = /"[^"]*"(?=\s|$)|[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
 
 /**
  * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:unmerged, is:issue,
- * is:pr and is:draft, author:, assignee:, review-requested:, mentions:, commenter: and involves:
+ * is:pr and is:draft, state:open and state:closed, type:issue and type:pr (gh's spellings), author:, assignee:, review-requested:, mentions:, commenter: and involves:
  * (a login or @me; author:@me is `filter`), no:assignee, label: (a name, quoted when it has
  * spaces, or names joined by commas for any of them) and no:label, repo:, draft:,
  * comments:, and updated:, created:, closed: and merged: (GitHub's ranges: >n, >=n, <n, <=n,
  * a..b with * for open, or n; a bare
- * date is its whole day, in UTC) narrow the read; any other qualifier, or one whose value doesn't
- * read, is ignored (and said so). `base` is the page's own narrowing: Involving you starts from
+ * date is its whole day, in UTC) narrow the read; any other qualifier, one whose value doesn't
+ * read, or a second value for one that takes one, is ignored (and said so). `base` is the page's own narrowing: Involving you starts from
  * involves:@me.
  */
 export function issueQuery(
@@ -95,6 +95,7 @@ export function issueQuery(
   let mergedAt: Range | undefined;
   const words: string[] = [];
   const ignored: string[] = [];
+  const once = onceEach();
   for (const t of q.match(TOKEN) ?? []) {
     const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
     if (m === null) {
@@ -105,13 +106,16 @@ export function issueQuery(
     const quoted = m[2] ?? "";
     const raw = quoted.replaceAll('"', "");
     const v = raw.toLowerCase();
-    if (k === "is" && (v === "open" || v === "closed")) state = v;
+    if (!once(narrows(k, v))) ignored.push(t);
+    else if ((k === "is" || k === "state") && (v === "open" || v === "closed"))
+      state = v;
     else if (k === "is" && (v === "merged" || v === "unmerged")) {
       state = "closed";
       kind = "pull";
       merged = v === "merged";
-    } else if (k === "is" && v === "issue") kind = "issue";
-    else if (k === "is" && (v === "pr" || v === "pull")) kind = "pull";
+    } else if ((k === "is" || k === "type") && v === "issue") kind = "issue";
+    else if ((k === "is" || k === "type") && (v === "pr" || v === "pull"))
+      kind = "pull";
     else if (k === "is" && v === "draft") draft = true;
     else if (k === "draft" && (v === "true" || v === "false"))
       draft = v === "true";
@@ -171,6 +175,45 @@ export function issueQuery(
     closed,
     mergedAt,
     ignored,
+  };
+}
+
+/**
+ * What a qualifier narrows, each with the value it narrows it to. Two qualifiers narrowing one
+ * thing to different values can't both be applied. label:, no: and repo: aren't here: labels add
+ * up, and the caller reads every repo:.
+ */
+function narrows(k: string, v: string): readonly (readonly [string, string])[] {
+  switch (k) {
+    case "is":
+    case "state":
+    case "type":
+      if (v === "open" || v === "closed") return [["state", v]];
+      if (v === "issue") return [["kind", "issue"]];
+      if (v === "pr" || v === "pull") return [["kind", "pull"]];
+      if (v === "merged" || v === "unmerged")
+        return [
+          ["state", "closed"],
+          ["kind", "pull"],
+          ["is:merged", v],
+        ];
+      return v === "draft" ? [["draft", "true"]] : [];
+    case "label":
+    case "no":
+    case "repo":
+      return [];
+    default:
+      return [[k === "org" ? "user" : k, v]];
+  }
+}
+
+/** Whether a query's next qualifier agrees with those before it, which it remembers. */
+function onceEach(): (of: ReturnType<typeof narrows>) => boolean {
+  const seen = new Map<string, string>();
+  return (of) => {
+    if (of.some(([what, to]) => (seen.get(what) ?? to) !== to)) return false;
+    for (const [what, to] of of) seen.set(what, to);
+    return true;
   };
 }
 
@@ -263,7 +306,8 @@ export interface RepoQuery {
 /**
  * `q` as repo's merged search takes it: in:name and in:description (in:name,description is either),
  * org: and user: (an owner's login), and pushed: (GitHub's date ranges, as updated: reads them)
- * narrow it, and sort:updated orders it by the latest push; any other qualifier, or one whose value doesn't read, is ignored (and said so).
+ * narrow it, and sort:updated orders it by the latest push; any other qualifier, one whose value
+ * doesn't read, or a second value for one, is ignored (and said so).
  */
 export function repoQuery(q: string): RepoQuery {
   let where: RepoQuery["in"];
@@ -272,6 +316,7 @@ export function repoQuery(q: string): RepoQuery {
   let sort: RepoQuery["sort"];
   const words: string[] = [];
   const ignored: string[] = [];
+  const once = onceEach();
   for (const t of q.match(TOKEN) ?? []) {
     const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
     if (m === null) {
@@ -281,7 +326,8 @@ export function repoQuery(q: string): RepoQuery {
     const k = (m[1] ?? "").toLowerCase();
     const raw = (m[2] ?? "").replaceAll('"', "");
     const places = new Set(raw.toLowerCase().split(","));
-    if (
+    if (!once(narrows(k, raw.toLowerCase()))) ignored.push(t);
+    else if (
       k === "in" &&
       [...places].every((p) => p === "name" || p === "description")
     )

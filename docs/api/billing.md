@@ -37,7 +37,7 @@ What a plan limits, metered only at the moments that cost money (never per API r
 
 - **CI minutes**, per calendar month in UTC: each job's own run time, from its start to its end, rounded up to a minute per job, as GitHub counts Actions minutes. Charged when the run completes. The runner's idle tail is the operator's, not the account's.
 - **Storage**: one figure for everything kept for the account's repositories:
-  - **Counted:** live packs, release assets, CI artifacts and CI cache entries. An upload in progress counts at its declared size for 6 hours, so concurrent reservations count; after that, an abandoned upload no longer does.
+  - **Counted:** live packs, release assets, CI artifacts and CI cache entries. An upload in progress counts at its declared size, so uploads at the same time can't pass the limit together. An abandoned one stops counting after an hour (a release asset), 6 hours (a cache entry) or a day (anything else).
   - **Not counted:** CI logs (kept 90 days, and nobody can predict their size), generated download archives (githost's own cache), records kept forever or archived to R2 (the ref log, issues, pull requests, reviews, run records), packs awaiting collection, and unfinished imports.
   - **Freeing it:** deleting a release, an asset, an artifact or a cache entry frees its bytes. Artifacts free them when they expire, and caches when they're evicted.
   - **A deleted repository still counts** while it can be restored, which is 90 days. To free its bytes sooner, [delete it for good](repositories.md#deleted-repositories).
