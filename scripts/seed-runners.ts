@@ -102,6 +102,11 @@ function transcript(nativeId: string, workdir: string) {
 export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   /** ISO time `m` minutes before the story's now. */
   const ago = (m: number) => new Date(a.now - m * 60_000).toISOString();
+  /** A transcript's clock. The host dates a session from when it really began, and the page shows each line
+   * as time into it, so a line dated before that reads 0:00. A story's minute `m` before now becomes
+   * a second and a half after `began`, counted from the story's `first` minute. */
+  const into = (began: number, first: number) => (m: number) =>
+    new Date(began + (first - m) * 1_500).toISOString();
 
   async function call(
     method: string,
@@ -227,6 +232,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   });
   const words =
     "Read the issue again: the fold has to happen before the index lookup, not after.";
+  const liveBegan = Date.now();
   const live = String(
     (
       await call(
@@ -241,13 +247,14 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   await answer(live, { native_id: liveNative, workdir: builderDir, kept: [] });
 
   const t = transcript(liveNative, builderDir);
-  t.heard(ago(94), words);
+  const tAt = into(liveBegan, 94);
+  t.heard(tAt(94), words);
   t.said(
-    ago(93),
+    tAt(93),
     "Starting fresh from the record. I'll read the issue and the current lookup path before changing anything.",
   );
   t.ran(
-    ago(92.7),
+    tAt(92.7),
     "Bash",
     {
       command: `gh issue view ${String(a.issue)} --repo ${a.code}`,
@@ -256,17 +263,17 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     "title:\tDiacritics break lookups\nstate:\tOPEN\n--\n`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day.",
   );
   t.ran(
-    ago(92.3),
+    tAt(92.3),
     "Read",
     { file_path: `${builderDir}/atlas/src/lookup.ts` },
     '  1\timport { index } from "./index";\n  2\t\n  3\texport function lookup(q: string) {\n  4\t  const hit = index.get(q);\n  5\t  return hit ?? index.get(fold(q));\n  6\t}',
   );
   t.said(
-    ago(92),
+    tAt(92),
     "The fallback folds only after a miss, so a stored name with diacritics never matches a folded query. Folding both sides before the lookup fixes it; the index has to be built folded too.",
   );
   t.ran(
-    ago(90),
+    tAt(90),
     "Edit",
     {
       file_path: `${builderDir}/atlas/src/lookup.ts`,
@@ -277,7 +284,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     `The file ${builderDir}/atlas/src/lookup.ts has been updated.`,
   );
   t.ran(
-    ago(88),
+    tAt(88),
     "Bash",
     { command: "pnpm test lookup", description: "Run the lookup tests" },
     " ✓ lookup › finds Zurich (2 ms)\n ✓ lookup › finds Zürich (1 ms)\n ✓ lookup › finds São Paulo (1 ms)\n\nTest Files  1 passed (1)\n     Tests  3 passed (3)",
@@ -291,7 +298,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     { "FOLD.md": "Queries and the index are folded before lookup.\n" },
   );
   t.ran(
-    ago(86),
+    tAt(86),
     "Bash",
     {
       command:
@@ -301,7 +308,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     `To githost:${a.code}.git\n * [new branch]      ${branch} -> ${branch}`,
   );
   t.said(
-    ago(85),
+    tAt(85),
     "Pushed. I'll say on the issue what changed and what's left: the index rebuild.",
   );
   const comment = `Lookups now fold the query before the index, on \`${branch}\`. The stored index still has unfolded names: rebuilding it is next.`;
@@ -312,17 +319,17 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     { body: comment },
   );
   t.ran(
-    ago(84),
+    tAt(84),
     "mcp__githost__comment",
     { repo: a.code, number: a.issue, body: comment },
     "Commented.",
   );
   t.said(
-    ago(83),
+    tAt(83),
     "Now the index. Its builder lives in scripts/build-index.ts; it needs the same fold.",
   );
   t.ran(
-    ago(82),
+    tAt(82),
     "Read",
     { file_path: `${builderDir}/atlas/scripts/build-index.ts` },
     "  1\tfor (const place of places) index.set(place.name, place);",
@@ -378,13 +385,15 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     error: "claude: not logged in on this machine",
   });
   await settled(a.scout);
+  const scoutBegan = Date.now();
   const asleep = await start(a.scout, warm);
   const scoutNative = "5f8e1a2b-7c3d-4e6f-9a0b-1c2d3e4f5a6b";
   await answer(asleep, { native_id: scoutNative, workdir: scoutDir });
   const s = transcript(scoutNative, scoutDir);
-  s.heard(ago(9), warm.message);
+  const sAt = into(scoutBegan, 9);
+  s.heard(sAt(9), warm.message);
   s.said(
-    ago(7),
+    sAt(7),
     "Counting last week's lookups by tile, in each region's own morning. Most tiles that are busy at 08:00 are busy every weekday, so one list a region is enough. I'll write down how I chose them beside the latency numbers.",
   );
   await asRunner("PUT", `/sessions/${asleep}/transcript?offset=0`, s.take());
