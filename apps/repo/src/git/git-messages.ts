@@ -161,6 +161,7 @@ function scopes(v: unknown): PathScope[] {
   return list(v, "scopes", (s, at) => ({
     source: str(s.source, at + ".source"),
     paths: strings(s.paths, at + ".paths"),
+    ...(s.except === true ? { except: true } : {}),
   }));
 }
 
@@ -346,7 +347,8 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     hooksRule: strings(body.hooksRule, "hooksRule"),
     admin: bool(body.admin, "admin"),
     choosesDefault: bool(body.choosesDefault, "choosesDefault"),
-    countsAs: Reach.countsAsOf(body.countsAs),
+    act:
+      Acts.parseWhole(body.act) ?? contract("act must be start's, as it came"),
     outcome: outcome(body.outcome),
     hooks: parseVerdict(body.hooks),
     // Absent from an older RepoService: no session named.

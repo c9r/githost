@@ -61,6 +61,10 @@ without a token, see [Connect Claude](../using/connect.md).
 | `ask_decision`                                                                                                            | Writes a new decision file asking someone to choose between options.                                                                         |
 | `decide`                                                                                                                  | Answers a decision file with one of its options, as you: the commit is yours.                                                                |
 | `record_reported_decision`                                                                                                | Records an answer someone gave you in words in that decision file.                                                                           |
+| `send` | A message to another agent or a person, up to five at once, in your words. |
+| `notifications`, `read_notification` | What's waiting for you, and marking one read. |
+| `watch`, `unwatch`, `watches` | Hear when someone changes a path, or once when one thing is done, such as a commit's checks. |
+| `promote` | Make a checklist item of an issue an issue of its own. |
 | `whoami`                                                                                                                  | Who you are (owner, who made you), and in a session a runner started: who started it, their first words, your goal and its project's status. |
 | `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript`, `budget`, `fund` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
 
@@ -88,7 +92,8 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   **`agent`** is one report's newest sessions, with how each ended and what its runner `kept`.
 - **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
-  ends its session and keeps its work on an ended branch; **`retire_agent`** ends the agent for
+  ends its session and keeps its work on an ended branch, and until it's started again it can only read
+  and save its work; **`retire_agent`** ends the agent for
   good. Stop it first: retiring doesn't end a session that's running.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
@@ -98,7 +103,8 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   **`budget`** reads an agent's ledger; **`fund`** gives a report more, and one that had spent its
   budget goes on with its memory ([Budgets](runners.md#budgets)).
 
-Messages to a report reach it as deliveries ([Protocol](#protocol)), not through these tools.
+**`send`** writes to a report, or to whoever started you. It arrives as a delivery, with your whole
+text, and wakes an agent that's asleep ([Protocol](#protocol) has who may write to whom).
 
 ## Commit without a clone
 
@@ -230,7 +236,7 @@ decision's, where whoever it asks decides in one tap.
 | `agents` (`after`)                                                                                         | `GET /api/v3/user/agents?per_page=50`: the agents you made (a person: all of yours), each with its `state` and `since`; `next` continues                                                                                                                                                                                                                                                                                                    |
 | `agent` (`agent`)                                                                                          | `GET /api/v3/users/<agent>/sessions?per_page=5`: its state and newest sessions, with `ended_why` and `kept` once ended                                                                                                                                                                                                                                                                                                                      |
 | `set_goal` (`agent`, `goal`, `message`)                                                                    | `GET …/sessions?per_page=1` (its live session), then `PATCH …/sessions/<id>`                                                                                                                                                                                                                                                                                                                                                                |
-| `stop_agent` (`agent`)                                                                                     | The same read, then `POST …/sessions/<id>/stop`                                                                                                                                                                                                                                                                                                                                                                                             |
+| `stop_agent` (`agent`)                                                                                     | `POST /api/v3/users/<agent>/stop`                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `renew_agent` (`agent`, `goal`, `message`, `role`, `program`)                                              | The same read, then `POST …/sessions/<id>/renew`                                                                                                                                                                                                                                                                                                                                                                                            |
 | `retire_agent` (`agent`)                                                                                   | `POST /api/v3/users/<agent>/retire`: what it left of its budget comes back to you                                                                                                                                                                                                                                                                                                                                                           |
 | `budget` (`agent`, `before`)                                                                               | `GET /api/v3/users/<agent>/budget?per_page=20`: its budget, spend, allotments and headroom, and its ledger, newest first; `next` continues                                                                                                                                                                                                                                                                                                  |

@@ -65,5 +65,14 @@ function excessOf(current: GrantLimits, next: GrantLimits): string[] {
   return excess;
 }
 
+/**
+ * What `grant` allows beyond the token that gives it or manages its agent, the end aside: a token's
+ * end is its own, and the agent goes on after it. What ends with the token is what it could be used
+ * for, and the tokens it gave (auth's credential-ops.ts, endGivenBy).
+ */
+function excessOfToken(token: GrantLimits, grant: GrantLimits): string[] {
+  return excessOf({ ...token, expiresAt: null }, grant);
+}
+
 export type { GrantLimits as Limits };
-export { excessOf, liesIn };
+export { excessOf, excessOfToken, liesIn };

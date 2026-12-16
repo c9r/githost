@@ -139,7 +139,7 @@ const unrestricted: Sub = {
   owner: 5,
   chain: [5],
   token: null,
-  credential: { kind: "token", id: "tok-3" },
+  credential: { kind: "token", id: "tok-3", expiresAt: null },
   session: null,
   grantVersion: 1,
 };
