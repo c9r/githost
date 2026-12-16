@@ -476,7 +476,10 @@ describe("a token with an end", () => {
   it("gives an agent that can't outlast it by any token of its own", async () => {
     const at = Date.now() + 30 * DAY;
     const { seal } = await makeToken("person", { expires: { kind: "at", at } });
-    const { id, token } = await makeAgent(seal, "worker");
+    const { id, token } = await makeAgent(seal, "worker", {
+      ...GRANT,
+      scopes: { ...GRANT.scopes, agents: "write" },
+    });
     const own = await sealFor(id, token);
     const mint = (expires: unknown) =>
       call(id, own, "POST", "/tokens", { ...FINE, expires });
@@ -986,6 +989,17 @@ describe("setting an organization's agent's grant", () => {
       // It still reads what it can't change.
       expect((await call(other.id, seal, "GET", "/grant")).status).toBe(200);
     }
+  });
+
+  it("on agents: write, may let the agent make agents, and take it away", async () => {
+    const { seal } = await makeToken("person");
+    const leads = { ...GRANT, scopes: { ...GRANT.scopes, agents: "write" } };
+    const { id } = await makeAgent(seal, "lead", leads);
+    expect((await set(id, seal, GRANT)).status).toBe(200);
+    expect((await set(id, seal, leads, 1)).status).toBe(200);
+    // Making agents has no lesser level.
+    const reads = { ...GRANT, scopes: { agents: "read" } };
+    expect((await set(id, seal, reads, 2)).status).toBe(422);
   });
 
   it("is recorded under the token that sets it, and only when it changes", async () => {
