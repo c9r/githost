@@ -261,13 +261,17 @@ function apply(
             now,
           );
     if (place === "cancelled") continue;
-    CiPlansSql.setReady(sql, checkId, r, place === "running" ? "place" : "group");
+    CiPlansSql.setReady(
+      sql,
+      checkId,
+      r,
+      place === "running" ? "place" : "group",
+    );
     if (place === "running") CiPlansSql.armPump(sql, now);
   }
   for (const key of s.cancel) {
     const job = jobAt(key);
-    if (job !== undefined)
-      CiCancelOps.cancelJob(access, runId, job.check, now);
+    if (job !== undefined) CiCancelOps.cancelJob(access, runId, job.check, now);
   }
 }
 

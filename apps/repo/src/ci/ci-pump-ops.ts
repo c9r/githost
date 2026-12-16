@@ -212,7 +212,9 @@ async function askForPlaces(
     });
     return true;
   } catch (error) {
-    console.error(`ci: places for r${String(entity.repoId)}: ${messageOf(error)}`);
+    console.error(
+      `ci: places for r${String(entity.repoId)}: ${messageOf(error)}`,
+    );
     return false;
   }
 }
@@ -231,7 +233,12 @@ async function start(
     if (CiPlansSql.selectJob(sql, job.jobId)?.phase !== "starting") return;
     if (req === undefined) {
       storage.transactionSync(() => {
-        fail(context, job.jobId, { title: "Not started", why: "Its run is gone" }, now);
+        fail(
+          context,
+          job.jobId,
+          { title: "Not started", why: "Its run is gone" },
+          now,
+        );
         CiPlansSql.setOver(sql, job.jobId, now);
       });
       return;

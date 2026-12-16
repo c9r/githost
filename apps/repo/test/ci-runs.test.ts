@@ -1,373 +1,577 @@
-// The ci aspect's workflows, runs and jobs: what the reads return and how they page. Runs are made
-// with CiRunsSql directly, as the trigger will make them, since no route makes one yet.
-import { runInDurableObject } from "cloudflare:test";
-import { env } from "cloudflare:workers";
-import type {
-  DurableObjectState,
-  DurableObjectStub,
-  SqlStorage,
-} from "@cloudflare/workers-types";
+// A run from its push to its end, each job in a container of its own: which jobs go next
+// (ci-step-ops.ts), their places and containers (ci-pump-ops.ts), what each is handed, and every way
+// a job or a run ends. The planner and the containers are fakes (fixtures/ci-world.ts); tests/system
+// has the real ones.
 import { describe, expect, it } from "vitest";
-import type * as Ci from "../src/ci/ci.ts";
-import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
-import * as CiSql from "../src/ci/ci-sql.ts";
-import type { RepoDomain } from "../src/repo/repo-domain.ts";
-import type * as Repo from "../src/repo/repo.ts";
+import * as CiCancelOps from "../src/ci/ci-cancel-ops.ts";
+import * as CiPumpOps from "../src/ci/ci-pump-ops.ts";
+import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
+import * as CiStepOps from "../src/ci/ci-step-ops.ts";
+import { openClaims, importIssuerKeys } from "@githost/lib/claims";
+import {
+  A,
+  B,
+  ZERO,
+  contextOf,
+  drive,
+  ends,
+  jobsNow,
+  pushed,
+  rows,
+  runNow,
+  says,
+  withAccess,
+  world,
+  type World,
+} from "./fixtures/ci-world.ts";
+import { type FakeWorkflow, workflow } from "./fixtures/planner-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
-import { testSeal } from "./seal.ts";
 
-const HEAD = "a".repeat(40);
-const AT = 1_765_000_000_000;
-const person: Repo.Actor = { accountId: 11, ownerId: null };
+const MINUTE = 60_000;
 
-async function fresh(name: string): Promise<DurableObjectStub<RepoDomain>> {
-  const stub = env.RepoDomain.getByName(name) as DurableObjectStub<RepoDomain>;
-  const seal = await testSeal({
-    iss: "repo",
-    key: TEST_KEYS.repoPrivate,
-    sub: { kind: "service", purpose: "construct", anonymous: true },
-  });
-  const made = await stub.fetch("https://repo/", {
-    method: "POST",
-    headers: { authorization: "Bearer " + seal },
-    body: JSON.stringify({
-      repoId: 1,
-      ownerId: 11,
-      tenantId: 11,
-      name,
-      visibility: "public",
-    }),
-  });
-  expect(made.status).toBe(201);
-  return stub;
-}
-
-/** Writes with the object's own SQL, in one transaction. */
-const seed = <T>(
-  stub: DurableObjectStub<RepoDomain>,
-  fn: (sql: SqlStorage) => T,
-): Promise<T> =>
-  runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
-    state.storage.transactionSync(() => fn(state.storage.sql)),
+/** A repository whose push started `w`'s run, as far as it goes by itself. */
+async function running(...files: FakeWorkflow[]): Promise<World> {
+  const w = await world();
+  w.files = files.map((f, i) =>
+    workflow(f, `.github/workflows/${String(i)}.yml`),
   );
-
-/** An anonymous read: the repository is public. */
-async function get<T>(
-  stub: DurableObjectStub<RepoDomain>,
-  path: string,
-): Promise<{ status: number; body: T }> {
-  const res = await stub.fetch("https://repo" + path);
-  return { status: res.status, body: await res.json<T>() };
+  await pushed(w, "refs/heads/main", ZERO, A);
+  await drive(w);
+  return w;
 }
 
-const run = (
-  workflowId: number,
-  over: Partial<CiRunsSql.RunInsert> = {},
-): CiRunsSql.RunInsert => ({
-  workflowId,
-  title: null,
-  event: "push",
-  headOid: HEAD,
-  headBranch: "main",
-  actor: person,
-  triggeringActor: person,
-  status: "queued",
-  pulls: [],
-  ...over,
+const idOf = async (w: World, key: string): Promise<number> => {
+  const id = (await jobsNow(w))[key]?.id;
+  if (id === undefined) throw new Error("no job " + key);
+  return id;
+};
+const phases = async (w: World) =>
+  Object.fromEntries(
+    Object.entries(await jobsNow(w)).map(([k, j]) => [k, j.phase]),
+  );
+const conclusions = async (w: World) =>
+  Object.fromEntries(
+    Object.entries(await jobsNow(w)).map(([k, j]) => [k, j.conclusion]),
+  );
+const startedKeys = (w: World) => w.started.map((j) => j.key);
+
+describe("a run's jobs, one after another", () => {
+  it("starts what needs nothing, then what needed it with its outputs, and ends with the last", async () => {
+    const w = await running({
+      jobs: { build: {}, lint: {}, test: { needs: ["build", "lint"] } },
+    });
+    expect(startedKeys(w)).toEqual(["build", "lint"]);
+    expect(await phases(w)).toEqual({
+      build: "starting",
+      lint: "starting",
+      test: "waiting",
+    });
+    expect((await runNow(w)).status).toBe("queued");
+
+    await ends(w, await idOf(w, "build"), "success", { version: "1.2" });
+    await drive(w);
+    expect(startedKeys(w)).toEqual(["build", "lint"]);
+    expect((await runNow(w)).status).toBe("in_progress");
+    await ends(w, await idOf(w, "lint"));
+    await drive(w);
+    expect(startedKeys(w)).toEqual(["build", "lint", "test"]);
+    expect(w.started[2]?.needs).toEqual({
+      build: { result: "success", outputs: { version: "1.2" } },
+      lint: { result: "success", outputs: {} },
+    });
+    await ends(w, await idOf(w, "test"));
+    await drive(w);
+    expect(await runNow(w)).toMatchObject({
+      status: "completed",
+      conclusion: "success",
+    });
+    // Each container is stopped once, by us, though each job said itself that it was over.
+    expect(w.stopped).toEqual(w.started.map((j) => j.jobId));
+    expect(await phases(w)).toEqual({
+      build: "over",
+      lint: "over",
+      test: "over",
+    });
+    // The places are given back, and nothing's asked again for a repository with nothing to run.
+    expect(w.asks.at(-1)).toMatchObject({ holds: [], wants: [] });
+    const asks = w.asks.length;
+    await drive(w, Date.now() + 60 * MINUTE);
+    expect(w.asks).toHaveLength(asks);
+  });
+
+  it("skips what needed a job that failed, and still runs what always runs", async () => {
+    const w = await running({
+      jobs: {
+        build: {},
+        test: { needs: ["build"] },
+        clean: { needs: ["build"], always: true },
+      },
+    });
+    await ends(w, await idOf(w, "build"), "failure");
+    await drive(w);
+    expect(await conclusions(w)).toEqual({
+      build: "failure",
+      test: "skipped",
+      clean: null,
+    });
+    expect(startedKeys(w)).toEqual(["build", "clean"]);
+    await ends(w, await idOf(w, "clean"));
+    await drive(w);
+    expect((await runNow(w)).conclusion).toBe("failure");
+    // A job that never started has no container to stop.
+    expect(w.stopped).toEqual(w.started.map((j) => j.jobId));
+  });
+
+  it("makes a late matrix's jobs once it knows them, and what needs it waits for them all", async () => {
+    const w = await running({
+      jobs: {
+        plan: {},
+        shard: { needs: ["plan"], matrix: "late" },
+        report: { needs: ["shard"] },
+      },
+    });
+    const stood = await idOf(w, "shard");
+    await ends(w, await idOf(w, "plan"), "success", {
+      values: JSON.stringify(["a", "b", "c"]),
+    });
+    await drive(w);
+    const jobs = await jobsNow(w);
+    expect(Object.keys(jobs)).toEqual([
+      "plan",
+      "shard (a)",
+      "report",
+      "shard (b)",
+      "shard (c)",
+    ]);
+    expect(jobs["shard (a)"]?.id).toBe(stood);
+    expect(JSON.parse(jobs["report"]?.needs ?? "")).toEqual([
+      "shard (a)",
+      "shard (b)",
+      "shard (c)",
+    ]);
+    for (const v of ["a", "b"]) await ends(w, await idOf(w, `shard (${v})`));
+    await drive(w);
+    expect((await phases(w))["report"]).toBe("waiting");
+    await ends(w, await idOf(w, "shard (c)"));
+    await drive(w);
+    expect(startedKeys(w).at(-1)).toBe("report");
+  });
+
+  it("stops the rest of a matrix when one fails: those running are told, those waiting never start", async () => {
+    const w = await world();
+    w.places = 2;
+    w.files = [workflow({ jobs: { t: { matrix: ["a", "b", "c"] } } })];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const [a, b] = [await idOf(w, "t (a)"), await idOf(w, "t (b)")];
+    expect(startedKeys(w)).toEqual(["t (a)", "t (b)"]);
+    expect((await says(w, b, { status: "in_progress" })).status).toBe(200);
+    await ends(w, a, "failure");
+    await drive(w);
+    expect(w.cancelled).toEqual([b]);
+    expect((await jobsNow(w))["t (c)"]).toMatchObject({
+      status: "completed",
+      conclusion: "cancelled",
+      phase: "over",
+    });
+    const told = await says(w, b, { status: "in_progress" });
+    expect(await told.json()).toEqual({ cancel: true });
+    await says(w, b, { status: "completed", conclusion: "cancelled" });
+    await drive(w);
+    expect(await runNow(w)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+    expect(startedKeys(w)).not.toContain("t (c)");
+  });
 });
 
-const finish = (sql: SqlStorage, runId: number, conclusion: Ci.Conclusion) =>
-  sql.exec(
-    "UPDATE ci_runs SET status = 'completed', conclusion = ? WHERE run_id = ?",
-    conclusion,
-    runId,
-  );
-
-describe("ci workflows, runs and jobs", () => {
-  it("lists workflows and runs newest first, numbered per workflow, filtered by each key", async () => {
-    const stub = await fresh("ci-runs-list");
-    await seed(stub, (sql) => {
-      const ci = CiRunsSql.registerWorkflow(
-        sql,
-        1,
-        { path: ".githost/workflows/ci.yml", name: "CI" },
-        AT,
-      );
-      const nightly = CiRunsSql.registerWorkflow(
-        sql,
-        1,
-        { path: ".githost/workflows/nightly.yml", name: "Nightly" },
-        AT,
-      );
-      // Registering again keeps the id and follows the file's name.
-      expect(
-        CiRunsSql.registerWorkflow(
-          sql,
-          1,
-          { path: ".githost/workflows/ci.yml", name: "CI" },
-          AT + 1,
-        ).workflowId,
-      ).toBe(ci.workflowId);
-      const a = CiRunsSql.insertRun(sql, 1, run(ci.workflowId), AT);
-      CiRunsSql.insertRun(
-        sql,
-        1,
-        run(ci.workflowId, {
-          event: "pull_request",
-          headBranch: "wrap",
-          pulls: [2],
-        }),
-        AT,
-      );
-      CiRunsSql.insertRun(
-        sql,
-        1,
-        run(nightly.workflowId, { event: "schedule" }),
-        AT,
-      );
-      finish(sql, a.runId, "success");
-    });
-
-    // The count is the repository's, whatever the page holds.
-    const onePage = await get<Ci.WorkflowsPage>(stub, "/ci/workflows?limit=1");
-    expect(onePage.body).toMatchObject({ total: 2, next: "1" });
-    expect(onePage.body.items).toHaveLength(1);
-    const wf = await get<Ci.WorkflowsPage>(stub, "/ci/workflows");
-    expect(wf.body.total).toBe(2);
-    expect(wf.body.items.map((w) => [w.workflowId, w.name])).toEqual([
-      [1, "CI"],
-      [2, "Nightly"],
-    ]);
-    expect((await get<Ci.WorkflowVal>(stub, "/ci/workflows/2")).body.path).toBe(
-      ".githost/workflows/nightly.yml",
-    );
-    expect((await get(stub, "/ci/workflows/9")).status).toBe(404);
-
-    const all = await get<Repo.Page<Ci.RunVal>>(stub, "/ci/runs");
-    expect(
-      all.body.items.map((r) => [r.runId, r.workflowName, r.runNumber]),
-    ).toEqual([
-      [3, "Nightly", 1],
-      [2, "CI", 2],
-      [1, "CI", 1],
-    ]);
-    expect(all.body.next).toBeNull();
-    const ids = async (q: string) =>
-      (await get<Repo.Page<Ci.RunVal>>(stub, "/ci/runs" + q)).body.items.map(
-        (r) => r.runId,
-      );
-    expect(await ids("?workflow=1")).toEqual([2, 1]);
-    expect(await ids("?branch=wrap")).toEqual([2]);
-    expect(await ids("?event=schedule")).toEqual([3]);
-    expect(await ids("?status=success")).toEqual([1]);
-    expect(await ids("?status=queued")).toEqual([3, 2]);
-    expect(await ids("?head=" + HEAD + "&event=push")).toEqual([1]);
-    expect(await ids("?workflow=1&branch=main&status=completed")).toEqual([1]);
-
-    const first = await get<Repo.Page<Ci.RunVal>>(stub, "/ci/runs?limit=2");
-    expect(first.body.items.map((r) => r.runId)).toEqual([3, 2]);
-    expect(first.body.next).toBe("2");
-    expect(await ids("?limit=2&cursor=" + String(first.body.next))).toEqual([
-      1,
-    ]);
-
-    const wfRuns = await get<Repo.Page<Ci.RunVal>>(
-      stub,
-      "/ci/workflows/1/runs",
-    );
-    expect(wfRuns.body.items.map((r) => r.runId)).toEqual([2, 1]);
-    expect((await get(stub, "/ci/workflows/9/runs")).status).toBe(404);
-
-    const one = await get<Ci.RunVal>(stub, "/ci/runs/2");
-    expect(one.body).toMatchObject({
-      runId: 2,
-      workflowPath: ".githost/workflows/ci.yml",
-      event: "pull_request",
-      headBranch: "wrap",
-      pulls: [2],
-      attempt: 1,
-      cancelRequested: false,
-      approved: null,
-      actor: person,
-    });
-    expect((await get(stub, "/ci/runs/9")).status).toBe(404);
-    expect((await get(stub, "/ci/runs?status=bogus")).status).toBe(400);
-    expect((await get(stub, "/ci/runs?head=abc")).status).toBe(422);
-  });
-
-  it("filters by actor, and answers totals kept as runs are made and settle (none past one filter)", async () => {
-    const stub = await fresh("ci-runs-totals");
-    const agent: Repo.Actor = { accountId: 2_000_001, ownerId: 11 };
-    await seed(stub, (sql) => {
-      const ci = CiRunsSql.registerWorkflow(
-        sql,
-        1,
-        { path: ".githost/workflows/ci.yml", name: "CI" },
-        AT,
-      );
-      const a = CiRunsSql.insertRun(sql, 1, run(ci.workflowId), AT);
-      CiRunsSql.insertRun(
-        sql,
-        1,
-        run(ci.workflowId, { actor: agent, headBranch: "wrap" }),
-        AT,
-      );
-      CiRunsSql.insertRun(sql, 1, run(ci.workflowId, { actor: agent }), AT);
-      // Settled through the writer the runner's reports use, then re-run: the triggers follow
-      // status and conclusion both ways.
-      CiRunsSql.updateRunState(
-        sql,
-        a.runId,
-        { status: "completed", conclusion: "failure" },
-        AT + 1,
-      );
-    });
-    type Page = { items: { runId: number }[]; total: number | null };
-    const page = async (q: string) =>
-      (await get<Page>(stub, "/ci/runs" + q)).body;
-    const ids = async (q: string) => (await page(q)).items.map((r) => r.runId);
-    expect(await ids("?actor=2000001")).toEqual([3, 2]);
-    expect(await ids("?actor=11")).toEqual([1]);
-    expect(await ids("?actor=99")).toEqual([]);
-    expect((await page("")).total).toBe(3);
-    expect((await page("?actor=2000001")).total).toBe(2);
-    expect((await page("?actor=99")).total).toBe(0);
-    expect((await page("?workflow=1")).total).toBe(3);
-    expect((await page("?branch=wrap")).total).toBe(1);
-    expect((await page("?status=queued")).total).toBe(2);
-    expect((await page("?status=failure")).total).toBe(1);
-    expect((await page("?limit=1")).total).toBe(3);
-    // Two filters: no total is kept for the pair.
-    expect((await page("?actor=2000001&branch=wrap")).total).toBeNull();
-    expect(await ids("?actor=2000001&branch=wrap")).toEqual([2]);
-
-    await seed(stub, (sql) => {
-      CiRunsSql.startAttempt(sql, 1, 2, person, AT + 2);
-    });
-    expect((await page("?status=queued")).total).toBe(3);
-    expect((await page("?status=failure")).total).toBe(0);
-    expect((await page("?status=completed")).total).toBe(0);
-    expect((await page("")).total).toBe(3);
-  });
-
-  it("a page filtered by two keys walks at most RUN_WINDOW runs, coming back short with a next", async () => {
-    const stub = await fresh("ci-runs-window");
-    await seed(stub, (sql) => {
-      const { workflowId } = CiRunsSql.registerWorkflow(
-        sql,
-        1,
-        { path: ".githost/workflows/ci.yml", name: "CI" },
-        AT,
-      );
-      // The one match is the oldest; RUN_WINDOW + 5 newer runs on main don't match.
-      CiRunsSql.insertRun(sql, 1, run(workflowId, { event: "schedule" }), AT);
-      for (let i = 0; i < CiRunsSql.RUN_WINDOW + 5; i++)
-        CiRunsSql.insertRun(sql, 1, run(workflowId), AT);
-    });
-    const first = await get<Repo.Page<Ci.RunVal>>(
-      stub,
-      "/ci/runs?branch=main&event=schedule",
-    );
-    expect(first.body.items).toEqual([]);
-    // The window was the newest RUN_WINDOW runs: the next page starts below the last one walked.
-    // Runs 1006 down to 7: the next page starts below run 7.
-    expect(first.body.next).toBe("7");
-    const second = await get<Repo.Page<Ci.RunVal>>(
-      stub,
-      "/ci/runs?branch=main&event=schedule&cursor=" + String(first.body.next),
-    );
-    expect(second.body.items.map((r) => r.runId)).toEqual([1]);
-    expect(second.body.next).toBeNull();
-  });
-
-  it("lists a run's jobs by attempt; a job carries its workflow and event; a check run isn't a job", async () => {
-    const stub = await fresh("ci-runs-jobs");
-    await seed(stub, (sql) => {
-      const { workflowId } = CiRunsSql.registerWorkflow(
-        sql,
-        1,
-        { path: ".githost/workflows/ci.yml", name: "CI" },
-        AT,
-      );
-      const r = CiRunsSql.insertRun(sql, 1, run(workflowId), AT);
-      for (const [key, needs] of [
-        ["build", []],
-        ["test", ["build"]],
-      ] as const)
-        CiSql.insertCheck(
-          sql,
-          1,
-          {
-            kind: "job",
-            headOid: HEAD,
-            headBranch: "main",
-            name: key,
-            creator: person,
-            status: "queued",
-            conclusion: null,
-            detailsUrl: null,
-            externalId: null,
-            startedAt: null,
-            completedAt: null,
-            output: null,
-            job: { runId: r.runId, suiteId: r.suiteId, attempt: 1, key, needs },
+describe("what a job is handed", () => {
+  it("has the secrets it names and no others, and a token for itself alone", async () => {
+    const w = await world();
+    await withAccess(w, () => undefined);
+    const c = await contextOf(w);
+    await CiSecretsOps.putSecret(c, "ONE", { value: "first" }, 1);
+    await CiSecretsOps.putSecret(c, "TWO", { value: "second" }, 1);
+    w.files = [
+      workflow({
+        jobs: {
+          names: {
+            secrets: ["ONE", "MISSING"],
+            permissions: { contents: "write" },
           },
-          AT,
-        );
-      CiSql.insertCheck(
-        sql,
-        1,
-        {
-          kind: "check",
-          headOid: HEAD,
-          headBranch: null,
-          name: "lint",
-          creator: person,
-          status: "queued",
-          conclusion: null,
-          detailsUrl: null,
-          externalId: null,
-          startedAt: null,
-          completedAt: null,
-          output: null,
+          none: {},
+          every: { allSecrets: true },
         },
-        AT,
-      );
+      }),
+    ];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const [names, none, every] = w.started;
+    expect(names).toMatchObject({
+      repoId: String(w.repoId),
+      sha: A,
+      branch: "main",
+      job: "names",
+      secrets: { ONE: "first" },
+      allSecrets: false,
     });
-    const jobs = await get<Ci.JobsPage>(stub, "/ci/runs/1/jobs");
-    // Two jobs; the check run on the same head isn't one.
-    expect(jobs.body.total).toBe(2);
-    expect(
-      jobs.body.items.map((j) => [
-        j.checkId,
-        j.key,
-        j.needs,
-        j.workflowName,
-        j.runEvent,
-        j.attempt,
-      ]),
-    ).toEqual([
-      [1, "build", [], "CI", "push", 1],
-      [2, "test", ["build"], "CI", "push", 1],
+    expect(none).toMatchObject({ secrets: {}, allSecrets: false });
+    expect(every).toMatchObject({
+      secrets: { ONE: "first", TWO: "second" },
+      allSecrets: true,
+    });
+    const run = await runNow(w);
+    expect(names?.github).toMatchObject({
+      run_id: String(run.runId),
+      run_number: "1",
+      run_attempt: "1",
+    });
+    const keys = await importIssuerKeys("", TEST_KEYS.servicePublic);
+    const opened = await openClaims(names?.githubToken ?? "", {
+      keys,
+      self: "repo",
+      now: Date.now(),
+    });
+    expect(opened.claims).toMatchObject({
+      sub: {
+        kind: "job",
+        repoId: w.repoId,
+        run: run.runId,
+        job: names?.jobId,
+        attempt: 1,
+        perms: { contents: "write" },
+      },
+    });
+    // No secret's value is in what the repository keeps of the run, or in its queue.
+    await withAccess(w, ({ context }) => {
+      for (const table of ["ci_plans", "ci_job_plans", "actor_queue"])
+        expect(
+          JSON.stringify(context.sql.exec("SELECT * FROM " + table).toArray()),
+        ).not.toMatch(/first|second/);
+    });
+  });
+
+  it("has no secrets, whatever it names, when its pusher couldn't have written its workflow", async () => {
+    const w = await world();
+    const c = await contextOf(w);
+    await CiSecretsOps.putSecret(c, "ONE", { value: "first" }, 1);
+    w.files = [
+      workflow({
+        jobs: {
+          names: { secrets: ["ONE"], permissions: { contents: "write" } },
+          every: { allSecrets: true },
+        },
+      }),
+    ];
+    await pushed(w, "refs/heads/main", ZERO, A, undefined, {
+      kind: "token",
+      id: "t-1",
+      scopes: { contents: "write" },
+      refs: [],
+      paths: [],
+    });
+    await drive(w);
+    expect(w.started.map((j) => [j.key, j.secrets])).toEqual([
+      ["names", {}],
+      ["every", {}],
     ]);
-    const paged = await get<Repo.Page<Ci.CheckVal>>(
-      stub,
-      "/ci/runs/1/attempts/1/jobs?limit=1&cursor=1",
+  });
+});
+
+describe("places", () => {
+  it("starts as many as have a place, holds each until its container is stopped, and then starts the next", async () => {
+    const w = await world();
+    w.places = 2;
+    w.files = [
+      workflow({ jobs: { t: { matrix: ["a", "b", "c"], failFast: false } } }),
+    ];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const now = Date.now();
+    await drive(w, now);
+    expect(startedKeys(w)).toEqual(["t (a)", "t (b)"]);
+    expect((await phases(w))["t (c)"]).toBe("place");
+    w.stopFails = true;
+    await ends(w, await idOf(w, "t (a)"));
+    await drive(w);
+    // Its container couldn't be stopped: it may still be running, so its place isn't free.
+    expect((await phases(w))["t (a)"]).toBe("stopping");
+    expect(startedKeys(w)).toEqual(["t (a)", "t (b)"]);
+    w.stopFails = false;
+    await drive(w, Date.now() + MINUTE);
+    expect(startedKeys(w)).toEqual(["t (a)", "t (b)", "t (c)"]);
+  });
+
+  it("asks again when the Tenant says a place is free, and by itself when the Tenant was away", async () => {
+    const w = await world();
+    w.places = 0;
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    expect(w.started).toEqual([]);
+    w.places = null;
+    await drive(w, Date.now() + 6 * MINUTE);
+    const asks = w.asks.length;
+    w.places = 1;
+    await drive(w, Date.now() + 8 * MINUTE);
+    expect(w.asks.length).toBeGreaterThan(asks);
+    expect(startedKeys(w)).toEqual(["build"]);
+  });
+
+  it("starts a 256-job matrix a few at a time, within a pump's calls, and ends it", async () => {
+    const w = await world();
+    w.places = 300;
+    const values = Array.from({ length: 256 }, (_, i) => String(i));
+    w.files = [workflow({ jobs: { t: { matrix: values } } })];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    expect(w.started).toHaveLength(256);
+    expect(new Set(startedKeys(w)).size).toBe(256);
+    for (const j of w.started) await ends(w, j.jobId);
+    await drive(w);
+    expect(await runNow(w)).toMatchObject({ conclusion: "success" });
+    expect(w.stopped).toHaveLength(256);
+  }, 120_000);
+});
+
+describe("stopping", () => {
+  it("cancels a run: what runs is told and given time, the rest ends at once and never starts", async () => {
+    const w = await world();
+    w.places = 2;
+    w.files = [
+      workflow({ jobs: { a: {}, b: {}, c: {}, d: { needs: ["a"] } } }),
+    ];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const a = await idOf(w, "a");
+    await says(w, a, { status: "in_progress" });
+    const { runId } = await runNow(w);
+    await withAccess(w, (x) =>
+      x.context.storage.transactionSync(() => {
+        CiCancelOps.cancelRun(x, runId, Date.now());
+      }),
     );
-    expect(paged.body.items.map((j) => j.checkId)).toEqual([2]);
-    expect((paged.body as Ci.JobsPage).total).toBe(2);
-    expect((await get(stub, "/ci/runs/1/attempts/2/jobs")).status).toBe(404);
-    expect((await get(stub, "/ci/runs/9/jobs")).status).toBe(404);
-    expect((await get<Ci.CheckVal>(stub, "/ci/jobs/2")).body).toMatchObject({
-      kind: "job",
-      runId: 1,
-      suiteId: 1,
-      name: "test",
+    // b was asked for and never reported: it's over, and its container is stopped.
+    expect(await conclusions(w)).toEqual({
+      a: null,
+      b: "cancelled",
+      c: "cancelled",
+      d: "cancelled",
     });
-    // The app's check run: a check, not a job.
-    expect((await get(stub, "/ci/jobs/3")).status).toBe(404);
-    expect(
-      (await get<Ci.CheckVal>(stub, "/ci/checks/3")).body.workflowName,
-    ).toBe(null);
+    await drive(w);
+    expect(w.stopped).toEqual([await idOf(w, "b")]);
+    expect(w.cancelled).toEqual([a]);
+    const heard = await says(w, a, { status: "in_progress" });
+    expect(await heard.json()).toEqual({ cancel: true });
+    // It says nothing more: ended for it, and its container stopped.
+    await drive(w, Date.now() + CiPumpOps.STUBBORN_MS + MINUTE);
+    expect((await conclusions(w))["a"]).toBe("cancelled");
+    expect(w.stopped).toContain(a);
+    expect(await runNow(w)).toMatchObject({
+      status: "completed",
+      conclusion: "cancelled",
+    });
+    expect(startedKeys(w)).toEqual(["a", "b"]);
+  });
+
+  it("takes nothing more from a job that's over, and nothing from one that isn't started", async () => {
+    const w = await running({ jobs: { a: {}, b: { needs: ["a"] } } });
+    const [a, b] = [await idOf(w, "a"), await idOf(w, "b")];
+    expect((await says(w, b, { status: "in_progress" })).status).toBe(403);
+    await ends(w, a);
+    expect((await says(w, a, { status: "in_progress" })).status).toBe(403);
+    expect((await says(w, a, {}, "/log")).status).toBe(403);
+  });
+
+  it("ends a job not heard from in 15 minutes, saying why, and stops its container", async () => {
+    const w = await running({ jobs: { a: {} } });
+    const a = await idOf(w, "a");
+    await says(w, a, { status: "in_progress" });
+    const now = Date.now();
+    await drive(w, now + 14 * MINUTE);
+    expect((await conclusions(w))["a"]).toBeNull();
+    await drive(w, now + CiPumpOps.SILENT_MS + 6 * MINUTE);
+    expect((await conclusions(w))["a"]).toBe("failure");
+    expect(w.stopped).toEqual([a]);
+    await withAccess(w, ({ context }) => {
+      expect(
+        context.sql.exec("SELECT title FROM ci_annotations").one(),
+      ).toEqual({ title: "The runner stopped answering" });
+    });
+  });
+});
+
+describe("containers that don't come", () => {
+  it("asks again after a failure, and fails the job at once when it's refused for good", async () => {
+    const w = await world();
+    w.start = () => Promise.resolve({ kind: "retry", error: "no room" });
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const now = Date.now();
+    await drive(w, now);
+    expect(w.started).toHaveLength(1);
+    w.start = () =>
+      Promise.resolve({ kind: "refused", error: "it isn't a job" });
+    await drive(w, now + MINUTE);
+    expect(w.started).toHaveLength(2);
+    expect(w.started[1]).toMatchObject({ jobId: w.started[0]?.jobId });
+    expect((await conclusions(w))["build"]).toBe("failure");
+    expect(w.stopped).toEqual([w.started[0]?.jobId]);
+    await drive(w, now + 60 * MINUTE);
+    expect(w.started).toHaveLength(2);
+  });
+
+  it("sends a job again while it hasn't reported, and fails one whose runner has it and says nothing", async () => {
+    const w = await world();
+    w.start = () => Promise.resolve({ kind: "taken", handed: false });
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const now = Date.now();
+    await drive(w, now);
+    await drive(w, now + CiPumpOps.RESEND_MS + 1000);
+    expect(w.started).toHaveLength(2);
+    w.start = () => Promise.resolve({ kind: "taken", handed: true });
+    await drive(w, now + CiPumpOps.MUTE_MS + 3 * MINUTE);
+    expect((await conclusions(w))["build"]).toBe("failure");
+    expect(w.stopped).toEqual([w.started[0]?.jobId]);
+  });
+
+  it("never sends a job that ended while its start was on the way, and stops the one that was sent", async () => {
+    const w = await world();
+    const c = await contextOf(w);
+    w.start = (job) => {
+      c.storage.transactionSync(() => {
+        CiCancelOps.cancelRun(
+          { context: c, claims: undefined, iss: undefined },
+          Number(job.github["run_id"]),
+          Date.now(),
+        );
+      });
+      return Promise.resolve({ kind: "taken", handed: true });
+    };
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    await drive(w, Date.now() + 60 * MINUTE);
+    expect(w.started).toHaveLength(1);
+    expect(w.stopped).toEqual([w.started[0]?.jobId]);
+  });
+});
+
+describe("the planner", () => {
+  it("is asked again while it's away, and the run fails when it stays away", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    w.plannerDown = true;
+    const now = Date.now();
+    await drive(w, now);
+    expect(await rows(w)).toMatchObject([
+      { state: "pending", error: "the planner is down" },
+    ]);
+    w.plannerDown = false;
+    await drive(w, now + MINUTE);
+    expect(startedKeys(w)).toEqual(["build"]);
+
+    await pushed(w, "refs/heads/main", A, B);
+    w.plannerDown = false;
+    const c = await contextOf(w);
+    const { sendDue } = await import("../src/ci/ci-dispatch-ops.ts");
+    await sendDue(c, Date.now());
+    w.plannerDown = true;
+    for (let t = Date.now(); t < Date.now() + 7 * 3600_000; t += 5 * MINUTE) {
+      await drive(w, t);
+      if ((await runNow(w)).status === "completed") break;
+    }
+    expect(await runNow(w)).toMatchObject({ conclusion: "failure" });
+    expect(w.planned.length).toBeGreaterThan(CiStepOps.MAX_TRIES);
+  }, 60_000);
+
+  it("says why a workflow can't run on a run of its own, beside those that can", async () => {
+    const w = await running({ error: "jobs.x: no steps" }, { name: "Good" });
+    expect(await runNow(w, 1)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+    await withAccess(w, ({ context }) => {
+      expect(
+        context.sql.exec("SELECT message FROM ci_annotations").one(),
+      ).toEqual({ message: "jobs.x: no steps" });
+    });
+    expect(await runNow(w, 2)).toMatchObject({
+      workflowName: "Good",
+      status: "queued",
+    });
+  });
+});
+
+describe("concurrency", () => {
+  const group = (cancelInProgress = false) => ({
+    group: "Deploy",
+    cancelInProgress,
+  });
+
+  it("holds a run until the one before it is over, and drops the one that waited for a newer", async () => {
+    const w = await world();
+    w.files = [workflow({ concurrency: group() })];
+    for (const [ref, oid] of [
+      ["refs/heads/a", A],
+      ["refs/heads/b", B],
+      ["refs/heads/c", A],
+    ] as const) {
+      await pushed(w, ref, ZERO, oid);
+      await drive(w);
+    }
+    expect(w.started).toHaveLength(1);
+    expect(await runNow(w, 2)).toMatchObject({ conclusion: "cancelled" });
+    expect(await runNow(w, 3)).toMatchObject({ status: "queued" });
+    await ends(w, w.started[0]?.jobId ?? 0);
+    await drive(w);
+    expect(w.started).toHaveLength(2);
+    expect(w.started[1]?.github["run_id"]).toBe(
+      String((await runNow(w, 3)).runId),
+    );
+  });
+
+  it("stops the one that holds the group with cancel-in-progress, at once when nothing of it runs", async () => {
+    const w = await world();
+    w.files = [workflow({ concurrency: group(true) })];
+    await pushed(w, "refs/heads/a", ZERO, A);
+    await drive(w);
+    await says(w, w.started[0]?.jobId ?? 0, { status: "in_progress" });
+    await pushed(w, "refs/heads/b", ZERO, B);
+    await drive(w);
+    // Told, and the newer waits for it to be over.
+    expect(w.cancelled).toEqual([w.started[0]?.jobId]);
+    expect(w.started).toHaveLength(1);
+    await says(w, w.started[0]?.jobId ?? 0, {
+      status: "completed",
+      conclusion: "cancelled",
+    });
+    await drive(w);
+    expect(w.started).toHaveLength(2);
+    // This one hasn't reported, so it's over as it's replaced.
+    await pushed(w, "refs/heads/c", ZERO, A);
+    await drive(w);
+    expect(await runNow(w, 2)).toMatchObject({ conclusion: "cancelled" });
+    expect(w.started).toHaveLength(3);
+  });
+
+  it("holds a job for its group, across runs, and ends one its own run's group would hold for ever", async () => {
+    const w = await world();
+    w.files = [
+      workflow({ jobs: { test: {}, deploy: { concurrency: group() } } }),
+    ];
+    await pushed(w, "refs/heads/a", ZERO, A);
+    await drive(w);
+    await pushed(w, "refs/heads/b", ZERO, B);
+    await drive(w);
+    expect(startedKeys(w)).toEqual(["test", "deploy", "test"]);
+    expect((await phases(w))["deploy"]).toBe("group");
+    await ends(w, w.started[1]?.jobId ?? 0);
+    await drive(w);
+    expect(startedKeys(w).at(-1)).toBe("deploy");
+
+    const own = await running({
+      concurrency: group(),
+      jobs: { deploy: { concurrency: group() } },
+    });
+    expect(await conclusions(own)).toEqual({ deploy: "cancelled" });
+    expect(own.started).toEqual([]);
   });
 });

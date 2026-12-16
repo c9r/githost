@@ -200,7 +200,13 @@ describe("Actions secrets (/ci/secrets)", () => {
       ).status,
     ).toBe(422);
     await inRepo(r, async (c) => {
-      expect(await CiSecretsOps.secretsForRun(c)).toEqual({
+      await CiSecretsOps.putSecret(c, "OTHER", { value: "x" }, 1);
+      expect(await CiSecretsOps.secretsFor(c, ["PW", "NONE"])).toEqual({
+        PW: "hunter2",
+      });
+      expect(await CiSecretsOps.secretsFor(c, [])).toEqual({});
+      expect(await CiSecretsOps.secretsFor(c, null)).toEqual({
+        OTHER: "x",
         PW: "hunter2",
       });
     });

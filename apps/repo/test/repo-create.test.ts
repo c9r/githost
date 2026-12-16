@@ -73,6 +73,7 @@ function fakeTenant(): FakeTenant {
           : { ok: true, reservationId: "res-" + String(body.repoId) };
       },
       chargeCi: () => Promise.resolve(),
+      places: () => Promise.reject(new Error("no places here")),
       admitCi: () => Promise.resolve({ ok: true as const }),
       settle: async (_t, s) => {
         settles.push(s);

@@ -71,7 +71,8 @@ import {
   MAX_OPEN_IMPORTS,
   TOO_MANY_IMPORT_UPDATES,
 } from "../src/imports/imports.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -139,7 +140,8 @@ async function repository(
       crossRefs: NO_CROSS_REFS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
-      runner: NO_RUNNER,
+      jobs: NO_JOBS,
+      planner: NO_PLANNER,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async () => ({
@@ -175,6 +177,7 @@ async function repository(
             : { ok: true, reservationId: "res-" + String(repoId) };
         },
         chargeCi: () => Promise.resolve(),
+        places: () => Promise.reject(new Error("no places here")),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           tenant.settles.push({

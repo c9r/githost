@@ -44,9 +44,8 @@ function armPump(sql: SqlStorage, due: number): void {
 }
 
 const selectPumpDue = (sql: SqlStorage): number | null =>
-  sql
-    .exec<{ due: number | null }>("SELECT due FROM ci_pump WHERE id = 1")
-    .one().due;
+  sql.exec<{ due: number | null }>("SELECT due FROM ci_pump WHERE id = 1").one()
+    .due;
 
 /** The queued pump has started: the next is armed afresh. */
 function disarmPump(sql: SqlStorage): void {
@@ -292,8 +291,13 @@ function setRetry(
   );
 }
 
-/** The job made a call of its own: it runs. A write at most every SEEN_EVERY_MS. */
-function heard(sql: SqlStorage, jobId: number, now: number): void {
+/**
+ * The job made a call of its own: it runs. A write at most every SEEN_EVERY_MS. False for one that
+ * was never started, or is over: no call is its.
+ */
+function heard(sql: SqlStorage, jobId: number, now: number): boolean {
+  const phase = selectJob(sql, jobId)?.phase;
+  if (phase !== "starting" && phase !== "running") return false;
   sql.exec(
     "UPDATE ci_job_plans SET phase = 'running', seen_at = ?, next_at = NULL, error = NULL " +
       "WHERE job_id = ? AND (phase = 'starting' OR (phase = 'running' AND seen_at < ?))",
@@ -301,6 +305,7 @@ function heard(sql: SqlStorage, jobId: number, now: number): void {
     jobId,
     now - SEEN_EVERY_MS,
   );
+  return true;
 }
 
 function setOutputs(

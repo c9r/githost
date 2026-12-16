@@ -1,0 +1,216 @@
+// The engine's planner, for tests of what the Repo does with its answers. The real one
+// (crates/workflow, in the engine's Worker) has its own tests, and tests/system runs both together.
+// A workflow here is JSON: what it's said to plan to. The turns are the real one's in the small:
+// a job is ready once those it needs are over, skipped when one didn't succeed unless it's `always`.
+import type * as Plan from "@githost/engine/plan";
+import type * as PlanPort from "../../src/repo/plan-port.ts";
+
+interface FakeJob {
+  readonly needs?: readonly string[];
+  /** A matrix of these values, as jobs `id (v)`; "late": made of the first need's `values` output. */
+  readonly matrix?: readonly string[] | "late";
+  readonly failFast?: boolean;
+  readonly always?: boolean;
+  readonly concurrency?: Plan.Group;
+  readonly continues?: boolean;
+  readonly secrets?: readonly string[];
+  readonly allSecrets?: boolean;
+  readonly permissions?: { readonly [scope: string]: string };
+}
+
+interface FakeWorkflow {
+  readonly name?: string;
+  /** The events that start it; every one when left out. */
+  readonly on?: readonly string[];
+  /** It can't run, and why. */
+  readonly error?: string;
+  readonly concurrency?: Plan.Group;
+  readonly jobs?: { readonly [id: string]: FakeJob };
+}
+
+/** A workflow file that plans to `w`. */
+const workflow = (
+  w: FakeWorkflow,
+  path = ".github/workflows/ci.yml",
+): { readonly path: string; readonly content: string } => ({
+  path,
+  content: JSON.stringify(w),
+});
+
+const made = (id: string, j: FakeJob, values: readonly string[]): Plan.Job[] =>
+  values.map((v) => ({
+    ...jobOf(id, j),
+    key: `${id} (${v})`,
+    name: `${id} (${v})`,
+    matrix: { v },
+    late: false,
+  }));
+
+const jobOf = (id: string, j: FakeJob): Plan.Job => ({
+  id,
+  key: id,
+  name: id,
+  needs: j.needs ?? [],
+  permissions: j.permissions ?? { contents: "read" },
+  matrix: {},
+  strategy: j.matrix === undefined ? {} : { "fail-fast": j.failFast ?? true },
+  late: j.matrix === "late",
+});
+
+function start(i: Plan.Start): Plan.Started {
+  const runs = i.files.flatMap((f): Plan.Run[] => {
+    const w = JSON.parse(f.content) as FakeWorkflow;
+    const fires =
+      i.only === undefined
+        ? (w.on?.includes(i.event.event) ?? true)
+        : i.only.includes(f.path);
+    if (!fires) return [];
+    return [
+      {
+        path: f.path,
+        name: w.name ?? "CI",
+        ...(w.error === undefined ? {} : { error: w.error }),
+        ...(w.concurrency === undefined ? {} : { concurrency: w.concurrency }),
+        title: "a subject",
+        github: {
+          repository: i.event.repo,
+          sha: i.event.sha,
+          actor: i.event.actor,
+        },
+        inputs: i.event.inputs ?? {},
+        jobs: Object.entries(w.jobs ?? { build: {} }).flatMap(([id, j]) =>
+          Array.isArray(j.matrix)
+            ? made(id, j, j.matrix as string[])
+            : [jobOf(id, j)],
+        ),
+      },
+    ];
+  });
+  return { needsChanged: false, runs };
+}
+
+function step(i: Plan.Step): Plan.Stepped {
+  const w = JSON.parse(i.source) as FakeWorkflow;
+  const jobs = i.jobs.map((j) => ({ ...j }));
+  const out = {
+    expand: [] as { key: string; jobs: Plan.Job[] }[],
+    end: [] as {
+      key: string;
+      conclusion: "failure" | "cancelled" | "skipped";
+    }[],
+    ready: [] as Plan.Ready[],
+    cancel: [] as string[],
+  };
+  const result = (j: Plan.JobNow) =>
+    j.conclusion === "failure" && j.continues ? "success" : j.conclusion;
+  const sibling = (j: Plan.JobNow) =>
+    j.strategy["fail-fast"] === true &&
+    jobs.some(
+      (q) =>
+        q.id === j.id &&
+        q.key !== j.key &&
+        q.state === "done" &&
+        result(q) === "failure",
+    );
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let n = 0; n < jobs.length; n++) {
+      const j = jobs[n];
+      if (j === undefined || j.state !== "waiting") continue;
+      const def = w.jobs?.[j.id] ?? {};
+      const needs = jobs.filter((q) => def.needs?.includes(q.id));
+      const end = (conclusion: "cancelled" | "skipped"): void => {
+        jobs[n] = { ...j, state: "done", conclusion };
+        out.end.push({ key: j.key, conclusion });
+        changed = true;
+      };
+      if (i.cancelled || sibling(j)) end("cancelled");
+      else if (needs.some((q) => q.state !== "done")) continue;
+      else if (
+        def.always !== true &&
+        needs.some((q) => result(q) !== "success")
+      )
+        end("skipped");
+      else if (j.late) {
+        const values = JSON.parse(
+          needs[0]?.outputs["values"] ?? "[]",
+        ) as string[];
+        const its = made(j.id, def, values);
+        out.expand.push({ key: j.key, jobs: its });
+        jobs.splice(
+          n,
+          1,
+          ...its.map((m): Plan.JobNow => ({
+            ...m,
+            state: "waiting",
+            conclusion: null,
+            continues: false,
+            outputs: {},
+          })),
+        );
+        changed = true;
+        n--;
+      } else {
+        jobs[n] = { ...j, state: "active" };
+        out.ready.push({
+          key: j.key,
+          needs: Object.fromEntries(
+            (def.needs ?? []).map((id) => {
+              const its = needs.filter((q) => q.id === id);
+              return [
+                id,
+                {
+                  result:
+                    its.map(result).find((r) => r !== "success") ?? "success",
+                  outputs: Object.assign(
+                    {},
+                    ...its.map((q) => q.outputs),
+                  ) as Plan.JsonObject,
+                },
+              ];
+            }),
+          ),
+          ...(def.concurrency === undefined
+            ? {}
+            : { concurrency: def.concurrency }),
+          continues: def.continues ?? false,
+          secrets: def.secrets ?? [],
+          allSecrets: def.allSecrets ?? false,
+        });
+      }
+    }
+  }
+  out.cancel = jobs
+    .filter((j) => j.state === "active" && sibling(j))
+    .map((j) => j.key);
+  return out;
+}
+
+/** It plans JSON workflows; `asked` keeps what it was asked, and `down` fails every call. */
+const fakePlanner = (log: {
+  readonly asked: (Plan.Start | Plan.Step)[];
+  readonly down: () => boolean;
+}): PlanPort.Port => {
+  const answer = <I extends Plan.Start | Plan.Step, T>(
+    i: I,
+    plan: (i: I) => T,
+  ): Promise<Plan.Planned<T>> => {
+    log.asked.push(i);
+    if (log.down()) return Promise.reject(new Error("the planner is down"));
+    try {
+      return Promise.resolve({ ok: plan(i) });
+    } catch (e) {
+      return Promise.resolve({ error: String(e) });
+    }
+  };
+  return { start: (i) => answer(i, start), step: (i) => answer(i, step) };
+};
+
+/** A planner for tests that start no run. */
+const NO_PLANNER: PlanPort.Port = {
+  start: () => Promise.reject(new Error("no planner in this test")),
+  step: () => Promise.reject(new Error("no planner in this test")),
+};
+
+export type { FakeJob, FakeWorkflow };
+export { NO_PLANNER, fakePlanner, workflow };

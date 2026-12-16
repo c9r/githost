@@ -418,7 +418,11 @@ function renameJob(
   );
   // An earlier run's job by the old name is the newest by it again.
   const before = sql
-    .exec<{ checkId: number; status: Ci.Status; conclusion: Ci.Conclusion | null }>(
+    .exec<{
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
       "SELECT check_id AS checkId, status, conclusion FROM ci_checks WHERE head_oid = ? AND name = ? " +
         "ORDER BY check_id DESC LIMIT 1",
       job.headOid,

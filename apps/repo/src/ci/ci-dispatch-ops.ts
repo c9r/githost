@@ -356,11 +356,7 @@ const GROUP_GONE =
  * what it started ends cancelled. A dispatch not planned yet ends here; its runs are cancelled as a
  * person would (ci-cancel-ops.ts). SQL only, over the group's dispatches.
  */
-function groupGone(
-  access: Repo.ContextAccess,
-  ref: string,
-  now: number,
-): void {
+function groupGone(access: Repo.ContextAccess, ref: string, now: number): void {
   const { sql } = access.context;
   for (const d of CiDispatchSql.selectGroup(sql, ref)) {
     if (d.state === "pending") {
@@ -446,7 +442,12 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
           continue;
         }
         try {
-          await planOne(context, d, { repo: owner + "/" + repo.name, actor }, now);
+          await planOne(
+            context,
+            d,
+            { repo: owner + "/" + repo.name, actor },
+            now,
+          );
         } catch (error) {
           retry(sql, d, now, messageOf(error));
         }
@@ -528,9 +529,9 @@ async function planOne(
       changedRead: true,
       changed,
     });
-    runs =
-      answer.ok?.runs ??
-      [cantRun(named ?? WORKFLOWS_DIR, answer.error ?? "It can't be planned")];
+    runs = answer.ok?.runs ?? [
+      cantRun(named ?? WORKFLOWS_DIR, answer.error ?? "It can't be planned"),
+    ];
   }
   const sources = new Map(files.map((f) => [f.path, f.content]));
   const at = Math.max(now, Date.now());
@@ -710,8 +711,23 @@ function registerRun(
   });
   if (last === undefined)
     for (const job of planned.jobs)
-      insertJob(context, run, { job, needs: keysOf(planned.jobs, job) }, trust.ok, now);
-  else insertRerunJobs(context, run, last, planned.jobs, rerun?.jobs, trust.ok, now);
+      insertJob(
+        context,
+        run,
+        { job, needs: keysOf(planned.jobs, job) },
+        trusted,
+        now,
+      );
+  else
+    insertRerunJobs(
+      context,
+      run,
+      last,
+      planned.jobs,
+      rerun?.jobs,
+      trusted,
+      now,
+    );
   CiPlansSql.armStep(sql, runId, now);
   return true;
 }
@@ -720,10 +736,7 @@ const isRecord = (v: Plan.Json): v is Plan.JsonObject =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The keys of the jobs `job` needs: every one of a matrix's. */
-const keysOf = (
-  jobs: readonly Plan.Job[],
-  job: Plan.Job,
-): readonly string[] =>
+const keysOf = (jobs: readonly Plan.Job[], job: Plan.Job): readonly string[] =>
   jobs.filter((j) => job.needs.includes(j.id)).map((j) => j.key);
 
 /** A job to make: what it needs, by key, and the result it carries over when it doesn't run again. */
@@ -760,7 +773,8 @@ function insertJob(
       detailsUrl: null,
       externalId: null,
       startedAt: carried?.check.startedAt ?? null,
-      completedAt: carried === undefined ? null : (carried.check.completedAt ?? now),
+      completedAt:
+        carried === undefined ? null : (carried.check.completedAt ?? now),
       output: null,
       job: {
         runId: run.runId,
@@ -815,16 +829,14 @@ function insertRerunJobs(
   ).map((check) => ({ check, plan: plans.get(check.checkId) }));
   const keys = new Set(asked);
   /** The file's jobs one of whose own was asked for, then those that need one, until none is added. */
-  const again = new Set(
-    [
-      ...planned.filter((j) => keys.has(j.key)).map((j) => j.id),
-      ...before.flatMap(({ check, plan }) =>
-        plan !== undefined && keys.has(check.key ?? "") ? [plan.fileId] : [],
-      ),
-    ],
-  );
+  const again = new Set([
+    ...planned.filter((j) => keys.has(j.key)).map((j) => j.id),
+    ...before.flatMap(({ check, plan }) =>
+      plan !== undefined && keys.has(check.key ?? "") ? [plan.fileId] : [],
+    ),
+  ]);
   const after = new Set<string>();
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const j of planned)
       if (

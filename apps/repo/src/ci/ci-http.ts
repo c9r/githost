@@ -311,13 +311,12 @@ function runningDispatch(
   const jobId = Parse.numberParam(params, "jobId");
   requireReportFor(openedOf(access), access.context.entity.repoId, jobId);
   const ref = CiDispatchSql.dispatchOfRunning(access.context.sql, jobId);
-  if (ref === undefined)
+  if (ref === undefined || !CiPlansSql.heard(access.context.sql, jobId, now))
     throw new HttpError({
       status: 403,
       type: "forbidden",
-      message: "job " + String(jobId) + " has ended",
+      message: "job " + String(jobId) + " isn't running",
     });
-  CiPlansSql.heard(access.context.sql, jobId, now);
   return ref.dispatchId;
 }
 

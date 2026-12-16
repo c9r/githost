@@ -23,7 +23,8 @@ const ZERO = "0".repeat(40);
 import { enginePacks } from "./fixtures/engine-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -75,7 +76,8 @@ function fakes(
       crossRefs: NO_CROSS_REFS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
-      runner: NO_RUNNER,
+      jobs: NO_JOBS,
+      planner: NO_PLANNER,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async (_t, q) => {
@@ -105,6 +107,7 @@ function fakes(
             : { ok: true, reservationId: "res-1" };
         },
         chargeCi: () => Promise.resolve(),
+        places: () => Promise.reject(new Error("no places here")),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);

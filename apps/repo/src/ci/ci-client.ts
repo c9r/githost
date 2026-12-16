@@ -1078,12 +1078,7 @@ async function runnerArtifactZip(
   }>();
 }
 
-export type {
-  CheckListParams,
-  CheckPage,
-  JobListParams,
-  RerunWhich,
-};
+export type { CheckListParams, CheckPage, JobListParams, RerunWhich };
 export {
   placesFree,
   runningJobReport,

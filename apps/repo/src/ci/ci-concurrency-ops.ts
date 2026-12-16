@@ -78,11 +78,7 @@ function settle(
 }
 
 /** Run `runId`'s places, and its jobs', go if they're over; who waited for them goes on. */
-function release(
-  access: Repo.ContextAccess,
-  runId: number,
-  now: number,
-): void {
+function release(access: Repo.ContextAccess, runId: number, now: number): void {
   const { sql } = access.context;
   for (const grp of CiConcurrencySql.selectGroupsOf(sql, runId))
     settle(access, grp, now);
