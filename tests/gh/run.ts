@@ -40,7 +40,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
-import { claimFirstAdmin, claimIdp } from "../signin/claim.ts";
+import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { startEgress } from "./egress.ts";
 import { ghPath, VERSION } from "./fetch-gh.ts";
 import type {
@@ -55,7 +55,7 @@ import type {
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
 // In this order; a group whose module isn't here yet is skipped.
-const GROUPS = ["api", "repo", "issue", "pr", "run"].filter((g) =>
+const GROUPS = ["api", "repo", "issue", "pr", "run", "auth"].filter((g) =>
   existsSync(join(here, `cmd-${g}.ts`)),
 );
 const argOf = (k: string) => process.argv.find((a, i, all) => all[i - 1] === k);
@@ -515,9 +515,10 @@ async function viewerOf(token: string): Promise<string> {
     throw new Error(`no viewer: ${JSON.stringify(answer)}`);
   return login;
 }
-const ownerToken = SERVE
-  ? await claimFirstAdmin(BASE, CLAIM, "gwen")
-  : envOr("OWNER_TOKEN", "");
+const claimed = SERVE
+  ? await claimFirstAdminSession(BASE, CLAIM, "gwen")
+  : { token: envOr("OWNER_TOKEN", ""), session: envOr("OWNER_SESSION", "") };
+const ownerToken = claimed.token;
 await idp?.close();
 if (ownerToken === "")
   throw new Error("without --serve, OWNER_TOKEN names a person's full token");
@@ -549,6 +550,9 @@ const ctx: GhCtx = {
   mkAgent,
   mkOwnedAgent,
   owner,
+  ownerSession: claimed.session === "" ? null : claimed.session,
+  ghEnv: (home: string) => ghEnv(home, ""),
+  GH,
   ghUser,
   check,
   expect,
