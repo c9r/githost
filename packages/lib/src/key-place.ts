@@ -25,8 +25,8 @@ const KEY_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
 type KeyMethod = (typeof KEY_METHODS)[number];
 
 /**
- * How a header carries a key: `bearer` after "Bearer ", `basic` as the password of Basic sign-in, and
- * `bare` as the header's whole value.
+ * How a header carries a key: `bearer` after "Bearer ", `basic` as the user or the password of Basic
+ * sign-in, and `bare` as the header's whole value.
  */
 const KEY_FORMS = ["bearer", "basic", "bare"] as const;
 type KeyForm = (typeof KEY_FORMS)[number];
@@ -382,6 +382,7 @@ export type {
 export {
   boxContext,
   formatKeyId,
+  isForm,
   isWithin,
   judge,
   parseKeyId,

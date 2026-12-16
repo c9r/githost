@@ -20,6 +20,7 @@ import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
+import { routeKeys } from "../keys/keys-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routePushHooks } from "../pushhooks/pushhooks-http.ts";
 import { routeReleases } from "../releases/releases-http.ts";
@@ -157,6 +158,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   git: GitRoutes.routeGit,
   code: routeCode,
   ci: routeCi,
+  keys: routeKeys,
   packs: routePacks,
   protection: routeProtection,
   rules: routeProtection,
