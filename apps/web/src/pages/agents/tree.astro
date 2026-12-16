@@ -21,6 +21,9 @@ import { agentShown, agentPath, loginParam } from "../../lib/format";
 import { keyAt, keyLinks } from "../../lib/paging";
 
 const { services } = Astro.locals;
+// Under /agents/, which an agent's public profile shares, so the middleware lets a stranger through:
+// signed out, it's sign-in, then here.
+if (Astro.locals.me === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: `${Astro.url.pathname}${Astro.url.search}` })}`, 303);
 const orgs = await myOrgs(services);
 const asked = Astro.url.searchParams.get("org");
 const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : null;
