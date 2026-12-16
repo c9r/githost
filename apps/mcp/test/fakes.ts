@@ -315,6 +315,7 @@ const DIRECTORY = {
   accounts: [
     { id: 101, login: "mona", type: "User" },
     { id: 102, login: "hubot", type: "User" },
+    { id: 103, login: "acme", type: "Organization" },
   ],
   agents: [{ id: 2 ** 40 + 1, owner_id: 101, name: "scout" }],
   repos: [
