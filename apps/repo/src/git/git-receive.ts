@@ -514,6 +514,11 @@ function applyReceive(
         WINDOW_PASSED,
         tookTooLong(),
       );
+    // A pack written to R2 before the engine saw it is there whatever the engine answered: garbage
+    // unless the insert below lists it, in this same transaction, so no refusal, duplicate or
+    // early end leaves an object nothing names.
+    if (req.staged)
+      PacksSql.insertGarbage(sql, receive.packKey, "not taken", now);
     const end = (
       reason: string,
       rest: string,
@@ -873,6 +878,7 @@ function applyReceive(
         },
         now,
       );
+      if (req.staged) PacksSql.deleteGarbage(sql, [receive.packKey]);
       JobsOps.noteInsert(sql, now);
       PacksActor.enqueueSettle(context, receive, o.bytes);
     } else {

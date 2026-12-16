@@ -446,6 +446,7 @@ async function push(
   pushOptions: readonly string[] = [],
   declared: number | null = 2048,
   hooks?: HooksService,
+  pack = "PACK the pushed objects",
 ): Promise<unknown> {
   const head: ReceiveHead = {
     repo: { owner: "acme", name },
@@ -458,7 +459,7 @@ async function push(
       agent: "git/2.50",
     },
   };
-  const { body } = frame(head, streamOf("PACK the pushed objects"));
+  const { body } = frame(head, streamOf(pack));
   const res = await handleRepoService(
     new Request("https://repo/git/receive", {
       method: "POST",
@@ -481,6 +482,102 @@ const OWNER = user(OWNER_ID, "acme");
 const OTHER = user(OTHER_ID, "other");
 
 describe("RepoService POST /git/receive", () => {
+  // push-via-r2.md: a pack past MAX_DIRECT (256 KiB) is written to R2 at the receive's key before
+  // the engine sees it, and every call of the engine after that can be made again.
+  const LARGE = "P".repeat(300 * 1024);
+
+  it("writes a large pack to R2 first, and the engine reads it from there", async () => {
+    const r = await repository("private");
+    const { engine, calls } = fakeEngine((h) => stored(h));
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        engine,
+        false,
+        [],
+        null,
+        undefined,
+        LARGE,
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
+    const call = calls[0];
+    expect({ stored: call?.head.stored, pack: call?.pack }).toEqual({
+      stored: true,
+      pack: "",
+    });
+    const key = call?.head.key ?? "";
+    expect(await (await env.packs.get(key))?.text()).toBe(LARGE);
+    expect(
+      await sql(r.repoId, (s) => ({
+        packs: PacksSql.select(s).map((p) => p.key),
+        garbage: s.exec("SELECT key FROM pack_garbage").toArray(),
+      })),
+    ).toEqual({ packs: [key], garbage: [] });
+    await env.packs.delete(key);
+  });
+
+  it("garbages a large pack the engine refused, which is in R2 whatever it answered", async () => {
+    const r = await repository("private");
+    const { engine, calls } = fakeEngine((h) => ({
+      ...stored(h),
+      stored: false,
+      error: "missing object",
+    }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+      false,
+      [],
+      null,
+      undefined,
+      LARGE,
+    );
+    const key = calls[0]?.head.key ?? "";
+    expect(
+      await sql(r.repoId, (s) => ({
+        packs: PacksSql.select(s).length,
+        garbage: s.exec("SELECT key, reason FROM pack_garbage").toArray(),
+      })),
+    ).toEqual({ packs: 0, garbage: [{ key, reason: "not taken" }] });
+    await env.packs.delete(key);
+  });
+
+  it("calls the engine again after a cut, a large pack from R2 and a small one from what it holds", async () => {
+    for (const pack of [LARGE, "PACK small"]) {
+      const r = await repository("private");
+      let cuts = 1;
+      const { engine, calls } = fakeEngine((h) => {
+        if (cuts-- > 0)
+          throw new Error("Durable Object reset because its code was updated.");
+        return stored(h);
+      });
+      expect(
+        await push(
+          await pushClaim(OWNER),
+          r.name,
+          [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+          engine,
+          false,
+          [],
+          null,
+          undefined,
+          pack,
+        ),
+      ).toEqual({
+        report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+      });
+      const sent = pack === LARGE ? "" : pack;
+      expect(calls.map((c) => c.pack)).toEqual([sent, sent]);
+      await env.packs.delete(calls[0]?.head.key ?? "");
+    }
+  });
+
   it("commits a push whose claim expired while its pack uploaded, and only on that claim", async () => {
     const r = await repository("private");
     // git's claim lives 1 s here; the pack moves the clock past that and the 5 s skew together.

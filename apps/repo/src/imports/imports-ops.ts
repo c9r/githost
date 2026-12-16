@@ -479,6 +479,7 @@ async function commit(
     session: null,
     // An import's refs/for refs are refused at its start (G-89): nothing proposes.
     propose: { title: null, description: null, topic: null },
+    staged: false,
   });
   const by = new Map(
     report.refs.map((r) => [r.ref, "error" in r ? r.error : null]),

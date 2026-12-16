@@ -338,6 +338,7 @@ async function push(
       hooks,
       session: null,
       propose: { title: null, description: null, topic: null },
+      staged: false,
     }),
   );
 }

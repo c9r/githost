@@ -1989,14 +1989,18 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     timing!("receive {repo}: packs ready {:?}", t0.elapsed());
     let mut client = BufReader::with_capacity(1 << 20, body);
     std::io::copy(&mut (&mut client).take(r.skip), &mut std::io::sink())?;
-    // A stored pack: one receive of its key at a time, and each from nothing, so a retry while a
-    // cut one still runs here waits for it, then answers as it would have.
-    let _turn = r.stored.then(|| StoredTurn::take(&r.key));
+    // One receive of a key at a time, and each from nothing: a key is one push's, so a second
+    // receive of it is a retry after a cut (push-via-r2.md), which waits for the cut one still
+    // running here and then answers as it would have.
+    let _turn = valid_key(&r.key, repo).then(|| {
+        let turn = ReceiveTurn::take(&r.key);
+        std::fs::remove_dir_all(staging(cfg, repo, &r.key)).ok();
+        turn
+    });
     let mut body: Box<dyn Read + '_> = if r.stored {
         if !valid_key(&r.key, repo) {
             return Err("invalid pack key".into());
         }
-        std::fs::remove_dir_all(staging(cfg, repo, &r.key)).ok();
         // Nothing follows the commands: the pack is in R2.
         std::io::copy(&mut client, &mut std::io::sink())?;
         let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, r.key), &r.key).call()?;
@@ -2376,27 +2380,27 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     }
 }
 
-/// The stored packs being received (`ReceiveReq::stored`), by key.
-static STORED_TURNS: std::sync::LazyLock<(Mutex<HashSet<String>>, std::sync::Condvar)> = std::sync::LazyLock::new(Default::default);
+/// The packs being received, by key (`ReceiveTurn`).
+static RECEIVE_TURNS: std::sync::LazyLock<(Mutex<HashSet<String>>, std::sync::Condvar)> = std::sync::LazyLock::new(Default::default);
 
-/// One receive of a stored pack's key at a time: a retry waits for the cut call still running.
-struct StoredTurn(String);
+/// One receive of a pack's key at a time: a retry waits for the cut call still running.
+struct ReceiveTurn(String);
 
-impl StoredTurn {
-    fn take(key: &str) -> StoredTurn {
-        let (set, freed) = &*STORED_TURNS;
+impl ReceiveTurn {
+    fn take(key: &str) -> ReceiveTurn {
+        let (set, freed) = &*RECEIVE_TURNS;
         let mut held = set.lock().unwrap_or_else(|e| e.into_inner());
         while held.contains(key) {
             held = freed.wait(held).unwrap_or_else(|e| e.into_inner());
         }
         held.insert(key.to_owned());
-        StoredTurn(key.to_owned())
+        ReceiveTurn(key.to_owned())
     }
 }
 
-impl Drop for StoredTurn {
+impl Drop for ReceiveTurn {
     fn drop(&mut self) {
-        let (set, freed) = &*STORED_TURNS;
+        let (set, freed) = &*RECEIVE_TURNS;
         set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
         freed.notify_all();
     }

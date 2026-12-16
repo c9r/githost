@@ -184,6 +184,11 @@ interface ReceiveCommit {
   readonly session: string | null;
   /** The push's `-o title=`, `-o description=` and `-o topic=`, for its refs/for refs. */
   readonly propose: ProposeOptions;
+  /**
+   * The pack was written to R2 at the receive's key before the engine saw it (push-via-r2.md): it's
+   * there whatever the engine answered, so it's garbage unless this commit lists it.
+   */
+  readonly staged: boolean;
 }
 
 /**
