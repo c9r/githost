@@ -97,9 +97,9 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
   </div>
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   <UnderlineNav label="Pull request" items={[
-    { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: "comments", current: tab === "conversation" },
-    { label: "Commits", href: pullCommitsPath(repo, n), icon: "git-commit", count: commits ?? null, countLabel: "commits", current: tab === "commits" },
-    { label: "Files changed", href: pullFilesPath(repo, n), icon: "file-diff", count: files ?? null, countLabel: "files", current: tab === "files" },
+    { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: pull.comments + pull.review_comments === 1 ? "comment" : "comments", current: tab === "conversation" },
+    { label: "Commits", href: pullCommitsPath(repo, n), icon: "git-commit", count: commits ?? null, countLabel: commits === 1 ? "commit" : "commits", current: tab === "commits" },
+    { label: "Files changed", href: pullFilesPath(repo, n), icon: "file-diff", count: files ?? null, countLabel: files === 1 ? "file" : "files", current: tab === "files" },
   ]} />
 </header>
 <style>

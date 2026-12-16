@@ -323,6 +323,7 @@ const UNDER_USER = new Set([
   "retire",
   "repository_invitations",
   "adopt",
+  "stop",
   "budget",
   "usage",
   "messages",
@@ -488,6 +489,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const { login, what, rest } = under;
     if (what === "sessions" && login.includes("/") && rest.length <= 3)
       return await SessionsOps.sessionsRoute(call, login, rest);
+    if (what === "stop" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.stopRoute(call, login);
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,

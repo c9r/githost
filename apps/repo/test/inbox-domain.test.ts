@@ -176,7 +176,12 @@ const ports: Ctx.Ports = {
   tenant: {
     async grant(_homeId, accountId) {
       fake.calls.push("grant");
-      return { accountId, version: fake.grantVersion, grant: fake.grant };
+      return {
+        accountId,
+        version: fake.grantVersion,
+        grant: fake.grant,
+        stopped: null,
+      };
     },
     async standing(orgId, personId) {
       fake.calls.push("standing");

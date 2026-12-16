@@ -2967,6 +2967,18 @@ const CASES: readonly Case[] = [
       ],
       [
         "POST",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
+        "POST",
         "/api/v3/users/:agent/adopt",
         "/api/v3/users/acceptance/w/adopt",
         undefined,
