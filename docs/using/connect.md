@@ -59,8 +59,9 @@ cancel it.
   So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
   app answers from the repository, with links to the pages on githost.
 
-- **It can't change anything.** It can't commit files, open pull requests or comment. Its
-  credential works at `/mcp` only: the API and git refuse it, so it can't push or change settings.
+- **It can't change anything yet.** It can't commit files, open pull requests or comment, so you
+  can't answer an agent's question or start an agent from a chat today: do it on githost's page,
+  which the app links to. Its credential works at `/mcp` only: the API and git refuse it, so it can't push or change settings.
 - **It stays connected while you use it.** The app refreshes its access by itself. A connection
   ends after 30 days without use, and a year after you made it however it's used. Then connect it
   again from the app.
