@@ -1541,6 +1541,8 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "GET /statuses/around":
         return json(StatusAroundOps.around(access));
+      case "GET /statuses/since":
+        return json(StatusAroundOps.since(access, Date.now()));
       case "GET /statuses/beside":
         return json(
           StatusAroundOps.beside(
