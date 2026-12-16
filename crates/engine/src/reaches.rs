@@ -1,4 +1,4 @@
-//! What still holds a commit: `POST /repos/<repo>/reaches` `{packs, roots, commit}`, a read-only job
+//! What still holds a commit: `POST /repos/<repo>/reaches` `{packs, roots, commit, files}`, a read-only job
 //! (jobs.rs) for removing a commit for good (program design/remove-commit.md) → `{commit, stored,
 //! roots, holding: [id], holding_total, broken: [id], broken_total, files_total, files_checked,
 //! copies: [{id, path, root}]}`.
@@ -13,9 +13,10 @@
 //!
 //! The lists are cut to what a queue message carries; the totals aren't.
 //!
-//! Cost: one walk over the commits (a map of each commit's children, about 100 B a commit), then one
-//! over each distinct tree the other roots hold, which is what a scan costs. It ends as soon as every
-//! file the commit brought in has been found.
+//! Cost: one walk over the commits (a map of each commit's children, about 100 B a commit). With
+//! `files`, then one over each distinct tree the other roots hold, which is what a scan costs (git/git:
+//! 1.4 s, then 26 s). It ends as soon as every file the commit brought in has been found. So a caller
+//! asks first without, for what's in the way, and then with: without, the files are all 0 and `copies` empty.
 
 use std::collections::{HashMap, HashSet};
 
@@ -38,6 +39,8 @@ struct ReachesReq {
     packs: Vec<String>,
     roots: Vec<String>,
     commit: String,
+    /// Look for copies of the commit's files too.
+    files: bool,
 }
 
 /// The commits below `roots`, as edges from parent to child, and what was missing.
@@ -105,6 +108,34 @@ fn graph(db: &gix::odb::Handle, tips: impl IntoIterator<Item = ObjectId>) -> Res
         }
     }
     Ok(g)
+}
+
+/// Whether anything below `roots` reaches `want`, a commit or a tag: by itself, or as what a tag or a
+/// descendant of it names. None when it wasn't met but some object on the way isn't stored, so it can't
+/// be known. One walk over the commits, ending where it's found; it never opens a tree, so a blob or a
+/// tree is only found where a root or a tag names it.
+#[allow(dead_code, reason = "for a fetch's wants by id (program design/clone-carries.md, step 3)")]
+pub(crate) fn reached(db: &gix::odb::Handle, roots: impl IntoIterator<Item = ObjectId>, want: ObjectId) -> Res<Option<bool>> {
+    let mut stack: Vec<ObjectId> = roots.into_iter().collect();
+    let (mut seen, mut unsure, mut buf) = (HashSet::new(), false, Vec::new());
+    while let Some(id) = stack.pop() {
+        if id == want {
+            return Ok(Some(true));
+        }
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(o) = db.try_find(&id, &mut buf)? else {
+            unsure = true;
+            continue;
+        };
+        match o.kind {
+            Kind::Commit => stack.extend(o.decode()?.into_commit().ok_or("bad commit")?.parents()),
+            Kind::Tag => stack.push(o.decode()?.into_tag().ok_or("bad tag")?.target()),
+            Kind::Tree | Kind::Blob => {}
+        }
+    }
+    Ok(if unsure { None } else { Some(false) })
 }
 
 /// A tree's entries: name, id, and whether it's a tree. None when it isn't stored.
@@ -179,7 +210,7 @@ pub(crate) fn reaches(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Val
     // The files the commit brought in, then who else holds one.
     let stored = matches!(peel(&db, commit, &mut buf)?, Peeled::Commit(_));
     let mut wanted = HashSet::new();
-    if stored {
+    if stored && r.files {
         let (tree, parents) = {
             let c = db.try_find(&commit, &mut buf)?.ok_or("missing commit")?.decode()?.into_commit().ok_or("not a commit")?;
             (c.tree(), c.parents().collect::<Vec<_>>())
@@ -327,10 +358,11 @@ mod tests {
         let all = [&readme, &secret, &code, &conf, &t0, &bad, &clean, &c0, &leak, &merged, &rewritten, &copied, &tag, &orphan].map(String::as_str);
         pack(&cfg, "r", &src, "r/p.pack", &all);
         let gone = "1".repeat(40);
-        let ask = |roots: &[&str]| {
-            let body = serde_json::json!({"packs": ["r/p.pack"], "roots": roots, "commit": leak});
+        let job = |roots: &[&str], files: bool| {
+            let body = serde_json::json!({"packs": ["r/p.pack"], "roots": roots, "commit": leak, "files": files});
             reaches(&cfg, "r", &serde_json::to_vec(&body).unwrap()).unwrap()
         };
+        let ask = |roots: &[&str]| job(roots, true);
 
         let out = ask(&[&merged, &tag, &rewritten, &gone, &orphan, &merged]);
         assert_eq!(out["stored"], true);
@@ -340,6 +372,23 @@ mod tests {
         assert_eq!(out["files_total"], 2, "README came with its parent: {out}");
         // The rewritten branch kept the harmless file, and says so; nothing but the leak has the secret.
         assert_eq!(out["copies"], serde_json::json!([{"id": code, "path": "code", "root": rewritten}]));
+
+        let out = job(&[&merged, &tag, &rewritten], false);
+        assert_eq!(out["holding"], serde_json::json!([merged, tag]), "the same without the files: {out}");
+        assert_eq!(out["files_total"], 0, "not looked for: {out}");
+        assert_eq!(out["copies_total"], 0, "nor here: {out}");
+
+        // The yes or no a fetch's want asks.
+        let db = odb(&cfg, "r").unwrap();
+        let oid = |s: &str| ObjectId::from_hex(s.as_bytes()).unwrap();
+        let yes = |roots: &[&str], want: &str| reached(&db, roots.iter().map(|r| oid(r)), oid(want)).unwrap();
+        assert_eq!(yes(&[&rewritten, &merged], &leak), Some(true), "through a merge");
+        assert_eq!(yes(&[&tag], &leak), Some(true), "through a tag");
+        assert_eq!(yes(&[&tag], &tag), Some(true), "a tag, by itself");
+        assert_eq!(yes(&[&leak], &tag), Some(false), "a tag isn't reached by what it names");
+        assert_eq!(yes(&[&rewritten, &copied], &leak), Some(false));
+        assert_eq!(yes(&[&rewritten, &orphan], &leak), None, "what isn't stored might reach it");
+        assert_eq!(yes(&[&orphan, &merged], &leak), Some(true), "found all the same");
 
         let out = ask(&[&rewritten, &copied]);
         assert_eq!(out["holding_total"], 0, "no root descends from it");

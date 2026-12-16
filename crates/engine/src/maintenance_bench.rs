@@ -140,9 +140,11 @@ fn reaches_bench() {
     reclaim::scan(&cfg, "r", &body).unwrap();
     eprintln!("bench: scan in {:?}", t.elapsed());
 
-    let body = serde_json::to_vec(&serde_json::json!({"packs": packs, "roots": roots, "commit": newest.trim()})).unwrap();
-    let t = Instant::now();
-    let out = crate::reaches::reaches(&cfg, "r", &body).unwrap();
-    eprintln!("bench: reaches in {:?}: {} hold it, {} of {} files elsewhere", t.elapsed(), out["holding_total"], out["copies_total"], out["files_total"]);
+    for files in [false, true] {
+        let body = serde_json::to_vec(&serde_json::json!({"packs": packs, "roots": roots, "commit": newest.trim(), "files": files})).unwrap();
+        let t = Instant::now();
+        let out = crate::reaches::reaches(&cfg, "r", &body).unwrap();
+        eprintln!("bench: reaches, files {files}, in {:?}: {} hold it, {} of {} files elsewhere", t.elapsed(), out["holding_total"], out["copies_total"], out["files_total"]);
+    }
     std::fs::remove_dir_all(&data).ok();
 }
