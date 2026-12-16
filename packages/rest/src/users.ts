@@ -62,9 +62,14 @@ const profileOf = (v: AccountView) => ({
 });
 
 /** An owned agent's owner account and its key on the owner's object. 2 calls. */
-async function agentNamed(deps: Deps, owner: string, name: string) {
+async function agentNamed(
+  deps: Deps,
+  owner: string,
+  name: string,
+  opts: { readonly retired?: boolean } = {},
+) {
   const o = await accountNamed(deps, owner);
-  const key = await resolveAgent(deps.auth, { accountId: o.id }, name);
+  const key = await resolveAgent(deps.auth, { accountId: o.id }, name, opts);
   return { owner: o, key };
 }
 
@@ -79,7 +84,10 @@ export async function getUser(deps: Deps, login: string) {
   if (login.includes("/")) {
     const parts = splitAgentLogin(login);
     if (parts === undefined) throw notFound();
-    const { owner, key } = await agentNamed(deps, parts.owner, parts.name);
+    // A retired agent keeps its page: retired_at, and its hand-back while it runs.
+    const { owner, key } = await agentNamed(deps, parts.owner, parts.name, {
+      retired: true,
+    });
     const ref = { accountId: key.accountId };
     const [view, tree] = await Promise.all([
       getAccount(deps.auth, ref),

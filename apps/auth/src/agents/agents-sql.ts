@@ -73,6 +73,22 @@ function selectLiveByName(sql: SqlStorage, name: string): Owned | undefined {
   return row === undefined ? undefined : fromOwnedRow(row);
 }
 
+/**
+ * The owner's agent by name (any case), live or retired: a retired agent's name is never taken
+ * again, so it names that one; undefined when none.
+ */
+function selectByName(sql: SqlStorage, name: string): Owned | undefined {
+  const row = sql
+    .exec<OwnedRow>(
+      "SELECT " +
+        OWNED_COLUMNS +
+        " FROM OwnedAgent WHERE nameLc = ? ORDER BY retiredAt IS NOT NULL LIMIT 1",
+      name.toLowerCase(),
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromOwnedRow(row);
+}
+
 /** Whether a retired agent of this owner had `name` (never taken again). */
 function retiredNameHeld(sql: SqlStorage, name: string): boolean {
   return (
@@ -578,6 +594,7 @@ export {
   pageTree,
   isBelow,
   selectGrant,
+  selectByName,
   selectLiveByName,
   selectCreatedCount,
   selectLiveCount,

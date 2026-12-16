@@ -7,17 +7,21 @@ import { query, segment } from "../client.ts";
 import type * as Account from "../account/account.ts";
 import type * as Agents from "./agents.ts";
 
-/** `GET /agents/:name`: `owner/name` to the agent, at the owner's object. */
+/**
+ * `GET /agents/:name`: `owner/name` to the agent, at the owner's object. `retired` finds a retired
+ * one too (its name is never freed).
+ */
 async function resolveAgent(
   access: Client.AccountAccess,
   ref: Account.Ref,
   name: string,
+  opts: { readonly retired?: boolean } = {},
 ): Promise<Agents.Key> {
   const response = await Client.callAccount(
     access,
     ref,
     "GET",
-    "/agents/" + segment(name),
+    "/agents/" + segment(name) + query({ retired: opts.retired === true }),
     null,
   );
   return response.json<Agents.Key>();

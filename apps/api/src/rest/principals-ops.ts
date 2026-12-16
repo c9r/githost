@@ -491,7 +491,10 @@ async function postRetire(
   const o = await accountByLogin(reads(call.env.directory), owner);
   if (o === undefined) throw notFound();
   const access = { AccountDomain: call.env.AccountDomain, token: caller.seal };
-  const key = await resolveAgent(access, { accountId: o.id }, name);
+  // Retiring a retired agent again answers the same and changes nothing (docs/api/accounts.md).
+  const key = await resolveAgent(access, { accountId: o.id }, name, {
+    retired: true,
+  });
   await retireAgent(access, { accountId: key.accountId }, { reason });
   return json(
     {

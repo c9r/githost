@@ -340,7 +340,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "resolve")],
     subrequests: 0,
     summary:
-      "`owner/name` to the agent's id, at the owner's object. A name that isn't one answers the same 404 as one the caller may not see.",
+      "`owner/name` to the agent's id, at the owner's object; `?retired=1` finds a retired agent too (its name is never freed). A name that isn't one answers the same 404 as one the caller may not see.",
   },
   {
     aspect: "connector",
