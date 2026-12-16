@@ -134,6 +134,13 @@ function ownersNeeded(
   );
 }
 
+/** Whom a code-owner line needs approval from, by the names CODEOWNERS gives, and what for. */
+function ownersHint(set: Merge.OwnerSet): string {
+  return set.names.length === 0
+    ? `an owner of ${set.pattern}`
+    : `${set.names.join(" or ")} (for ${set.pattern})`;
+}
+
 /**
  * Why approvals given weren't enough, naming whom they counted as: the author, the last pusher, or
  * one another. `sides` are the fresh approvals' that counted for nothing more, by their account.
@@ -338,12 +345,12 @@ function evaluate(input: GateInput): Merge.Gate {
           add({
             rule: "require_code_owner_reviews",
             reason: "code owner review required",
-            hint: `approval needed from an owner of ${needed
+            hint: `approval needed from ${needed
               .slice(0, HINT_SETS)
-              .map((set) => set.pattern)
+              .map(ownersHint)
               .join(
-                ", ",
-              )}${needed.length > HINT_SETS ? ` and ${String(needed.length - HINT_SETS)} more` : ""}`,
+                "; ",
+              )}${needed.length > HINT_SETS ? `; and owners of ${String(needed.length - HINT_SETS)} more` : ""}`,
             scope: "pull",
           });
       }
