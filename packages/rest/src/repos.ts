@@ -3,6 +3,7 @@
 // object answers the repository and the caller's permission, and its not-found covers one the
 // caller may not read, so rest never decides visibility.
 
+import * as CommitsClient from "@githost/repo/commits-client";
 import {
   repoByName,
   reposByIds,
@@ -19,8 +20,8 @@ import { cloneUrl, notFound, orgNamed, signedIn } from "./names.ts";
 export const BOUNDS = {
   getRepo: 2,
   getRepoById: 2,
-  createUserRepo: 3,
-  createOrgRepo: 4,
+  createUserRepo: 4,
+  createOrgRepo: 5,
   editRepo: 4,
   deleteRepo: 2,
 } as const;
@@ -115,9 +116,11 @@ export type RepoCreate = (body: {
  * `POST /user/repos {name, private?, visibility?, description?, homepage?, and GitHub's settings:
  * has_issues?, allow_auto_merge?, delete_branch_on_merge?, …}`: a repository under the caller's
  * own account. repo's service makes it on the front's S(create) claim on the caller's seal
- * (`create`), and answers 422 for a name taken. GitHub's other
- * options (auto_init, templates, commit titles) aren't taken, so a body that asks for one is refused.
- * Calls: repo's POST /repos (1), the new row in the directory (1), the Repo's GET / (1).
+ * (`create`), and answers 422 for a name taken. `auto_init: true` gives it a first commit on its
+ * default branch with a README.md, as GitHub's does. GitHub's other options (templates, commit
+ * titles) aren't taken, so a body that asks for one is refused.
+ * Calls: repo's POST /repos (1), the first commit with auto_init (1), the new row in the directory
+ * (1), the Repo's GET / (1).
  */
 export async function createUserRepo(
   deps: Deps,
@@ -132,7 +135,7 @@ export async function createUserRepo(
  * `POST /orgs/:org/repos`, with POST /user/repos' body: a repository in the org. The
  * org's Tenant decides whether the caller may create there (an owner only, main's rule) as repo's
  * service reserves the slot, so a refusal is its 403 and no call of rest's.
- * Calls: directory accountByLogin (1), then as POST /user/repos (3).
+ * Calls: directory accountByLogin (1), then as POST /user/repos (4).
  */
 export async function createOrgRepo(
   deps: Deps,
@@ -194,14 +197,35 @@ async function createUnder(
   const homepage = text(b, "homepage");
   const settings = settingsOf(b);
   const visibility = visibilityOf(b);
+  const autoInit = flag(b, "auto_init") === true;
+  const description = text(b, "description");
   const created = await create({
     owner: { id: ownerId },
     name,
     visibility,
-    description: text(b, "description"),
+    description,
     ...(homepage === undefined || homepage === "" ? {} : { homepage }),
     ...(settings === undefined ? {} : { settings }),
   });
+  // GitHub's README: the name as its title, and the description under it when there is one. The
+  // caller makes the commit, on their own seal, as anything they commit through the API.
+  if (autoInit)
+    await CommitsClient.commitFiles(deps.collab, created.repoId, {
+      message: "Initial commit",
+      edits: [
+        {
+          path: "README.md",
+          content:
+            "# " +
+            name +
+            "\n" +
+            (description === undefined || description === ""
+              ? ""
+              : "\n" + description + "\n"),
+          base: null,
+        },
+      ],
+    });
   const d = (await reposByIds(deps.directory, [created.repoId])).get(
     created.repoId,
   );
@@ -233,10 +257,14 @@ const EDITABLE = [
   ...SETTING_FIELDS.map(([field]) => field),
 ] as const;
 
-/** The fields a create takes: an edit's, but for what a new repository can't have yet. */
-const CREATABLE = EDITABLE.filter(
-  (k) => k !== "default_branch" && k !== "archived",
-);
+/**
+ * The fields a create takes: an edit's, but for what a new repository can't have yet, and
+ * `auto_init`.
+ */
+const CREATABLE = [
+  ...EDITABLE.filter((k) => k !== "default_branch" && k !== "archived"),
+  "auto_init",
+] as const;
 
 /** GitHub's settings fields in `b`, by the Repo's names; undefined without any. */
 function settingsOf(b: Body): RepoEdit["settings"] {
