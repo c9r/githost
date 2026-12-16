@@ -94,10 +94,10 @@ fn config(git_dir: &Path, key: &str) -> String {
 }
 
 /// Whether the folder `git_dir` (a `.git`) is a clone kept without its objects: its origin is at
-/// `from` (githost's address, with its trailing slash), and it's whole history, not a shallow or a
-/// partial clone, whose missing objects a fetch of origin's branches wouldn't bring back.
+/// `from` (githost's address, with its trailing slash), and it isn't a partial clone, whose objects
+/// come and go on demand. A shallow one is: its `shallow` file is kept, and a wake fetches as deep.
 pub fn kept_lean(git_dir: &Path, from: &str) -> bool {
-    if git_dir.file_name().is_none_or(|n| n != ".git") || git_dir.join("shallow").exists() {
+    if git_dir.file_name().is_none_or(|n| n != ".git") {
         return false;
     }
     config(git_dir, "remote.origin.url").starts_with(from)
@@ -136,18 +136,8 @@ pub fn pack_unpushed(git_dir: &Path) -> Res<()> {
     }
     // Less what origin's branches reach: their commits, and their trees too, which a commit
     // doesn't exclude from a tree given on its own (the index's).
-    for id in text(git(
-        git_dir,
-        &[
-            "for-each-ref",
-            "--format=%(objectname)",
-            "refs/remotes/origin/",
-        ],
-        &[],
-        None,
-    )?)
-    .lines()
-    {
+    let seen = seen_at_origin(git_dir, &[])?;
+    for id in &seen {
         tips.push_str(&format!("^{id}\n^{id}^{{tree}}\n"));
     }
     let objects = git(
@@ -156,7 +146,17 @@ pub fn pack_unpushed(git_dir: &Path) -> Res<()> {
         &[],
         Some(tips.as_bytes()),
     )?;
-    let listed = format!("{:x}\n", Sha256::digest(&objects));
+    let mut listed = format!("{:x}\n", Sha256::digest(&objects));
+    // A shallow clone: how deep a wake fetches, the most commits any of origin's branches it saw
+    // has here, so it gets back at least what was here.
+    if git_dir.join("shallow").is_file() {
+        let mut depth = 1;
+        for id in &seen {
+            let n = text(git(git_dir, &["rev-list", "--count", id], &[], None)?);
+            depth = depth.max(n.trim().parse::<u64>().map_err(|e| e.to_string())?);
+        }
+        listed.push_str(&format!("depth {depth}\n"));
+    }
     let pack = git_dir.join(UNPUSHED);
     let list = git_dir.join(LISTED);
     if pack.is_file() && fs::read_to_string(&list).is_ok_and(|l| l == listed) {
@@ -175,6 +175,23 @@ pub fn pack_unpushed(git_dir: &Path) -> Res<()> {
     fs::write(&list, listed).map_err(|e| at(&list, e))
 }
 
+/// The commits of origin's branches as the clone last saw them, each once (origin/HEAD names one
+/// again).
+fn seen_at_origin(git_dir: &Path, env: &[(String, String)]) -> Res<Vec<String>> {
+    let refs = text(git(
+        git_dir,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            "refs/remotes/origin/",
+        ],
+        env,
+        None,
+    )?);
+    let set: std::collections::BTreeSet<&str> = refs.lines().collect();
+    Ok(set.into_iter().map(String::from).collect())
+}
+
 /// The clones under `root` that are waiting for their objects, by their `.git`. Only folders the
 /// memory keeps are looked in: `known` is every path it restored, relative to `root`.
 pub fn waiting_in<'a>(root: &Path, known: impl Iterator<Item = &'a String>) -> Vec<PathBuf> {
@@ -186,10 +203,10 @@ pub fn waiting_in<'a>(root: &Path, known: impl Iterator<Item = &'a String>) -> V
         .collect()
 }
 
-/// Put a waiting clone's objects back: origin's history, fetched with `env` (the session's
-/// credential), then the pack of what origin lacked. A commit the clone had seen at origin that
-/// origin's branches no longer reach (one force-pushed away) is fetched by its id. Whole, or an
-/// error saying what's missing, and the clone left waiting.
+/// Put a waiting clone's objects back: origin's history up to the commits the clone saw there,
+/// fetched by their ids with `env` (the session's credential), as deep as the clone was if it's
+/// shallow; then the pack of what origin lacked. Whole, or an error saying what's missing, and the
+/// clone left waiting.
 pub fn wake(git_dir: &Path, env: &[(String, String)]) -> Res<()> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let url = config(git_dir, "remote.origin.url");
@@ -209,52 +226,31 @@ pub fn wake(git_dir: &Path, env: &[(String, String)]) -> Res<()> {
         ));
     }
     let r = (|| {
-        git(
-            &waking,
-            &[
-                "fetch",
-                "-q",
-                "--no-tags",
-                "--no-write-fetch-head",
-                &url,
-                "+refs/heads/*:refs/heads/*",
-                "+refs/tags/*:refs/tags/*",
-            ],
-            env,
-            None,
-        )?;
-        // What the clone had seen at origin and origin's branches no longer reach.
-        let seen = text(git(
+        let seen = seen_at_origin(
             git_dir,
-            &[
-                "for-each-ref",
-                "--format=%(objectname)",
-                "refs/remotes/origin/",
-            ],
             &[(
                 "GIT_OBJECT_DIRECTORY".into(),
                 waking.join("objects").display().to_string(),
             )],
-            None,
-        )?);
-        // Each once: origin/HEAD names a branch's commit again.
-        let gone: Vec<&str> = seen
-            .lines()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .filter(|id| git(&waking, &["cat-file", "-e", id], &[], None).is_err())
-            .collect();
-        if !gone.is_empty() {
-            let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head", &url];
-            args.extend(gone.iter().copied());
-            git(&waking, &args, env, None).map_err(|e| {
-                format!(
-                    "origin no longer has {} commit(s) this clone had seen there: {e}",
-                    gone.len()
-                )
-            })?;
+        )?;
+        if seen.is_empty() {
+            return Ok(());
         }
-        Ok::<(), String>(())
+        let depth = fs::read_to_string(git_dir.join(LISTED))
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.strip_prefix("depth ").map(|d| format!("--depth={d}")));
+        let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head"];
+        args.extend(depth.as_deref());
+        args.push(&url);
+        args.extend(seen.iter().map(String::as_str));
+        git(&waking, &args, env, None).map(|_| ()).map_err(|e| {
+            format!(
+                "fetching the {} commit(s) it had seen at origin failed (one pushed over and \
+                 gone, or no way to reach origin): {e}",
+                seen.len()
+            )
+        })
     })();
     if let Err(e) = r {
         let _ = fs::remove_dir_all(&waking);
