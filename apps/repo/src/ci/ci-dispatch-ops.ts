@@ -23,14 +23,15 @@ import * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { canStill } from "../repo/can.ts";
 import { pathsAllowed } from "../repo/path-gate.ts";
-import type * as Refs from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import type * as Plan from "@githost/engine/plan";
 import * as CiCancelOps from "./ci-cancel-ops.ts";
 import * as CiConcurrencyOps from "./ci-concurrency-ops.ts";
+import * as CiDefaultSql from "./ci-default-sql.ts";
 import * as CiSecretsOps from "./ci-secrets-ops.ts";
+import * as CiTargetOps from "./ci-target-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import type * as Plans from "./ci-plans.ts";
@@ -121,6 +122,41 @@ function pullDispatchFor(
   };
 }
 
+/**
+ * The `pull_request_target` dispatch a pull's `pull_request` dispatch has beside it, when the default
+ * branch has a workflow that listens for it with this action, or isn't read yet: the default branch's
+ * workflows at its tip, the repository's own run (its secrets, and the token its workflow asks for,
+ * read-only without `permissions:`), whoever's pull it is. Its jobs never fetch a fork's head
+ * (ci-checkout.ts), and a public repository holds it until an admin allows it (ci-target-ops.ts).
+ */
+function targetDispatchFor(
+  sql: Repo.Context["sql"],
+  repo: Pick<Repo.Val, "defaultBranch">,
+  pull: Dispatch.Body,
+): Dispatch.Body | undefined {
+  const { pr } = pull;
+  if (pr === undefined) return undefined;
+  const ref = "refs/heads/" + repo.defaultBranch;
+  const tip = RefsSql.select(sql, ref)?.oid;
+  if (tip === undefined || !OID.test(tip)) return undefined;
+  if (
+    CiDefaultSql.unread(sql, ref) === undefined &&
+    CiDefaultSql.listening(sql, "pull_request_target", pr.action ?? null)
+      .length === 0
+  )
+    return undefined;
+  return {
+    event: "pull_request_target",
+    sha: tip,
+    ref,
+    pr: { ...pr, headSha: pull.sha },
+  };
+}
+
+/** Whether `body` is a pull_request_target's: the default branch's own run, for a pull. */
+const isTarget = (body: Dispatch.Body): boolean =>
+  body.event === "pull_request_target";
+
 /** A draft release's types that start no workflow, as on GitHub. */
 const DRAFT_QUIET: ReadonlySet<string> = new Set([
   "created",
@@ -176,7 +212,9 @@ function forkAuthorOf(
   d: Dispatch.Val,
 ): Acts.Def | null {
   const { pr } = d.body;
-  if (pr?.fork !== true || d.body.rerun !== undefined) return null;
+  // pull_request_target's runs are the repository's own: no approval, as on GitHub.
+  if (pr?.fork !== true || d.body.rerun !== undefined || isTarget(d.body))
+    return null;
   return ActsSql.select(sql, PullsSql.selectAct(sql, pr.number));
 }
 
@@ -296,7 +334,7 @@ function noSecretsWhy(
   own: Own,
   run: Pick<Ci.RunVal, "approved"> | undefined,
 ): string | null {
-  if (body.pr?.fork === true)
+  if (body.pr?.fork === true && !isTarget(body))
     return "Pull request #" + String(body.pr.number) + " comes from a fork";
   if (run !== undefined && run.approved !== null)
     return "This run needed approval to start";
@@ -337,7 +375,7 @@ function dispatchFor(event: Events.Def): Dispatch.Body | undefined {
  */
 function recordDispatch(
   context: Pick<Repo.Context, "sql">,
-  repoId: number,
+  repo: Pick<Repo.Val, "repoId" | "defaultBranch">,
   event: Events.Def & { readonly seq: number },
   by: Events.By,
   now: number,
@@ -345,10 +383,18 @@ function recordDispatch(
   // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off.
   if (event.actor === null || event.actor.accountId === JOB_ID) return;
   const eventId = "e" + String(event.seq);
-  const one = dispatchFor(event) ?? pullDispatchFor(context.sql, repoId, event);
+  const pull = pullDispatchFor(context.sql, repo.repoId, event);
+  const target =
+    pull === undefined ? undefined : targetDispatchFor(context.sql, repo, pull);
+  const one = dispatchFor(event) ?? pull;
   const asked =
     one !== undefined
-      ? [{ eventId, body: one }]
+      ? [
+          { eventId, body: one },
+          ...(target === undefined
+            ? []
+            : [{ eventId: eventId + "." + target.event, body: target }]),
+        ]
       : releaseDispatchesFor(context.sql, event).map((body) => ({
           eventId: eventId + "." + (body.action ?? ""),
           body,
@@ -563,7 +609,8 @@ async function eventBodyOf(
   context: Repo.Context,
   d: Dispatch.Val,
 ): Promise<Record<string, unknown> | undefined> {
-  const event = d.body.event;
+  // pull_request_target's body is its pull_request's, as GitHub's.
+  const event = isTarget(d.body) ? "pull_request" : d.body.event;
   const action =
     event === "pull_request"
       ? d.body.pr?.action
@@ -686,6 +733,9 @@ async function planOne(
       cantRun(named ?? WORKFLOWS_DIR, answer.error ?? "It can't be planned"),
     ];
   }
+  // Held in a public repository until an admin allows it: each run shows, failed, saying how.
+  const held = isTarget(d.body) ? CiTargetOps.heldWhy(context) : null;
+  if (held !== null) runs = runs.map((r) => ({ ...r, error: r.error ?? held }));
   const sources = new Map(files.map((f) => [f.path, f.content]));
   const at = Math.max(now, Date.now());
   context.storage.transactionSync(() => {
@@ -779,11 +829,12 @@ function branchOf(ref: string): string | null {
 }
 
 /**
- * A dispatch's run's head_branch: a push's branch, a pull's head branch, or a tag's name for a run of
- * a tag (a tag push's or a release's), as GitHub's names it; else none.
+ * A dispatch's run's head_branch: a push's branch, a pull's head branch (pull_request_target's is
+ * the default branch it runs), or a tag's name for a run of a tag (a tag push's or a release's), as
+ * GitHub's names it; else none.
  */
 function headBranchOf(body: Dispatch.Body): string | null {
-  if (body.pr !== undefined) return body.pr.headRef;
+  if (body.pr !== undefined && !isTarget(body)) return body.pr.headRef;
   const named = /^refs\/(?:heads|tags)\/(.+)$/.exec(body.ref);
   return named?.[1] ?? null;
 }
@@ -916,7 +967,8 @@ function registerRun(
     github: isRecord(planned.github) ? planned.github : {},
     inputs: planned.inputs,
     // The branch a job's checkout stays on: a tag's, or a pull's, is checked out detached.
-    branch: d.body.pr === undefined ? branchOf(d.body.ref) : null,
+    branch:
+      d.body.pr === undefined || isTarget(d.body) ? branchOf(d.body.ref) : null,
     trusted,
     held: place === "pending",
   });

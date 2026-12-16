@@ -258,6 +258,11 @@ function insertStart(
   );
 }
 
+/** The agent a start picked from its event (a StartPick), once it's known: what its answer names. */
+function setStartAgent(sql: SqlStorage, key: string, agent: string): void {
+  sql.exec("UPDATE push_hook_starts SET agent = ? WHERE key = ?", agent, key);
+}
+
 /** auth's answer to a start, taken once: the start, the first time; undefined after, or for none. */
 function answerStart(
   sql: SqlStorage,
@@ -431,6 +436,7 @@ function putSpent(
 export {
   answerStart,
   insertStart,
+  setStartAgent,
   noteRun,
   headRun,
   startsSince,
