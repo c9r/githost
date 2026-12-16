@@ -382,8 +382,9 @@ async function askUse(
     caller.kind === "agent"
       ? { uses: [question] }
       : caller.kind === "mirror"
-        ? // The keys object answers only for a key of its own repository given to the mirror.
-          { mirror: true, uses: [question] }
+        ? // The mirror's repository: its keys object answers only for that repository's own key given to the
+          // mirror, and refuses a use that names another.
+          { mirror: caller.repoId, uses: [question] }
         : {
             // Its id in its repository: the keys object asked is that repository's alone (the key's id says).
             job: caller.jobId,
