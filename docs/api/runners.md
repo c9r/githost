@@ -79,11 +79,7 @@ or the organization's.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't. Nor do build
   output and installed dependencies (a folder tagged as a cache, like cargo's `target`, or
-  `node_modules`): the agent makes them again. A clone of a repository on this githost is saved without
-  the history githost already holds, only what it lacks: unpushed commits, the stash, what's staged, and
-  the working tree as it was. When the agent next starts, its clones fetch that history again as the
-  agent. If a branch the clone had seen was force-pushed away and is gone, that clone stays as it was
-  saved, and its runner's record says so.
+  `node_modules`): the agent makes them again. Its clones are saved whole, history and all.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
   `ended/…` branches. If that work couldn't be pushed, the folder is kept for 30 days first.
   Three cases are missing: the folder stays when your account is closed, when the agent is revoked and
