@@ -66,8 +66,13 @@ const brief = (c: Record_.Card) => ({
   assignees: c.assignees,
   labels: c.labels,
   due: c.due,
+  ...(c.pastDue ? { past_due: true } : {}),
   ...(c.parent === null ? {} : { parent: c.parent.title }),
+  ...(c.children === null || c.children.total === 0
+    ? {}
+    : { children: c.children }),
   ...(c.branch === null ? {} : { branch: c.branch }),
+  ...(c.diverged ? { diverged: true } : {}),
 });
 
 /** A roadmap's card as the board tool lists it: brief, with its dates and its family. */
