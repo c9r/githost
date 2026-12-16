@@ -376,9 +376,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
         message: "The body names another runner.",
       });
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
-    this.ctx.storage.transactionSync(() =>
-      RunnerSql.insert(
-        this.ctx.storage.sql,
+    const { sql } = this.ctx.storage;
+    this.ctx.storage.transactionSync(() => {
+      const inserted = RunnerSql.insert(
+        sql,
         {
           runnerId: made.runnerId,
           ownerId: body.ownerId,
@@ -387,10 +388,19 @@ class RunnerQueueDomain extends DurableObject<Env> {
           kind: "container",
           capacity: 1,
           agentId: body.agentId,
+          size: made.size,
         },
         Date.now(),
-      ),
-    );
+      );
+      // A size asked of a container that has one: its next start is that size. Only the row's own
+      // agent's start may change it, so another's job (refused later) changes nothing.
+      if (
+        inserted === undefined &&
+        made.size !== undefined &&
+        RunnerSql.select(sql)?.agentId === body.agentId
+      )
+        RunnerSql.setSize(sql, made.size);
+    });
   }
 
   /**
