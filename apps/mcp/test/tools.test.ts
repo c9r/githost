@@ -96,6 +96,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       assuming: ["One server runs it; I haven't checked."],
     },
     statuses: { agent: "mona/scout" },
+    timeline: {},
     remove_status: { id: 4, agent: "mona/scout", repo: "mona/kiosk" },
     record: { repo: "mona/kiosk" },
     project: { repo: "mona/kiosk", path: "web" },
@@ -3449,6 +3450,142 @@ describe("the supervisor tools", () => {
     expect(at(asked?.body, "names")).toEqual([
       { owner: "mona", name: "secret" },
     ]);
+  });
+
+  it("timeline reads the tree below the caller in one read at its home, leaving out pushes it can't read", async () => {
+    const events = {
+      events: [
+        {
+          id: "m3",
+          at: Date.UTC(2026, 11, 5),
+          agentId: SCOUT,
+          kind: "message",
+          direction: "received",
+          fromId: PERSON.id,
+          fromKind: "user",
+          toId: SCOUT,
+          toKind: "agent",
+          text: "Take the carriers next",
+          session: null,
+        },
+        { id: "s4", at: SAID.at, agentId: SCOUT, kind: "status", status: SAID },
+        {
+          id: "p1.2",
+          at: Date.UTC(2026, 11, 2),
+          agentId: SCOUT,
+          kind: "push",
+          repoId: 501,
+          ref: "refs/heads/carriers",
+          before: null,
+          after: "a".repeat(40),
+        },
+        {
+          id: "a9",
+          at: Date.UTC(2026, 11, 1, 12),
+          agentId: SCOUT,
+          kind: "act",
+          act: "x1",
+          what: "goal",
+          by: { kind: "user", id: PERSON.id, owner: null, chain: [] },
+          admin: false,
+          session: null,
+          why: null,
+          before: null,
+          after: { goal: "mona/kiosk#7" },
+        },
+        {
+          id: "z1",
+          at: Date.UTC(2026, 11, 1, 6),
+          agentId: SCOUT,
+          kind: "later",
+        },
+        {
+          id: "p1.1",
+          at: Date.UTC(2026, 11, 1),
+          agentId: SCOUT,
+          kind: "push",
+          repoId: 999,
+          ref: "refs/heads/hidden",
+          before: null,
+          after: "b".repeat(40),
+        },
+      ],
+      next: "1.1.1.1",
+      retainedSince: 0,
+    };
+    const w = fakeWorld({
+      account: accountAnswer,
+      reads: answerFor,
+      tenant: (s) =>
+        s.path.startsWith("/timeline?")
+          ? { status: 200, body: events }
+          : tenantAnswer(s),
+    });
+    const r = await callTool(w, w.accounts.person.token, "timeline", {});
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      events: [
+        {
+          agent: "mona/scout",
+          kind: "message",
+          from: { login: "mona", type: "User" },
+          to: { login: "mona/scout", type: "Bot" },
+          text: "Take the carriers next",
+        },
+        {
+          agent: "mona/scout",
+          kind: "status",
+          text: "Moving the carriers",
+          issue: "mona/kiosk#7",
+        },
+        { kind: "push", repo: "mona/kiosk", ref: "refs/heads/carriers" },
+        {
+          kind: "act",
+          what: "goal",
+          by: { login: "mona", type: "User" },
+          after: { goal: "mona/kiosk#7" },
+        },
+      ],
+      next: "1.1.1.1",
+    });
+    expect(JSON.stringify(r.body)).not.toContain("hidden");
+    const paths = w.repoCalls().map((c) => c.path);
+    expect(paths).toContain("/agents?tree=1&limit=100");
+    expect(paths).toContain(
+      "/timeline?agentIds=" + String(SCOUT) + "&limit=30",
+    );
+    // One agent's alone: no tree, the home's own one-agent read.
+    const one = fakeWorld({
+      account: accountAnswer,
+      tenant: (s) =>
+        s.path.startsWith("/timeline?")
+          ? { status: 200, body: { ...events, events: [] } }
+          : tenantAnswer(s),
+    });
+    await callTool(one, one.accounts.person.token, "timeline", {
+      agent: "scout",
+      kinds: ["message", "status"],
+      limit: 5,
+    });
+    const onePaths = one.repoCalls().map((c) => c.path);
+    expect(onePaths.some((p) => p.startsWith("/agents?"))).toBe(false);
+    expect(onePaths).toContain(
+      "/timeline?accountId=" +
+        String(SCOUT) +
+        "&kinds=message%2Cstatus&limit=5",
+    );
+    for (const bad of [
+      { agent: "scout", depth: 2 },
+      { kinds: ["acts"] },
+      { depth: 9 },
+    ])
+      expect(
+        at(
+          (await callTool(one, one.accounts.person.token, "timeline", bad))
+            .body,
+          "result",
+          "isError",
+        ),
+      ).toBe(true);
   });
 
   it("agent finds the report by name, reads its newest sessions and names who started them", async () => {
