@@ -732,7 +732,7 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
         Some(p) => (changes.iter().filter(|c| c.path == p).collect(), api::Budget::one()),
         None => (changes.iter().take(MAX_FILES).collect(), api::Budget::page()),
     };
-    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect();
+    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect::<Res<_>>()?;
     let (add, del) = sums(&Value::Array(files.clone()));
     let unread = files.iter().any(|f| f["additions"].is_null());
     let partial = more || unread || (path.is_none() && total > MAX_FILES);
@@ -919,10 +919,10 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
     Ok(Out::Json(200, v))
 }
 
-fn entry_json(g: &gix::Repository, name: &str, path: &str, mode: gix::objs::tree::EntryMode, id: &gix::oid) -> Value {
-    let size = if mode.is_blob() || mode.is_link() { g.find_header(id).ok().map(|h| h.size()) } else { None };
-    json!({"name": name, "path": path, "type": api::kind_str(mode), "mode": api::mode_str(mode),
-        "oid": id.to_string(), "size": size})
+fn entry_json(g: &gix::Repository, name: &str, path: &str, mode: gix::objs::tree::EntryMode, id: &gix::oid) -> Res<Value> {
+    let size = if mode.is_blob() || mode.is_link() { Some(g.find_header(id)?.size()) } else { None };
+    Ok(json!({"name": name, "path": path, "type": api::kind_str(mode), "mode": api::mode_str(mode),
+        "oid": id.to_string(), "size": size}))
 }
 
 /// `{commit, path, limit?}` → one of
@@ -951,7 +951,7 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
         for e in decoded.entries.iter().take(limit) {
             let n = e.filename.to_str_lossy().into_owned();
             let p = if path.is_empty() { n.clone() } else { format!("{path}/{n}") };
-            entries.push(entry_json(g, &n, &p, e.mode, e.oid));
+            entries.push(entry_json(g, &n, &p, e.mode, e.oid)?);
         }
         let total = decoded.entries.len();
         return Ok(Out::Json(200, json!({"type": "dir", "name": name, "path": path, "oid": id.to_string(), "entries": entries,
@@ -1073,11 +1073,11 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
     // (pull_request_target reads the default branch's tip, and counts its pull's head).
     let changed = match (asks, o["changed_of"].as_str()) {
         (false, _) => None,
-        (true, None) => event_paths(g, &commit, o),
-        (true, Some(of)) => ObjectId::from_hex(of.as_bytes())
-            .ok()
-            .and_then(|id| g.find_commit(id).ok())
-            .and_then(|c| event_paths(g, &c, o)),
+        (true, None) => event_paths(g, &commit, o)?,
+        (true, Some(of)) => match commit_named(g, of)? {
+            Some(c) => event_paths(g, &c, o)?,
+            None => None,
+        },
     };
     Ok(json!({"files": files, "truncated": truncated, "head": head_commit(&commit)?, "changed": changed}))
 }
@@ -1096,17 +1096,34 @@ fn head_commit(c: &gix::Commit<'_>) -> Res<Value> {
 }
 
 /// What `workflows` answers as `changed`.
-fn event_paths(g: &gix::Repository, c: &gix::Commit<'_>, o: &Value) -> Option<Vec<String>> {
+fn event_paths(g: &gix::Repository, c: &gix::Commit<'_>, o: &Value) -> Res<Option<Vec<String>>> {
     let from = match o["since"].as_str() {
         Some(s) => {
-            let since = ObjectId::from_hex(s.as_bytes()).ok()?;
-            g.find_commit(since).ok()?;
-            if o["fork_point"].as_bool() == Some(true) { merge_base(g, since, c.id).ok()? } else { Some(since) }
+            let Some(since) = commit_named(g, s)? else { return Ok(None) };
+            if o["fork_point"].as_bool() == Some(true) {
+                // Past compare's caps the change isn't known: None, as for a `since` not here.
+                match merge_base(g, since.id, c.id) {
+                    Ok(mb) => mb,
+                    Err(_) => return Ok(None),
+                }
+            } else {
+                Some(since.id)
+            }
         }
         None => c.parent_ids().next().map(gix::Id::detach),
     };
-    let paths = super::owners::paths_between(g, from, c.id, MAX_CHANGED_PATHS).ok()?;
-    (paths.len() <= MAX_CHANGED_PATHS).then_some(paths)
+    let paths = super::owners::paths_between(g, from, c.id, MAX_CHANGED_PATHS)?;
+    Ok((paths.len() <= MAX_CHANGED_PATHS).then_some(paths))
+}
+
+/// The commit a request names by `hex`: None when it isn't a commit id here (the request named
+/// it, so a code read has checked it against its packs already); a failed read is an error.
+fn commit_named<'r>(g: &'r gix::Repository, hex: &str) -> Res<Option<gix::Commit<'r>>> {
+    let Ok(id) = ObjectId::from_hex(hex.as_bytes()) else { return Ok(None) };
+    match g.try_find_object(id)? {
+        Some(obj) if obj.kind == gix::objs::Kind::Commit => Ok(Some(obj.into_commit())),
+        _ => Ok(None),
+    }
 }
 
 /// Most bytes of entries a git/trees answer holds before it says `truncated` (GitHub's: 7 MB).
@@ -1155,7 +1172,7 @@ fn git_tree(g: &gix::Repository, tree: ObjectId, recursive: bool, api: &str, max
             }
             let n = e.filename.to_str_lossy();
             let p = if dir.is_empty() { n.into_owned() } else { format!("{dir}/{n}") };
-            let size = if e.mode.is_blob() || e.mode.is_link() { g.find_header(e.oid).ok().map(|h| h.size()) } else { None };
+            let size = if e.mode.is_blob() || e.mode.is_link() { Some(g.find_header(e.oid)?.size()) } else { None };
             let j = tree_entry_json(api, &p, e.mode, e.oid, size);
             if bytes + j.len() + 1 > max_bytes {
                 truncated = true;

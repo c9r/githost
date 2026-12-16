@@ -246,7 +246,7 @@ pub(crate) fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
             let name = e.filename.to_str_lossy().into_owned();
             let p = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
             let size = if e.mode.is_blob() || e.mode.is_link() {
-                g.find_header(e.oid).ok().map(|h| h.size())
+                Some(g.find_header(e.oid)?.size())
             } else {
                 None
             };
@@ -338,11 +338,13 @@ pub(crate) fn is_binary(d: &[u8]) -> bool {
     d[..d.len().min(8000)].contains(&0)
 }
 
-pub(crate) fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tree::EntryMode) -> Vec<u8> {
+/// A side's bytes: none for no blob (the null id) or a submodule; a blob that isn't here is an
+/// error, never empty, so a read over too few packs fails rather than answering wrong.
+pub(crate) fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tree::EntryMode) -> Res<Vec<u8>> {
     if mode.is_commit() || id.is_null() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    g.find_blob(id).map(|b| b.data.clone()).unwrap_or_default()
+    Ok(g.find_blob(id)?.data.clone())
 }
 
 pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8]) -> Value {
@@ -474,31 +476,32 @@ pub(crate) fn tree_changes(g: &gix::Repository, old: Option<ObjectId>, new: Obje
     Ok((out, more))
 }
 
-/// A blob's size from its object header (nothing loaded): 0 for none or a submodule.
-fn side_size(g: &gix::Repository, (id, mode): &Side) -> u64 {
-    if id.is_null() || mode.is_commit() { 0 } else { g.find_header(*id).map(|h| h.size()).unwrap_or(0) }
+/// A blob's size from its object header (nothing loaded): 0 for none or a submodule; one that
+/// isn't here is an error.
+fn side_size(g: &gix::Repository, (id, mode): &Side) -> Res<u64> {
+    Ok(if id.is_null() || mode.is_commit() { 0 } else { g.find_header(*id)?.size() })
 }
 
 /// One changed file as a diff read returns it: `{path, oldPath, status, additions, deletions,
 /// binary, patch, lines, omitted, sha, changes}`. Its header (path, status, counts) always; its
 /// patch, and `hl`, only within `budget`. `omitted`: null (inline), "budget", "large", "binary" or
 /// "generated". `additions`, `deletions`, `lines` and `changes` are null where it wasn't read.
-pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl: Option<&mut super::code::DiffHl>) -> Value {
-    let (osize, nsize) = (side_size(g, &c.old), side_size(g, &c.new));
+pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl: Option<&mut super::code::DiffHl>) -> Res<Value> {
+    let (osize, nsize) = (side_size(g, &c.old)?, side_size(g, &c.new)?);
     let sha = if c.status == "deleted" { c.old.0 } else { c.new.0 }.to_string();
     let head = |omitted: &str| {
         json!({"path": c.path, "oldPath": c.from, "status": c.status, "additions": null, "deletions": null, "binary": false,
             "patch": null, "lines": null, "changes": null, "omitted": omitted, "sha": sha})
     };
     if osize > FILE_SIZE || nsize > FILE_SIZE {
-        return head("large");
+        return Ok(head("large"));
     }
     if osize + nsize > budget.read {
-        return head(if budget.spent { "budget" } else { "large" });
+        return Ok(head(if budget.spent { "budget" } else { "large" }));
     }
     budget.read -= osize + nsize;
-    let od = blob_data(g, &c.old.0, c.old.1);
-    let nd = blob_data(g, &c.new.0, c.new.1);
+    let od = blob_data(g, &c.old.0, c.old.1)?;
+    let nd = blob_data(g, &c.new.0, c.new.1)?;
     let mut v = file_diff(c.path.clone(), c.from.clone(), c.status, &od, &nd);
     let lines = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
     v["lines"] = json!(lines);
@@ -533,7 +536,7 @@ pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl
             }
         }
     }
-    v
+    Ok(v)
 }
 
 /// A tree diff, sorted by path, listed up to MAX_CHANGES (`more` past it). With `range` (offset,
@@ -566,20 +569,22 @@ pub(crate) fn diff_paged(
     let mut files = Vec::new();
     let mut budget = Budget::page();
     for c in changes.iter().skip(from_i).take(count) {
-        files.push(budgeted(g, c, &mut budget, hl.as_deref_mut()));
+        files.push(budgeted(g, c, &mut budget, hl.as_deref_mut())?);
     }
-    let stats = stats.then(|| {
+    let stats = if stats {
         let mut counting = Budget::counts();
         let (mut adds, mut dels, mut partial) = (0u64, 0u64, more);
         for c in &changes {
-            let v = budgeted(g, c, &mut counting, None);
+            let v = budgeted(g, c, &mut counting, None)?;
             match (v["additions"].as_u64(), v["deletions"].as_u64()) {
                 (Some(a), Some(d)) => (adds, dels) = (adds + a, dels + d),
                 _ => partial = true,
             }
         }
-        (adds, dels, partial)
-    });
+        Some((adds, dels, partial))
+    } else {
+        None
+    };
     Ok(Paged { files, total, more, stats })
 }
 
