@@ -766,8 +766,19 @@ const stopAgent: Tool = {
   name: "stop_agent",
   title: "Stop an agent",
   description:
-    "Stop a report: from its next request it can only read, and save its work to an ended branch in a repository it can write to, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again.",
-  inputSchema: object({ agent: AGENT }, ["agent"]),
+    "Stop an agent, saying why: from its next request it can only read, and save its work to an ended branch in a repository it can write to, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again. With `agents: write` on an organization you may stop any of its agents not above you; one outside your tree, whoever is above it may start again.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      why: {
+        type: "string",
+        maxLength: 500,
+        description:
+          "Why, in a sentence: kept with the stop, for whoever finds it stopped.",
+      },
+    },
+    ["agent"],
+  ),
   annotations: { title: "Stop an agent", ...DESTRUCTIVE },
   purpose: "session",
   // The directory read, the stop.
@@ -777,13 +788,21 @@ const stopAgent: Tool = {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const { stopped, session } = await ctx.call("auth", (token) =>
-      SessionClient.stopAgent(at(ctx, token), { accountId: report.id }),
+      SessionClient.stopAgent(
+        at(ctx, token),
+        { accountId: report.id },
+        { why: str(a, "why") ?? null },
+      ),
     );
     return toolResult(
       false,
       {
         agent: report.login,
-        stopped: { by: stopped.by, at: new Date(stopped.at).toISOString() },
+        stopped: {
+          by: stopped.by,
+          at: new Date(stopped.at).toISOString(),
+          why: stopped.why,
+        },
         session: session?.id ?? null,
         state: session?.state ?? null,
       },
@@ -792,6 +811,102 @@ const stopAgent: Tool = {
         : session.state === "ended"
           ? "Stopped."
           : "Stopped: it can change nothing on githost. Its session ends when its runner answers.",
+    );
+  },
+};
+
+const setGrant: Tool = {
+  name: "set_grant",
+  title: "Set an agent's grant",
+  description:
+    "Set what an agent may do, wider or narrower: the whole grant it has from now on. You may narrow any agent you can stop; you widen one below you, or with `agents: write` on its organization any of its agents not above you, only within your own grant. What it made keeps only what lies within its new grant. Give `version` from `agent` to be sure nobody changed it since you looked; left out, it's the one it has now.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      grant: {
+        ...GRANT,
+        description:
+          'Its whole grant from now on: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "make_repositories"?}`. Its budget is `fund`\'s and `set_budget`\'s.',
+      },
+      version: {
+        type: "integer",
+        minimum: 0,
+        description:
+          "The grant's version you read; refused once it has changed. Default: the one it has now.",
+      },
+    },
+    ["agent", "grant"],
+  ),
+  annotations: { title: "Set an agent's grant", ...WRITE_ONCE },
+  purpose: "agents",
+  otherPurposes: ["reads"],
+  // The directory read, its grant's version, its repositories' read, the change.
+  bound: 4,
+  write: true,
+  async handler(a, ctx) {
+    let asked: GrantBody | null;
+    try {
+      asked = parseGrant(a.grant, Date.now());
+    } catch (error) {
+      if (error instanceof HttpError) return badArguments(error.message);
+      throw error;
+    }
+    if (asked === null) return badArguments("grant is required");
+    if (asked.budget !== null)
+      return badArguments(
+        "grant.budget_usd isn't set here: use fund or set_budget",
+      );
+    const given = a.version;
+    if (
+      given !== undefined &&
+      (typeof given !== "number" || !Number.isInteger(given) || given < 0)
+    )
+      return badArguments("version is the grant's version you read");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const version =
+      given ??
+      (
+        await ctx.call("auth", (token) =>
+          AgentsClient.getGrant(at(ctx, token), { accountId: report.id }),
+        )
+      ).version;
+    const view = await withGrant(
+      asked,
+      (names) =>
+        ctx.call(
+          "repo",
+          (token) =>
+            ReadsClient.readable(
+              { RepoService: ctx.bindings.RepoService, token },
+              { names },
+            ),
+          "reads",
+        ),
+      ({ grant }) =>
+        ctx.call("auth", (token) =>
+          AgentsClient.setGrant(
+            at(ctx, token),
+            { accountId: report.id },
+            { grant, version },
+          ),
+        ),
+    );
+    return toolResult(
+      false,
+      {
+        agent: report.login,
+        version: view.version,
+        permissions: asked.permissions,
+        repositories: asked.repositories,
+      },
+      view.version === version
+        ? report.login + " already has that grant."
+        : "Set " +
+            report.login +
+            "'s grant (version " +
+            String(view.version) +
+            "). What it made keeps only what lies within it.",
     );
   },
 };
@@ -1213,6 +1328,7 @@ export {
   renewAgent,
   retireAgent,
   setGoal,
+  setGrant,
   startAgent,
   stopAgent,
   transcript,

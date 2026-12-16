@@ -32,8 +32,11 @@ async function stopSession(
 async function stopAgent(
   access: Client.AccountAccess,
   ref: Account.Ref,
+  body: { readonly why: string | null },
 ): Promise<Session.Stopped> {
-  const response = await Client.callAccount(access, ref, "PUT", "/stop", null);
+  const response = await Client.callAccount(access, ref, "PUT", "/stop", {
+    json: body,
+  });
   return response.json<Session.Stopped>();
 }
 
