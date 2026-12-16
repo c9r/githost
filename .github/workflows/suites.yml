@@ -49,10 +49,13 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
+      # The toolchain the program builds with (the charter's, 1.98.1), not whatever stable is today: a
+      # newer clippy finds lints ours doesn't, so a result here would mean something else than at home.
+      # Move it with the program's own toolchain.
       - name: Rust
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
-          rustup default stable
+          rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default 1.98.1
           echo "RUST=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
       # What cargo fetched and built, and githost's own cache of finished binaries. Keyed by the Rust
       # sources, so a change that leaves them alone compiles nothing.

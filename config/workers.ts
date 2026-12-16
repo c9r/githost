@@ -119,8 +119,9 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "mcp",
     dir: "apps/mcp",
     defines: ["SessionDomain"],
-    // Its one address is <host>/mcp, on the instance's own host, which the docs give and people type,
-    // with the protected resource's metadata beside it. mcp.<host> sends both there (service.ts).
+    // <host>/mcp, on the instance's own host, which the docs give and people type, with the protected
+    // resource's metadata beside it; and mcp.<host>, its own route, where enrolled agents connect.
+    // Both answer, with no redirect between them: a client drops Authorization crossing hosts.
     apex: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
     binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
   },
@@ -149,7 +150,7 @@ export const WORKERS: readonly WorkerSpec[] = [
     cached: ["Beacon"],
     binds: [
       edge("hooks"),
-      edge("engine", ["EngineDomain", "RunnerDomain", "ContainerDomain"]),
+      edge("engine", ["EngineDomain", "JobDomain", "ContainerDomain"]),
     ],
   },
   {
@@ -163,7 +164,7 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "engine",
     dir: "apps/engine",
-    defines: ["EngineDomain", "RunnerDomain", "ContainerDomain"],
+    defines: ["EngineDomain", "JobDomain", "ContainerDomain"],
     binds: [],
   },
 ];
@@ -209,6 +210,7 @@ export const QUEUES: Readonly<
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },
   "githost-member-left": { consumer: "auth", producers: ["repo"] },
   "githost-usage-notice": { consumer: "auth", producers: ["repo"] },
+  "githost-mod-start": { consumer: "auth", producers: ["repo"] },
 };
 
 /**

@@ -137,6 +137,45 @@ interface HttpErrorInit {
   readonly planLimit?: PlanLimit | undefined;
   /** Which refusal it is, where `type` or `planLimit` doesn't say already. */
   readonly code?: RefusalCode | undefined;
+  /**
+   * What the route would have taken, for a refusal by a token's, a job's or an agent's grant's
+   * permissions: GitHub's `X-Accepted-GitHub-Permissions` value (acceptedPermissions), sent as that
+   * header at every hop. Undefined for every other error.
+   */
+  readonly accepted?: string | undefined;
+}
+
+/** The header GitHub names what a refused request needed in, for a fine-grained token or an app. */
+const ACCEPTED_HEADER = "X-Accepted-GitHub-Permissions";
+
+/** One set of permissions that together suffice: `[name, level]`, GitHub's names. */
+type PermissionSet = readonly (readonly [string, "read" | "write"])[];
+
+/** A permission's name as GitHub spells them: lowercase words joined by `_`. */
+const PERMISSION_NAME = /^[a-z][a-z_]{0,63}$/;
+/** GitHub's value: `name=level` joined by `,` within a set, sets joined by `; `. */
+const ACCEPTED_VALUE =
+  /^[a-z][a-z_]{0,63}=(read|write)(,[a-z][a-z_]{0,63}=(read|write))*(; [a-z][a-z_]{0,63}=(read|write)(,[a-z][a-z_]{0,63}=(read|write))*)*$/;
+/** At most this many characters of the header: a few sets of a few permissions each. */
+const MAX_ACCEPTED = 512;
+
+/**
+ * GitHub's `X-Accepted-GitHub-Permissions` value for these alternative sets, any one of which
+ * suffices: `pull_requests=read,contents=read; issues=read,contents=read`. Undefined for no sets,
+ * an empty set (which would say nothing is needed), or a name outside GitHub's spelling.
+ */
+function acceptedPermissions(
+  sets: readonly PermissionSet[],
+): string | undefined {
+  if (sets.length === 0) return undefined;
+  const parts: string[] = [];
+  for (const set of sets) {
+    if (set.length === 0) return undefined;
+    for (const [name] of set) if (!PERMISSION_NAME.test(name)) return undefined;
+    parts.push(set.map(([name, level]) => name + "=" + level).join(","));
+  }
+  const value = parts.join("; ");
+  return value.length > MAX_ACCEPTED ? undefined : value;
 }
 
 /** The error's body on the wire. */
@@ -153,6 +192,7 @@ class HttpError extends Error {
   readonly retryAfter: number | undefined;
   readonly planLimit: PlanLimit | undefined;
   readonly code: RefusalCode | undefined;
+  readonly accepted: string | undefined;
   constructor(init: HttpErrorInit) {
     super(init.message);
     this.name = "HttpError";
@@ -160,6 +200,7 @@ class HttpError extends Error {
     this.type = init.type;
     this.retryAfter = init.retryAfter;
     this.planLimit = init.planLimit;
+    this.accepted = init.accepted;
     this.code =
       init.code ??
       init.planLimit?.code ??
@@ -184,6 +225,19 @@ function retryAfterOf(response: HttpErrorResponse): number | undefined {
   if (value === null || value === undefined || !/^[0-9]{1,9}$/.test(value))
     return undefined;
   return Number(value);
+}
+
+/** The response's `X-Accepted-GitHub-Permissions`, if it has one in GitHub's form. */
+function acceptedOf(response: HttpErrorResponse): string | undefined {
+  const value = response.headers?.get(ACCEPTED_HEADER);
+  if (
+    value === null ||
+    value === undefined ||
+    value.length > MAX_ACCEPTED ||
+    !ACCEPTED_VALUE.test(value)
+  )
+    return undefined;
+  return value;
 }
 
 /** The HttpError a non-2xx response stands for (the client side of toHttpErrorResponse). */
@@ -213,6 +267,7 @@ async function fromHttpErrorResponse(
           ? body.planLimit
           : undefined,
       code: "code" in body && isRefusalCode(body.code) ? body.code : undefined,
+      accepted: acceptedOf(response),
     });
   // Not our error's body (a platform error page, an empty 502): the status is all there is.
   // DomainResponse has no statusText, which HTTP/2 doesn't carry anyway.
@@ -227,7 +282,14 @@ export type {
   HttpErrorInit,
   HttpErrorBody,
   HttpErrorResponse,
+  PermissionSet,
   PlanLimit,
   RefusalCode,
 };
-export { HttpError, fromHttpErrorResponse, isPlanLimit };
+export {
+  ACCEPTED_HEADER,
+  HttpError,
+  acceptedPermissions,
+  fromHttpErrorResponse,
+  isPlanLimit,
+};

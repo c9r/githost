@@ -40,6 +40,7 @@ const PORTED = new Set([
   "PUT /site-admin",
   "GET /whoami",
   "POST /rate/late",
+  "POST /rate/lease",
   "GET /rate",
   "PUT /rate",
   "GET /caps",
@@ -113,6 +114,7 @@ const PORTED = new Set([
   "GET /session/token",
   "POST /session/moved",
   "POST /session/wake-check",
+  "POST /session/mod",
   "POST /session/heard",
   "PUT /session/listed",
   "POST /session/usage",
@@ -328,6 +330,7 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
             refs: null,
             paths: null,
             expiresAt: 1,
+            makesRepos: false,
           },
         });
       });

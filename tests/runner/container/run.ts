@@ -163,6 +163,17 @@ async function ends(): Promise<string> {
 }
 const said = (s: State, text: RegExp): boolean =>
   s.answers.some((a) => text.test(a.text ?? ""));
+/** The conversation as the last answer named it: a wake or resume may go on in a copy, under a new id. */
+const latest = (): string => {
+  const acks = Object.entries(state().acks) as [
+    string,
+    { native_id?: string },
+  ][];
+  const named = acks
+    .sort(([a], [b]) => Number(a.slice(1)) - Number(b.slice(1)))
+    .flatMap(([, a]) => (a.native_id === undefined ? [] : [a.native_id]));
+  return named.at(-1) ?? "";
+};
 const step = (t: string): void => console.log(`ok  ${t}`);
 
 try {
@@ -273,11 +284,9 @@ try {
   boot();
   await until("stopped", (x) => x.acks.j3?.ok === true);
   await ends();
-  const native = (state().acks.j1 as unknown as { native_id: string })
-    .native_id;
   job("j4", "resume", "s2", {
     resumes: "s1",
-    native_id: native,
+    native_id: latest(),
     message: "RECALL",
   });
   boot();
@@ -294,7 +303,7 @@ try {
   await ends();
   job("j6", "resume", "s3", {
     resumes: "s2",
-    native_id: native,
+    native_id: latest(),
     message: "REMEMBER the red key\nRUN echo half > work.txt && sleep 600",
   });
   boot();
@@ -328,13 +337,38 @@ try {
   step(
     "killed while working: told so at its wake, and asleep again once it had answered",
   );
+  // What it did after the wake, in a copy of the conversation, reaches githost's transcript once,
+  // after what came before.
+  const transcript = (session: string): string =>
+    docker([
+      "exec",
+      GATEWAY,
+      "node",
+      "-e",
+      `fetch("http://127.0.0.1/test/transcript?session=${session}").then(async (r) => process.stdout.write(await r.text()))`,
+    ]);
+  const s3 = transcript("s3");
+  const told = s3.indexOf("The machine you were working on stopped");
+  assert.ok(told > 0, "the wake's words are in the transcript");
+  assert.ok(
+    s3.indexOf("REMEMBER the red key") < told,
+    "after what came before",
+  );
+  assert.equal(
+    s3.split("REMEMBER the red key").length,
+    2,
+    "nothing is sent twice",
+  );
+  step(
+    "killed while working: what it did after its wake is in githost's transcript",
+  );
   job("j8", "stop", "s3");
   boot();
   await until("stopped after dying", (x) => x.acks.j8?.ok === true);
   await ends();
   job("j9", "resume", "s4", {
     resumes: "s3",
-    native_id: native,
+    native_id: latest(),
     message: "RECALL",
   });
   boot();
@@ -352,7 +386,7 @@ try {
   await ends();
   job("j11", "resume", "s5", {
     resumes: "s4",
-    native_id: native,
+    native_id: latest(),
     // Told again, it finds the work done: the conversation may be saved without the command in it.
     message: "RUN test -e late.txt || { echo late > late.txt && sleep 600; }",
   });
@@ -391,7 +425,7 @@ try {
   await ends();
   job("j14", "resume", "s6", {
     resumes: "s5",
-    native_id: native,
+    native_id: latest(),
     message: "RUN sleep 8 && echo unseen",
   });
   const commands = state().answers.filter(

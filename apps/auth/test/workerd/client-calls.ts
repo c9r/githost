@@ -292,6 +292,14 @@ const CALLS = {
     const ref = refOf(f);
     return RateClient.chargeLate(access, ref, f.body);
   },
+  "POST /rate/lease": (
+    f: Fixture<{ resource: "core" | "graphql"; want: number }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RateClient.leaseRate(access, ref, f.body);
+  },
   "GET /rate": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -605,6 +613,14 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.wakeCheck(access, ref, f.body);
   },
+  "POST /session/mod": (
+    f: Fixture<Inbound.ModStartMessage, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.startByMod(access, ref, f.body);
+  },
   "POST /session/heard": (
     f: Fixture<Session.HeardBody, unknown>,
     sent: Sent[],
@@ -629,6 +645,10 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.reportUsage(access, ref, f.body);
   },
+  "POST /usage/claude": (
+    f: Fixture<Readonly<Record<string, unknown>>, unknown>,
+    sent: Sent[],
+  ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -706,6 +726,19 @@ const CALLS = {
       since: params.get("since"),
       sessions: params.get("sessions"),
     });
+  },
+  "PUT /budget": (
+    f: Fixture<Budget.SetBody, Budget.SetAnswer>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.setBudget(access, ref, f.body);
+  },
+  "POST /budget/above": (f: Fixture<Budget.AboveBody, null>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.raisedAbove(access, ref, f.body);
   },
   "GET /plan/usage": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);

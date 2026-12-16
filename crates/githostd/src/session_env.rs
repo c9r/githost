@@ -106,7 +106,7 @@ pub fn vars(
         ("XDG_DATA_HOME", "data"),
         ("XDG_STATE_HOME", "state"),
     ] {
-        let dir = p.workdir.join(".xdg").join(d);
+        let dir = p.workdir.join(crate::ended::RUNNERS_OWN).join(d);
         std::fs::create_dir_all(&dir)?;
         set(k, dir.display().to_string());
     }

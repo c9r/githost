@@ -63,6 +63,13 @@ pub struct Session {
     /// the earlier session's transcript).
     #[serde(default)]
     pub transcript_base: u64,
+    /// Where githost's transcript stood at `transcript_base`: 0, or after a copy (`copied_from`) the
+    /// bytes githost already had from the conversation it copied.
+    #[serde(default)]
+    pub transcript_at_base: u64,
+    /// The conversation `transcript_base` is a place in, once anything was sent from it.
+    #[serde(default)]
+    pub transcript_file: String,
     /// The githost session whose settings files the conversation was launched with, when it isn't
     /// this one: a resume after a stop reuses the old launch's `--settings` and `--mcp-config`
     /// paths, so this session's credentials are written there.
@@ -106,6 +113,11 @@ pub struct State {
     /// second push would be refused, its work not kept.
     #[serde(default)]
     pub ended_at: BTreeMap<String, i64>,
+    /// A copy Claude Code went on in at a wake (harness.rs `wake`), by its conversation id, with the
+    /// conversation it copied. Until the copy takes a turn it writes no file of its own, and that
+    /// conversation is still the other one.
+    #[serde(default)]
+    pub copied_from: BTreeMap<String, String>,
 }
 
 /// The time for an agent's next `ended/<login>/<time>` branch: now, or one second past its last
@@ -433,6 +445,27 @@ fn unanswered(conversation: &Path) -> usize {
         .take_while(|v| !is_said(v))
         .filter(|v| v["type"] == "api-request")
         .count()
+}
+
+/// Where a copy of a conversation goes past the one it copied: the end of the copy's last line holding
+/// a record of the original. Claude Code keeps each record's `uuid` when it writes a copy.
+fn after_copied(copy: &[u8], copied: &[u8]) -> u64 {
+    let id = |l: &[u8]| -> Option<String> {
+        serde_json::from_slice::<serde_json::Value>(l).ok()?["uuid"]
+            .as_str()
+            .map(String::from)
+    };
+    let known: std::collections::HashSet<String> =
+        copied.split(|&b| b == b'\n').filter_map(id).collect();
+    let mut at = 0;
+    let mut end = 0;
+    for l in copy.split_inclusive(|&b| b == b'\n') {
+        at += l.len();
+        if id(l.strip_suffix(b"\n").unwrap_or(l)).is_some_and(|u| known.contains(&u)) {
+            end = at;
+        }
+    }
+    end as u64
 }
 
 /// How long after its launch a session may take to be listed as alive.
@@ -881,6 +914,19 @@ impl Runner {
 
     fn launch(&self, s: &Session, prompt: String) -> Res<Launch> {
         let (settings, mcp) = self.files(s)?;
+        // Trusting the agents' root covers a folder only while it isn't a git repository: one that
+        // has become a clone takes its trust from itself, and `claude` refuses it ("Workspace not
+        // trusted"), as a resume did on run.githost.ai. So each launch trusts the folder itself.
+        if let Err(e) = std::fs::create_dir_all(&s.workdir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| s.workdir.canonicalize().map_err(|e| e.to_string()))
+            .and_then(|dir| crate::trust::trust(&crate::trust::state_file(), &dir))
+        {
+            record(
+                &self.home,
+                json!({ "warning": format!("trusting {}: {e}", s.workdir.display()) }),
+            );
+        }
         Ok(Launch {
             workdir: s.workdir.clone(),
             prompt,
@@ -1107,6 +1153,8 @@ impl Runner {
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
+            transcript_at_base: 0,
+            transcript_file: String::new(),
             files_of: None,
             plugin: self.budget_plugin().is_ok(),
         };
@@ -1266,14 +1314,24 @@ impl Runner {
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
+            transcript_at_base: 0,
+            transcript_file: String::new(),
             files_of: files_of.or(job.resumes.clone()),
             plugin,
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
         };
+        // A copy that never took a turn: its conversation is the one it copied.
+        if let Some(stem) = old.file_stem().and_then(|x| x.to_str())
+            && stem != s.native.session_id
+        {
+            s.native.session_id = stem.to_string();
+        }
         let old_len = std::fs::metadata(&old).map(|m| m.len()).unwrap_or(0);
         s.transcript_base = old_len;
+        // If Claude Code goes on in a copy, githost's transcript begins after what it copied.
+        s.transcript_file = s.native.session_id.clone();
         let capacity = self.cfg.capacity;
         self.with_state(|st| {
             if running_in(st) >= capacity {
@@ -1292,6 +1350,10 @@ impl Runner {
             Ok(native) => {
                 self.with_state(|st| {
                     st.ended.remove(&job.agent.login);
+                    if native.session_id != s.native.session_id {
+                        st.copied_from
+                            .insert(native.session_id.clone(), s.native.session_id.clone());
+                    }
                     if let Some(x) = st.sessions.get_mut(&session) {
                         x.native = native.clone();
                     }
@@ -1382,6 +1444,10 @@ impl Runner {
         let native = self.claude.wake(&s.native, &l)?;
         self.untold.lock().unwrap().remove(&session);
         self.with_state(|st| {
+            if native.session_id != s.native.session_id {
+                st.copied_from
+                    .insert(native.session_id.clone(), s.native.session_id.clone());
+            }
             if let Some(x) = st.sessions.get_mut(&session) {
                 x.cut = false;
                 x.native = native.clone();
@@ -1880,9 +1946,21 @@ impl Runner {
                 PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
             });
         let projects = base.join("projects");
-        let file = format!("{}.jsonl", s.native.session_id);
-        let cwd: String = s
-            .workdir
+        let copied = self.with_state(|st| st.copied_from.clone());
+        // The copy's own file once it has one; until then, what it copied (a few copies deep, at most).
+        let mut id = s.native.session_id.clone();
+        for _ in 0..8 {
+            if let Some(p) = Self::conversation_file(&projects, &id, &s.workdir) {
+                return Some(p);
+            }
+            id = copied.get(&id)?.clone();
+        }
+        None
+    }
+
+    fn conversation_file(projects: &Path, id: &str, workdir: &Path) -> Option<PathBuf> {
+        let file = format!("{id}.jsonl");
+        let cwd: String = workdir
             .display()
             .to_string()
             .chars()
@@ -1893,7 +1971,7 @@ impl Runner {
             return Some(p);
         }
         // Long folder names are truncated and hashed by Claude Code: look for the file instead.
-        std::fs::read_dir(&projects)
+        std::fs::read_dir(projects)
             .ok()?
             .flatten()
             .map(|d| d.path().join(&file))
@@ -1958,8 +2036,28 @@ impl Runner {
         let Ok(whole) = std::fs::read(&path) else {
             return;
         };
-        let data = &whole[(s.transcript_base as usize).min(whole.len())..];
-        let mut off = s.transcript_offset.min(data.len() as u64);
+        let file = path
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let (mut base, mut at_base) = (s.transcript_base, s.transcript_at_base);
+        // Claude Code went on in a copy, which writes the whole conversation again under its own id:
+        // githost has the copied part already, so what's new begins after it.
+        if !s.transcript_file.is_empty() && s.transcript_file != file {
+            let copied = path
+                .parent()
+                .map(|d| d.join(format!("{}.jsonl", s.transcript_file)))
+                .and_then(|p| std::fs::read(p).ok())
+                .unwrap_or_default();
+            base = after_copied(&whole, &copied);
+            at_base = s.transcript_offset;
+        }
+        let data = &whole[(base as usize).min(whole.len())..];
+        let mut off = s
+            .transcript_offset
+            .saturating_sub(at_base)
+            .min(data.len() as u64);
         // Bounded: a piece per 4 MiB, plus a few offset corrections from githost.
         for _ in 0..(data.len() >> 22) + 4 {
             let end = (off as usize + (4 << 20)).min(data.len());
@@ -1969,11 +2067,17 @@ impl Runner {
             }
             match self
                 .api
-                .transcript(&s.session, off, &data[off as usize..end], fin)
+                .transcript(&s.session, at_base + off, &data[off as usize..end], fin)
             {
                 Ok(()) if fin => break,
                 Ok(()) => off = end as u64,
-                Err(Ok(have)) if have <= data.len() as u64 && have != off => off = have,
+                Err(Ok(have))
+                    if have >= at_base
+                        && have - at_base <= data.len() as u64
+                        && have - at_base != off =>
+                {
+                    off = have - at_base
+                }
                 Err(Err(m)) if m.contains("answered 413") => {
                     // Over githost's caps: it takes no more of this transcript. Say so once.
                     self.transcript_refused
@@ -1991,7 +2095,10 @@ impl Runner {
         }
         self.with_state(|st| {
             if let Some(x) = st.sessions.get_mut(&s.session) {
-                x.transcript_offset = off;
+                x.transcript_offset = at_base + off;
+                x.transcript_base = base;
+                x.transcript_at_base = at_base;
+                x.transcript_file = file;
             }
         });
     }
@@ -2067,6 +2174,8 @@ impl Runner {
                 transcript_offset: 0,
                 transcripts: true,
                 transcript_base: 0,
+                transcript_at_base: 0,
+                transcript_file: String::new(),
                 files_of: None,
                 plugin: false,
             };
@@ -2276,6 +2385,35 @@ mod tests {
         let (r, manifests) = with_storage_away("never-saved", usize::MAX);
         assert!(!r.save_last(Duration::from_millis(20), Duration::from_millis(1)));
         assert_eq!(*manifests.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_copy_goes_on_after_the_records_it_copied() {
+        // As Claude Code 2.1.348 writes a copy: its own bookkeeping first, the original's records with
+        // their uuids, then what the copy said.
+        let original = [
+            r#"{"type":"mode"}"#,
+            r#"{"type":"user","uuid":"u1"}"#,
+            r#"{"type":"assistant","uuid":"a1"}"#,
+            r#"{"type":"api-request-blob"}"#,
+        ]
+        .join("\n")
+            + "\n";
+        let head = [
+            r#"{"type":"custom-title"}"#,
+            r#"{"type":"user","uuid":"u1","sessionId":"copy"}"#,
+            r#"{"type":"assistant","uuid":"a1","sessionId":"copy"}"#,
+        ]
+        .join("\n")
+            + "\n";
+        let new = r#"{"type":"user","uuid":"u2"}"#.to_string() + "\n";
+        let copy = head.clone() + &new;
+        assert_eq!(
+            after_copied(copy.as_bytes(), original.as_bytes()),
+            head.len() as u64
+        );
+        // Nothing in common: the copy is all new.
+        assert_eq!(after_copied(new.as_bytes(), original.as_bytes()), 0);
     }
 
     #[test]

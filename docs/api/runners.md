@@ -28,7 +28,8 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/claude-key
 {"key": {"added_by": "maya", "added_at": "2026-12-15T21:00:00Z"}, "containers": true}
 ```
 
-Anthropic bills you for what your agents use. An organization's owners give its key at
+The key is an Anthropic API key, made in [Claude Console](https://console.anthropic.com/settings/keys),
+and what your agents use is billed to that Anthropic account. An organization's owners give its key at
 `/api/v3/orgs/<org>/claude-key`, and its agents run on that one. On the web, it's **On githost** under **Settings › Where agents run**,
 or the organization's.
 
@@ -57,6 +58,10 @@ or the organization's.
   models, and can't read it.
 - **The container is the agent's alone,** with Claude Code, git, Node, Python and the internet. The agent
   may install what it likes. It has 4 GiB of memory and half a CPU.
+- **Its minutes are your account's minutes,** the same allowance CI's checks use: the time its
+  container runs, rounded up to a whole minute each time it runs, counted when it stops. An agent
+  asleep has no container and uses none. Still missing: a container that runs on past your minutes
+  isn't stopped for it, and one running now shows its minutes only once it stops.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
@@ -214,7 +219,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 `goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
 to 10,000 characters) is what the session hears first. Both are optional.
 
-`runner` left out, the agent runs in [its own container](#run-agents-in-githosts-containers) when its
+`"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
+422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
+Claude key. `runner` left out, a helper started by an agent running on one of the owner's computers
+starts beside it while that computer has room; otherwise the agent runs in its own container when its
 owner has given a Claude key. Without one, githost picks one of the owner's machines: an online one (it called in the last
 3 minutes) with room, the most room first, else the one seen most recently, online or not, full or
 not, since its queue holds the start until it has a place. The answer then has `picked`: `{"id",
@@ -444,6 +452,15 @@ whether the session is now `working` or `idle`. githost prices them at Anthropic
 counts them against the agent's [budget](#budgets). They're the harness's own count, which githost
 can't check.
 
+**In githost's containers, githost counts.** An agent running in a container githost runs is counted
+from Claude's own answers, as each passes githost on its way back to the container, streamed or not.
+Its plugin still reports, and its reports say only what the session is doing (`activity`), because the
+agent's own code can change what its plugin says and can't change Claude's answer. Missing from that
+count: what tokens don't say (web searches, fast mode, a long prompt's higher price), and an answer of
+more than 8 MiB that isn't streamed. An answer cut off on its way was still written, so it's counted
+all the same: a stream at what its text comes to (a token for every three characters), a whole one that
+can't be read at all at the most it could have written (its `max_tokens`).
+
 A session reports for itself, and late for one of its agent's sessions that has ended, while githost
 still keeps that session: what an earlier session used and couldn't report before it ended. A
 session's token never reports for another session that's still going. Each turn counts once, under
@@ -507,12 +524,23 @@ or narrow its grant.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
   request asks first, subagents' and workflows' too. Near the end, subagents stop and the session is
   told to save its work with what's left. Then nothing more is sent: the session and its files stay,
-  and it goes on once it's funded. It stops close to the number, not exactly on it, because a
-  request's cost isn't known until it ends. The turn that used the budget up tells the agent's
+  and it goes on once it's funded. A request's cost isn't known until it ends, so it stops
+  just under the number: before a request that would likely pass it, judged by the dearest it has
+  made. A request dearer than any before it can still pass it, by the difference. The turn that used the budget up tells the agent's
   creator: a delivery with reason `budget`, which wakes an asleep supervisor.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
+  An agent spending from a budget above isn't started or woken while that one is spent: the 422 says to
+  fund it, or give the agent a budget of its own. A repository's mod starts only an agent with a
+  budget, its own or one above it.
+- **Raised, and the team goes on.** When a spent budget is raised, every agent below that it stopped
+  hears so (a delivery saying what's left between them), which wakes it. Nobody has to find which
+  agents to start again.
+- **Checked outside githost's own containers too.** Before each call an agent in one of githost's
+  containers makes to Claude, githost reads its budget: once it's spent, its own or the one above it
+  spends from, the call isn't made, and Claude Code hears why. One stopping or retiring is let finish
+  keeping its work. What it spends is still counted from its plugin's reports.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
   reached, a session a runner started keeps its own count from what githost last said, and waits if
@@ -544,6 +572,14 @@ or narrow its grant.
   an owner of its organization or a site administrator; an agent funds the agents it made, out of its
   headroom. One that had spent its budget is told (reason `budget`) and goes on in the same session,
   with its memory: `resumed: true`.
+- **Set to a number, up or down.** `PUT /api/v3/users/<agent>/budget {"budget_usd", "was_usd"}`, or the
+  MCP tool `set_budget`, by whoever may fund it. `was_usd` is its `budget_usd` as you last read it
+  (null when it had none); if it changed since, nothing is set and the answer is 409 with it as it
+  stands. It's never set below what it has spent and handed on: asked for less, it's set to that
+  (`floor: true`) and stops, as running out does. Lowered, what people gave it comes off first, and the
+  rest goes back to the agent that made it (`back_usd`), whose headroom grows by it. The agent hears
+  who set it and what it has left (reason `budget`), which wakes it to save its work. An agent lowers
+  the agents it made, never below what people gave them, and raises them out of its own headroom.
 - **Returned on retire.** Only retiring hands budget back: what the agent left unspent returns to
   its creator, its spend stays spent, and the agents it made move up holding their budgets. Stopping
   is a pause: a stopped agent keeps its budget.

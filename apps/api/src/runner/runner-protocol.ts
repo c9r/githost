@@ -12,14 +12,15 @@
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
 //   POST /api/runner/claude                  → may this container's agent call Claude, and with what key
-//   POST /api/runner/ended {cut?}            → {}: this container is gone
+//   POST /api/runner/claude/used {agent, call, at, usage} → what one of its calls used: its spend
+//   POST /api/runner/ended {cut?, ran_from?, ran_to?} → {}: this container is gone, and when it ran (ms)
 //
 // A container githost runs an agent in has no credential. The engine Worker stands between it and here
 // (apps/engine/src/agent-egress.ts) and signs a claim for each call it passes on, naming the agent, with
 // the owner's id in OWNER_HEADER: auth's POST /runner/container at that owner turns it into the same
-// seal. The header grants nothing: another account has no container for that agent. `claude` and
-// `ended` are the engine's alone: the one's answer holds the key sealed to the engine, and the other
-// starts the container again.
+// seal. The header grants nothing: another account has no container for that agent. `claude`,
+// `claude/used` and `ended` are the engine's alone: the first's answer holds the key sealed to the
+// engine, the second is the agent's spend, and the last starts the container again.
 //
 // Every request first turns the credential into the runner's seal at its owner's Account (auth's
 // POST /runner/verify, 1): the credential's tail names the owner, its hash a runner there not
@@ -133,6 +134,31 @@ async function claude(call: ProtocolCall): Promise<Response> {
   if (container === undefined) throw refuse(404, "Not Found");
   try {
     return answer(await ClaudeClient.spend(container.access, container.ref));
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/**
+ * POST /api/runner/claude/used: the engine's count of what one call of a container's agent to Claude
+ * used, read from Claude's answer: that agent's spend, at its own Account (auth's POST /usage/claude),
+ * on the engine's claim for that container alone.
+ */
+async function claudeUsed(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  const { agent, ...used } = await bodyOf(call.request);
+  if (typeof agent !== "number" || !Number.isSafeInteger(agent) || agent < 1)
+    throw refuse(400, "agent: the container's agent's id");
+  try {
+    return answer(
+      await SessionClient.claudeUsed(
+        container.access,
+        { accountId: agent },
+        used,
+      ),
+    );
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;
@@ -493,10 +519,17 @@ async function report(call: ProtocolCall, who: Verified): Promise<Response> {
 /** POST /api/runner/ended: the engine's word that a container is gone, on its claim and nothing else. */
 async function ended(call: ProtocolCall, who: Verified): Promise<Response> {
   const b = await bodyOf(call.request);
+  const from = b["ran_from"];
+  const to = b["ran_to"];
+  // When it ran, for its minutes: passed on as said, and checked where they're charged.
+  const ran =
+    typeof from === "number" && typeof to === "number"
+      ? { from, to }
+      : undefined;
   await RunnerQueueClient.ended(
     queueAccess(call, who),
     { runnerId: who.runnerId },
-    { cut: str(b["cut"], 500) },
+    { cut: str(b["cut"], 500), ...(ran === undefined ? {} : { ran }) },
   );
   return answer({});
 }
@@ -612,6 +645,13 @@ async function dispatch(
   const m = call.request.method;
   if (parts.length === 1 && parts[0] === "claude" && m === "POST")
     return await claude(call);
+  if (
+    parts.length === 2 &&
+    parts[0] === "claude" &&
+    parts[1] === "used" &&
+    m === "POST"
+  )
+    return await claudeUsed(call);
   const isEnded = parts.length === 1 && parts[0] === "ended" && m === "POST";
   if (isEnded && containerOf(call, credentialOf(call)) === undefined)
     throw refuse(404, "Not Found");

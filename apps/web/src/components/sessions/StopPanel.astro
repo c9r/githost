@@ -1,0 +1,118 @@
+---
+/**
+ * A stopped agent, on its own page: what Stop did and what's still going (design's pages/stop.html,
+ * the product notebook's "What Stop says"). Its heading is where it stands: asking its computer to
+ * stop, stopping there, that computer not answering, or stopped. Then what githost knows it put
+ * down, through the agent's home: pull requests it had set to merge by themselves, now off; CI runs it
+ * started, whose jobs are ending. Where its unpushed work was saved, the agents it
+ * started that still work, and Start it again.
+ *
+ * Nothing here asks "are you sure": Stop does it, because Start it again undoes it.
+ *
+ * @example <StopPanel short="planner" halt={h} state="stopping" runner={{ name: "ines-mac", lastCall: t }} viewer="ada" canAct here="/agents/ada/planner" />
+ */
+import Button from "../Button.astro";
+import Time from "../Time.astro";
+import { agentPath, pullPath, runPath, treePath } from "../../lib/format";
+import type { AgentHalt } from "../../lib/account/profile";
+import type { CompactState } from "../../lib/sessions";
+
+interface Props {
+  /** Its short name, in sentences. */
+  short: string;
+  halt: AgentHalt;
+  /** Its session's state now: "none" when no session runs (ended, or never on githost). */
+  state: CompactState;
+  /** Whether githost ever started a session for it: an agent with none works outside githost. */
+  hadSession: boolean;
+  /** The computer its session runs on, and when that last called githost (auth's runner credential). */
+  runner: { name: string; lastCall: number | null } | null;
+  /** The viewer's login: "You stopped it" for their own stop. */
+  viewer: string;
+  /** The viewer may start it again (the server still decides). */
+  canAct: boolean;
+  /** The agent's page, where Start it again asks. */
+  here: string;
+  /** Start it again is asking now, below: its button goes. */
+  asking?: boolean | undefined;
+}
+const { short, halt, state, hadSession, runner, viewer, canAct, here, asking = false } = Astro.props;
+const now = Date.now();
+/** githostd asks for work about every 25 seconds, and auth notes a call at most once a minute. */
+const QUIET_MS = 2 * 60_000;
+const stopping = state !== "none";
+const computer = runner?.name ?? "its computer";
+const Computer = runner?.name ?? "Its computer";
+// Heard from since the stop: the computer has the stop and is ending the session.
+const heard = runner?.lastCall != null && runner.lastCall >= halt.at;
+const quietSince = heard ? (runner?.lastCall ?? halt.at) : halt.at;
+const silent = stopping && now - quietSince >= QUIET_MS;
+// An agent githost didn't start is stopped on githost only: the heading claims no more than that.
+const heading = !stopping ? (hadSession ? "Stopped" : "Stopped on githost") : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
+const byYou = halt.by === viewer;
+const left = halt.left;
+const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+const soFar = left !== null && !left.done;
+const unnamedPulls = left === null ? 0 : left.merging - left.pulls.length;
+const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
+---
+<section class="panel halt" aria-labelledby="halt-h">
+  <h2 id="halt-h" class="halt-h">{heading}.</h2>
+  <p class="halt-p">
+    {byYou ? "You" : halt.by} stopped it <Time at={halt.at} />.{" "}
+    {silent
+      ? `${short} can't change anything on githost. It may still be running on ${computer}, and spending, until that computer is back. Then it stops.`
+      : `It can't change anything on githost ${stopping ? "now" : "until it's started again"}.`}
+    {stopping && !silent && " What it hadn't pushed is being saved."}
+    {!stopping && halt.saved.length > 0 && " What it hadn't pushed is saved."}
+    {!stopping && !hadSession && " githost didn't start it, so it can't stop it running where it is."}
+  </p>
+  {silent && <p class="halt-p">{heard && runner?.lastCall != null && <>{Computer} was last heard from <Time at={runner.lastCall} />. </>}To stop it sooner, stop it on {computer}.</p>}
+  {left !== null && left.merging > 0 && (
+    <div class="halt-part">
+      <p class="halt-p">{soFar ? "So far: it" : "It"} had set {plural(left.merging, "pull request")} to merge by {left.merging === 1 ? "itself" : "themselves"}. That's off now, and stays off when it starts again.</p>
+      {left.pulls.length > 0 && (
+        <ul class="halt-list ink-links">
+          {left.pulls.map((p) => <li><a href={pullPath(p.repo, p.number)}>{p.title}</a> <span class="halt-where">{p.repo}#{p.number}</span></li>)}
+          {unnamedPulls > 0 && <li class="halt-where">and {unnamedPulls} more</li>}
+        </ul>
+      )}
+    </div>
+  )}
+  {left !== null && left.running > 0 && (
+    <div class="halt-part">
+      <p class="halt-p">{soFar ? "So far: " : ""}{plural(left.running, "CI run")} it started {left.running === 1 ? "is" : "are"} being cancelled.</p>
+      {left.runs.length > 0 && (
+        <ul class="halt-list ink-links">
+          {left.runs.map((r) => <li><a href={runPath(r.repo, r.runId)}>{r.name}</a> <span class="halt-where">{r.repo}</span></li>)}
+          {unnamedRuns > 0 && <li class="halt-where">and {unnamedRuns} more</li>}
+        </ul>
+      )}
+    </div>
+  )}
+  {halt.working.length > 0 && (
+    <div class="halt-part">
+      <p class="halt-p">{short} started {plural(halt.working.length, "agent")}, and {halt.working.length === 1 ? "it's" : "they're"} still working.</p>
+      <ul class="halt-list halt-agents ink-links">
+        {halt.working.map((l) => <li><a href={agentPath(l)}>{l.slice(l.indexOf("/") + 1)}</a></li>)}
+      </ul>
+    </div>
+  )}
+  {!stopping && (halt.saved.length > 0 || (canAct && !asking)) && (
+    <div class="halt-acts">
+      {halt.saved.map((k) => <Button size="sm" href={treePath(k.repo, k.ref)}>See what it saved{halt.saved.length > 1 ? ` in ${k.repo}` : ""}</Button>)}
+      {canAct && !asking && <Button size="sm" variant="primary" href={`${here}?confirm=again#again`}>Start it again</Button>}
+    </div>
+  )}
+</section>
+<style>
+  .halt { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
+  .halt p { margin: 0; }
+  .halt-h { margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  .halt-p { max-width: 65ch; }
+  .halt-part { display: flex; flex-direction: column; gap: var(--space-1); }
+  .halt-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+  .halt-agents { flex-direction: row; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+  .halt-where { color: var(--fg-muted); font-size: var(--text-meta); }
+  .halt-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+</style>

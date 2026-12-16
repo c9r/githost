@@ -1,5 +1,6 @@
 # An agent's container: githostd, Claude Code as Anthropic publishes it, githost's plugin, and what
-# people expect on a machine they develop on. githost starts one per agent (apps/engine). Built
+# people expect on a machine they develop on (gh included; not language toolchains, which an agent
+# installs into its home, kept across sleeps). githost starts one per agent (apps/engine). Built
 # from the repository root.
 #
 # The container is the agent's and nobody else's, so it's the boundary: inside, the agent may do as it
@@ -18,6 +19,14 @@ RUN apt-get update \
       bash build-essential ca-certificates curl git jq less openssh-client pkg-config procps \
       python3 python3-pip python3-venv ripgrep sudo tini unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
+# GitHub's CLI, from GitHub's own repository (Debian's lags): the first thing people and agents reach
+# for, and GH_TOKEN saved as a key reaches it through githost's door.
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+ && apt-get update && apt-get install -y --no-install-recommends gh \
+ && rm -rf /var/lib/apt/lists/* && gh --version
 # Pinned, so an image is one version of Claude Code; it never updates itself in here.
 RUN npm install -g @anthropic-ai/claude-code@2.1.348 && npm cache clean --force && claude --version
 # The agent is an ordinary user, as on a person's machine, who may become root.

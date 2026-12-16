@@ -38,6 +38,8 @@ interface Fakes {
   booted: Ctx.Booted;
   failSends: boolean;
   orgOwners: Map<number, readonly number[]>;
+  /** Minutes charged: the payer, and the charge. */
+  charges: { tenantId: number; body: unknown }[];
 }
 
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
@@ -50,6 +52,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     forgot: true,
     failSends: false,
     orgOwners: new Map(),
+    charges: [],
   };
   return {
     ...f,
@@ -88,6 +91,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
         f.reads.push("owners " + String(orgId));
         const owners = f.orgOwners.get(orgId) ?? [];
         return ids.filter((id) => owners.includes(id));
+      },
+      async chargeMinutes(tenantId, body) {
+        if (f.failSends) throw new Error("tenant unavailable");
+        f.charges.push({ tenantId, body });
       },
     },
   };
@@ -1045,6 +1052,72 @@ describe("a container runner", () => {
     );
     expect(other.status).toBe(409);
     expect(await other.json()).toMatchObject({ type: "wrong-agent" });
+  });
+
+  it("takes an agent with a budget whatever its last container said of its plugin", async () => {
+    await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    // A container from an older image, that couldn't keep a budget, and its session ended.
+    await ok(CN, "POST", "/report", seal, {
+      sessions: [{ session: "c-1", agent: "ann", state: "ended" }],
+      folders: [],
+      budgets: false,
+    });
+    const next = await call(CN, "POST", "/jobs", session("session"), {
+      ...start("c-2", 901, "ann"),
+      spec: {
+        kind: "start",
+        agent: { login: "ann", name: "ann", email: "ann@x.test", budget: true },
+        session: "c-2",
+      },
+    });
+    expect(next.status, await next.clone().text()).toBe(201);
+    await next.body?.cancel();
+  });
+
+  it("charges the minutes its container ran to its owner, once a run, before anything moves", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    const from = Date.UTC(2026, 11, 31, 23, 58, 0);
+    // Three minutes and a second, ending in the new year: charged there, as four minutes.
+    const ran = { ran: { from, to: from + 3 * 60_000 + 1_000 } };
+    f.failSends = true;
+    const failed = await call(CN, "POST", "/ended", seal, ran);
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    await failed.body?.cancel();
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      sessions: [{ id: "c-1", state: "running" }],
+    });
+    f.failSends = false;
+    await ok(CN, "POST", "/ended", seal, ran);
+    expect(f.charges).toEqual([
+      {
+        tenantId: A.person,
+        body: {
+          chargeKey: "container:c0ffee:" + String(from),
+          period: "2027-01",
+          seconds: 240,
+        },
+      },
+    ]);
+    // An engine that says nothing of when charges nothing; nonsense is refused.
+    await ok(CN, "POST", "/ended", seal, {});
+    expect(f.charges).toHaveLength(1);
+    const wrong = await call(CN, "POST", "/ended", seal, {
+      ran: { from, to: from - 1 },
+    });
+    expect(wrong.status).toBe(400);
+    await wrong.body?.cancel();
   });
 
   it("is made by auth only, and never registered", async () => {

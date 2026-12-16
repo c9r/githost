@@ -164,6 +164,9 @@ void describe("the message", () => {
       paths: ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md"],
     },
     message: undefined,
+    answers: [],
+    request: "",
+    replies: [],
     reach: undefined,
     meantFor: undefined,
   };
@@ -192,6 +195,52 @@ void describe("the message", () => {
       ...(other ? { other_owner: true } : {}),
     },
     text,
+  });
+
+  void test("replies to an answer: each in its writer's words, what it asks said first", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "r1",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          {
+            thread: "9",
+            reason: "reply",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/pause.md",
+              title: "Pausing ends an outage",
+              url: "https://git.example.com/acme/web/decisions/decisions/pause.md",
+            },
+            change: "replies",
+            replies: [
+              {
+                by: "rue",
+                text: "I fixed #4 and told elm.",
+                question: "Should the monthly totals change too?",
+              },
+              { by: "wyn", text: "I told joss about #5." },
+            ],
+          },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const out = render(d);
+    assert.ok(
+      out.includes(
+        [
+          "  rue asks you: Should the monthly totals change too?",
+          "  rue replied:",
+          "  > I fixed #4 and told elm.",
+          "  wyn replied:",
+          "  > I told joss about #5.",
+        ].join("\n"),
+      ),
+      out,
+    );
   });
 
   void test("a message from an agent of another owner says so", () => {
@@ -429,6 +478,38 @@ void describe("the message", () => {
     } finally {
       await s.close();
     }
+  });
+
+  void test("an answer a connected app recorded says through which", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "a",
+        lines: [
+          {
+            thread: "9",
+            reason: "answer",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/ship.md",
+              title: "Ship it?",
+              url: "https://g.example/acme/web/decisions/ship.md",
+            },
+            change: "answered hold by ana",
+            answers: [
+              { answer: "hold", by: "ana", through: "Claude (claude.ai)" },
+            ],
+            request: "",
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.equal(
+      render(d).split("\n")[2],
+      "  ana, through Claude (claude.ai), answered: hold",
+    );
   });
 
   void test("nothing a title says starts a line of its own", () => {
@@ -1413,6 +1494,14 @@ void describe("the budget", () => {
     await run(0.5, 4);
     g.down = true;
     assert.equal(await run(0.5), 16);
+  });
+
+  void test("stops under its number, not over, when its requests don't divide it", async () => {
+    // $0.40 at 3 cents a request: 13 go ($0.39), and the 14th, which would pass it, doesn't.
+    const { g, ask, run } = purse(0.4);
+    assert.equal(await run(0.03), 13);
+    assert.ok(g.spent <= 0.4, `spent $${String(g.spent)}`);
+    assert.equal(await ask(false), SPENT);
   });
 
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {

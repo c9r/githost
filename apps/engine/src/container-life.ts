@@ -70,6 +70,8 @@ interface LifeRecord {
   readonly refused: number;
   /** How the last one failed; null when it exited as it should. */
   readonly failed: string | null;
+  /** When it was seen to end, ms; absent until it is, or when the alarm found it gone. */
+  readonly endedAt?: number | undefined;
 }
 
 /** What it needs of the Durable Object and the platform. */
@@ -279,6 +281,7 @@ class ContainerLife {
     const last = {
       ...record,
       failed: record.stopping === null ? failed : null,
+      endedAt: this.#ports.now(),
     };
     this.#ports.write(last);
     await this.#tellEnd(last, failed ?? STOPPED);
@@ -320,7 +323,12 @@ class ContainerLife {
               record.of,
               "POST",
               "/api/runner/ended",
-              cut ? { cut: how } : {},
+              // When it ran: its minutes, charged to its owner's once.
+              {
+                ...(cut ? { cut: how } : {}),
+                ran_from: record.at,
+                ran_to: record.endedAt ?? ports.now(),
+              },
             );
       await response?.body?.cancel();
       refused =

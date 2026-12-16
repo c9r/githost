@@ -224,7 +224,22 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             .map(|m| m.iter().filter_map(|(b, v)| Some((b.clone(), ObjectId::from_hex(v.as_str()?.as_bytes()).ok()?))).collect())
             .unwrap_or_default();
         r.limits(TREE_BUDGET, ENTRY_BUDGET);
-        r.issues(head, &index, &detected, &sources, from, ask.get("sig").and_then(Value::as_str), &prev_sources, ask.get("cursor").and_then(Value::as_str))?
+        let mut v = r.issues(head, &index, &detected, &sources, from, ask.get("sig").and_then(Value::as_str), &prev_sources, ask.get("cursor").and_then(Value::as_str))?;
+        // Files the record has no adding commit for: sought in all of history, a few a pass.
+        let seek: Vec<(String, Option<ObjectId>)> = ask
+            .get("seek")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| Some((x.get("path")?.as_str()?.to_string(), x.get("oid").and_then(Value::as_str).and_then(|h| ObjectId::from_hex(h.as_bytes()).ok()))))
+                    .take(issues::SEEK_FILES)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !seek.is_empty() && v.is_object() {
+            v["found"] = r.found(head, &seek)?;
+        }
+        v
     };
     if o.get("summary") == Some(&Value::Bool(false)) {
         return Ok(json!({"githost": true, "places": places_memo, "built_from": head.to_string(), "issues": issues}));
@@ -333,9 +348,9 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         }
         let status_path = r.first_file(head, &p.path, &status_names)?;
-        let line = match &status_path {
-            Some(f) => r.status_line(head, f)?,
-            None => None,
+        let (line, heading) = match &status_path {
+            Some(f) => r.status_head(head, f)?,
+            None => (None, None),
         };
         // Its status document, for its page (the root's is `status`), from where its status is fresh.
         let document = match status_file {
@@ -346,7 +361,8 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
             _ => Value::Null,
         };
-        projects.push(json!({"path": p.path, "name": name, "parent": places.parent_of(&p.path), "status_path": status_path, "status_line": line,
+        // Its status file's heading: the name it was started with, when it's that (the record's call).
+        projects.push(json!({"path": p.path, "name": name, "heading": heading, "parent": places.parent_of(&p.path), "status_path": status_path, "status_line": line,
             "plan": r.plan(head, &p.path, &plan_names)?, "last": last, "authors": authors, "branch": branch, "for_owner": lines, "activity": activity,
             "status": document}));
     }
@@ -508,6 +524,18 @@ fn first_paragraph(text: &str) -> Option<String> {
         Some(i) if i > 0 => head[..i].to_string(),
         _ => truncate(&out, STATUS_LINE),
     })
+}
+
+/// A document's first line, past any front matter, when it's a level-one heading (`# Coast path`).
+fn first_heading(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim);
+    let mut first = lines.find(|l| !l.is_empty())?;
+    if first == "---" {
+        lines.find(|l| *l == "---")?;
+        first = lines.find(|l| !l.is_empty())?;
+    }
+    let h = first.strip_prefix("# ")?.trim().trim_end_matches('#').trim();
+    (!h.is_empty()).then(|| truncate(h, LINE_CHARS))
 }
 
 /// A file at a commit: missing, too large to read (its size), or its bytes.
@@ -697,12 +725,19 @@ impl Rec<'_> {
 
     /// A document's first paragraph that says something (`first_paragraph`), ≤ STATUS_LINE.
     fn status_line(&self, commit: ObjectId, path: &str) -> Res<Option<String>> {
+        Ok(self.status_head(commit, path)?.0)
+    }
+
+    /// A status file's line (status_line) and its title: its first line when that's a level-one
+    /// heading, past any front matter. One read of the file.
+    fn status_head(&self, commit: ObjectId, path: &str) -> Res<(Option<String>, Option<String>)> {
         let b = match self.file_at(commit, path)? {
             File::Bytes(b) => b,
-            File::Missing => return Ok(None),
-            File::TooLarge(n) => return Ok(Some(too_large_line(path, n))),
+            File::Missing => return Ok((None, None)),
+            File::TooLarge(n) => return Ok((Some(too_large_line(path, n)), None)),
         };
-        Ok(first_paragraph(&String::from_utf8_lossy(&b)))
+        let text = String::from_utf8_lossy(&b);
+        Ok((first_paragraph(&text), first_heading(&text)))
     }
 
     /// A document's first heading, else its first line, else its file name.
@@ -1301,6 +1336,24 @@ mod tests {
     }
 
     #[test]
+    fn a_status_heading_is_its_first_line_when_that_is_a_title() {
+        assert_eq!(first_heading("# Coast path\n\nJust started.\n").as_deref(), Some("Coast path"));
+        assert_eq!(first_heading("\n---\nowner: x\n---\n\n# Coast path #\n").as_deref(), Some("Coast path"));
+        assert_eq!(first_heading("Just started.\n\n# Later\n"), None);
+        assert_eq!(first_heading("## Coast path\n"), None);
+        assert_eq!(first_heading("#\n"), None);
+        assert_eq!(first_heading(""), None);
+        let r = Repo::new("record-heading");
+        r.write(".githost/config", "status: STATUS.md\n");
+        r.write("projects/coast-path/STATUS.md", "# Coast path\n\nJust started.\n");
+        r.commit("projects/bare/STATUS.md", "No heading.\n", "start");
+        let v = run(&r, "refs/heads/main", &[]);
+        let coast = project(&v, "projects/coast-path");
+        assert_eq!((&coast["name"], &coast["heading"], &coast["status_line"]), (&json!("coast-path"), &json!("Coast path"), &json!("Just started.")), "{coast}");
+        assert_eq!(project(&v, "projects/bare")["heading"], Value::Null);
+    }
+
+    #[test]
     fn a_status_over_the_blob_cap_is_there_and_says_so() {
         let r = Repo::new("record-too-large");
         r.write(".githost/config", "status: STATUS.md\n");
@@ -1543,6 +1596,28 @@ mod tests {
     }
 
     #[test]
+    fn seek_finds_who_added_a_file_and_made_its_version_in_all_of_history() {
+        let r = Repo::new("record-seek");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");
+        r.write("STATUS.md", "# Root\n");
+        r.commit("issues/a.md", "---\nstate: todo\n---\n# A\n", "add a");
+        r.commit("issues/a.md", "---\nstate: doing\n---\n# A\n", "start a");
+        r.commit("notes.md", "later\n", "later");
+        let blob = r.git(&["rev-parse", "HEAD:issues/a.md"]);
+        let g = open(&r);
+        let tips = json!([["refs/heads/main", r.head().to_string()]]);
+        let seek = json!([{"path": "issues/a.md", "oid": blob}, {"path": "issues/gone.md"}]);
+        let v = record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": {"seek": seek}, "summary": false})).unwrap();
+        let found = &v["issues"]["found"];
+        assert_eq!(found["issues/a.md"]["added_by"]["subject"], "add a", "{found}");
+        assert_eq!(found["issues/a.md"]["changed_by"]["subject"], "start a", "{found}");
+        assert_eq!(found["issues/gone.md"]["added_by"], Value::Null, "{found}");
+        // Without seek, no found.
+        let plain = record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": {}, "summary": false})).unwrap();
+        assert_eq!(plain["issues"].get("found"), None);
+    }
+
+    #[test]
     fn decisions_are_indexed_with_the_commit_that_decided() {
         let r = Repo::new("record-decisions");
         r.write(".githost/config", "status: STATUS.md\nissues: issues/\ndecisions: decisions/\n");
@@ -1595,12 +1670,19 @@ mod tests {
         r.git(&["merge", "-q", "--no-ff", "-m", "Merge side", "side"]);
         let i = ask(json!({"from": base, "sig": sig}));
         assert_eq!(file(&i, "decisions/other.md")["decided_by"]["sha"], json!(side.to_string()));
+        // A reason is part of the answer: whoever gave it is who decided, so nobody else's later
+        // words are shown as the first decider's.
+        let base = i["built_from"].as_str().unwrap().to_string();
+        let why = decide("decisions/other.md", "---\noptions: [a, b]\ndecided: b\nbecause: It's simpler: one file.\n---\n# Other\n", "say why");
+        let i = ask(json!({"from": base, "sig": sig}));
+        let other = file(&i, "decisions/other.md");
+        assert_eq!((other["decided_by"]["sha"].clone(), other["front"]["because"].clone()), (json!(why.to_string()), json!("It's simpler: one file.")));
         // Removing `decided` reopens it.
         let base = i["built_from"].as_str().unwrap().to_string();
         r.commit("decisions/other.md", "---\noptions: [a, b]\n---\n# Other\n", "reopen");
         let i = ask(json!({"from": base, "sig": sig}));
         let other = file(&i, "decisions/other.md");
-        assert_eq!((other["decided_by"].clone(), other["known"].clone(), other["changed_keys"].clone()), (Value::Null, json!(true), json!(["decided"])));
+        assert_eq!((other["decided_by"].clone(), other["known"].clone(), other["changed_keys"].clone()), (Value::Null, json!(true), json!(["because", "decided"])));
         // A rebuild finds the setter in history.
         let i = ask(Value::Null);
         assert_eq!(i["mode"], "page");

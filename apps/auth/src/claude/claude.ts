@@ -70,6 +70,8 @@ interface ClaudeKeyAnswer {
   readonly key: ClaudeKeyView | null;
   /** Whether a key given here would run agents: this instance runs containers and can keep a key. */
   readonly containers: boolean;
+  /** Whether the caller may give a subscription's token: a site administrator, where keys are kept. */
+  readonly tokens: boolean;
 }
 
 type ClaudeKeyRow = {

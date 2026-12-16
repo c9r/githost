@@ -423,6 +423,19 @@ const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
     call: (sent) =>
       CALLS["PUT /rate"](RatelimitF.anOwnerCanTSetTheSecondaryLimit, sent),
   },
+  anAgentLeasesFromItsOwnerSSharedBucket: {
+    f: RatelimitF.anAgentLeasesFromItsOwnerSSharedBucket,
+    call: (sent) =>
+      CALLS["POST /rate/lease"](
+        RatelimitF.anAgentLeasesFromItsOwnerSSharedBucket,
+        sent,
+      ),
+  },
+  aStrangerCanTLeaseFromIt: {
+    f: RatelimitF.aStrangerCanTLeaseFromIt,
+    call: (sent) =>
+      CALLS["POST /rate/lease"](RatelimitF.aStrangerCanTLeaseFromIt, sent),
+  },
   aFrontResolvesOwnerNameAtTheOwner: {
     f: RatelimitF.aFrontResolvesOwnerNameAtTheOwner,
     call: (sent) =>
@@ -796,6 +809,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.wakeCheck,
     call: (sent) => CALLS["POST /session/wake-check"](SessionF.wakeCheck, sent),
   },
+  mod: {
+    f: SessionF.mod,
+    call: (sent) => CALLS["POST /session/mod"](SessionF.mod, sent),
+  },
   listed: {
     f: SessionF.listed,
     call: (sent) => CALLS["PUT /session/listed"](SessionF.listed, sent),
@@ -811,6 +828,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   usage: {
     f: SessionF.usage,
     call: (sent) => CALLS["POST /session/usage"](SessionF.usage, sent),
+  },
+  claudeUsed: {
+    f: SessionF.claudeUsed,
+    call: (sent) => CALLS["POST /usage/claude"](SessionF.claudeUsed, sent),
   },
   usageDays: {
     f: SessionF.usageDays,
@@ -853,6 +874,14 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   belowAsk: {
     f: SessionF.belowAsk,
     call: (sent) => CALLS["POST /budget/below/ask"](SessionF.belowAsk, sent),
+  },
+  setBudget: {
+    f: SessionF.setBudget,
+    call: (sent) => CALLS["PUT /budget"](SessionF.setBudget, sent),
+  },
+  above: {
+    f: SessionF.above,
+    call: (sent) => CALLS["POST /budget/above"](SessionF.above, sent),
   },
   sessionById: {
     f: SessionF.sessionById,

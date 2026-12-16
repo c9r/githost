@@ -20,8 +20,8 @@ async function keyOut(
   call: RestCall,
   answer: Claude.KeyAnswer,
 ): Promise<Response> {
-  const { key, containers } = answer;
-  if (key === null) return json({ key: null, containers });
+  const { key, containers, tokens } = answer;
+  if (key === null) return json({ key: null, containers, tokens });
   const named = await namedByIds(reads(call.env.directory), [key.addedBy]);
   return json({
     key: {
@@ -30,6 +30,7 @@ async function keyOut(
       added_at: iso(key.addedAt),
     },
     containers,
+    tokens,
   });
 }
 
