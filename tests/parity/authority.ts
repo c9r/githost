@@ -1120,7 +1120,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:630",
       check:
         "A job token has the write role only on its own repository and only while its job is running; elsewhere it has no role.",
-      system: "apps/repo/src/repo/can.ts:232",
+      system: "apps/repo/src/repo/can.ts:237",
       anchor: 'if (c?.kind === "job")',
       status: "same",
       how: "",
@@ -1169,7 +1169,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:601",
       check:
         "An agent's role is capped by the lowest role of its chain (V2), refused with who caps it.",
-      system: "apps/repo/src/repo/can.ts:309",
+      system: "apps/repo/src/repo/can.ts:314",
       anchor: "rank(reach.role) > rank(floor) ? reach.role : floor",
       status: "different",
       how: "The owner's Tenant answers the lowest role over the agent and every chain link (reach.ts:21) and can() takes it as the role; grant-version staleness is refused at can.ts:343.",
@@ -1240,7 +1240,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:663",
       check:
         "Writes to refs/reviews/* are refused (server-managed); refs/for/* is open to any writer.",
-      system: "apps/repo/src/repo/can.ts:614",
+      system: "apps/repo/src/repo/can.ts:620",
       anchor: 'if (ref.startsWith("refs/for/")) return null;',
       status: "same",
       how: "",
@@ -1263,7 +1263,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:674",
       check:
         "An agent may only create its own refs/heads/ended/<login>/<time>, never update or delete one.",
-      system: "apps/repo/src/repo/can.ts:505",
+      system: "apps/repo/src/repo/can.ts:510",
       anchor:
         "function checkEnded(s: CanSubject, ref: string, params: CanParams): void {",
       status: "same",
@@ -1276,7 +1276,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:682",
       check:
         "A ref write must match every ref scope: the direct grant's (unless write comes otherwise), the token's, the agent grant's, and chain ancestors' ref-scoped grants (can.ts:323-342).",
-      system: "apps/repo/src/repo/can.ts:555",
+      system: "apps/repo/src/repo/can.ts:560",
       anchor:
         "function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {",
       status: "different",
@@ -1289,7 +1289,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:697",
       check:
         "refs/heads/gh-readonly-queue/<base>/* is refused when the base has a merge queue.",
-      system: "apps/repo/src/repo/can.ts:646",
+      system: "apps/repo/src/repo/can.ts:652",
       anchor: "if (queueOwns(rules, ref))",
       status: "same",
       how: "",
@@ -1301,7 +1301,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:704",
       check:
         "Branch protection on writes: a locked branch refuses all; deletion only if allowed; PR-required refuses direct pushes except bypass logins, bypass teams, or admins when not enforced.",
-      system: "apps/repo/src/repo/can.ts:654",
+      system: "apps/repo/src/repo/can.ts:660",
       anchor: "const p = mostSpecific(ref, rules);",
       status: "same",
       how: "",
@@ -1313,7 +1313,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:397",
       check:
         "Path-limited writers must change only paths inside every path scope, failing closed when the change list was capped; on the default branch .githost/register.ts is admin-only unless a grant names it (can.ts:432-450).",
-      system: "apps/repo/src/repo/path-gate.ts:35",
+      system: "apps/repo/src/repo/path-gate.ts:65",
       anchor: "function pathsAllowed(",
       status: "same",
       how: "",
@@ -5648,7 +5648,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:154",
       check:
         "A base whose rule has lock_branch blocks every merge (unskippable blocker) on PUT /merge, auto-merge and the queue.",
-      system: "apps/repo/src/repo/can.ts:655",
+      system: "apps/repo/src/repo/can.ts:661",
       anchor: "if (p === null) return null;",
       status: "same",
       how: "",
@@ -6179,7 +6179,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:697",
       check:
         "Writes to refs/heads/gh-readonly-queue/<base>/* for a base with a merge queue are refused (the queue's own refs).",
-      system: "apps/repo/src/repo/can.ts:646",
+      system: "apps/repo/src/repo/can.ts:652",
       anchor: "if (queueOwns(rules, ref))",
       status: "same",
       how: "",
@@ -7074,7 +7074,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:244",
       check:
         "Collab writes on the legacy mount ask the owner's view fresh (Want.write), so a revoked role stops writes at once.",
-      system: "apps/repo/src/repo/can.ts:304",
+      system: "apps/repo/src/repo/can.ts:309",
       anchor: "read ? base.grantVersion : undefined,",
       status: "same",
       how: "",
@@ -7244,7 +7244,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:273",
       check:
         "An agent's role is capped by the lowest role of its chain (creator and theirs) on the repository, and a stopped agent (creator left the org) is refused (roleOf/chainCap; can.ts:601).",
-      system: "apps/repo/src/repo/can.ts:309",
+      system: "apps/repo/src/repo/can.ts:314",
       anchor: "rank(reach.role) > rank(floor) ? reach.role : floor",
       status: "different",
       how: "The owner's Tenant answers the role already lowered over the agent and every chain link (can.ts:239-247, reachOf asked with the chain); as strong provided the Tenant's /reach/role computes the cap (plat-git's slice).",
@@ -7329,7 +7329,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:682",
       check:
         "pulls:review and pulls:merge with a base ref are refused 403 when the ref is outside any ref scope: a collaborator grant's (when no other source gives write), the token's, the agent grant's, and each chain ancestor's ref-scoped grant (refScopes, can.ts:323).",
-      system: "apps/repo/src/repo/can.ts:631",
+      system: "apps/repo/src/repo/can.ts:637",
       anchor:
         "const outside = refScopes(f, ended).find((scope) => !matchesAny(ref, scope));",
       status: "different",
@@ -7342,7 +7342,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:236",
       check:
         "A job token (GITHUB_TOKEN) holds write only on its own repository, capped by its permissions, for collab actions.",
-      system: "apps/repo/src/repo/can.ts:232",
+      system: "apps/repo/src/repo/can.ts:237",
       anchor: 'if (c?.kind === "job")',
       status: "different",
       how: "Write only while its run's attempt is live (can.ts:188-195) and capped by the job's perms (can.ts:687); stronger.",
@@ -7354,7 +7354,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:413",
       check:
         "A path-limited writer's server-side commit (project creation, conversation/record file commits) fails closed when the changed-path list is incomplete.",
-      system: "apps/repo/src/repo/path-gate.ts:52",
+      system: "apps/repo/src/repo/path-gate.ts:85",
       anchor: "if (!complete)",
       status: "same",
       how: "",
@@ -7366,7 +7366,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:441",
       check:
         "On the default branch, a non-admin's server-side commit (projects, conversation files) may not change .githost/register.ts unless path-limited by a grant naming it.",
-      system: "apps/repo/src/repo/path-gate.ts:122",
+      system: "apps/repo/src/repo/path-gate.ts:152",
       anchor: "toDefault(ref) &&",
       status: "different",
       how: "Same refusal; it also lets through a writer whose own grant names .githost/ (grantsHooks from the Tenant, path-gate.ts:102), which main's path-limited case also allowed. As strong.",
@@ -7378,7 +7378,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:358",
       check:
         "Path scopes for server-side commits come from the direct grant (when no other source gives write), the token, the agent grant, and each chain ancestor's path grant.",
-      system: "apps/repo/src/repo/can.ts:566",
+      system: "apps/repo/src/repo/can.ts:571",
       anchor: "function pathScopes(f: CanFacts): PathScope[] {",
       status: "different",
       how: "Token's and agent grant's paths directly; grant and chain paths from the Tenant's answer (reach.paths). As strong provided the Tenant includes them.",

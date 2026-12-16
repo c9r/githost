@@ -824,7 +824,16 @@ describe("RepoService POST /git/receive", () => {
 
   it("takes a push as a CI job's own seal while its job runs, by its permissions, and not once a re-run replaces it", async () => {
     const r = await repository("private");
-    const { engine } = fakeEngine((h) => stored(h));
+    // The engine's answer for each branch: `plants` adds a workflow.
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside: h.commands.map(({ ref }) =>
+          ref === "refs/heads/plants" || ref === "refs/tags/v1"
+            ? { ref, outside: [".github/workflows/new.yml"], count: 1 }
+            : { ref },
+        ),
+      }),
+    );
     const actor: Repo.Actor = { accountId: OWNER_ID, ownerId: null };
     const { runId, write, read } = await sql(r.repoId, (s) => {
       const { workflowId } = CiRunsSql.registerWorkflow(
@@ -903,11 +912,15 @@ describe("RepoService POST /git/receive", () => {
           }),
         },
       });
-    const send = async (claim: string, ref: string): Promise<unknown> => {
+    const send = async (
+      claim: string,
+      ref: string,
+      to = A,
+    ): Promise<unknown> => {
       const { body } = frame(
         {
           repo: { owner: "acme", name: r.name },
-          commands: [{ ref, old: ZERO_OID, new: A }],
+          commands: [{ ref, old: ZERO_OID, new: to }],
           declared: 2048,
           options: {
             atomic: false,
@@ -942,6 +955,28 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
+    // As on GitHub, whatever its permissions, it can't create or change a workflow.
+    expect(calls[0]?.head.pathGrant).toEqual({
+      s: [],
+      n: [".github/workflows/", ".githost/register.ts"],
+    });
+    expect(await send(writer, "refs/heads/plants", B)).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          {
+            ref: "refs/heads/plants",
+            error:
+              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/register.ts; this changes .github/workflows/new.yml",
+          },
+        ],
+      },
+    });
+    // A release job on an old branch tags the commit it runs on, whatever main's workflows are now: the
+    // commit was accepted here, so nothing in it is the job's.
+    expect(await send(writer, "refs/tags/v1")).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/tags/v1", ok: true }] },
+    });
     // A job has no ended work of its own: refs/heads/ended/* isn't its to write.
     expect(
       await send(writer, "refs/heads/ended/builder-7/20261213T2315Z"),
