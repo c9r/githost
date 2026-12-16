@@ -186,6 +186,25 @@ describe("merge: the gate", () => {
     expect(g.blockers).toEqual([]);
   });
 
+  it("hands a review count's blocker the approvals it counted, each with who delegated it", () => {
+    const g = evaluate({
+      ...base,
+      protection: protectedBy({
+        ...Protection.MIGRATED,
+        reviews: {
+          ...(Protection.MIGRATED.reviews ?? never()),
+          count: 3,
+        },
+      }),
+      verdicts: [{ ...approved(OTHER), delegatedBy: [OWNER] }, approved(OWNER)],
+    });
+    const need = g.blockers.find((b) => b.reason === "approval required");
+    expect(need?.counted).toEqual([
+      { by: OWNER, delegatedBy: [] },
+      { by: OTHER, delegatedBy: [OWNER] },
+    ]);
+  });
+
   describe("counts an agent nobody gave a role as the agent above it that was given one", () => {
     const LEAD = 2 ** 40 + 1;
     const WORKER = LEAD + 1;

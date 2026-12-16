@@ -4,8 +4,9 @@
 // check), so it costs no subrequests and runs as a dry run on every page read, and again inside
 // MergePath's transaction before the ref moves. Ported from the gateway's pulls/gate.ts.
 //
-// Not yet ported: approvals given under delegation (the decisions aspect's), which waits on its
-// aspect. The required check source (a context githost's runner must produce) is read by
+// An approval given through a decision counts as its decider's, and a review count's blocker hands
+// the front the approvals it counted, with who delegated each, by id: the front names them in its
+// hint ("ana (delegated by lee)"), since the Repo keeps no logins. The required check source (a context githost's runner must produce) is read by
 // CiSql.checkStates: a report of such a context is "reported", and blocks as required_check_source.
 import type * as Protection from "../protection/protection.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -24,6 +25,8 @@ interface Verdict {
   readonly state: string;
   readonly revision: number;
   readonly teams: readonly number[];
+  /** Who delegated the decision this review answered, in order; empty when given directly. */
+  readonly delegatedBy?: readonly Repo.AccountId[];
 }
 
 /** Everything the gate decides from. */
@@ -266,6 +269,15 @@ function evaluate(input: GateInput): Merge.Gate {
   const approvals = [
     ...new Map(counted.map((v) => [sideOf(v), v.authorId])).values(),
   ].sort((a, b) => a - b);
+  // Whom the counted approvals are by, one per side, with their chains: a front names them.
+  const countedBy: Merge.CountedApproval[] = [
+    ...new Map(
+      counted.map((v) => [
+        sideOf(v),
+        { by: v.authorId, delegatedBy: v.delegatedBy ?? [] },
+      ]),
+    ).values(),
+  ].sort((a, b) => a.by - b.by);
   const sides = new Map<Repo.AccountId, { login: string; n: number }>();
   for (const v of fresh) {
     const side = sideOf(v);
@@ -307,6 +319,7 @@ function evaluate(input: GateInput): Merge.Gate {
         reason: "approval required",
         hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pull.runPeople.length === 0 ? "" : " other than the people the workflow run that opened it acts for"}${lastPushed ? " other than its last pusher" : ""}${countedHint(sides, authors, pushers)}${forAuthor === 0 ? "" : `. ${String(forAuthor)} ${plural(forAuthor, "approval is by an agent", "approvals are by agents")} acting for the author, which ${plural(forAuthor, "doesn't", "don't")} count`}`,
         scope: "pull",
+        ...(countedBy.length === 0 ? {} : { counted: countedBy }),
       });
     }
     if (reviews.codeOwners) {

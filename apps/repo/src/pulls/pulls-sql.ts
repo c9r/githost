@@ -1363,6 +1363,7 @@ function selectVerdicts(
   readonly state: string;
   readonly revision: number;
   readonly teams: readonly number[];
+  readonly delegatedBy: readonly number[];
 }[] {
   return sql
     .exec<{
@@ -1374,6 +1375,7 @@ function selectVerdicts(
       state: string;
       revision: number;
       teams: string;
+      delegatedBy: string;
     }>(
       "SELECT r.author_id AS authorId, r.author_owner_id AS authorOwnerId, a.chain AS authorChain, " +
         "a.role_from AS roleFrom, a.role_from_login AS roleFromLogin, r.state, r.revision, r.teams " +
@@ -1392,6 +1394,7 @@ function selectVerdicts(
           ? null
           : { accountId: roleFrom, login: roleFromLogin ?? "" },
       teams: numbersIn(r.teams),
+      delegatedBy: numbersIn(r.delegatedBy),
     }));
 }
 
