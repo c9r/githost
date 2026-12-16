@@ -1209,4 +1209,86 @@ describe("handing an agent on", () => {
       ),
     ).toBe(1);
   });
+
+  const grantOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectGrant(c.sql, id));
+  /** Write on 501's contents alone. */
+  const WRITER: Agents.Grant = {
+    ...GRANT,
+    scopes: { contents: "write" },
+    repos: [501],
+  };
+
+  it("holds a report to the grant of the one it's handed to before that one answers for it", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT),
+      ),
+    );
+    // The second may only read 501; the worker writes it.
+    const second = madeOf(await makes(lead, body("second", READ)));
+    const worker = madeOf(await makes(lead, body("worker", WRITER)));
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    expect(
+      (await within(lead.id, (c) => TreeSql.selectMove(c.sql, worker.id)))
+        ?.grant,
+    ).toEqual(READ);
+    // Only the lead's queue runs: the second hasn't told the worker its grant on arrival.
+    for (let i = 0; i < 4; i++)
+      if (!(await runDurableObjectAlarm(stub(lead.id)))) break;
+    expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
+    expect((await grantOf(worker.id))?.grant).toEqual({
+      ...WRITER,
+      scopes: { contents: "read" },
+    });
+    // Told by the lead, at the lead's own version: only its creator then is heard.
+    const leadVersion = (await grantOf(lead.id))?.version;
+    expect(
+      await within(worker.id, (c) => TreeSql.selectHeard(c.sql, lead.id)),
+    ).toBe(leadVersion);
+    expect(
+      await within(lead.id, (c) => TreeSql.selectMove(c.sql, worker.id)),
+    ).toBeUndefined();
+    expect(await childrenOf(second.id)).toEqual([worker.id]);
+  });
+
+  it("a move tried again after its report was rechained finishes without narrowing it again", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT),
+      ),
+    );
+    const second = madeOf(await makes(lead, body("second", READ)));
+    const worker = madeOf(await makes(lead, body("worker", WRITER)));
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    // As if a step narrowed it and rechained it, and failed before the second heard it arrived.
+    await within(lead.id, (c) => TreeSql.markNarrowed(c.sql, worker.id));
+    await within(worker.id, (c) =>
+      AgentsSql.rechain(c.sql, worker.id, lead.id, {
+        creatorId: second.id,
+        chain: [second.id, lead.id, ACCOUNTS.person],
+      }),
+    );
+    await settle([lead, second, worker]);
+    expect(
+      await within(lead.id, (c) => TreeSql.selectMove(c.sql, worker.id)),
+    ).toBeUndefined();
+    expect(await childrenOf(lead.id)).toEqual([second.id]);
+    expect(await childrenOf(second.id)).toEqual([worker.id]);
+    // The second told it its grant on arrival.
+    expect((await grantOf(worker.id))?.grant).toEqual({
+      ...WRITER,
+      scopes: { contents: "read" },
+    });
+  });
 });

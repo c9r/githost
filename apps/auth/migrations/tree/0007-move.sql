@@ -10,7 +10,12 @@ CREATE TABLE TreeMove (
   kind TEXT NOT NULL CHECK (kind IN ('reassigned', 'passed')),
   -- Who moved it: who reassigned it, or who stopped this agent.
   byId INTEGER,
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  -- A reassign's: the grant toId held when it was asked (JSON; NULL: none, which bounds nothing), which
+  -- the child is narrowed to while this account is still its creator, before it's rechained; narrowed
+  -- once that's done, so a step tried again after the rechain doesn't ask again.
+  "grant" TEXT,
+  narrowed INTEGER NOT NULL DEFAULT 0 CHECK (narrowed IN (0, 1))
 ) STRICT;
 
 -- This agent was stopped: its children past passAfter (NULL when none runs) are still to be passed up

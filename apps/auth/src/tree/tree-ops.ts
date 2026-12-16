@@ -51,7 +51,10 @@ import * as TreeSql from "./tree-sql.ts";
 
 /** Children revoked per tree/step: with the listing's call, its cost fits any invocation's budget. */
 const CASCADE_PAGE = 8;
-/** Children moved per tree/step, up on a retirement or by a TreeMove: each is three calls (moveChild). */
+/**
+ * Children moved per tree/step, up on a retirement or by a TreeMove: each is three calls (moveChild),
+ * and a reassign's one more first (narrowAhead).
+ */
 const MOVE_PAGE = 2;
 /** Children told a new chain, or a narrower grant, per tree/step: one call each. */
 const RECHAIN_PAGE = 8;
@@ -59,12 +62,19 @@ const RECHAIN_PAGE = 8;
 const HAND_PAGE = 7;
 /**
  * What one tree/step may call: the listing and a retired agent's Inbox (2) and one page of work, whichever runs: a revoke's
- * children (CASCADE_PAGE), pending moves (3 × MOVE_PAGE; a stop's page of them is written locally first), a retirement's
+ * children (CASCADE_PAGE), pending moves (4 × MOVE_PAGE; a stop's page of them is written locally first), a retirement's
  * return and children (1 + 3 × MOVE_PAGE) or its repositories (1 + HAND_PAGE), or children told a new chain or a
  * narrower grant (RECHAIN_PAGE).
  */
 const STEP_COST =
-  2 + Math.max(CASCADE_PAGE, 1 + 3 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
+  2 +
+  Math.max(
+    CASCADE_PAGE,
+    4 * MOVE_PAGE,
+    1 + 3 * MOVE_PAGE,
+    1 + HAND_PAGE,
+    RECHAIN_PAGE,
+  );
 /** A failed step tries again after this, doubling up to the cap. */
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 5 * 60_000;
@@ -646,11 +656,10 @@ function samePending(
 /**
  * POST /tree/children/:id/reassign: this account hands `childId`, one of the agents it made, to `to`,
  * another, which then answers for it (fund, set its budget, steer, stop, revoke) and heads its chain.
- * Its allotment goes with it: this account's row for it moves onto its row for `to`, so neither its
- * total allotted nor its headroom changes, and `to`'s budget and allotted both grow by it when it
- * arrives. Checked here, then each one's profile (2, anonymous): the child not retired, `to` live.
- * One transaction writes the TreeMove and the budget's change, and the saga carries it out (202). A
- * repeat while it's moving answers the same. Bound 3, with the standing check (1).
+ * Money of its own goes with it; with none, it spends from `to`'s budget once it arrives. Checked here, then each one's profile (2, anonymous): the child not retired, `to` live;
+ * and `to`'s grant (1), which the child is narrowed to before `to` is its creator (movePage). One
+ * transaction writes the TreeMove, and the saga carries it out (202). A
+ * repeat while it's moving answers the same. Bound 4, with the standing check (1).
  */
 async function reassign(
   access: Account.ContextAccess,
@@ -669,9 +678,10 @@ async function reassign(
     AccountDomain: context.env.AccountDomain,
     token: undefined,
   };
-  const [child, to] = await Promise.all([
+  const [child, to, held] = await Promise.all([
     AccountClient.getAccount(anonymous, { accountId: childId }),
     AccountClient.getAccount(anonymous, { accountId: body.to }),
+    AgentsOps.grantAt(access, body.to),
   ]);
   if (child.retiredAt !== null)
     throw conflict("retired", "That agent is retired: it answers to no one");
@@ -693,6 +703,7 @@ async function reassign(
       kind: "reassigned",
       byId: by,
       at: now,
+      grant: held.grant,
     });
     queueStep(context, now);
     return answer;
@@ -1095,8 +1106,64 @@ const retireMove = (tree: AgentsSql.Tree, childId: number): ChildMove => ({
   chain: tree.chain,
 });
 
+/** A pending move as moveChild carries it out, with the numbers written when it started. */
+function pendingMove(context: Account.Context, m: TreeSql.Move): ChildMove {
+  const from = context.entity.accountId;
+  return {
+    childId: m.childId,
+    toId: m.toId,
+    chain: m.chain,
+    moved: { from, allotted: m.allotted, back: m.back, kind: m.kind },
+  };
+}
+
 /**
- * Carry out a page of pending moves (up to MOVE_PAGE, 3 calls each), each with the numbers written
+ * A reassigned child is held to the grant of the agent it goes to before that one is its creator
+ * (1): this account, its creator still, tells it that grant on this account's own grant's version,
+ * which the child takes as the newest it has heard from it. Recorded once done, so a step tried again
+ * after the rechain, which the child would refuse then, doesn't ask again. A pass up needs none: the
+ * new creator's grant covers its own. "failed" to try again; "refused" for good.
+ */
+async function narrowAhead(
+  context: Account.Context,
+  move: TreeSql.Move,
+  rid: string,
+): Promise<"held" | "failed" | "refused"> {
+  if (move.kind !== "reassigned" || move.grant === null || move.narrowed)
+    return "held";
+  const { sql, env, entity } = context;
+  try {
+    const token = await claimFor(
+      context,
+      "tree",
+      "auth",
+      entity.accountId,
+      rid,
+    );
+    await AgentsClient.narrowAgent(
+      { AccountDomain: env.AccountDomain, token },
+      { accountId: move.childId },
+      {
+        grant: move.grant,
+        version: AgentsSql.selectGrant(sql, entity.accountId)?.version ?? 0,
+      },
+    );
+  } catch (error) {
+    console.error(
+      "tree/step: narrowing child before its move",
+      move.childId,
+      error,
+    );
+    return isFinal(error) ? "refused" : "failed";
+  }
+  context.storage.transactionSync(() =>
+    TreeSql.markNarrowed(sql, move.childId),
+  );
+  return "held";
+}
+
+/**
+ * Carry out a page of pending moves (up to MOVE_PAGE, 4 calls each), each with the numbers written
  * when it started: one done, or refused for good, leaves this account's children, with its TreeMove.
  * True after a failure.
  */
@@ -1104,26 +1171,14 @@ async function movePage(
   context: Account.Context,
   rid: string,
 ): Promise<boolean> {
-  const { sql, entity } = context;
+  const { sql } = context;
   const moves = TreeSql.pageMoves(sql, MOVE_PAGE);
   const done = await Promise.all(
-    moves.map((m) =>
-      moveChild(
-        context,
-        {
-          childId: m.childId,
-          toId: m.toId,
-          chain: m.chain,
-          moved: {
-            from: entity.accountId,
-            allotted: m.allotted,
-            back: m.back,
-            kind: m.kind,
-          },
-        },
-        rid,
-      ),
-    ),
+    moves.map(async (m) => {
+      const ahead = await narrowAhead(context, m, rid);
+      if (ahead !== "held") return ahead === "refused";
+      return await moveChild(context, pendingMove(context, m), rid);
+    }),
   );
   context.storage.transactionSync(() => {
     for (const [i, m] of moves.entries())
@@ -1186,6 +1241,8 @@ function passPage(context: Account.Context, now: number): void {
         kind: "passed",
         byId: passBy,
         at: now,
+        // Its creator's grant covers its own already.
+        grant: null,
       });
     }
     TreeSql.advancePass(sql, children.at(-1) ?? passAfter, false);

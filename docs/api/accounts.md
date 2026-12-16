@@ -268,7 +268,8 @@ it; `409` for a retired agent. At most 7 subrequests.
 An agent hands one of the agents it made to another it made with MCP's `reassign`
 ([Supervising](mcp.md#supervising-your-reports)); its owner, or an owner of its org, may do it for it.
 The agent handed on then has the other as its creator, which heads its chain and may fund, steer,
-stop, retire and revoke it, and the chains below it follow within seconds. Its budget goes with it:
+stop, retire and revoke it, and the chains below it follow within seconds. It keeps only what the new
+creator's grant allows, narrowed to it before it changes hands. Its budget goes with it:
 what the hander allotted it moves onto what it allotted the new creator, so the hander's headroom
 doesn't change, and the new creator's budget and `allotted` both grow by it. Only direct reports, both
 of them; `404` for one it didn't make, `422` for a `to` it didn't make, the same agent, or a chain

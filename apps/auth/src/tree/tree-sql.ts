@@ -9,7 +9,7 @@ import migration0004 from "../../migrations/tree/0004-rechain.sql";
 import migration0005 from "../../migrations/tree/0005-narrow.sql";
 import migration0006 from "../../migrations/tree/0006-heard.sql";
 import migration0007 from "../../migrations/tree/0007-move.sql";
-import type * as Agents from "../agents/agents.ts";
+import * as Agents from "../agents/agents.ts";
 
 /** The tree aspect's migrations, spread into the Domain's list. Append only. */
 const treeMigrations: readonly Migration[] = [
@@ -407,6 +407,10 @@ interface TreeMove {
   readonly kind: Agents.MoveKind;
   readonly byId: number | null;
   readonly at: number;
+  /** A reassign's: the grant `toId` held when it was asked; null: none, which bounds nothing. */
+  readonly grant: Agents.Grant | null;
+  /** The child was narrowed to `grant` while this account was still its creator. */
+  readonly narrowed: boolean;
 }
 
 type MoveRow = {
@@ -416,9 +420,12 @@ type MoveRow = {
   kind: Agents.MoveKind;
   byId: number | null;
   at: number;
+  grant: string | null;
+  narrowed: number;
 };
 
-const MOVE_COLUMNS = "childId, toId, chain, allotted, back, kind, byId, at";
+const MOVE_COLUMNS =
+  'childId, toId, chain, allotted, back, kind, byId, at, "grant", narrowed';
 
 function fromMoveRow(row: MoveRow): TreeMove {
   const value: unknown = JSON.parse(row.chain);
@@ -426,23 +433,32 @@ function fromMoveRow(row: MoveRow): TreeMove {
   const chain = list.filter((v): v is number => typeof v === "number");
   if (chain.length === 0 || chain.length !== list.length)
     throw new Error("TreeMove: malformed chain");
-  return { ...row, chain };
+  return {
+    ...row,
+    chain,
+    grant: row.grant === null ? null : Agents.decodeGrant(row.grant),
+    narrowed: row.narrowed === 1,
+  };
 }
 
-/** Write a child's move; false when one is pending for it already (that one stands). */
-function insertMove(sql: SqlStorage, move: TreeMove): boolean {
+/** Write a child's move, not narrowed yet; false when one is pending for it already (that one stands). */
+function insertMove(
+  sql: SqlStorage,
+  move: Omit<TreeMove, "narrowed">,
+): boolean {
   return (
     sql
       .exec(
         "INSERT INTO TreeMove (" +
           MOVE_COLUMNS +
-          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (childId) DO NOTHING RETURNING childId",
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT (childId) DO NOTHING RETURNING childId",
         move.childId,
         move.toId,
         JSON.stringify(move.chain),
         move.kind,
         move.byId,
         move.at,
+        move.grant === null ? null : JSON.stringify(move.grant),
       )
       .toArray().length > 0
   );
@@ -468,6 +484,16 @@ function pageMoves(sql: SqlStorage, limit: number): TreeMove[] {
     )
     .toArray()
     .map(fromMoveRow);
+}
+
+/** The reassigned child was narrowed to its new creator's grant: not asked again. */
+function markNarrowed(sql: SqlStorage, childId: number): void {
+  sql
+    .exec(
+      "UPDATE TreeMove SET narrowed = 1 WHERE childId = ? RETURNING childId",
+      childId,
+    )
+    .toArray();
 }
 
 /** Whether any move is pending. */
@@ -565,6 +591,7 @@ export {
   hasChild,
   hasMoves,
   insertMove,
+  markNarrowed,
   pageMoves,
   rewindPass,
   selectMove,

@@ -1855,6 +1855,7 @@ export {
   parseAgentCreateBody,
   resolveAgent,
   getGrant,
+  grantAt,
   getTree,
   parseGrant,
   parseGrantBody,
