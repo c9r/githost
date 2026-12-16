@@ -8757,8 +8757,8 @@ try {
       const answering = await get(askPage);
       expect(
         answering.status === 200 &&
-          text(answering.html).includes(
-            "asks to use it at api.cloudflare.com.example.net; this key is for api.cloudflare.com",
+          /asks to use it at api\.cloudflare\.com\.example\.net ?; this key is for api\.cloudflare\.com\b/.test(
+            text(answering.html),
           ) &&
           /id="key-hosts"[^>]*(value="api\.cloudflare\.com"|>api\.cloudflare\.com<)/.test(
             answering.html,
