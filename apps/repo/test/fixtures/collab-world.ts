@@ -3,6 +3,7 @@
 // neighbors need (queue, events, issues, pulls, merge, merge queue, decisions, protection, ci, refs, …),
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
+import * as ObjectsSql from "../../src/objects/objects-sql.ts";
 import * as PushHooksSql from "../../src/pushhooks/pushhooks-sql.ts";
 import { runInDurableObject } from "cloudflare:test";
 import * as ForksSql from "../../src/forks/forks-sql.ts";
@@ -13,6 +14,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../../src/webhooks/webhooks-sql.ts";
 import * as EventsSql from "../../src/events/events-sql.ts";
@@ -107,8 +109,10 @@ const ports: Repo.Ports = {
         warnings: [],
       }),
     teamIds: () => Promise.resolve([]),
-    expandTeams: () => Promise.resolve([]),
+    expandTeams: () => Promise.resolve({ members: [], next: null }),
+    owns: async () => false,
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
+    audit: () => Promise.resolve(),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
   engine: noEngine,
@@ -145,6 +149,7 @@ async function withCollab<T>(
     (_instance: RepoDomain, state: DurableObjectState) => {
       applyAspectMigrations(state.storage, [
         ...QueueSql.migrations,
+        ...AuditSql.migrations,
         ...EventsSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
@@ -164,6 +169,7 @@ async function withCollab<T>(
         ...OverlapSql.migrations,
         ...ForksSql.migrations,
         ...PushHooksSql.migrations,
+        ...ObjectsSql.migrations,
         ...RetentionSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.

@@ -29,6 +29,12 @@ export type ChangeFacts =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  /** A merge the agent had arranged here was put down when `by` stopped it. */
+  | {
+      readonly kind: "merge_off";
+      readonly what: "auto_merge" | "queue";
+      readonly by: string;
+    }
   /** A connected app recorded this answer as you. */
   | { readonly kind: "answered"; readonly to: string }
   /** The app it was done through. */
@@ -285,6 +291,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
     repository: null,
     people: s.people,
   });
+  const retired =
+    t.retiredMentionId === null ? undefined : s.people(t.retiredMentionId);
   return {
     thread: String(t.threadId),
     reason: t.reason,
@@ -304,6 +312,10 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
         : words === ""
           ? t.reason.replace(/_/g, " ")
           : words + (by.length === 0 ? "" : " by " + by.join(", ")),
+    /** Meant for this agent, retired since: you're its nearest active ancestor. */
+    ...(retired === undefined
+      ? {}
+      : { retired_mention: { login: retired.login } }),
     /** How its commenter asked to be heard: `now`, or `send`, at the agent's next pause. */
     ...(t.reach === null ? {} : { reach: t.reach }),
     ...(t.watch === null
@@ -327,6 +339,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
+                  /** An agent of another owner, who shares a repository with it. */
+                  ...(t.relation === "reader" ? { other_owner: true } : {}),
                 },
               }),
           text: t.text,
@@ -650,6 +664,10 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "new feedback";
+    case "merge_off":
+      return c.what === "auto_merge"
+        ? "auto-merge turned off when " + c.by + " stopped you"
+        : "out of the merge queue when " + c.by + " stopped you";
     case "answered":
       return undefined;
     case "through":

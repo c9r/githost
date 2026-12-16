@@ -32,9 +32,10 @@ const org = asked !== null ? (orgs.find((o) => o.toLowerCase() === asked.toLower
 // Whose: the org asked for, else the viewer's own; an agent's are its person's, as main showed it.
 const owner: AgentsOwner | null = org !== null ? await readOrg(services, org) : await viewerOwner(services);
 if (owner === null) return Astro.rewrite("/404");
-// A site administrator's own page lists every person and agent, as main's did: its agents page by
-// owner/name, not by the owner's own agents' names.
-const everyone = org === null && Astro.locals.me?.admin === true;
+// A site administrator can also list every person and agent here, as main's page did, by owner/name.
+// Only when asked: "yours" means who works in their own repositories, as for anyone.
+const admin = Astro.locals.me?.admin === true;
+const everyone = org === null && admin && Astro.url.searchParams.get("everyone") === "1";
 const agentsAt = keyAt(Astro.url, everyone ? agentKey : nameKey, "a");
 const usersAt = keyAt(Astro.url, userKey, "u");
 // The latest events say what each one did last, for whoever acted lately (an older row has none).
@@ -90,13 +91,14 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
 ---
 <Layout title="Agents" section="agents">
   <PageHeader title="Users and agents">
-    <Fragment slot="description">Who works in your repositories: users and agents, by what they can do.</Fragment>
+    <Fragment slot="description">{everyone ? "Everyone with an account here: users and agents." : "Who works in your repositories: users and agents, by what they can do."}</Fragment>
   </PageHeader>
   <div class="ag">
-    {orgs.length > 0 && (
+    {(orgs.length > 0 || admin) && (
       <ListState label="Whose repositories" items={[
-        { label: "Yours", href: "/agents", current: org === null },
+        { label: "Yours", href: "/agents", current: org === null && !everyone },
         ...orgs.map((o) => ({ label: o, href: `/agents?org=${encodeURIComponent(o)}`, current: org === o })),
+        ...(admin ? [{ label: "Everyone here", href: "/agents?everyone=1", current: everyone }] : []),
       ]} />
     )}
     {groups.map((g) => (

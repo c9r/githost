@@ -1,6 +1,7 @@
 // The ci aspect's dispatches (migrations/ci/0003-dispatches.sql). Only this module writes them. Every
 // read is a primary-key lookup or one range of ci_dispatches_due, bounded by its LIMIT.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import * as Reach from "../tenant/reach/reach.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 
 /** A recorded error's most characters. */
@@ -8,11 +9,13 @@ const MAX_ERROR = 500;
 
 const COLUMNS =
   "dispatch_id AS dispatchId, event_id AS eventId, body, actor_id AS actorId, " +
-  "actor_owner_id AS actorOwnerId, state, tries, " +
   "next_at AS nextAt, sent_at AS sentAt, error, created_at AS createdAt";
 
 function fromDispatchRow(r: Dispatch.Row): Dispatch.Val {
-  return { ...r, body: JSON.parse(r.body) as Dispatch.Body };
+  return {
+    ...r,
+    body: JSON.parse(r.body) as Dispatch.Body,
+  };
 }
 
 /** Where the merge queue keeps its groups' refs: a dispatch there runs for a group. */
@@ -69,13 +72,14 @@ function insertDispatch(
 ): boolean {
   return (
     sql.exec(
-      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, rerun_of, group_ref, " +
-        "state, tries, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, standing, rerun_of, group_ref, " +
+        "ON CONFLICT (event_id) DO NOTHING",
       d.dispatchId,
       d.eventId,
       JSON.stringify(d.body),
       d.actorId,
       d.actorOwnerId,
+      d.standing,
       d.body.rerun?.runId ?? null,
       isGroupRef(d.body.ref) ? d.body.ref : null,
       due,
@@ -399,6 +403,25 @@ function firstDispatchOf(
   return row === undefined ? undefined : fromDispatchRow(row);
 }
 
+/** The dispatch that registered attempt `attempt` of run `runId`: two index seeks. */
+function selectRegistering(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): Dispatch.Val | undefined {
+  const row = sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches WHERE dispatch_id = (SELECT dispatch_id FROM ci_registrations " +
+        "WHERE run_id = ? AND attempt = ? ORDER BY created_at LIMIT 1)",
+      runId,
+      attempt,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromDispatchRow(row);
+}
+
 /**
  * Run `runId`'s re-run dispatch that hasn't registered yet, made since the run's last registration
  * (pending, sent and not yet registered, or ended without registering: refused or failed), or
@@ -482,5 +505,6 @@ export {
   countInFlight,
   insertRegistration,
   firstDispatchOf,
+  selectRegistering,
   rerunWaiting,
 };

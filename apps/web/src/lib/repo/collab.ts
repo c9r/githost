@@ -377,7 +377,11 @@ export function pullOf(
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
     assignees: i.assignees.map(who),
     requested_reviewers: p.requestedReviewers.map(who),
-    head: { ref: p.head.ref.replace(/^refs\/heads\//, ""), sha: p.head.oid },
+    head: {
+      ref: p.head.ref.replace(/^refs\/heads\//, ""),
+      sha: p.head.oid,
+      fork: p.head.repoId !== p.repoId,
+    },
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
     draft: p.draft,
     merged: p.merged !== null,
@@ -507,6 +511,7 @@ export function timelineIds(w: Issues.TimelineWindow): number[] {
       ...("assignee" in d ? [d.assignee] : []),
       ...("reviewer" in d && d.reviewer !== null ? [d.reviewer] : []),
       ...("handedFrom" in d ? [d.handedFrom.accountId] : []),
+      ...("stopped" in d ? [d.stopped.accountId] : []),
     ];
   });
 }
@@ -640,6 +645,8 @@ export function eventOf(
   };
   const from = (h: { readonly accountId: number } | undefined) =>
     h === undefined ? {} : { handed_from: who(h.accountId) };
+  const stopped = (s: Issues.StoppedAgent | undefined) =>
+    s === undefined ? {} : { stopped: { agent: who(s.accountId), by: s.by } };
   switch (d.event) {
     case "decision":
     case "reviewed":
@@ -688,12 +695,22 @@ export function eventOf(
         ...from(d.handedFrom),
       };
     case "auto_merge_disabled":
-      return { ...base, reason: d.reason, ...from(d.handedFrom) };
+      return {
+        ...base,
+        reason: d.reason,
+        ...from(d.handedFrom),
+        ...stopped(d.stopped),
+      };
     case "auto_merge_enabled":
     case "auto_merge_refused":
       return { ...base, reason: d.reason };
     case "removed_from_merge_queue":
-      return { ...base, reason: d.code, detail: d.detail };
+      return {
+        ...base,
+        reason: d.code,
+        detail: d.detail,
+        ...stopped(d.stopped),
+      };
     default:
       return base;
   }

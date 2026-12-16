@@ -69,7 +69,8 @@ function commentsOf(sql: SqlStorage, row: IssuesSql.IssueRow): number {
 
 /**
  * What `event` changed of its subject for everyone told; null when it's news by itself. `row` is
- * the item as the event left it.
+ * the item as it is now: as the event left it when the event is recorded, and later than that for a
+ * late page of a team's mention (notify-actor.ts), which counts as news by itself.
  */
 function subjectChange(
   sql: SqlStorage,
@@ -137,9 +138,20 @@ function subjectChange(
         ? UNCHANGED
         : facet("reviewed", "", id);
     }
+    case "merge.auto_merge_disabled":
+      return facet("merge_off:auto_merge", "", stoppedBy(p.stopped));
+    case "merge_queue.removed":
+      return facet("merge_off:queue", "", stoppedBy(p.stopped));
     default:
       return null;
   }
+}
+
+/** Who stopped the agent whose merge this put down (`stopped: {by}`), as the event carries it. */
+function stoppedBy(v: unknown): string {
+  const by: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "by") : undefined;
+  return typeof by === "string" ? by : "";
 }
 
 /** A change as an event's payload carries it. */

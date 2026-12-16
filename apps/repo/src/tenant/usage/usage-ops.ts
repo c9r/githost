@@ -12,7 +12,8 @@
 // Recorded for the operator, never limited: engine seconds per push.
 
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, type PlanLimit } from "@githost/lib/http-error";
+import { RESTORE_WINDOW_DAYS } from "@githost/lib/versions";
 import * as UsageSql from "./usage-sql.ts";
 import type * as Usage from "./usage.ts";
 
@@ -52,7 +53,7 @@ const MONTHS = [
   "December",
 ];
 
-/** A repository the refusal may name: its full name now (the directory's) and its stored bytes. */
+/** A repository the refusal may name: its name now, under the account the refusal names, and its stored bytes. */
 interface LargestRepo {
   readonly name: string;
   readonly bytes: number;
@@ -62,6 +63,14 @@ interface LargestRepo {
 interface CiNotice {
   readonly period: string;
   readonly level: 80 | 100;
+}
+
+/** Stored bytes that just crossed a level of the plan, as the notice says them. */
+interface StorageCrossing {
+  readonly level: 80 | 100;
+  readonly used: number;
+  readonly included: number;
+  readonly plan: string;
 }
 
 /** What a CI charge did: the seconds applied (0 for a repeat), and the notice to send, if any. */
@@ -122,7 +131,11 @@ function useWords(use: Usage.Use): string {
   }
 }
 
-/** "free space by deleting … (largest: a/b 600 MB, a/c 300 MB), or upgrade". */
+/**
+ * "free space by deleting … (largest: a/b 600 MB, a/c 300 MB; a deleted one counts until …), or
+ * upgrade". A deleted repository is kept to be restored, and counts while it is, so the words say
+ * what does free its space.
+ */
 function freeSpace(largest: readonly LargestRepo[]): string {
   const big = largest
     .filter((r) => r.bytes > 0)
@@ -130,19 +143,39 @@ function freeSpace(largest: readonly LargestRepo[]): string {
     .slice(0, LARGEST);
   const list =
     big.length > 0
-      ? " (largest: " +
+      ? "largest: " +
         big.map((r) => r.name + " " + formatBytes(r.bytes)).join(", ") +
-        ")"
+        "; "
       : "";
   return (
-    "free space by deleting repositories, releases, artifacts or caches you no longer need" +
+    "free space by deleting releases, artifacts or caches you no longer need, or repositories (" +
     list +
-    ", or upgrade"
+    "a deleted one counts until it's deleted for good, in " +
+    String(RESTORE_WINDOW_DAYS) +
+    " days or when you do it sooner), or upgrade"
   );
 }
 
-function overLimit(message: string): HttpError {
-  return new HttpError({ status: 403, type: "over-limit", message });
+/** The payer's limits when it has some. */
+type Limited = Exclude<Usage.Limits, { readonly unlimited: true }>;
+
+/** 403 `over-limit`: the sentence for people, and the same numbers for a program. */
+function overLimit(
+  limits: Limited,
+  message: string,
+  numbers: Pick<PlanLimit, "code" | "used" | "included" | "refusedAt">,
+): HttpError {
+  return new HttpError({
+    status: 403,
+    type: "over-limit",
+    message,
+    planLimit: {
+      ...numbers,
+      account: limits.account,
+      plan: limits.plan,
+      page: limits.page,
+    },
+  });
 }
 
 function contract(message: string): HttpError {
@@ -207,6 +240,29 @@ function warningsOf(limits: Usage.Limits, m: Meters): Usage.Warning[] {
   return out;
 }
 
+/**
+ * What a push says while the payer's stored bytes are past 80% of its plan; undefined below. What's
+ * reserved is left out: a push of undeclared length holds far more than it stores.
+ */
+function storageNotice(limits: Usage.Limits, used: number): string | undefined {
+  if (limits.unlimited || levelOf(used, limits.storageBytes) === 0)
+    return undefined;
+  return (
+    "storage " +
+    formatBytes(used) +
+    " of " +
+    formatBytes(limits.storageBytes) +
+    " (" +
+    String(pct(used, limits.storageBytes)) +
+    "%) on the " +
+    limits.label +
+    " plan. Over " +
+    formatBytes(refusedAt(limits.storageBytes, limits.grace)) +
+    ", pushes and uploads are refused. Free space or upgrade: " +
+    limits.page
+  );
+}
+
 // ---- reserve and settle ----
 
 function checkReserve(body: Usage.ReserveBody): void {
@@ -238,26 +294,42 @@ function reserve(
       const count = before.repoCount + before.reservedRepos;
       if (count >= limits.repoCount)
         throw overLimit(
-          "This account owns " +
+          limits,
+          limits.account +
+            " owns " +
             String(count) +
             " repositories, as many as the " +
-            limits.plan +
+            limits.label +
             " plan allows. Delete one you no longer need, or upgrade.",
+          {
+            code: "repositories_limit",
+            used: count,
+            included: limits.repoCount,
+            refusedAt: limits.repoCount,
+          },
         );
     }
-    // A create's slot alone takes no storage; anything else is refused once storage is past where
-    // refusing starts, or when its bytes would take it past.
-    if (body.repo !== true || body.bytes > 0) {
+    // A create's slot alone takes no storage, nor does a push that only deletes refs; anything else
+    // is refused once storage is past where refusing starts, or when its bytes would take it past.
+    if (body.deletes !== true && (body.repo !== true || body.bytes > 0)) {
       const used = before.storageBytes + before.reservedBytes;
       const at = refusedAt(limits.storageBytes, limits.grace);
+      const numbers = {
+        code: "storage_limit",
+        used,
+        included: limits.storageBytes,
+        refusedAt: at,
+      } as const;
       if (used >= at)
         throw overLimit(
-          "This account's storage is " +
+          limits,
+          limits.account +
+            "'s storage is " +
             formatBytes(used) +
             " of the " +
             formatBytes(limits.storageBytes) +
             " the " +
-            limits.plan +
+            limits.label +
             " plan includes (" +
             String(pct(used, limits.storageBytes)) +
             "%), past " +
@@ -265,24 +337,29 @@ function reserve(
             ", so pushes and uploads are refused. To push again, " +
             freeSpace(largest) +
             ". Nothing stored has been removed; clones, fetches and the API keep working.",
+          numbers,
         );
       if (used + body.bytes > at)
         throw overLimit(
+          limits,
           "This " +
             useWords(body.use) +
             " would add " +
             formatBytes(body.bytes) +
-            " to this account's " +
+            " to " +
+            limits.account +
+            "'s " +
             formatBytes(used) +
             " of storage, past " +
             formatBytes(at) +
             ", where the " +
-            limits.plan +
+            limits.label +
             " plan (" +
             formatBytes(limits.storageBytes) +
             ") refuses new storage. To store it, " +
             freeSpace(largest) +
             ". Nothing of it was kept.",
+          numbers,
         );
     }
   }
@@ -297,6 +374,7 @@ function reserve(
   return {
     reservationId: "r" + String(held.reservationId),
     warnings: warningsOf(limits, metersOf(sql, now)),
+    notice: storageNotice(limits, before.storageBytes),
   };
 }
 
@@ -321,11 +399,18 @@ function checkSettle(body: Usage.SettleBody): void {
 /**
  * Apply a change to the counters, once by `id`: release the reservation (if any, and still held),
  * add `bytes` to storage and to the repository's, and count or release a repository's slot. With
- * `repos` left out, a reservation that held a slot counts it.
+ * `repos` left out, a reservation that held a slot counts it. A deleted repository's bytes stay
+ * counted, since they're kept for a restore, until it's `gone`: then all it counted is released. Answers the notice to send when the
+ * payer's stored bytes just crossed 80% or 100% of its plan: once a crossing, so again only after
+ * they went back under.
  */
-function settle(sql: SqlStorage, body: Usage.SettleBody, now: number): void {
+function settle(
+  sql: SqlStorage,
+  body: Usage.SettleBody,
+  now: number,
+): StorageCrossing | null {
   checkSettle(body);
-  if (!UsageSql.insertApplied(sql, "settle", body.id, now)) return;
+  if (!UsageSql.insertApplied(sql, "settle", body.id, now)) return null;
   const key =
     body.reservationId === undefined
       ? undefined
@@ -333,9 +418,21 @@ function settle(sql: SqlStorage, body: Usage.SettleBody, now: number): void {
   const held =
     key === undefined ? undefined : UsageSql.deleteReservation(sql, key);
   const repos = body.repos ?? (held !== undefined && held.repo === 1 ? 1 : 0);
-  UsageSql.addTotals(sql, body.bytes, repos);
-  if (repos === -1) UsageSql.deleteRepoBytes(sql, body.repoId);
-  else UsageSql.addRepoBytes(sql, body.repoId, body.bytes);
+  const before = UsageSql.selectTotals(sql).storageBytes;
+  UsageSql.addRepoBytes(sql, body.repoId, body.bytes);
+  const released =
+    body.gone === true ? UsageSql.deleteRepoBytes(sql, body.repoId) : 0;
+  const used = UsageSql.addTotals(
+    sql,
+    body.bytes - released,
+    repos,
+  ).storageBytes;
+  const limits = limitsOf(sql);
+  if (limits.unlimited) return null;
+  const level = levelOf(used, limits.storageBytes);
+  return level !== 0 && level > levelOf(before, limits.storageBytes)
+    ? { level, used, included: limits.storageBytes, plan: limits.label }
+    : null;
 }
 
 /** The payer's largest repositories by stored bytes, for the directory to name. */
@@ -359,19 +456,27 @@ function ciAdmit(
     const at = refusedAt(limits.ciSeconds, limits.grace);
     if (m.ciSeconds >= at)
       throw overLimit(
-        "This account has used " +
+        limits,
+        limits.account +
+          " has used " +
           String(minutes(m.ciSeconds)) +
           " CI minutes in " +
           monthName(m.period) +
           ", past " +
           String(minutes(at)) +
           " (the " +
-          limits.plan +
+          limits.label +
           " plan includes " +
           String(minutes(limits.ciSeconds)) +
           "), so new CI runs are refused until " +
           nextMonthDay(m.period) +
           " (UTC). Upgrade to run sooner. Jobs already running finish; pushes, clones and the API keep working.",
+        {
+          code: "ci_minutes_limit",
+          used: minutes(m.ciSeconds),
+          included: minutes(limits.ciSeconds),
+          refusedAt: minutes(at),
+        },
       );
   }
   return { warnings: warningsOf(limits, m) };
@@ -469,7 +574,7 @@ function prune(sql: SqlStorage, now: number): void {
   UsageSql.pruneCharges(sql, now - KEEP_MS, PRUNE_PAGE);
 }
 
-export type { LargestRepo, CiNotice, CiChargeResult };
+export type { LargestRepo, CiNotice, CiChargeResult, StorageCrossing };
 export {
   USES,
   RESERVATION_TTL_MS,

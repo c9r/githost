@@ -18,9 +18,10 @@ import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as ReplicationTranslate from "../src/replication/replication-translate.ts";
 import { NONE_ADDED } from "../src/replication/replication-translate.ts";
+import { JOB_ID } from "@githost/directory/read";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import * as PullsChecks from "../src/pulls/pulls-checks.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -60,6 +61,7 @@ const base = {
   pull: {
     author: AGENT,
     authorCountsAs: null,
+    runPeople: [],
     baseRef: "main",
     head: B,
     revision: 1,
@@ -68,7 +70,7 @@ const base = {
   tip: A,
   verdicts: [],
   verdictsCut: false,
-  pusher: { accountId: AGENT, countsAs: null },
+  pusher: { accountId: AGENT, countsAs: null, runPeople: [] },
   checks: [],
   unresolvedThreads: 0,
   check: { head: B, tip: A, methods, owners: null, at: T0 },
@@ -142,6 +144,19 @@ describe("merge: the gate", () => {
       who: { acting: acting(OWNER, "admin"), bypass: true },
     });
     expect(strict.blockers.map((b) => b.rule)).toEqual(["unknown"]);
+    // Behind in commits, and not in code: the base gained only issues and comments.
+    const upToDate = {
+      ...base,
+      protection: protectedBy({
+        ...Protection.MIGRATED,
+        reviews: null,
+        checks: { strict: true, contexts: [], runner: [] },
+      }),
+    };
+    expect(evaluate(upToDate).mergeableState).toBe("behind");
+    expect(evaluate({ ...upToDate, hasTipCode: true }).mergeableState).toBe(
+      "clean",
+    );
   });
 
   it("counts neither the author's approval nor its agent's", () => {
@@ -245,7 +260,7 @@ describe("merge: the gate", () => {
     it("holds the last pusher to it", () => {
       const pushed = {
         protection: rule({ lastPush: true }),
-        pusher: { accountId: WORKER, countsAs: lead },
+        pusher: { accountId: WORKER, countsAs: lead, runPeople: [] },
       };
       const g = gate(OTHER, null, [sibling], pushed);
       expect(g.approvals).toEqual([]);
@@ -256,9 +271,81 @@ describe("merge: the gate", () => {
       expect(
         gate(WORKER, lead, [approved(OWNER)], {
           ...pushed,
-          pusher: { accountId: WORKER, countsAs: null },
+          pusher: { accountId: WORKER, countsAs: null, runPeople: [] },
         }).approvals,
       ).toEqual([OWNER]);
+    });
+  });
+
+  describe("what a workflow run wrote", () => {
+    // P pushed the commit the run is for, and Q ran it again: the pull request a job opened, or a
+    // head it pushed, counts as each of theirs.
+    const P = PERSON;
+    const Q = OTHER;
+    const reviews = (over: Partial<Protection.Reviews> = {}) =>
+      protectedBy({
+        ...Protection.MIGRATED,
+        reviews: {
+          count: 1,
+          dismissStale: false,
+          lastPush: false,
+          codeOwners: false,
+          ...over,
+        },
+      });
+    const opened = {
+      ...base.pull,
+      author: JOB_ID,
+      runPeople: [P, Q],
+    };
+
+    it("takes no approval from P, Q, or an agent either owns, and takes anyone else's", () => {
+      const g = evaluate({
+        ...base,
+        protection: reviews(),
+        pull: opened,
+        verdicts: [approved(P), approved(Q), approved(AGENT, P)],
+      });
+      expect(g.approvals).toEqual([]);
+      expect(g.mergeableState).toBe("blocked");
+      expect(
+        g.blockers.find((b) => b.rule === "required_pull_request_reviews")
+          ?.hint,
+      ).toContain(
+        "other than the people the workflow run that opened it acts for",
+      );
+      expect(
+        evaluate({
+          ...base,
+          protection: reviews(),
+          pull: opened,
+          verdicts: [approved(P), approved(OWNER)],
+        }).approvals,
+      ).toEqual([OWNER]);
+    });
+
+    it("holds P and Q as the last pusher when a job pushed someone else's head", () => {
+      const pushed = {
+        ...base,
+        protection: reviews({ lastPush: true }),
+        pull: { ...base.pull, author: OWNER },
+        pusher: { accountId: null, countsAs: null, runPeople: [P, Q] },
+      };
+      expect(
+        evaluate({ ...pushed, verdicts: [approved(P), approved(Q)] }).approvals,
+      ).toEqual([]);
+      expect(
+        evaluate({ ...pushed, verdicts: [approved(P), approved(AGENT)] })
+          .approvals,
+      ).toEqual([AGENT]);
+      // Without the last push held to it, the job's push takes nobody out.
+      expect(
+        evaluate({
+          ...pushed,
+          protection: reviews(),
+          verdicts: [approved(P)],
+        }).approvals,
+      ).toEqual([P]);
     });
   });
 
@@ -437,6 +524,90 @@ describe("merge: the gate", () => {
     ]);
     expect(g.blockers.map((b) => b.rule)).toEqual(["conflict"]);
     expect(g.mergeableState).toBe("dirty");
+  });
+
+  // Each holds an otherwise mergeable pull by itself, and lets it go once it's met.
+  const bare = {
+    ...Protection.MIGRATED,
+    reviews: null,
+    checks: null,
+    conversationResolution: false,
+    mergeQueue: null,
+  } satisfies Protection.Rule;
+  const reasons = (
+    input: Partial<Parameters<typeof evaluate>[0]>,
+    rule: Partial<Protection.Rule>,
+  ) =>
+    evaluate({
+      ...base,
+      ...input,
+      protection: protectedBy({ ...bare, ...rule }),
+    }).blockers.map((b) => b.reason);
+
+  it("blocks on requested changes, even with the approvals the rule asks for", () => {
+    const rule = {
+      reviews: {
+        ...(Protection.MIGRATED.reviews ?? never()),
+        count: 1,
+      },
+    };
+    expect(reasons({ verdicts: [approved(OTHER)] }, rule)).toEqual([]);
+    expect(
+      reasons(
+        {
+          verdicts: [
+            approved(OTHER),
+            { ...approved(OWNER), state: "CHANGES_REQUESTED" },
+          ],
+        },
+        rule,
+      ),
+    ).toEqual(["changes requested"]);
+  });
+
+  it("blocks on unresolved conversations where the rule wants them resolved", () => {
+    const rule = { conversationResolution: true };
+    expect(reasons({ unresolvedThreads: 0 }, rule)).toEqual([]);
+    expect(reasons({ unresolvedThreads: 1 }, rule)).toEqual([
+      "conversations unresolved",
+    ]);
+    expect(reasons({ unresolvedThreads: 1 }, {})).toEqual([]);
+  });
+
+  it("blocks a head behind its base where the rule is strict, and not one that contains it", () => {
+    const strict = { checks: { strict: true, contexts: [], runner: [] } };
+    const ahead: Merge.MethodState = { ...clean, state: "fast-forward" };
+    expect(reasons({}, strict)).toEqual(["behind"]);
+    expect(
+      reasons({}, { checks: { ...strict.checks, strict: false } }),
+    ).toEqual([]);
+    expect(
+      reasons(
+        { check: { ...base.check, methods: { ...methods, merge: ahead } } },
+        strict,
+      ),
+    ).toEqual([]);
+  });
+
+  it("merges nobody's pull past the base's merge queue, and still calls it clean", () => {
+    const gate = evaluate({
+      ...base,
+      protection: protectedBy({
+        ...bare,
+        mergeQueue: {
+          timeout: 60,
+          grouping: "ALLGREEN",
+          maxBuild: 5,
+          maxMerge: 5,
+          minMerge: 1,
+          minWait: 0,
+          method: "MERGE",
+        },
+      }),
+      who: { acting: acting(OTHER, "write"), bypass: false },
+    });
+    expect(gate.blockers.map((b) => b.rule)).toEqual(["merge_queue"]);
+    expect(gate.mergeableState).toBe("clean");
   });
 });
 
@@ -902,7 +1073,7 @@ describe("merge: auto-merge", () => {
   it("reads required checks from ci: absent is pending; a passing check run or status passes it, as on main", async () => {
     const out = await withCollab((access) => {
       const n = openPull(access);
-      ProtectionSql.put(
+      Rules.put(
         access.context.sql,
         "main",
         {
@@ -1035,7 +1206,7 @@ describe("merge: auto-merge", () => {
       const n = openPull(access);
       const { sql } = access.context;
       const repoId = access.context.entity.repoId;
-      ProtectionSql.put(
+      Rules.put(
         sql,
         "main",
         {

@@ -2,6 +2,7 @@
 // caller passes the seal it acts with, or none for an anonymous read; whether the caller may read
 // the repository is the object's to decide (not-found for one who can't).
 import type { PitrAnswer, PitrTarget } from "@githost/lib/pitr";
+import type * as AgentWork from "../agent-work/agent-work.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "./repo.ts";
 
@@ -42,6 +43,15 @@ async function restoreRepo(
   repoId: number,
 ): Promise<Repo.Val> {
   return (await callRepo(access, repoId, "POST", "/restore")).json<Repo.Val>();
+}
+
+/**
+ * `POST /purge`: a deleted repository gone for good before its window ends. Its owner or an owner of
+ * its organization only, signed in: 403 `sign-in-required` for an agent or a token. 409 for one that
+ * isn't deleted. 202; its name and its storage are freed when the purge's parts finish.
+ */
+async function purgeRepo(access: CollabAccess, repoId: number): Promise<void> {
+  await callRepo(access, repoId, "POST", "/purge");
 }
 
 /**
@@ -89,7 +99,18 @@ async function forgetRoles(
   await callRepo(access, repoId, "POST", "/roles/forget");
 }
 
+async function stopAgent(
+  access: CollabAccess,
+  repoId: number,
+  agentId: number,
+): Promise<AgentWork.Answer> {
+  return (
+    await callRepo(access, repoId, "GET", "/agent-work/" + String(agentId))
+  ).json<AgentWork.Answer>();
+}
+
 export {
+  agentWorkOf as agentWork,
   forgetRoles,
   getRepo as get,
   pitrRepo as pitr,
@@ -98,4 +119,5 @@ export {
   editRepo as edit,
   deleteRepo as remove,
   restoreRepo as restore,
+  purgeRepo as purge,
 };

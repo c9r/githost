@@ -1,0 +1,19 @@
+---
+/**
+ * The field a key is pasted in. It's never filled: not after a refusal, not from a saved key.
+ * `new-password` is what keeps a browser from filling in a password it has for this site, which would
+ * otherwise be saved as the key and sent to someone else's service. Asking for the key again isn't
+ * finding fault with it, so it isn't marked as wrong.
+ */
+import { onlyAsks } from "../../lib/keys-form";
+import KeyWhy from "./KeyWhy.astro";
+interface Props { label: string; hint?: string | undefined; why?: string | undefined; required?: boolean; focus?: boolean }
+const { label, hint, why, required = true, focus = false } = Astro.props;
+const described = [why === undefined ? undefined : "key-key-why", hint === undefined ? undefined : "key-key-hint"].filter((x) => x !== undefined).join(" ") || undefined;
+---
+<div class="field">
+  <label for="key-key">{label}</label>
+  <input id="key-key" name="key" type="password" class="mono" autocomplete="new-password" spellcheck="false" autocapitalize="off" required={required} aria-describedby={described} aria-invalid={why === undefined || onlyAsks(why) ? undefined : "true"} {...(focus ? { "data-focus-on-load": "" } : {})} />
+  <KeyWhy id="key-key-why" why={why} asks={onlyAsks(why)} />
+  {hint !== undefined && <span class="hint" id="key-key-hint">{hint}</span>}
+</div>

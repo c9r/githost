@@ -473,6 +473,16 @@ async function answerOf(
 
 type Answer<A extends keyof CodeActions> = Promise<CodeActions[A]["answer"]>;
 
+/**
+ * Whether a search's `fork: "only"` leaves this repository out: it isn't a fork. Asked once the
+ * caller is known to read it, so the answer tells nobody else.
+ */
+function leftOut(call: CodeCall, p: Params): boolean {
+  const fork = optString(p, "fork");
+  if (fork !== undefined && fork !== "only") return fail(422, "fork is only");
+  return fork === "only" && call.context.entity.parentId === null;
+}
+
 /** As GitHub: only the first 1,000 results of a search are served. */
 const SEARCH_MAX_RESULTS = 1000;
 const SEARCH_PER_PAGE = 30;
@@ -500,6 +510,14 @@ async function search(call: CodeCall, p: Params): Answer<"search"> {
       422,
       `only the first ${String(SEARCH_MAX_RESULTS)} search results are available`,
     );
+  if (leftOut(call, p))
+    return {
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+      indexed: null,
+      behind: false,
+    };
   const { context } = call;
   const { manifest, behind } = context.storage.transactionSync(() =>
     SearchOps.ask(context, Date.now()),
@@ -558,6 +576,13 @@ function searchCommits(call: CodeCall, p: Params): Answer<"searchCommits"> {
   const order = optString(p, "order");
   if (order !== undefined && order !== "asc" && order !== "desc")
     return fail(422, "order is asc or desc");
+  if (leftOut(call, p))
+    return Promise.resolve({
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+      indexed: null,
+    });
   const { context } = call;
   const found = context.storage.transactionSync(() =>
     CommitsOps.search(
@@ -670,9 +695,47 @@ async function history(call: CodeCall, p: Params): Answer<"history"> {
 }
 
 /** A commit against its first parent; `hl` adds highlighting tokens to its files. */
-async function commit(call: CodeCall, p: Params): Answer<"commit"> {
+/**
+ * `call` for a read of commit `oid` that anyone may name: it keeps its pull, and so borrows a fork
+ * head's packs, only for a commit that pull brings, among the first PULL_COMMITS its Commits tab
+ * lists. Any other reads this repository alone, so naming a pull opens no more of a private fork
+ * than its author offered. A head that lends nothing now leaves this repository too: a merged
+ * pull's commits are here. 1 engine read, for a fork's pull alone.
+ */
+async function borrowingFor(call: CodeCall, oid: string): Promise<CodeCall> {
+  if (call.pull === null) return call;
+  const { sql, entity } = call.context;
+  const here = { ...call, pull: null };
+  const row = PullsSql.selectRow(sql, call.pull);
+  if (row === undefined || row.headRepoId === entity.repoId) return here;
+  const sides = pullSides(call);
+  try {
+    const brought = await engine<{ commits: CodeEngineCommit[] }>(
+      call,
+      "compare",
+      {
+        base: sides.base.oid,
+        head: sides.head.oid,
+        page: 1,
+        perPage: PULL_COMMITS,
+        files: false,
+        hl: false,
+      },
+    );
+    return brought.commits.some((c) => c.oid === oid) ? call : here;
+  } catch (error) {
+    const refused =
+      error instanceof EngineFail ||
+      (error instanceof HttpError && error.status === 422);
+    if (!refused) throw error;
+    return here;
+  }
+}
+
+async function commit(asked: CodeCall, p: Params): Answer<"commit"> {
   // A branch or tag name too (REST's /commits/:ref), resolved here as every other read's.
-  const { oid } = resolve(call.context, needString(p, "oid"));
+  const { oid } = resolve(asked.context, needString(p, "oid"));
+  const call = await borrowingFor(asked, oid);
   const c = await engine<
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
       CodeEngineCommit

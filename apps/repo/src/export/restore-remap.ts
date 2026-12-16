@@ -62,7 +62,6 @@ type Shape =
  * rewrites itself (watches_versions.thing_id, packs.key and merged).
  */
 const JSON_SHAPES: Readonly<Record<string, Readonly<Record<string, Shape>>>> = {
-  ref_log: { chain: "accounts" },
   commit_pushes: { chain: "accounts" },
   repo_events: { payload: "walk", mentions: "accounts" },
   issue_events: { data: "walk" },

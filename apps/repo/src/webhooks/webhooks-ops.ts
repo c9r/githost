@@ -15,15 +15,17 @@ import {
   type SubjectKind,
   type WebhookEvent,
 } from "@githost/github-shapes/webhooks";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
-import type * as Webhooks from "./webhooks.ts";
+import * as Webhooks from "./webhooks.ts";
 import {
   EVENT_NAME,
   MAX_EVENTS,
@@ -122,6 +124,23 @@ function record(
   );
 }
 
+/** Write the change to `webhookId` in the audit log: `before` it, and as it is now. */
+function audit(
+  context: Repo.Context,
+  webhookId: number,
+  before: Webhooks.Val | undefined,
+): void {
+  const { repoId } = context.entity;
+  const after = WebhooksSql.select(context.sql, repoId, webhookId)?.val;
+  AuditSql.entry(context.sql, {
+    what: "webhook",
+    who: null,
+    on: { kind: "repository", id: repoId },
+    before: WebhooksSql.audited(before),
+    after: WebhooksSql.audited(after),
+  });
+}
+
 function stored(access: Repo.ContextAccess, webhookId: number): Webhooks.Val {
   return (
     WebhooksSql.select(
@@ -141,10 +160,11 @@ async function createHook(
 ): Promise<Webhooks.Val> {
   const fields = await resolve(access, undefined, write);
   const { context } = access;
-  const hook = context.storage.transactionSync(() => {
+  const hook = AuditActs.byCaller(access, { now }, () => {
     if (WebhooksSql.count(context.sql) >= MAX_HOOKS)
       invalid("a repository has at most " + String(MAX_HOOKS) + " webhooks");
     const id = WebhooksSql.insert(context.sql, fields, now);
+    audit(context, id, undefined);
     record(access, acting, "webhooks.created", id, now);
     return stored(access, id);
   });
@@ -165,7 +185,7 @@ async function updateHook(
   const before =
     WebhooksSql.select(context.sql, repoId, webhookId) ?? notFound();
   const fields = await resolve(access, before, write);
-  return context.storage.transactionSync(() => {
+  return AuditActs.byCaller(access, { now }, () => {
     const current = WebhooksSql.select(context.sql, repoId, webhookId);
     // Deleted or changed meanwhile: a 404, or a 409 to read it again.
     if (current === undefined) return notFound();
@@ -176,6 +196,7 @@ async function updateHook(
         message: "the webhook changed while this write was checked",
       });
     WebhooksSql.update(context.sql, webhookId, fields, now);
+    audit(context, webhookId, current.val);
     record(access, acting, "webhooks.edited", webhookId, now);
     return stored(access, webhookId);
   });
@@ -189,17 +210,42 @@ function deleteHook(
   now: Repo.Millis,
 ): void {
   const { context } = access;
-  context.storage.transactionSync(() => {
+  AuditActs.byCaller(access, { now }, () => {
+    const { repoId } = context.entity;
+    const before = WebhooksSql.select(context.sql, repoId, webhookId)?.val;
     if (!WebhooksSql.remove(context.sql, webhookId)) notFound();
+    audit(context, webhookId, before);
     record(access, acting, "webhooks.deleted", webhookId, now);
   });
 }
 
-/** POST /webhooks/:id/pings, and a new hook's ping: 1 send. */
+/** Count a ping or a redelivery the hook's admin asked for; past the hour's ASKS_PER_HOUR, a 429. */
+function ask(access: Repo.ContextAccess, webhookId: number): void {
+  const { context } = access;
+  const now = Date.now();
+  if (
+    context.storage.transactionSync(() =>
+      WebhooksSql.takeAsk(context.sql, webhookId, now),
+    )
+  )
+    return;
+  throw new HttpError({
+    status: 429,
+    type: "rate-limited",
+    message:
+      "a webhook takes at most " +
+      String(Webhooks.ASKS_PER_HOUR) +
+      " pings and redeliveries an hour; this one has had them, so try again within the hour",
+    retryAfter: 3600,
+  });
+}
+
+/** POST /webhooks/:id/pings, and a new hook's ping: 1 send. Counted against the hook's hour. */
 async function ping(
   access: Repo.ContextAccess,
   hook: Webhooks.Val,
 ): Promise<void> {
+  ask(access, hook.webhookId);
   await access.context.ports.webhooks.send([
     {
       repoId: hook.repoId,
@@ -214,7 +260,10 @@ async function ping(
 }
 
 /** The event `seq`, if the log still has it. */
-function eventAt(access: Repo.ContextAccess, seq: number): Events.Val | null {
+function eventAt(
+  access: Pick<Repo.ContextAccess, "context">,
+  seq: number,
+): Events.Val | null {
   const [ev] = EventsSql.selectAfter(access.context.sql, seq - 1, 1);
   return ev !== undefined && ev.seq === seq ? ev : null;
 }
@@ -258,6 +307,7 @@ async function redeliver(
     invalid(
       "this delivery's payload was longer than the 65,536 characters stored, and its event is no longer kept",
     );
+  ask(access, webhookId);
   await access.context.ports.webhooks.send([
     {
       repoId: d.repoId,
@@ -386,7 +436,8 @@ type Prepared =
  * secret never leaves the Domain. Null when there's nothing to send: the hook is gone or inactive
  * (a ping still goes), or the event or the delivery redelivered has gone. At most 3 subrequests,
  * the body's reads (webhooks-body.ts): 1 names everyone in it; a push reads its commits in 1 or 2
- * more, and a run, a suite or a status its commit in 1.
+ * more, and a run, a suite or a status its commit in 1, or 2 when
+ * a fork's pull is at it.
  */
 async function prepare(
   access: Repo.ContextAccess,
@@ -518,5 +569,7 @@ export {
   fanout,
   prepare,
   recordDelivery,
+  eventFacts,
   githubEvents,
+  eventAt,
 };

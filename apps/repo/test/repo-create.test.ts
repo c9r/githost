@@ -8,6 +8,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Principal } from "@githost/lib/claims";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type { Created } from "../src/repo/repo.ts";
@@ -81,6 +82,7 @@ function fakeTenant(): FakeTenant {
         acked: b.events.at(-1)?.seq ?? 0,
         refused: [],
       }),
+      audit: () => Promise.resolve(),
       unlist: async () => {},
       usage: () =>
         Promise.resolve({
@@ -96,7 +98,8 @@ function fakeTenant(): FakeTenant {
           warnings: [],
         }),
       teamIds: async () => [],
-      expandTeams: async () => [],
+      expandTeams: async () => ({ members: [], next: null }),
+      owns: async () => false,
     },
   };
   return t;
@@ -327,6 +330,42 @@ describe("POST /repos", () => {
     );
     expect(home.status).toBe(201);
     expect(await row(PERSON, "scouted")).toMatchObject({ state: "ready" });
+    // Its Tenant hears who made it, and the whole chain above, up to the person.
+    if (!isCreated(home.body)) throw new Error("not a create's answer");
+    const { repoId } = home.body;
+    const told = await runInDurableObject(
+      domain(repoId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ event: string }>("SELECT event FROM replication_out")
+          .toArray()
+          .map((r): unknown => JSON.parse(r.event)),
+    );
+    expect(told).toContainEqual(
+      expect.objectContaining({
+        type: "repo/made",
+        makers: [2 ** 40 + 4201, PERSON],
+      }),
+    );
+    // Its audit log begins with who made it, whose it is and who could see it, in the same act the
+    // makers' roles are given in.
+    const [first] = await runInDurableObject(
+      domain(repoId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 10),
+    );
+    expect(first?.entry).toMatchObject({
+      by: { kind: "agent", id: 2 ** 40 + 4201, owner: PERSON },
+      what: "repository",
+      before: null,
+      after: { state: "live", visibility: "public", ownerId: PERSON },
+    });
+    const made = told.find(
+      (e) => Reflect.get(Object(e), "type") === "repo/made",
+    );
+    expect(Reflect.get(Object(Reflect.get(Object(made), "cause")), "act")).toBe(
+      first?.entry.act,
+    );
     const theirs = await create(
       claim,
       { owner: { id: OTHER }, name: "theirs" },

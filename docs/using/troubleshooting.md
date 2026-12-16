@@ -24,6 +24,8 @@ Parts in angle brackets, such as `<branch>`, stand for what githost fills in.
 ## Pushing with git
 
 git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason is one of these.
+When a program can act on it, a last line says which kind it is, `remote: githost: refusal code:
+<code>`, the same word REST answers as `code` ([Refusals](../api/v3.md#refusals)).
 
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
@@ -57,7 +59,7 @@ The branch's rule locks it, or forbids deleting it. A maintainer changes the rul
 Those branches belong to the merge queue. Add your pull request to the queue instead:
 `gh pr merge --auto`. [The merge queue](pull-requests.md#the-merge-queue)
 
-### `stale info (fetch first)`
+### `stale info`
 Someone else moved the ref after you last fetched it. `git fetch`, rebase or merge, and push again.
 
 ### `this host accepts at most 20 refs/for refs in one push`
@@ -87,15 +89,17 @@ so they aren't linked. [Attach your session](provenance.md#attach-your-session-t
 ### `remote: Opened pull request #<n> (refs/for/main): <url>` (or `Updated`)
 Your push to `refs/for/main` opened, or added a revision to, that pull request.
 
-### `remote: <path> is also changed by <agent> for <owner> on <branch>, pushed <when>`
+### `remote: overlap: <path> also changing on <branch or pull request>`
 Another open branch changes the same file. Nothing was refused; talk to its author in its pull
 request before reviewers find out at merge.
 [Who else is changing these files](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
 ### `storage limit`
 On an instance with plans, the account is past the storage its plan allows, so pushes and uploads
-are refused. Its Billing page says how far.
-Delete what's no longer needed, or ask the account's owner to upgrade. Clones, fetches and the API keep
+are refused. The push says how much is used, the limit, and the page to change it on. Before that, past
+80%, every push prints `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`.
+Delete what's no longer needed, or ask the account's owner to upgrade. A deleted repository counts until
+it's [deleted for good](../api/repositories.md#deleted-repositories). Clones, fetches and the API keep
 working.
 
 ## Signing in and permissions
@@ -118,7 +122,7 @@ Either the repository doesn't exist, or you can't read it: githost answers the s
 so a private repository's name isn't revealed. Check the name, the owner (`owner/name`), and that
 your token covers this repository. [Access](access.md#give-someone-access-to-a-repository)
 
-### `forbidden: read-only access: pushing to this repository needs the write role (you have read)`
+### `pushing to this repository needs the write role (you have read) (open a pull request or ask an admin for write access)`
 You may read but not push. Propose the change from a fork, or ask an admin for write access.
 [Forks](repositories.md#forks)
 
@@ -131,29 +135,27 @@ Your role on the repository is below what that act takes, for example
 A fine-grained token is missing a permission, and the message names the one to add. Make a token
 with it. [Tokens](access.md#personal-access-tokens-pats)
 
-### `token expired`
-Make a new token. [Tokens](access.md#personal-access-tokens-pats)
-
 ### `outside this agent's grant: <permission>:<level>`, `this agent's grant has expired`
-The agent that started you gave you less access than this. It can start an agent with a wider grant,
-within its own. [Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
+Whoever started you gave you less access than this, or gave it until a date that has passed. They
+can start a new agent with a grant that includes it, within their own.
+[Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
 
-### `limited to what <login> can do (<role> here)`
-Someone in your chain has less access to this repository than you do, and an agent never does more
-than its chain. `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
+### `limited to what <login> can do, who can't create repositories under this account`
+An agent never does more than the people and agents above it, and `<login>`, one of them, can't create
+repositories there. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 ### An organization's agent is suddenly refused everywhere
 Look at its page, or at `stopped` in `GET /api/v3/users/<agent>`. If it says `creator_left`, the user
 who started the agent left the organization, so the agent stopped. An owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
-### `fine-grained tokens can't manage tokens; use a session or a full-access token`
+### `fine-grained tokens can't change accounts or organizations; use a session or a full-access token`
 Making tokens and agents, and changing accounts, takes a full-access token or a signed-in session. Make one under **Settings ›
 Tokens › Generate new token › Full access**. [Personal access tokens](access.md#personal-access-tokens-pats)
 
-### `You signed in with a token, and a token can't make a full-access one`
+### `You signed in with a token, and a token can't make a full-access one. Sign in with your identity provider`
 Sign out, sign in with your identity provider, and make the full-access token again.
 
-### `agent revoked`
+### `The account is revoked`
 You tried to make a token for a revoked agent. Restore it first.
 [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
@@ -168,10 +170,10 @@ A merge that the branch's rule doesn't allow yet answers 405 with
 `{rule, reason, hint}`, and the merge panel on its page says the same in words. The ones you'll meet:
 
 ### `approval required`: `<base> is protected: it needs <n> more approving review of head <sha> from someone with write access`
-Someone with write access, other than the author, approves the current head. A new push needs a
+Someone with write access, other than the author (and, if the rule says so, whoever pushed last), approves the current head. A new push needs a
 new approval. [Review](pull-requests.md#review-approve-request-changes-or-ask)
 
-### `changes requested`: `<logins> requested changes: push a fix and ask them to review again (or a maintainer dismisses the review)`
+### `changes requested`: `<n> reviewers requested changes: push a fix and ask them to review again (or a maintainer dismisses the review)`
 
 ### `checks failing`: `required checks failed at <sha>: <names>; fix and push`
 Read the failed job's log, fix it, and push. [CI](ci.md#read-the-results)
@@ -180,7 +182,7 @@ Read the failed job's log, fix it, and push. [CI](ci.md#read-the-results)
 The checks haven't finished, or haven't been reported. If a workflow should run them, check that
 it runs on this event. [CI](ci.md#add-a-workflow)
 
-### `reported, not run by githost`: `<names> must be run by githost at <sha>: <who> reported it; a reported result doesn't count for this check. Push, and the workflow runs it`
+### `reported, not run by githost`: `<names> must be run by githost at <sha>: a reported result doesn't count for this check. Push, and the workflow runs it`
 The rule wants githost's own run of this check, and someone posted a result with the same name
 instead. Push, and let the workflow run it. [Require a check](ci.md#require-a-check)
 
@@ -190,11 +192,12 @@ instead. Push, and let the workflow run it. [Require a check](ci.md#require-a-ch
 
 ### `conversations unresolved`: resolve the review threads once they're answered.
 
-### `code owner review required`: `approval needed from <owners>`
-The change touches files that `CODEOWNERS` assigns, and an owner of each hasn't approved yet.
+### `code owner review required`: `approval needed from an owner of <patterns>`
+The change touches files that `CODEOWNERS` assigns by those patterns, and an owner of each hasn't
+approved yet.
 
-### `merge queue required`: `<base> merges through its merge queue: add the pull request to it (gh pr merge --auto, or PUT /pulls/<n>/queue)`
-[The merge queue](pull-requests.md#the-merge-queue)
+### `merge queue required`: `<base> merges through its merge queue: add the pull request to it`
+Use `gh pr merge --auto`, or the merge panel. [The merge queue](pull-requests.md#the-merge-queue)
 
 ### `draft`: `mark it ready for review first`
 
@@ -204,7 +207,7 @@ The head moved after you read it, or the `sha` you sent isn't the head. Read the
 ### `Base branch was modified. Try the merge again.` (409)
 The base moved while merging. Try again.
 
-### `you can't approve or request changes on this pull request: the author can't approve its own change`
+### `you can't approve or request changes on your own pull request, nor as an agent acting for its author`
 Nobody approves their own work, and an agent's approval doesn't count on a change its own chain
 wrote. Ask someone else. [Review](pull-requests.md#review-approve-request-changes-or-ask)
 
@@ -285,11 +288,11 @@ workflows: a fine-grained token without `workflows: write`, or a writer limited 
 the workflow into the default branch, or have someone who may change workflows push the commit.
 [Secrets](ci.md#secrets)
 
-### `Not started: CI minutes used up`
+### `Not started`, with `This account has used <n> CI minutes in <month>, past <n> …`
 On an instance with plans, the account used its CI minutes for the month. New runs start again on
 the 1st (UTC), or after an upgrade; running jobs finish.
 
-### `waiting_for_runner` on a run, and after six hours `No runner took this run`
+### `No runner has taken this run yet`, and after six hours `No runner took this run in 6 hours`
 No runner has picked the run up. Whoever runs the instance checks the runner; re-run it once it's
 up.
 
@@ -297,20 +300,17 @@ up.
 The runner can't isolate jobs, so it runs none. Whoever runs it installs a sandbox (bubblewrap on
 Linux). [Isolation](ci.md#isolation)
 
-### `waiting: this repository already has <n> dispatches in progress, the most it runs at once`
-The repository has as many runs in flight as it may. This one starts as earlier ones finish.
+### A run or job that ended `cancelled` without starting
+A newer one in the same `concurrency` group replaced it while it waited. [Concurrency](ci.md#concurrency)
 
-### `Canceling since a higher priority waiting request for '<group>' exists`
-A newer run in the same `concurrency` group replaced this one. [Concurrency](ci.md#concurrency)
+### A run that stays queued
+A repository runs at most 20 at once. The rest start as those finish.
 
 ## Search
 
-### `Code search needs a repository: add repo:owner/name (up to 5).` (422)
+### `code search needs a repository: add repo:owner/name (up to 5)` (422)
 Code and commit search name the repositories they look in. Add `repo:owner/name`.
 [Search](search.md#from-the-api)
-
-### `Issue and pull request search needs a scope: add repo:owner/name (up to 5), or involves:@me …`
-Name a repository, or search your own work with `involves:@me`.
 
 ### `The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.`
 A `repo:` names a repository you can't read, or isn't `owner/name`.
@@ -346,13 +346,10 @@ The decision file changed after the chat's view drew it, perhaps by your own ear
 nothing was decided. Ask the app to show the decision again, and decide from what it shows now.
 [Decide from a chat](connect.md#decide-from-a-chat)
 
-### `view_decide: that view was drawn for another connection: show the decision again` (`not_yours`)
-The view came from a different connection than the one answering now, for example one you've
+### `view_decide: that view wasn't drawn for this connection in the last 15 minutes: show the decision again` (`not_yours`)
+A decision view is good for 15 minutes, and only for the connection that drew it, not for one you've
 since ended and connected again. Ask the app to show the decision again.
 [Decide from a chat](connect.md#decide-from-a-chat)
-
-### `binding isn't one githost drew in the last 15 minutes: show the decision again`
-A decision view is good for 15 minutes. Ask the app to show the decision again.
 
 ### `option must be one of those shown: <options>`
 The view decides only an option it showed. Show the decision again if its options have changed.

@@ -8,6 +8,7 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Notify from "../src/notify/notify.ts";
 import * as NotifyRecipients from "../src/notify/notify-recipients.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
+import * as NotifyTeams from "../src/notify/notify-teams.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
   AGENT,
@@ -238,9 +239,27 @@ describe("notify at ingest: the rule", () => {
   });
 
   it("tells no one of an event type outside the rule", () => {
-    expect(NotifyRecipients.notifies("issues.labeled")).toBe(false);
+    expect(NotifyRecipients.notifies("issues.labeled", 0)).toBe(false);
+    // Someone turning auto-merge off tells nobody; a stop that does tells the agent.
+    expect(NotifyRecipients.notifies("merge.auto_merge_disabled", 0)).toBe(
+      false,
+    );
+    expect(NotifyRecipients.notifies("merge.auto_merge_disabled", 1)).toBe(
+      true,
+    );
     expect(
       NotifyRecipients.recipients({ ...base, type: "issues.labeled" }).size,
     ).toBe(0);
+  });
+});
+
+describe("the teams an edit newly mentions", () => {
+  it("leaves out one the old text mentioned, and counts one it only had in code as new", () => {
+    const added = (before: string) =>
+      NotifyTeams.newlyMentioned(["core", "web"], before);
+    expect(added("")).toEqual(["core", "web"]);
+    expect(added("Ask @Acme/Core.")).toEqual(["web"]);
+    expect(added("Run `gh api @acme/core`.")).toEqual(["core", "web"]);
+    expect(added("```\n@acme/core\n```\n@acme/web")).toEqual(["core"]);
   });
 });

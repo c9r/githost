@@ -1,17 +1,20 @@
 ---
 // A repository's search: its code, commits, issues and pull requests. Code is the repository's own
-// index of its default branch (repo's code action `search`, one call), paged as GitHub's. Issues
+// index of its default branch, and those of the repositories the query names with repo: (5 in all,
+// each read as the viewer, one call a repository: @githost/rest's searchCode), paged as GitHub's. Issues
 // and pull requests are this repository's reviews, read from its own Tenant for any viewer (words
 // in titles, bodies and comments, and main's qualifiers). Commits are the repository's own index of
-// its default branch's history (repo's code action `searchCommits`, one call). Inside the
+// its default branch's history and the named repositories' (searchCommits, one call each). Inside the
 // repository's shell, under none of its tabs, as on GitHub. The header's field lands here when its
-// scope chip is on. Calls: the repository's (2), and a code or commit search's (1) or an issue
+// scope chip is on. Calls: the repository's (2), and a code or commit search's (1 a repository, 5 at most) or an issue
 // search's (3: lib/search/read.ts searchIssues).
 import PageHeader from "../../../components/PageHeader.astro";
 import SearchView, { type SearchKind } from "../../../components/SearchView.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { CodeSearch, SearchCommit, SearchIssue, SearchPage } from "../../../lib/api";
-import { ApiError } from "../../../lib/api-error";
+import { HttpError } from "@githost/lib/http-error";
+import { CANNOT, MAX_PER_PAGE, MAX_REPO_QUALIFIERS, TERM, reposNamed } from "@githost/rest/search";
+import { inRepo } from "../../../lib/code/reads";
 import { commitsPath, repoParam, repoPath, repoSearchPath, searchPath } from "../../../lib/format";
 import { repoPage } from "../../../lib/repo/page";
 import { issueQuery, searchIssues } from "../../../lib/search/read";
@@ -26,8 +29,8 @@ const full = repo.full_name ?? name;
 const short = full.split("/").at(-1) ?? full;
 
 const KINDS: SearchKind[] = [
-  { key: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Words match anywhere in a file on the default branch. Narrow with path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR.', placeholder: "parseCsv path:src/" },
-  { key: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Words match commit messages on the default branch. Narrow with author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c.", placeholder: "fix author-date:>2026-01-01" },
+  { key: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Words match anywhere in a file on the default branch. Narrow with path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR. Add up to four more repositories with repo:owner/name.', placeholder: "parseCsv path:src/" },
+  { key: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Words match commit messages on the default branch. Narrow with author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c. Add up to four more repositories with repo:owner/name.", placeholder: "fix author-date:>2026-01-01" },
   { key: "issues", label: "Issues", icon: "issue-opened", noun: ["issue", "issues"], hint: "Words match titles, bodies and comments. Narrow with is:open, author:, assignee:, label:, mentions:, created: or closed:.", placeholder: "is:open author:@me" },
   { key: "pulls", label: "Pull requests", icon: "git-pull-request", noun: ["pull request", "pull requests"], hint: "Words match titles, bodies and comments. Narrow with is:open, is:merged, review-requested:, label: or merged:.", placeholder: "is:open author:@me" },
 ];
@@ -56,24 +59,31 @@ let next: string | null = null;
 let error: string | null = null;
 let code: CodeSearch | null = null;
 let commits: SearchPage<SearchCommit> | null = null;
+// org: and user: would widen a code or commit search to every repository they own: it's made
+// without them, and the page says so.
+const unscoped = isCode ? (q.match(TERM) ?? []).filter((t) => /^(org|user):/i.test(t)) : [];
+const asCode = unscoped.length === 0 ? q : q.replace(TERM, (t) => (unscoped.includes(t) ? "" : t)).trim();
+const named = isCode ? reposNamed(inRepo(name, asCode)) : 1;
 if (isCode && q !== "") {
   if (q.length > MAX_QUERY) error = `A search can be at most ${MAX_QUERY} characters.`;
+  else if (named > MAX_REPO_QUALIFIERS) error = `A search names at most ${MAX_REPO_QUALIFIERS} repositories, this one included, and this one names ${named}.`;
   else {
     const reads = await s.code();
-    const paging = { q, page: codePage, per_page: PER_PAGE };
-    // A query the index can't read (or past the first 1,000 results) is the searcher's to fix: said on the sheet.
+    const paging = { q: asCode, page: codePage, per_page: PER_PAGE };
+    // A query the index can't read (or past the last page), or a repository the viewer can't (a
+    // stranger's 404 for it), is the searcher's to fix: said on the sheet.
     const r = await load(Astro, async () => {
       try {
         return type === "code"
           ? { code: await reads.searchCode(name, paging, Astro.url.origin) }
           : { commits: await reads.searchCommits(name, paging, Astro.url.origin) };
       } catch (e) {
-        if (e instanceof ApiError && e.status === 422) return e;
+        if (e instanceof HttpError && (e.status === 422 || (e.status === 404 && named > 1))) return e;
         throw e;
       }
     });
     if (r instanceof Response) return r;
-    if (r instanceof ApiError) error = r.message;
+    if (r instanceof HttpError) error = r.status === 404 || r.message.endsWith(CANNOT) ? "A repository the search names doesn't exist, or you can't read it." : r.message.replace(/^Validation Failed: /, "");
     else if ("code" in r) code = r.code;
     else commits = r.commits;
   }
@@ -90,7 +100,7 @@ if (!isCode && q !== "") {
     unknown = r.unknown;
   }
 }
-const ignored = isCode ? [] : asIssues.ignored;
+const ignored = isCode ? unscoped : asIssues.ignored;
 const pageAt = (c: string | null) => (c === null ? here() : `${here()}&${new URLSearchParams({ cursor: c })}`);
 const start = type === "code"
   ? { title: `Search ${short}'s code`, text: "Type words above, with qualifiers to narrow them." }
@@ -111,6 +121,7 @@ const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
     cursor={isCode ? undefined : { newest: cursor !== null ? pageAt(null) : undefined, older: next !== null ? pageAt(next) : undefined }}
     pageNo={isCode ? codePage : 1}
     perPage={PER_PAGE}
+    lastPage={named > 1 ? MAX_PER_PAGE / PER_PAGE : undefined}
     code={code}
     commits={commits}
     issues={issues}

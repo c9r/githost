@@ -1,20 +1,31 @@
 // The webhooks tables: hooks, at most MAX_HOOKS, and their delivery log, newest first, at most
 // KEEP_DELIVERIES per hook and none older than DELIVERY_KEEP_MS (pruned as each delivery is
 // recorded, and never shown once past it). Every statement reads or writes a bounded set of rows.
-import type { SqlStorage } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/webhooks/0001-webhooks.sql";
+import migration0002 from "../../migrations/webhooks/0002-hook-limits.sql";
 import type * as Repo from "../repo/repo.ts";
 import type * as Webhooks from "./webhooks.ts";
 import {
+  ASKS_PER_HOUR,
   DELIVERY_KEEP_MS,
+  FAILING_FOR_MS,
   KEEP_DELIVERIES,
+  OFF_AFTER_FAILURES,
   MAX_HOOKS,
   MAX_STORED_BODY,
 } from "./webhooks.ts";
 
 const webhooksMigrations: readonly Migration[] = [
   { aspect: "webhooks", version: 1, name: "webhooks", sql: migration0001 },
+  { aspect: "webhooks", version: 2, name: "hook-limits", sql: migration0002 },
+  { aspect: "webhooks", version: 3, name: "audit", run: auditStanding },
 ];
 
 type WebhookRow = {
@@ -145,8 +156,9 @@ function updateHook(
   now: Repo.Millis,
 ): void {
   sql.exec(
+    // Changed by its admin: whatever turned it off is theirs to have fixed, so its failures start over.
     "UPDATE webhooks SET active = ?, events = ?, url = ?, content_type = ?, insecure_ssl = ?, secret = ?, " +
-      "version = version + 1, updated_at = ? WHERE webhook_id = ?",
+      "failures = 0, failing_since = NULL, version = version + 1, updated_at = ? WHERE webhook_id = ?",
     f.active ? 1 : 0,
     JSON.stringify(f.events),
     f.url,
@@ -166,6 +178,53 @@ function deleteHook(sql: SqlStorage, webhookId: number): boolean {
   ).rowsWritten;
   sql.exec("DELETE FROM webhook_deliveries WHERE webhook_id = ?", webhookId);
   return n > 0;
+}
+
+/**
+ * The hook as the audit log has it: where it sends what happens here, by host, since a hook's path may
+ * be its receiver's secret. `version` climbs with every edit, so a new path or secret shows as one.
+ */
+const audited = (h: Webhooks.Val | undefined): Audit.State | null =>
+  h === undefined
+    ? null
+    : {
+        webhookId: h.webhookId,
+        host: new URL(h.config.url).host,
+        events: h.events,
+        active: h.active,
+        insecureSsl: h.config.insecureSsl,
+        hasSecret: h.config.hasSecret,
+        version: h.version,
+      };
+
+/**
+ * The audit log's first entries here (webhooks 2): the hooks that stood when it began, by nobody. In
+ * TypeScript for the host, which SQL can't read from a URL.
+ */
+function auditStanding(storage: DurableObjectStorage): void {
+  const { sql } = storage;
+  if (countHooks(sql) === 0) return;
+  const { repoId, tenantId } = sql
+    .exec<{ repoId: number; tenantId: number }>(
+      "SELECT repo_id AS repoId, tenant_id AS tenantId FROM repo",
+    )
+    .one();
+  const standing: AuditSql.ActParams = {
+    actor: Audit.NOBODY,
+    now: Date.now(),
+    from: { act: null, why: "already-there" },
+    homes: [tenantId],
+  };
+  AuditSql.act(storage, standing, () => {
+    for (const { val } of listHooks(sql, repoId))
+      AuditSql.entry(sql, {
+        what: "webhook",
+        who: null,
+        on: { kind: "repository", id: repoId },
+        before: null,
+        after: audited(val),
+      });
+  });
 }
 
 type DeliveryRow = {
@@ -323,11 +382,25 @@ function insertDelivery(
     .one().id;
   const ok = r.statusCode >= 200 && r.statusCode < 300;
   sql.exec(
-    "UPDATE webhooks SET last_code = ?, last_status = ?, last_message = ? WHERE webhook_id = ?",
+    "UPDATE webhooks SET last_code = ?, last_status = ?, last_message = ?, " +
+      "failures = CASE WHEN ? THEN 0 ELSE failures + 1 END, " +
+      "failing_since = CASE WHEN ? THEN NULL ELSE COALESCE(failing_since, ?) END WHERE webhook_id = ?",
     r.statusCode === 0 ? null : r.statusCode,
     ok ? "active" : "failed",
     r.status,
+    ok ? 1 : 0,
+    ok ? 1 : 0,
+    now,
     m.webhookId,
+  );
+  // Failing for long enough, and often enough, it's turned off, saying why where its admin reads it.
+  sql.exec(
+    "UPDATE webhooks SET active = 0, last_message = ? WHERE webhook_id = ? AND active = 1 " +
+      "AND failures >= ? AND failing_since <= ?",
+    OFF_MESSAGE,
+    m.webhookId,
+    OFF_AFTER_FAILURES,
+    now - FAILING_FOR_MS,
   );
   // The hook's own KEEP_DELIVERIES newest: ids are shared by every hook of the repository, so
   // the cut is the hook's own row past them, never `id - KEEP_DELIVERIES`.
@@ -342,9 +415,41 @@ function insertDelivery(
   return id;
 }
 
+/** What a hook turned off by its failures says, in its last_response. */
+const OFF_MESSAGE =
+  "Turned off: its last " +
+  String(OFF_AFTER_FAILURES) +
+  " delivery attempts failed, for more than a day. Fix the receiver, then set it active again.";
+
+/**
+ * Count a ping or a redelivery against the hook's hour: false when it has had ASKS_PER_HOUR in the
+ * hour since its first, and then counts nothing.
+ */
+function takeAsk(
+  sql: SqlStorage,
+  webhookId: number,
+  now: Repo.Millis,
+): boolean {
+  const hourAgo = now - 3_600_000;
+  return (
+    sql.exec(
+      "UPDATE webhooks SET asks = CASE WHEN asks_from <= ? THEN 1 ELSE asks + 1 END, " +
+        "asks_from = CASE WHEN asks_from <= ? THEN ? ELSE asks_from END " +
+        "WHERE webhook_id = ? AND (asks_from <= ? OR asks < ?)",
+      hourAgo,
+      hourAgo,
+      now,
+      webhookId,
+      hourAgo,
+      ASKS_PER_HOUR,
+    ).rowsWritten > 0
+  );
+}
+
 export type { StoredHook, HookFields, WebhookRow as Row };
 export {
   webhooksMigrations as migrations,
+  audited,
   listHooks as list,
   selectHook as select,
   countHooks as count,
@@ -354,4 +459,6 @@ export {
   listDeliveries,
   selectDelivery,
   insertDelivery,
+  takeAsk,
+  OFF_MESSAGE,
 };

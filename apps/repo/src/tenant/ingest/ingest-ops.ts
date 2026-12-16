@@ -5,6 +5,9 @@
 // recorded in `refused` and acked past, never retried.
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
 import { ZERO_OID } from "../../refs/refs.ts";
@@ -13,7 +16,6 @@ import * as MadeOps from "../reach/made-ops.ts";
 import { grantOf, stopOf } from "../reach/reach-grant.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
-import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
@@ -80,12 +82,18 @@ function parseLimits(v: unknown): Usage.Limits | null {
     typeof v.grace !== "number" ||
     !isInt(v.storageBytes) ||
     !isInt(v.repoCount) ||
-    !isInt(v.ciSeconds)
+    !isInt(v.ciSeconds) ||
+    !isStr(v.label) ||
+    !isStr(v.account) ||
+    !isStr(v.page)
   )
     return null;
   return {
     unlimited: false,
     plan: v.plan,
+    label: v.label,
+    account: v.account,
+    page: v.page,
     grace: v.grace,
     storageBytes: v.storageBytes,
     repoCount: v.repoCount,
@@ -278,7 +286,13 @@ function parseEvent(v: unknown): StreamEvent | null {
       return isInt(v.repoId) &&
         isIds(v.makers) &&
         v.makers.length <= 1 + Reach.MAX_CHAIN
-        ? { ...base, type: v.type, repoId: v.repoId, makers: v.makers }
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            makers: v.makers,
+            cause: Audit.parseCause(v.cause),
+          }
         : null;
     case "repo/renamed":
       return isInt(v.repoId) && isStr(v.name)
@@ -323,8 +337,18 @@ function parseEvent(v: unknown): StreamEvent | null {
         ? { ...base, type: v.type, repoId: v.repoId, label }
         : null;
     }
-    case "repo/deleted":
     case "repo/removed":
+      return isInt(v.repoId)
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            why:
+              v.why === "repository-transferred" ? v.why : "repository-purged",
+            cause: Audit.parseCause(v.cause),
+          }
+        : null;
+    case "repo/deleted":
     case "repo/tags-replaced":
       return isInt(v.repoId)
         ? { ...base, type: v.type, repoId: v.repoId }
@@ -485,6 +509,15 @@ function applyEvent(
       return true;
     case "account/deleted":
       DirectorySql.removeAccount(sql, e.accountId);
+      ReachSql.deleteAgentKeys(sql, e.accountId);
+      // The audit log keeps the id, and no longer says whose it was.
+      AuditSql.removeNames(
+        sql,
+        "account",
+        e.accountId,
+        "account-deleted",
+        Date.now(),
+      );
       MadeOps.gone(context, e.accountId);
       return true;
     case "account/plan":
@@ -493,11 +526,15 @@ function applyEvent(
       UsageOps.setLimits(sql, e.limits);
       return true;
     case "account/revoked":
-      // Applied as a no-op until a listing shows it (plat-retire: never refused).
+      ReachOps.revoked(context, e.accountId);
       return true;
     case "account/retired":
+      // It stays retired: no key reaches it again, so it holds nobody above it to the rule on replacing
+      // tokens. A revoked agent can be restored, and keeps its rows.
+      ReachSql.deleteAgentKeys(sql, e.accountId);
       // A repository's collaborators stop listing it as its maker's.
       MadeOps.gone(context, e.accountId);
+      ReachOps.retired(context, e.accountId, Date.now());
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.
@@ -512,22 +549,10 @@ function applyEvent(
         e.chain === "unreadable" ? null : e.chain,
       );
       return e.chain !== "unreadable";
-    case "account/grant": {
-      // A grant that replaces one: the repositories here that hold the old one forget it.
-      const old = ReachSql.selectGrant(sql, e.accountId);
-      if (old !== undefined && e.version > old.version)
-        ReachAskersOps.changed(context);
-      // An unreadable grant keeps its version with limits that read as no grant, so the agent is
-      // refused until a readable one arrives; and it's logged as refused.
-      ReachSql.putGrant(
-        sql,
-        e.accountId,
-        e.version,
-        e.grant === null ? null : JSON.stringify(e.grant),
-        e.stopped,
-      );
+    case "account/grant":
+      ReachOps.putGrant(context, e.accountId, e, Date.now());
+      // An unreadable one is logged as refused.
       return e.grant !== "unreadable";
-    }
     case "repo/created":
       DirectorySql.putRepo(sql, {
         repoId: e.repoId,
@@ -538,7 +563,7 @@ function applyEvent(
       });
       return true;
     case "repo/made":
-      ReachOps.made(context, e.repoId, e.makers, Date.now());
+      ReachOps.made(context, e.repoId, e.makers, e.cause, Date.now());
       return true;
     case "repo/renamed":
       DirectorySql.renameRepo(sql, e.repoId, e.name);
@@ -573,8 +598,15 @@ function applyEvent(
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
-      ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
-        DirectorySql.removeRepo(sql, e.repoId),
+      AuditActs.following(
+        context,
+        Date.now(),
+        e.why,
+        () =>
+          ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
+            DirectorySql.removeRepo(sql, e.repoId),
+          ),
+        e.cause,
       );
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);

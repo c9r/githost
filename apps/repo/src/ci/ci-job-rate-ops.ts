@@ -102,7 +102,8 @@ function charge(
     if (
       claims?.kind !== "job" ||
       claims.repoId !== context.entity.repoId ||
-      !CiRunsSql.jobLive(sql, claims.run, claims.job, claims.attempt)
+      CiRunsSql.jobLive(sql, claims.run, claims.job, claims.attempt) ===
+        undefined
     )
       throw new HttpError({
         status: 401,

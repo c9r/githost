@@ -33,14 +33,14 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 
 - REST: 1.
 - `GET /api/v3/rate_limit`: 0.
-- A conditional request (`If-None-Match` or `If-Modified-Since`): 0 if it answers `304 Not Modified`, and 1 if it answers anything else. The 1 is charged after the answer, and its headers already count it. It is still refused once nothing remains. The late charge is best-effort: if it's lost (the runtime ends work after a response without promising it completes), the count is one lower, and no request is refused for it. That's deliberate. Making it durable would put a queue on every conditional request's path for a soft limit.
+- A conditional request (`If-None-Match`): 0 if it answers `304 Not Modified`, and 1 if it answers anything else. The 1 is charged after the answer, and its headers already count it. It is still refused once nothing remains. The late charge is best-effort: if it's lost (the runtime ends work after a response without promising it completes), the count is one lower, and no request is refused for it. That's deliberate. Making it durable would put a queue on every conditional request's path for a soft limit.
 - GraphQL: GitHub's points. The planner counts the requests each connection needs (one per parent object, at its parents' `first`/`last`), sums them, divides by 100 and rounds, at least 1. It computes them before any call (see "GraphQL").
 
 **Exceeding.**
 
 - Primary: `403` with GitHub's message, `X-RateLimit-Remaining: 0` and `Retry-After` (seconds to the reset):
   - `{"message": "API rate limit exceeded for user ID 123. If you reach out to GitHub Support for help, please include the request ID.", "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api", "status": "403"}`;
-  - "…for installation." for a job token;
+  - "…for this job's GITHUB_TOKEN." for a job token;
   - "…for your IP address. …" for anonymous callers.
 - Secondary: `429` with `Retry-After` (seconds until the oldest write in the window leaves it) and GitHub's message: `"You have exceeded a secondary rate limit. Please wait a few minutes before you try again. …"`, `documentation_url` …`#about-secondary-rate-limits`. GitHub's documentation says a secondary limit answers 403 or 429; we always answer 429, which tells the two refusals apart by status as well as by message.
 

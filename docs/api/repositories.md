@@ -17,7 +17,7 @@ These are GitHub's routes, in GitHub's shapes ([Creating repositories](v3.md#cre
 | `POST /api/v3/user/repos`, `POST /api/v3/orgs/:org/repos` | Yourself; an organization's owners. `{name, private?, visibility?, description?}` |
 | `GET /api/v3/repos/:owner/:repo` | Readers; anyone for a public one, with or without credentials |
 | `PATCH /api/v3/repos/:owner/:repo` | Repository administrators: name, visibility, default branch and the merge settings |
-| `DELETE /api/v3/repos/:owner/:repo` | Repository administrators. The repository answers 404 at once, and can be restored for 90 days |
+| `DELETE /api/v3/repos/:owner/:repo` | Repository administrators. The repository answers 404 at once, and can be [restored for 90 days](#deleted-repositories). Until then it counts toward the plan's storage |
 
 Acceptance repositories stay private.
 
@@ -29,6 +29,22 @@ change it. Setting it is an administrator's, so it stays `main` when:
 - a ref of that push was refused;
 - a protection rule covers `main`. Rules name branches, and they don't follow the default;
 - what arrived is only an agent's saved work, under `ended/`.
+
+### Deleted repositories
+
+A deleted repository is kept for 90 days. Until then it can be restored, its name stays held, and its
+storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's deleted for good. These routes are githost's own:
+
+| Route | Who, and what it does |
+|---|---|
+| `GET /api/v3/user/deleted-repos`, `GET /api/v3/orgs/:org/deleted-repos` | You; an organization's owners. Newest deletion first: `{id, name, full_name, created_at, deleted_at, restorable_until}`. Not a fine-grained token |
+| `POST /api/v3/deleted-repos/:id/restore` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner). A collaborator, even an administrator, can't, as on GitHub. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
+| `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner), **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
+
+Settings › Repositories restores them. No page deletes one for good yet.
+
+They go by `id`, from the list, because a deleted repository answers to no name. After it's deleted for
+good, its storage stops counting and its name is free within moments.
 
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
@@ -67,13 +83,16 @@ A repository's history can arrive as an import: a git bundle (v2 or v3) or a pac
 uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
 [Imports](../using/repositories.md#imports) shows it end to end with `curl`.
-- `POST …/imports` → `201 {id, partSize, direct}`. `partSize` is 64 MiB. `direct` is true when
-  parts can go straight to storage.
-- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, url, expires}`: `PUT` the
-  part's bytes to `url`, with no credentials, before `expires` (an hour). The response's `ETag`
-  header is the part's `etag`. Without `direct`, `404`.
+- `POST …/imports` `{size}` → `201 {id, size, partSize, parts, direct}`. `size` is the upload's
+  bytes, and counts against the owner's storage from now until the import is applied or goes: past
+  the storage limit, `403`. `partSize` is 64 MiB, and the upload is `parts` parts: each exactly
+  `partSize`, the last what's left. `direct` is true when parts can go straight to storage.
+- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, bytes, url, expires}`: `PUT`
+  the part's `bytes` bytes to `url`, with no credentials, before `expires` (an hour). The URL is
+  signed for that length, and storage refuses any other. The response's `ETag` header is the part's
+  `etag`. Without `direct`, `404`.
 - `PUT …/imports/:id/parts/:n` with the bytes → `{partNumber, etag}`, through githost. This
-  always works. `n` is 1 to 10,000; every part but the last is exactly `partSize`.
+  always works. `n` is 1 to `parts`, and a part of another length is `400`.
 - `POST …/imports/:id/complete` `{parts: [{partNumber, etag}], updates?: [{ref, old?, new}]}` →
   `{results: [{ref, old, new, error}]}`: `200` when every update applied, `409` when any was
   refused (each refusal says why: a pattern your grant doesn't cover, a protected branch, a stale
@@ -83,8 +102,8 @@ updates go through the same rules, compare-and-swap and ref log as a push, credi
   `422 import rejected: …`, and nothing is kept.
 
 Each request makes a fixed number of subrequests, whatever the size; completing makes about 7.
-An upload never completed is aborted a day after its start, and an applied import's object is
-deleted ([Deploying](../selfhost/deploy.md)).
+An upload never completed is aborted a day after its start, and its size stops counting then. An
+applied import's object is deleted ([Deploying](../selfhost/deploy.md)).
 
 ### Kept tips (`…/archived-refs`)
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref

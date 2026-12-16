@@ -620,6 +620,20 @@ export default async function pr(t: GhCtx) {
         ["Meta2", "b2"],
         "edited",
       );
+      // Another base, and back; one that isn't there is refused, and the title sent with it isn't kept.
+      git("push", "-q", "origin", "origin/main:refs/heads/next");
+      const base = async () =>
+        (await rest<Pull>(`repos/${full}/pulls/${k}`)).base.ref;
+      await gina.gh(["pr", "edit", k, "-R", full, "--base", "next"]);
+      eq(await base(), "next", "a new base");
+      const lost = await gina.gh(
+        ["pr", "edit", k, "-R", full, "--base", "nope", "--title", "Lost"],
+        { ok: false },
+      );
+      expect(lost.code !== 0, "a base that isn't there is refused");
+      eq([await base(), (await meta()).title], ["next", "Meta2"], "refused");
+      await gina.gh(["pr", "edit", k, "-R", full, "--base", "main"]);
+      eq(await base(), "main", "back to main");
       await gina.gh(["pr", "ready", k, "-R", full, "--undo"]);
       eq((await meta()).draft, true, "a draft again");
       await gina.gh(["pr", "ready", k, "-R", full]);

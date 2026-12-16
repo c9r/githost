@@ -42,6 +42,13 @@ interface DispatchWire {
   readonly rerun?: DispatchRerun | undefined;
   readonly vars?: { readonly [name: string]: string } | undefined;
   readonly headTitle?: string | undefined;
+  /**
+   * The workflows this event starts, already judged here (ci-default-ops.ts), for an event that runs
+   * the default branch's: the runner is given no others, and doesn't judge their `on:` again.
+   */
+  readonly workflows?: readonly string[] | undefined;
+  /** That event's own part of `github.event`: GitHub's webhook body, or `{schedule}`. */
+  readonly payload?: { readonly [key: string]: unknown } | undefined;
   readonly mergeGroup?:
     | { readonly baseRef: string; readonly baseSha: string }
     | undefined;
@@ -62,6 +69,8 @@ interface DispatchDef extends DispatchRef {
   readonly actorId: Repo.AccountId | null;
   /** That actor's owner, for an agent. */
   readonly actorOwnerId: Repo.AccountId | null;
+  /** The act that asked for it (acts.ts): its runs are for whoever did it, and for what set that off. */
+  readonly act: Acts.Id;
 }
 
 type DispatchState = "pending" | "sent" | "refused" | "failed" | "cancelled";
@@ -82,6 +91,7 @@ type DispatchRow = {
   readonly body: string;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
+  readonly act: number;
   readonly state: DispatchState;
   readonly tries: number;
   readonly nextAt: number | null;

@@ -2,9 +2,10 @@
 // @githost/rest/commits shapes them, on the caller's `code` claim. The Repo object decides who may
 // read and resolves the ref.
 //
-// Subrequests: the caller (CALLER_CALLS), then rest's own (BOUNDS.getCommit 4, getProvenance 2,
+// Subrequests: the caller (CALLER_CALLS), then rest's own (BOUNDS.getCommit 5, getProvenance 2,
 // searchCode and searchCommits 5: one a named repository).
 import * as Code from "@githost/rest/code";
+import { linkHeader } from "@githost/github-shapes/paging";
 import * as Commits from "@githost/rest/commits";
 import * as Search from "@githost/rest/search";
 import * as Tags from "@githost/rest/tags";
@@ -35,12 +36,38 @@ async function getCommit(
   ref: string,
 ): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
-  return json(
-    await Commits.getCommit(deps, owner, name, ref, {
+  const { body, paging, beyond } = await Commits.getCommit(
+    deps,
+    owner,
+    name,
+    ref,
+    {
       page: countOf(call.url, "page"),
       perPage: countOf(call.url, "per_page"),
-    }),
+    },
   );
+  // Without ?page= or ?per_page= the answer is the first MAX_FILES, as GitHub's: no Link unless
+  // the commit has more, and then only on to the rest.
+  const paged =
+    call.url.searchParams.has("page") || call.url.searchParams.has("per_page");
+  const all = linkHeader(call.url, deps.origin, paging, false, paging.listed);
+  const link = paged
+    ? all
+    : paging.listed <= Commits.MAX_FILES
+      ? undefined
+      : all
+          ?.split(", ")
+          .filter((l) => !/rel="(prev|first)"/.test(l))
+          .join(", ");
+  return json(body, 200, {
+    ...(link === undefined ? {} : { link }),
+    ...(beyond
+      ? {
+          "x-githost-truncated":
+            "only the first " + String(Commits.FILES_MAX) + " files are listed",
+        }
+      : {}),
+  });
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/provenance/:ref */
@@ -116,8 +143,13 @@ function metaQuery(call: RestCall): Search.MetaSearchQuery {
 
 /** @route GET /api/v3/search/issues */
 async function searchIssues(call: RestCall): Promise<Response> {
-  const deps = await depsOf(call, READ_METER);
-  return json(await Search.searchIssues(deps, metaQuery(call)));
+  const query = metaQuery(call);
+  // Each repository searched is charged, as code search's are.
+  const deps = await depsOf(call, {
+    ...READ_METER,
+    cost: Search.chargeOf(query.q),
+  });
+  return json(await Search.searchIssues(deps, query));
 }
 
 /** @route GET /api/v3/search/repositories */
@@ -395,13 +427,12 @@ async function listTags(
 }
 
 /**
- * @route GET /api/v3/repos/:owner/:repo/git/refs/tags
- * @route GET /api/v3/repos/:owner/:repo/git/refs/tags/*
- * @route GET /api/v3/repos/:owner/:repo/git/matching-refs/tags
- * @route GET /api/v3/repos/:owner/:repo/git/matching-refs/tags/*
- * @route GET /api/v3/repos/:owner/:repo/git/ref/tags/*
+ * @route GET /api/v3/repos/:owner/:repo/git/refs
+ * @route GET /api/v3/repos/:owner/:repo/git/refs/*
+ * @route GET /api/v3/repos/:owner/:repo/git/matching-refs/*
+ * @route GET /api/v3/repos/:owner/:repo/git/ref/*
  */
-async function getGitTagRefs(
+async function getGitRefs(
   call: RestCall,
   owner: string,
   name: string,
@@ -434,7 +465,7 @@ async function getGitTag(
 export {
   searchIndex,
   listTags,
-  getGitTagRefs,
+  getGitRefs,
   getGitTag,
   getArchive,
   getBlame,

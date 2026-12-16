@@ -98,7 +98,9 @@ function grantRefusal(r: object): void {
 
 export function services(init: ServicesInit): Services {
   const { env, viewerId, rid, budget, address, bookmark, reverify } = init;
-  const held = sealHolder(init.seal, reverify, (what) => budget.spend(what));
+  const held = sealHolder(init.seal, reverify, (why, calls) =>
+    budget.retry(why, calls),
+  );
   const withSeal = held.withSeal.bind(held);
   let dir: Reads | undefined;
   const deps = new Map<string | null, Promise<Rest.Deps>>();
@@ -198,6 +200,7 @@ export function services(init: ServicesInit): Services {
         };
         return codeReads({
           client,
+          viewer: viewerId === null ? undefined : { accountId: viewerId },
           access: {
             RepoService: e.RepoService,
             claim: await claim("repo", "code"),
