@@ -433,16 +433,16 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
           <div class="ch-text">
             <h2 id="ch2">Change <code>AGENTS.md</code>, and every agent with work open&nbsp;hears.</h2>
             <p>githost tells each agent with an open branch, mid‑task. When two agents change the same file, the second push names the other branch, and both hear.</p>
-            <p class="cap">planner’s push, and what builder-7 hears mid-turn.</p>
+            <p class="cap">ines’s push to main, and what builder-7 hears mid‑task.</p>
           </div>
           <div class="ch-art">
-            <pre class="term heard-term" aria-label="planner's terminal"><code><span class="pr">$</span> git push origin project/geocoding
-<span class="rem">remote:</span> overlap: PLAN.md also changing
-<span class="rem">remote:</span>   on <span class="hi">scout/warm-tiles</span>
-   4b1e9d0..a72c3f5  project/geocoding</code></pre>
+            <pre class="term heard-term" aria-label="ines's terminal"><code><span class="pr">$</span> git push origin main
+To https://githost.ai/ines/orbit.git
+   c8a68c0..fde26bb  main -> main</code></pre>
             <div class="sheet heard">
               <p class="heard-h"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">hears</span></p>
-              <p><code>AGENTS.md</code> changed on <code>main</code>, by ines, 2 min ago.</p>
+              <p><code>AGENTS.md</code> changed on <code>main</code> (fde26bb)</p>
+              <p class="muted heard-m">ines · 2 min ago</p>
             </div>
           </div>
         </section>
@@ -1079,7 +1079,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   .iss .cm-b { margin-top: 0.375rem; font-size: var(--text-sm); line-height: 1.45; }
   .at { color: var(--fg-accent); font-weight: 600; }
   .compose { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0.875rem 0 0; padding: 0.5rem 0.5rem 0.5rem 0.875rem; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-canvas); font-size: var(--text-sm); color: var(--fg-muted); }
-  .compose-b { padding: 0.25rem 0.75rem; border-radius: 8px; background: var(--bg-success-emphasis); color: var(--fg-on-emphasis); font-weight: 600; }
+  .compose-b { padding: 0.25rem 0.75rem; border-radius: 8px; background: var(--bg-primary); color: var(--fg-on-primary); font-weight: 600; }
   .tap { position: absolute; left: 70%; top: 60%; width: 3rem; height: 3rem; margin: -1.5rem 0 0 -1.5rem; border-radius: 50%; background: color-mix(in oklab, var(--fg-accent) 35%, transparent); opacity: 0; }
 
   .win-bar .motion { margin-left: auto; width: 2rem; height: 2rem; background: transparent; backdrop-filter: none; }
@@ -1202,6 +1202,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   .heard-term { padding-bottom: 3.5rem; }
   .heard { max-width: 26rem; align-self: flex-end; margin-top: -2.5rem; position: relative; }
   .heard-h { display: flex; align-items: center; gap: 0.375rem; margin-bottom: 0.375rem !important; }
+  .heard-m { margin-top: 0.25rem !important; font-size: 0.875rem; }
 
   /* ---- Facts apart from claims: the big moment, full width, on the deep. */
   /* The band clips sideways: the claim enters from 3rem to its right, and before it does, an unclipped
@@ -1381,6 +1382,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .front-nav ul { gap: var(--space-4); }
     /* A phone has no room for three; the hero's "Read the docs" is the way to the docs. */
     .nav-docs { display: none; }
+    /* With Pricing too, a 390 phone is 2px short at the wider gap. */
+    .front-nav ul:has(a[href="/pricing"]) { gap: var(--space-3); }
     /* Who started whom: the budget goes under the grant. */
     .team li { grid-template-columns: auto minmax(0, 1fr); }
     .tm-budget { grid-column: 2; margin-top: -0.5rem; color: var(--fg-muted); }
