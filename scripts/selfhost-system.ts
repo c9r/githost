@@ -772,7 +772,8 @@ for (const w of WORKERS) {
   secretsByRole.set(w.role, secrets);
   const vars: Record<string, string> = {};
   for (const name of Object.keys(r.vars)) {
-    if (name === "MCP_ORIGIN") continue; // the config derives it from the instance's host
+    // The config derives these from the instance's hosts (config/worker-config.ts).
+    if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const k = keyFor(keys, w.role, name);
     if (k !== undefined) vars[name] = k;
     else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
@@ -789,7 +790,7 @@ for (const w of WORKERS) {
   for (const p of secretProblems(r, new Set(Object.keys(secrets))))
     problems.push(`${workerName(w.role)}: ${p}`);
   for (const [name, declared] of Object.entries(r.vars)) {
-    if (name === "MCP_ORIGIN") continue;
+    if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const value = vars[name] ?? declared;
     if (/\/\/(localhost|127\.|\[::1\])/.test(value))
       problems.push(`${workerName(w.role)}: ${name} is ${value}`);
