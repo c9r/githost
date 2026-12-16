@@ -3,14 +3,15 @@
 // reviewers from DO SQL, computes the recipients, and puts one notification per recipient on the
 // outbox, with the actor's own look beside them. It makes no call. Its writes are bounded by the
 // item's caps: the author, MAX_ASSIGNEES assignees, one named account and the mentions one text
-// resolved (MAX_LOOKUP at most). Only the teams it mentions have no cap: their first page is told
-// here, and the rest a page a message (notify-actor.ts).
+// resolved (MAX_LOOKUP at most). The teams it mentions and the item's earlier commenters have no
+// cap: their first page is told here, and the rest a page a message (notify-actor.ts).
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Notify from "./notify.ts";
 import * as NotifyRecipients from "./notify-recipients.ts";
@@ -122,8 +123,10 @@ function recordFile(
   context: Pick<Repo.Context, "sql" | "entity">,
   event: Events.Val,
   outbox: Notify.Outbox,
+  /** Null for the event itself; a later page of its participants, after this added_by. */
+  participantsAfter: string | null,
 ): void {
-  const { entity } = context;
+  const { entity, sql } = context;
   const path = event.subject.id;
   const title =
     typeof event.payload.title === "string" ? event.payload.title : path;
@@ -136,6 +139,8 @@ function recordFile(
     authorId: 0,
     assignees: [],
     mentions: [],
+    // A file's commenters are told below, a page at a time: its tells are capped (TELL_MAX).
+    participants: [],
     // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
     teamMentions: [],
     named: null,
@@ -185,6 +190,28 @@ function recordFile(
     const { subject, own } = NotifyState.fileChange(event, accountId);
     return NotifyState.stateFor(event, base.event, subject, own, reason);
   };
+  // A new comment: who commented before hears it, those the tells didn't already reach.
+  const actorId = event.actor?.accountId ?? null;
+  const page =
+    event.payload.commented === true
+      ? fileParticipants(sql, path, participantsAfter ?? "")
+      : null;
+  for (const id of page?.ids ?? [])
+    if (!recipients.has(id) && id !== actorId)
+      outbox.put(Notify.inboxDest(id), {
+        type: "inbox/delivery",
+        at: event.at,
+        delivery: {
+          ...base,
+          reason: "comment",
+          state: stateOf(id, "comment"),
+          reach: null,
+        },
+      });
+  if (page !== null && page.next !== null)
+    enqueueParticipantPage(sql, { seq: event.seq, after: page.next });
+  // A later page tells its participants only.
+  if (participantsAfter !== null) return;
   for (const [accountId, reason] of recipients)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
@@ -235,8 +262,76 @@ function enqueueTeamPage(
 }
 
 /**
+ * notify/participant-page: the next page of an item's earlier commenters to tell of event `seq`,
+ * after `after` (an account id on a database issue, an added_by on an issue file).
+ */
+interface ParticipantPageMessage {
+  readonly type: "notify/participant-page";
+  readonly seq: number;
+  readonly after: number | string;
+}
+
+function enqueueParticipantPage(
+  sql: Repo.Context["sql"],
+  message: Omit<ParticipantPageMessage, "type">,
+): void {
+  const queued: ParticipantPageMessage = {
+    type: "notify/participant-page",
+    ...message,
+  };
+  QueueSql.enqueue(sql, queued, { priority: Queue.PRIORITY_BACKGROUND });
+}
+
+/** A page of an issue file's commenters, by account, and the cursor past it when it's full. */
+function fileParticipants(
+  sql: Repo.Context["sql"],
+  issue: string,
+  after: string,
+): { readonly ids: readonly number[]; readonly next: string | null } {
+  const rows = RecordSql.selectCommentAuthors(
+    sql,
+    issue,
+    after,
+    Notify.PARTICIPANT_PAGE,
+  );
+  const ids = new Set<number>();
+  for (const by of rows) {
+    const who: unknown = JSON.parse(by);
+    const id: unknown =
+      typeof who === "object" && who !== null
+        ? Reflect.get(who, "accountId")
+        : null;
+    if (typeof id === "number") ids.add(id);
+  }
+  const last = rows.at(-1);
+  return {
+    ids: [...ids],
+    next:
+      rows.length === Notify.PARTICIPANT_PAGE && last !== undefined
+        ? last
+        : null,
+  };
+}
+
+/** A later page of `event`'s participants: tells those of them nothing else told. */
+function recordParticipantPage(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  after: number | string,
+): void {
+  if (event.subject.kind === "file") {
+    if (typeof after === "string") recordFile(context, event, outbox, after);
+    return;
+  }
+  if (typeof after === "number")
+    deliver(context, event, outbox, { kind: "participants", after });
+}
+
+/**
  * Notify each recipient of `event` through `outbox`; nothing for a type that notifies no one. The
- * teams it mentions past their first page go on from the queue, armed in the same transaction.
+ * teams it mentions and its earlier commenters past their first page go on from the queue, armed
+ * in the same transaction.
  */
 function record(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -254,10 +349,10 @@ function record(
       tries: 0,
     });
   if (event.subject.kind === "file") {
-    recordFile(context, event, outbox);
+    recordFile(context, event, outbox, null);
     return;
   }
-  deliver(context, event, outbox, event.teamMentions?.members ?? [], null);
+  deliver(context, event, outbox, { kind: "all" });
 }
 
 /** A later page of the teams `event` mentions: tells those of `members` nothing else told. */
@@ -267,16 +362,24 @@ function recordTeamPage(
   outbox: Notify.Outbox,
   members: readonly number[],
 ): void {
-  deliver(context, event, outbox, members, "team_mention");
+  deliver(context, event, outbox, { kind: "team", members });
 }
 
-/** An issue's or a pull request's event to whom it tells; `only` those told for that reason. */
+/**
+ * Which of an event's people a pass tells: everyone with its first page of participants (`all`), a
+ * later page of a mentioned team's members (`team`), or a later page of participants.
+ */
+type Pass =
+  | { readonly kind: "all" }
+  | { readonly kind: "team"; readonly members: readonly number[] }
+  | { readonly kind: "participants"; readonly after: number };
+
+/** An issue's or a pull request's event to whom `pass` tells. */
 function deliver(
   context: Pick<Repo.Context, "sql" | "entity">,
   event: Events.Val,
   outbox: Notify.Outbox,
-  teamMentions: readonly number[],
-  only: Inbox.Reason | null,
+  pass: Pass,
 ): void {
   const number = itemNumber(event);
   if (number === null) return;
@@ -286,16 +389,43 @@ function deliver(
   if (row === undefined) return;
   const named = namedOf(event);
   const told = toldOf(event);
-  const recipients = NotifyRecipients.recipients({
+  const teamMentions =
+    pass.kind === "team"
+      ? pass.members
+      : pass.kind === "all"
+        ? (event.teamMentions?.members ?? [])
+        : [];
+  const only: Inbox.Reason | null =
+    pass.kind === "team" ? "team_mention" : null;
+  const page =
+    pass.kind !== "team" && NotifyRecipients.heardByParticipants(event.type)
+      ? IssuesSql.selectParticipants(
+          sql,
+          number,
+          pass.kind === "participants" ? pass.after : 0,
+          Notify.PARTICIPANT_PAGE,
+        )
+      : [];
+  const input: NotifyRecipients.Input = {
     type: event.type,
     actorId: event.actor?.accountId ?? null,
     authorId: row.authorId,
     assignees: IssuesSql.selectAssignees(sql, number),
     mentions: mentionsOf(event),
+    participants: page,
     teamMentions,
     named,
     told,
-  });
+  };
+  const recipients = NotifyRecipients.recipients(input);
+  // A later page tells only those its participants add: everyone else was told with the event.
+  const already =
+    pass.kind === "participants"
+      ? NotifyRecipients.recipients({ ...input, participants: [] })
+      : null;
+  const last = page.at(-1);
+  if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
+    enqueueParticipantPage(sql, { seq: event.seq, after: last });
   const isPull = row.isPull !== 0;
   const base: Inbox.Delivery = {
     event: "r" + String(entity.repoId) + "." + String(event.seq),
@@ -349,6 +479,7 @@ function deliver(
     );
   for (const [accountId, reason] of recipients) {
     if (only !== null && reason !== only) continue;
+    if (already?.has(accountId) === true) continue;
     // Told what it says another way (IssuesOps.CommentPost.heard).
     if (accountId === event.payload.heard) continue;
     outbox.put(Notify.inboxDest(accountId), {
@@ -363,7 +494,7 @@ function deliver(
     });
   }
   // The actor's own change is a look: their thread on the item is read up to it.
-  if (event.actor !== null && only === null)
+  if (event.actor !== null && pass.kind === "all")
     outbox.put(Notify.inboxDest(event.actor.accountId), {
       type: "inbox/delivery",
       at: event.at,
@@ -375,5 +506,5 @@ function deliver(
     });
 }
 
-export type { TeamPageMessage };
-export { enqueueTeamPage, record, recordTeamPage };
+export type { ParticipantPageMessage, TeamPageMessage };
+export { enqueueTeamPage, record, recordParticipantPage, recordTeamPage };

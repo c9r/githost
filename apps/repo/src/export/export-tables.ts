@@ -214,6 +214,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "which hooks have acted on which of the source's events: delivery bookkeeping for events the target never saw",
   push_hook_spent:
     "what each hook has done about one cause lately: a limit's count, started afresh on the target",
+  push_hook_schedules:
+    "when each schedule hook runs next, and its last run: planned again from the registration on the target",
   push_hook_starts:
     "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
 
@@ -273,6 +275,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "clones' covers, derived from the packs and refs: a restored repository builds its own when a clone asks",
   pack_cover_heads:
     "the oids a cover was built from: derived, with pack_covers",
+  pack_reach:
+    "the last scan's reachable set, an R2 object under the source's prefix: derived; a restore has none until its first scan, and until then reads every listed pack whole",
   commit_removals:
     "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
   pack_live:
