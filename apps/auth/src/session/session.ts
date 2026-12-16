@@ -921,6 +921,8 @@ export type {
   UsageTurn as Turn,
   UsageBody,
   UsageRecorded,
+  UsageGoalSpend as GoalSpend,
+  UsageGoals as Goals,
   UsageListed as Listed,
   TranscriptCheckBody,
   TranscriptRefusal,

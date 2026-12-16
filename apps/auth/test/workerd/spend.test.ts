@@ -492,6 +492,48 @@ describe("usage", () => {
     expect((await stateOf(ACCOUNTS.agent)).spent).toBe(8 * 20);
   });
 
+  it("counts a report's turns for the goal its session had then, and those with none as not said", async () => {
+    await world();
+    const goal = async (g: Session.Goal): Promise<number> =>
+      await inAgent(
+        ACCOUNTS.agent,
+        (context) =>
+          context.sql
+            .exec(
+              "UPDATE Session SET goal = ? WHERE id = 's1' RETURNING id",
+              JSON.stringify(g),
+            )
+            .toArray().length,
+      );
+    await report([turn("t1", 1, 1)]); // 20, before it had a goal
+    expect(await goal({ repo: "mona/notes", number: 7 })).toBe(1);
+    await report([turn("t2", 2, 3), turn("t3", 3, 2)]); // 60 + 40
+    await goal({ repo: "mona/notes", path: "issues/plan.md" });
+    await report([turn("t4", 4, 1)]); // 20
+    await report([turn("t4", 4, 1)]); // a retry counts once
+    const top = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "GET",
+      "/usage/goals?limit=1",
+      null,
+    );
+    expect(top.body).toEqual({
+      goals: [
+        {
+          goal: "mona/notes#7",
+          microUsd: 100,
+          turns: 2,
+          firstAt: 3,
+          lastAt: 3,
+        },
+      ],
+      others: 20,
+      notSaid: 20,
+      total: 140,
+    });
+  });
+
   it("keeps the session's activity at its latest turn by the turn's own time", async () => {
     await world();
     await report([{ ...turn("t2", 20, 1), state: "idle" }]);

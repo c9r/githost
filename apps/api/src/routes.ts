@@ -4438,6 +4438,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/usage/goals",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "What the agent spent on each goal its sessions were set on, the top `per_page` (10, at most 50), the rest summed, and what it spent with no goal (not said): the agent by login (1), auth's GET /usage/goals (1), which decides who may read.",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/users/:login/messages",
     accepts: [raw],

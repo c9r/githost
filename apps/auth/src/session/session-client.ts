@@ -286,6 +286,22 @@ async function claudeUsed(
   });
 }
 
+/** `GET /usage/goals`: the agent's spend by goal, the top `limit` and the rest summed. */
+async function getUsageGoals(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: { readonly limit: number | null },
+): Promise<Session.Goals> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/usage/goals" + query(q),
+    null,
+  );
+  return response.json<Session.Goals>();
+}
+
 /** `GET /usage/days`: what the agent used and spent by day. */
 async function getUsageDays(
   access: Client.AccountAccess,
@@ -382,6 +398,7 @@ export {
   putSessionListed,
   reportUsage,
   claudeUsed,
+  getUsageGoals,
   getUsageDays,
   getTranscript,
   checkTranscript,

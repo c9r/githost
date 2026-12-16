@@ -672,6 +672,14 @@ const CALLS = {
     f: Fixture<Readonly<Record<string, unknown>>, unknown>,
     sent: Sent[],
   ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
+  "GET /usage/goals": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.getUsageGoals(access, ref, {
+      limit: num(params, "limit"),
+    });
+  },
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

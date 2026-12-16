@@ -3456,6 +3456,12 @@ const CASES: readonly Case[] = [
         undefined,
       ],
       [
+        "GET",
+        "/api/v3/users/:agent/usage/goals",
+        "/api/v3/users/mona/scout/usage/goals",
+        undefined,
+      ],
+      [
         "POST",
         "/api/v3/users/:agent/stop",
         "/api/v3/users/mona/scout/stop",

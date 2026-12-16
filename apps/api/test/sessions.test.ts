@@ -233,6 +233,31 @@ describe("REST v3 agent sessions", () => {
     expect(hours).toBeLessThan(8.9);
   });
 
+  it("gives what the agent spent on each goal, and what it spent with none as not said", async () => {
+    const w = fakeWorld({ account: agentAccount });
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/users/mona/scout/usage/goals?per_page=5",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(w.sent.some((s) => s.path === "/usage/goals?limit=5")).toBe(true);
+    expect(r.body).toEqual({
+      goals: [
+        {
+          goal: "acceptance/pin#3",
+          spent_usd: 1.25,
+          first_at: "2026-12-14T00:00:00Z",
+          last_at: "2026-12-15T00:00:00Z",
+        },
+      ],
+      others_usd: 0,
+      not_said_usd: 0.5,
+      total_usd: 1.75,
+    });
+  });
+
   it("gives the agent's use by day and model, its tokens by what they cost", async () => {
     const w = fakeWorld({ account: agentAccount });
     const r = await call(w, "GET", "/api/v3/users/mona/scout/usage?days=7", {

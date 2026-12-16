@@ -756,5 +756,21 @@ function sessionRoutes(
   }
   if (method === "GET" && path === "/budget")
     return json(JSON.stringify(fixture.budget));
+  if (method === "GET" && path === "/usage/goals")
+    return json(
+      JSON.stringify({
+        goals: [
+          {
+            goal: "acceptance/atlas#3",
+            microUsd: 1_250_000,
+            firstAt: 1_765_000_000_000,
+            lastAt: 1_765_000_600_000,
+          },
+        ],
+        others: 0,
+        notSaid: 300_000,
+        total: 1_550_000,
+      }),
+    );
   return undefined;
 }
