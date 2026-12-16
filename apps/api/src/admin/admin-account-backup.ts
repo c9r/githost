@@ -296,4 +296,12 @@ async function patchRateLimit(
   });
 }
 
-export { getAdminAccount, getAdminPlan, idOf, patchRateLimit, putAdminPlan };
+export {
+  accountAccess,
+  getAdminAccount,
+  getAdminPlan,
+  idOf,
+  patchRateLimit,
+  putAdminPlan,
+  siteAdminOr404,
+};

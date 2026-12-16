@@ -311,6 +311,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/v3/admin/accounts/:login/caps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The caps on what the account makes, whatever its plan (docs/using/limits.md): each one's limit, default and the change that set it, and the latest changes. The caller, auth's site-admin check (1), the directory (1), the Account's GET /caps on the caller's seal (1). 404 for anyone not a site administrator.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/v3/admin/accounts/:login/caps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{organizations?, agents?, tokens?, runners?, repositories?, reason?}, each a whole number up to its ceiling or null for the default: the caller, the site-admin check (1), the directory (1), the Account's PUT /caps on the caller's seal (1), which takes only a session the administrator signed in to (403 sign-in-required for a token) and keeps each change with who made it. Answers as GET. 404 for anyone not a site administrator; 422 a cap unknown or out of range, or an agent's.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/v3/admin/accounts/:login/plan",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
