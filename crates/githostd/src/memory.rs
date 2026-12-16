@@ -84,12 +84,22 @@ impl Store for Http {
             match r.status().as_u16() {
                 404 => Ok(None),
                 200 => {
+                    let said = r
+                        .headers()
+                        .get("content-length")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse::<usize>().ok());
                     let mut b = Vec::new();
                     r.body_mut()
                         .as_reader()
                         .read_to_end(&mut b)
                         .map_err(|e| e.to_string())?;
-                    Ok(Some(b))
+                    // A body cut short can end without an error: read it again rather than
+                    // hand on part of a pack.
+                    match said {
+                        Some(n) if n != b.len() => Err(format!("{} of {n} bytes", b.len())),
+                        _ => Ok(Some(b)),
+                    }
                 }
                 s => Err(format!("answered {s}")),
             }
@@ -199,6 +209,26 @@ fn compress(b: &[u8]) -> Res<Vec<u8>> {
     z.write_all(b)
         .and_then(|()| z.finish())
         .map_err(|e| e.to_string())
+}
+
+/// Reads of an object that come back unreadable before the restore gives up: the bytes stored are
+/// whole (a pack is written once, under a name of its own), so a bad read is the read's.
+const READS: usize = 3;
+
+/// `name` from the store, decompressed; read again while what comes back doesn't decompress. None:
+/// there's no such object.
+fn read_unpacked(store: &dyn Store, name: &str) -> Res<Option<Vec<u8>>> {
+    let mut last = String::new();
+    for _ in 0..READS {
+        let Some(raw) = store.get(name)? else {
+            return Ok(None);
+        };
+        match decompress(&raw) {
+            Ok(b) => return Ok(Some(b)),
+            Err(e) => last = e,
+        }
+    }
+    Err(format!("{name}: {last}, {READS} reads in a row"))
 }
 
 fn decompress(b: &[u8]) -> Res<Vec<u8>> {
@@ -312,10 +342,10 @@ impl Memory {
 
     /// Put the saved memory back. False: there is none, so the agent is new here.
     pub fn restore(&mut self) -> Res<bool> {
-        let Some(raw) = self.store.get(MANIFEST)? else {
+        let Some(raw) = read_unpacked(self.store.as_ref(), MANIFEST)? else {
             return Ok(false);
         };
-        let mut m: Manifest = serde_json::from_slice(&decompress(&raw)?)
+        let mut m: Manifest = serde_json::from_slice(&raw)
             .map_err(|e| format!("the saved memory's manifest: {e}"))?;
         if m.version != VERSION {
             return Err(format!(
@@ -359,11 +389,8 @@ impl Memory {
             }
         }
         for (pack, files) in wants {
-            let raw = self
-                .store
-                .get(pack)?
+            let bytes = read_unpacked(self.store.as_ref(), pack)?
                 .ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
-            let bytes = decompress(&raw).map_err(|e| format!("{pack}: {e}"))?;
             for (p, off, part) in files {
                 let b = bytes
                     .get(part.at as usize..(part.at + part.len) as usize)
@@ -573,11 +600,21 @@ mod tests {
         objects: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
         /// Refuse the manifest: a container that dies mid-save.
         dies: Arc<Mutex<bool>>,
+        /// Reads still to come back cut short: a body that ends early without an error.
+        short: Arc<Mutex<usize>>,
     }
 
     impl Store for Fake {
         fn get(&self, name: &str) -> Res<Option<Vec<u8>>> {
-            Ok(self.objects.lock().unwrap().get(name).cloned())
+            let mut b = self.objects.lock().unwrap().get(name).cloned();
+            let mut short = self.short.lock().unwrap();
+            if *short > 0
+                && let Some(b) = b.as_mut()
+            {
+                *short -= 1;
+                b.truncate(b.len() / 2);
+            }
+            Ok(b)
         }
         fn put(&self, name: &str, bytes: &[u8]) -> Res<()> {
             if name == MANIFEST && *self.dies.lock().unwrap() {
@@ -606,6 +643,22 @@ mod tests {
 
     fn mem(root: &Path, store: &Fake) -> Memory {
         Memory::new(root, vec![root.join("cache")], Box::new(store.clone()))
+    }
+
+    #[test]
+    fn a_read_cut_short_is_read_again_and_three_in_a_row_say_so() {
+        let (a, b, c, store) = (dir("a"), dir("b"), dir("c"), Fake::default());
+        let big: Vec<u8> = (0..300_000u32).flat_map(|i| i.to_le_bytes()).collect();
+        fs::write(a.join("kept"), &big).unwrap();
+        mem(&a, &store).save().unwrap();
+        // The manifest's read and a pack's both come back short once: the wake goes on.
+        *store.short.lock().unwrap() = 2;
+        assert!(mem(&b, &store).restore().unwrap());
+        assert_eq!(fs::read(b.join("kept")).unwrap(), big);
+        // Short every time: an error naming what couldn't be read, not memory made up.
+        *store.short.lock().unwrap() = usize::MAX;
+        let e = mem(&c, &store).restore().unwrap_err();
+        assert!(e.contains("3 reads in a row"), "{e}");
     }
 
     #[test]
