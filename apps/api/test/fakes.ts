@@ -3129,6 +3129,41 @@ function fakeIssues(s: Sent): Answer | undefined {
         items: [
           { kind: "comment", comment },
           { kind: "event", event },
+          // Mentioned by a pull request here, then by an issue in another repository.
+          ...[501, 900].map((repoId, i) => ({
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 8 + i,
+              data: {
+                event: "cross-referenced",
+                sourceRepoId: repoId,
+                sourceNumber: 4,
+              },
+              source: {
+                repoId,
+                number: 4,
+                title: "Fix it",
+                isPull: i === 0,
+                state: i === 0 ? "closed" : null,
+                draft: null,
+                mergedAt: i === 0 ? 1_700_000_000_000 : null,
+              },
+            },
+          })),
+          {
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 10,
+              data: {
+                event: "closed",
+                stateReason: "completed",
+                commitOid: "c".repeat(40),
+                pull: 4,
+              },
+            },
+          },
         ],
         next: null,
       },

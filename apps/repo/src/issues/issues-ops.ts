@@ -545,7 +545,13 @@ function openIssue(
       createdAt: now,
     });
     IssuesSql.insertMentions(context.sql, number, open.mentions);
-    IssuesXref.outgoing(context, { number, title, isPull: false }, body, now);
+    IssuesXref.outgoing(
+      context,
+      acting,
+      { number, title, isPull: false },
+      body,
+      now,
+    );
     emit(
       access,
       acting,
@@ -649,6 +655,7 @@ function promoteItem(
       { number: row.number, patch: { body }, mentions: [] },
       now,
     );
+    // The edit's own reference already says it, unless the body names more than one text records.
     IssuesXref.received(
       context,
       child.number,
@@ -659,6 +666,7 @@ function promoteItem(
         isPull: false,
       },
       now,
+      { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) },
     );
     return { number: child.number, path: null, commit: null };
   });
@@ -766,6 +774,7 @@ function applyIssueEdit(
       named = IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       IssuesXref.outgoing(
         context,
+        acting,
         {
           number: row.number,
           title: title ?? row.title,
@@ -987,6 +996,7 @@ function commentOn(
     IssuesSql.insertMentions(context.sql, post.number, post.mentions);
     IssuesXref.outgoing(
       context,
+      acting,
       { number: row.number, title: row.title, isPull: row.isPull !== 0 },
       body,
       now,
@@ -1064,6 +1074,7 @@ function editComment(
       if (issue !== undefined)
         IssuesXref.outgoing(
           context,
+          acting,
           {
             number: issue.number,
             title: issue.title,

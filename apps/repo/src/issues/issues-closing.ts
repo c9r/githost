@@ -2,7 +2,8 @@
 // default branch moves, the commits it gained close the issues their messages name with a closing
 // keyword ("Fixes #3, closes #4"), and a merged pull whose merge commit is among them closes what
 // its body names. Only this repository's issues (`#n`, or `owner/name#n` naming this one), never a
-// pull request; the closer is credited: the pull's merger, else whoever moved the branch.
+// pull request; the closer is credited: the pull's merger, else whoever moved the branch. Any other
+// issue or pull request here that a message names gets a `referenced` event with the commit.
 //
 // RefsOps.applyRefs arms it in the move's transaction (armClosing): a range `old..new` for its pusher
 // (issue_closing). While the newest range is the same pusher's and no step has begun reading it, a
@@ -10,8 +11,8 @@
 // (the engine's log, at most CLOSING_PAGE commits, so a force-push reads only what's new and a long
 // push never grows one step), closes locally, and enqueues the next or ends. The next page walks
 // from the page's frontier (the parents it didn't reach, and the starts it didn't get to) with
-// `old` still hidden, so no page re-walks the ones before it. A step closes at most CLOSES_PER_STEP
-// references, oldest commit first; the rest of the page is the next step's (the same page read
+// `old` still hidden, so no page re-walks the ones before it. A step takes at most CLOSES_PER_STEP
+// references, closing or not, oldest commit first; the rest of the page is the next step's (the same page read
 // again, the handled commits skipped). Subrequests per step: the engine 1, and the directory 1 when
 // a commit names an `owner/name#n` (to know this repository's owner's login).
 //
@@ -33,11 +34,12 @@ import { recorded } from "../repo/acting.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesXref from "./issues-xref.ts";
 import type * as Issues from "./issues.ts";
 
 /** Commits one step reads. */
 const CLOSING_PAGE = 100;
-/** References one step closes, at most (each a few reads and writes in its transaction). */
+/** References one step takes, closing or not, at most (each a few reads and writes in its transaction). */
 const CLOSES_PER_STEP = 100;
 /** References one text names that are read, at most: one commit always fits a step. */
 const CLOSING_REFS = 50;
@@ -178,6 +180,32 @@ function closeOne(
     now,
   );
   return true;
+}
+
+/**
+ * `commit` mentioned `number`, an issue or pull request here: its timeline says so, once. Nothing
+ * for what the commit itself closed (that event names it), or for the pull request it merged.
+ */
+function reference(
+  sql: Repo.Context["sql"],
+  by: Repo.Actor | null,
+  number: number,
+  commitOid: Repo.Oid,
+  now: number,
+): void {
+  if (
+    IssuesSql.selectRow(sql, number) === undefined ||
+    IssuesSql.closedByCommit(sql, number, commitOid) ||
+    IssuesSql.referencedByCommit(sql, number, commitOid)
+  )
+    return;
+  IssuesSql.insertEvent(
+    sql,
+    number,
+    by,
+    { event: "referenced", commitOid },
+    now,
+  );
 }
 
 /**
@@ -346,20 +374,36 @@ async function closesStep(
           ...closingReferences(c.message),
           ...(pull === undefined ? [] : closingReferences(pull.body)),
         ],
+        // What the message names at all: those it doesn't close say it mentioned them.
+        mentions: [
+          ...IssuesXref.ownRefsOf(c.message).map((number) => ({
+            repo: null,
+            number,
+          })),
+          ...IssuesXref.crossRefsOf(c.message).map((r) => ({
+            repo: r.owner + "/" + r.name,
+            number: r.number,
+          })),
+        ],
       };
     });
   // As many commits as fit a step; the rest are the next step's.
   let fit = 0;
   let refs = 0;
   for (const n of named) {
-    if (fit > 0 && refs + n.refs.length > CLOSES_PER_STEP) break;
-    refs += n.refs.length;
+    const closing = new Set(n.refs.map((r) => r.number));
+    const taken =
+      n.refs.length + n.mentions.filter((r) => !closing.has(r.number)).length;
+    if (fit > 0 && refs + taken > CLOSES_PER_STEP) break;
+    refs += taken;
     fit += 1;
   }
   const handled = named.slice(0, fit);
   // This repository's owner's login, only when a reference is qualified: one directory read.
   let ownerLogin: string | null = null;
-  if (handled.some((n) => n.refs.some((r) => r.repo !== null))) {
+  if (
+    handled.some((n) => [...n.refs, ...n.mentions].some((r) => r.repo !== null))
+  ) {
     try {
       ownerLogin =
         (await context.ports.directory.codeOwners(context.entity.ownerId, []))
@@ -399,6 +443,9 @@ async function closesStep(
             n.pull?.number ?? null,
             now,
           );
+      for (const ref of n.mentions)
+        if (isLocal(ref, context, ownerLogin) && ref.number !== n.pull?.number)
+          reference(sql, by, ref.number, n.commit.oid, now);
       closeFiles(
         access,
         act,
