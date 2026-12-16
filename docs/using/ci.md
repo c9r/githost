@@ -146,7 +146,7 @@ named **Invalid workflow file**, failed, whose log lists every error as
 | `jobs` | yes | |
 | `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`. |
 | `permissions` | yes | The jobs' `GITHUB_TOKEN`; see [GITHUB_TOKEN](#github_token). |
-| `run-name` | accepted, ignored | |
+| `run-name` | yes | The run's title, from `github`, `inputs` and `vars`. Empty or failing, the run keeps its usual title, the head commit's subject. |
 | anything else | error | |
 
 ### Triggers
