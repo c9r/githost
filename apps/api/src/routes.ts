@@ -177,7 +177,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{role, refs?, paths?}: a direct grant restored from a backup, with no invitation (the repository as `owner%2Fname`, an agent as `owner/name`). After the caller and auth's site-admin (1): the repository and grantee from the directory's primary (1), its Tenant (1), the Tenant's PUT /reach/restore (1). 200 {name, role, permission, refs, paths, restore: true}; 400 for a malformed grant; 404 for no such repository, user or agent.",
+      "{role, refs?, paths?}: a direct grant restored from a backup, with no invitation (the repository as `owner%2Fname`, an agent as `owner/name`). After the caller and auth's site-admin (1): the repository and grantee from the directory's primary (1), its Tenant (1), the Tenant's PUT /reach/restore (1). 200 {name, role, permission, refs, paths, restore: true}. `{role: null}` shuts an agent out again as the backup had it: 200 {name, role: null, restore: true}. 400 for a malformed grant, or a person shut out; 404 for no such repository, user or agent.",
   },
   {
     aspect: "admin",
@@ -2692,6 +2692,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/shut-out",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the agents shut out of the repository as they stand, after ?after=: {agents: [login], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/repos/:owner/:repo/export/:id/objects",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
@@ -2760,6 +2769,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository maintainer's). A page of the repository's team grants as they stand, after ?after=: {teams: [{slug, role}], next}. The repository (1), its owner's Tenant (1). 400 a bad after. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/shut-out",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the agents shut out of the repository as they stand, after ?after=: {agents: [login], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",
@@ -3733,6 +3751,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{amount_usd}: fund the agent: the agent by login (1), auth's POST /budget/fund (1), which decides who may (an agent out of the budget it spends from; never the agent itself).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/usage",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "What the agent used and spent by day, the last `days` (30 when none is asked, at most 92): the agent by login (1), auth's GET /usage/days (1), which decides who may read.",
   },
   {
     aspect: "principals",

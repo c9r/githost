@@ -565,7 +565,18 @@ function apply(
           refused(409, "conflict", result?.reason ?? BASE_MOVED),
           "ref refused",
         );
-      PushHooksWrite.commitWrite(access, hooks, true, now);
+      PushHooksWrite.commitWrite(
+        access,
+        hooks,
+        {
+          act: write.act,
+          ref: fullRef(pre.baseRef),
+          old: tip ?? ZERO_OID,
+          new: made.oid,
+          pull: number,
+        },
+        now,
+      );
       // Provenance: the commits this merge made are the merger's (pushed_by). A rebase's each carry
       // their original's session and name it as origin; a merge or squash makes the one, the tip.
       if (made.method === "rebase")
@@ -805,7 +816,19 @@ async function queueGroup(
       PacksActor.enqueueSettle(context, receive, pack.bytes);
     }
     // The runs are the base's push hooks for this merge, recorded with the group they judged.
-    PushHooksWrite.commitWrite(access, judged.verdict, true, at);
+    PushHooksWrite.commitWrite(
+      access,
+      judged.verdict,
+      // Never a change to the hooks: judged above as no admin's, so this registers nothing.
+      {
+        act: Acts.nobody,
+        ref: baseRef,
+        old: ask.onto,
+        new: out.oid,
+        pull: ask.number,
+      },
+      at,
+    );
     return { ok: true, oid: out.oid };
   });
 }
