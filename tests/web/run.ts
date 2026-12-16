@@ -5815,10 +5815,12 @@ try {
         after.html.search(/board-col-h"[^>]*>Doing </),
       );
       expect(
-        after.html.includes("Moved to the top:") &&
+        after.html.includes("Moved to the top of the board:") &&
+          /Now first in [^<]+ and in all of brd</.test(after.html) &&
+          /name="undo" value="1"/.test(after.html) &&
           todo.indexOf("Write the launch copy") < todo.indexOf("Fix the nav") &&
           todo.indexOf("Write the launch copy") >= 0,
-        "the page drawn after the move shows the card at the top, before the index has read it",
+        "the page drawn after the move shows the card at the top, says it's first of everything, with Undo, before the index has read it",
       );
       // Down and straight back up, each from the page the last drew, within a second: the index
       // may not have read either commit, so each starts from where the page carries the card.
@@ -6334,7 +6336,7 @@ try {
   );
 
   await check(
-    "New issue in a program repository files an issue file as the writer, Done when set out, in the project chosen; a reader is told why not",
+    "New issue in a program repository files an issue file as the writer, Done when set out, in the project chosen; a reader gets the form too",
     async () => {
       const { url: nurl } = await api<{ url: string }>(
         "POST",
@@ -6412,9 +6414,9 @@ try {
       const asReader = await reader.get(page);
       expect(
         asReader.status === 200 &&
-          !asReader.html.includes('name="title"') &&
-          asReader.html.includes("takes write access"),
-        `a reader is told opening one takes write access, with no form: ${asReader.status}`,
+          asReader.html.includes('name="title"') &&
+          !asReader.html.includes("kind=file"),
+        `someone with a role who can't push gets the form any issue has: ${asReader.status}`,
       );
       const made = await b.post(`${page}?kind=file`, {
         title: "Write the launch copy",

@@ -185,6 +185,8 @@ export type Card = {
   past_due: boolean;
   /** May the viewer's path grants write its file? True without any: the Move menu shows only where it is. */
   movable: boolean;
+  /** Why not, as a sentence, where the viewer writes here but not to this card's file; null otherwise. */
+  held: string | null;
   /** Its own project's schema when a project below the page has one: the keys and states it's placed and moved by. Null: the page's. */
   schema: {
     project: string;
