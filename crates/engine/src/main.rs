@@ -3045,14 +3045,37 @@ fn count(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
+    // An R2 flight's followers hear how far the count is (flight.rs `counting`).
+    let counted: Box<dyn gix::progress::Count> = match flight::counting() {
+        Some(c) => Box::new(CountInto(c)),
+        None => Box::new(gix::progress::Discard),
+    };
     let (counts, _) = gix_pack::data::output::count::objects(
         db.clone(),
         Box::new(ids.into_iter().map(Ok)),
-        &gix::progress::Discard,
+        counted.as_ref(),
         &AtomicBool::new(false),
         gix_pack::data::output::count::objects::Options { thread_limit: Some(flight::threads()), chunk_size: 50, input_object_expansion: mode },
     )?;
     Ok(counts)
+}
+
+/// A count's progress into a flight's counter: objects counted so far.
+struct CountInto(gix::progress::StepShared);
+
+impl gix::progress::Count for CountInto {
+    fn set(&self, step: gix::progress::Step) {
+        self.0.store(step, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn step(&self) -> gix::progress::Step {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn inc_by(&self, step: gix::progress::Step) {
+        self.0.fetch_add(step, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn counter(&self) -> gix::progress::StepShared {
+        self.0.clone()
+    }
 }
 
 /// What `commits` (new to the client, with parents) add: each commit, and the trees and blobs its

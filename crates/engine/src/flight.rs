@@ -393,8 +393,37 @@ pub(crate) struct Flight {
     path: PathBuf,
     /// The pack's estimated bytes (its packs'), for the disk check while it's written.
     bytes: u64,
+    /// Objects its build has counted so far (main.rs `count`, through [`counting`]): what a
+    /// follower hears while nothing is written yet, which on a large repository is most of a minute.
+    counted: Arc<std::sync::atomic::AtomicUsize>,
     state: Mutex<FlightState>,
     grew: Condvar,
+}
+
+std::thread_local! {
+    /// The counter of the R2 flight this thread builds, while it builds it (`Start::fly`).
+    static COUNTING: std::cell::RefCell<Option<Arc<std::sync::atomic::AtomicUsize>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Where this thread's count says how far it is: the R2 flight it builds, if it builds one.
+pub(crate) fn counting() -> Option<Arc<std::sync::atomic::AtomicUsize>> {
+    COUNTING.with(|c| c.borrow().clone())
+}
+
+/// The flight's counter, set for this thread's build and cleared after it, however it ends.
+struct Counting;
+
+impl Counting {
+    fn set(counter: &Arc<std::sync::atomic::AtomicUsize>) -> Counting {
+        COUNTING.with(|c| *c.borrow_mut() = Some(counter.clone()));
+        Counting
+    }
+}
+
+impl Drop for Counting {
+    fn drop(&mut self) {
+        COUNTING.with(|c| *c.borrow_mut() = None);
+    }
 }
 
 #[derive(Default)]
@@ -598,7 +627,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         return builds().admit(plan.weight, plan.cap).map(Start::Alone);
     }
     let hash = sha256_hex(&key);
-    let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone, path, bytes: plan.bytes, state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
+    let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone, path, bytes: plan.bytes, counted: Arc::default(), state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
     map.insert(key.clone(), flight.clone());
     drop(map);
     f.led.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -829,6 +858,7 @@ impl Start {
                     .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })
                     .and_then(|file| {
                         let mut w = std::io::BufWriter::with_capacity(1 << 16, Grow { file, flight: &flight });
+                        let _counting = Counting::set(&flight.counted);
                         build(&mut w)?;
                         w.flush()?;
                         Ok(())
@@ -946,7 +976,8 @@ const KEEPALIVE: Duration = Duration::from_secs(5);
 const KEEPALIVE: Duration = Duration::from_millis(50);
 
 /// Follow an R2 flight from part `from`: NDJSON events into `out`, each line flushed. `{"stored":n}`
-/// for each part stored; `{"progress":{"written":b}}` or `{}` every KEEPALIVE while nothing is; then
+/// for each part stored; `{"progress":{"counted":n,"written":b}}` (objects counted, bytes written)
+/// when either moved, or `{}`, every KEEPALIVE while nothing is stored; then
 /// `{"done":true,"total","trailer","parts"}`, or `{"inline":<base64>,"total","trailer"}` for a pack
 /// in part 0, or `{"failed":true,"reason"}`. A reader of the flight while it follows.
 pub(crate) fn follow_events(flight: &Flight, from: u32, out: &mut dyn Write) -> Res<()> {
@@ -958,7 +989,7 @@ pub(crate) fn follow_events(flight: &Flight, from: u32, out: &mut dyn Write) -> 
     }
     flight.grew.notify_all();
     let followed = (|| -> Res<()> {
-        let (mut next, mut said) = (from, u64::MAX);
+        let (mut next, mut said) = (from, (usize::MAX, u64::MAX));
         loop {
             let (stored, written, parts, done) = {
                 let mut s = lock(&flight.state);
@@ -985,8 +1016,9 @@ pub(crate) fn follow_events(flight: &Flight, from: u32, out: &mut dyn Write) -> 
             if let Some(e) = end {
                 lines.push_str(&format!("{e}\n"));
             } else if lines.is_empty() {
-                lines.push_str(&if written != said { format!("{{\"progress\":{{\"written\":{written}}}}}\n") } else { "{}\n".to_owned() });
-                said = written;
+                let counted = flight.counted.load(std::sync::atomic::Ordering::Relaxed);
+                lines.push_str(&if (counted, written) != said { format!("{{\"progress\":{{\"counted\":{counted},\"written\":{written}}}}}\n") } else { "{}\n".to_owned() });
+                said = (counted, written);
             }
             out.write_all(lines.as_bytes())?;
             out.flush()?;
@@ -1292,6 +1324,55 @@ mod tests {
 
     fn r2_plan(repo: &str, key: Option<String>, bytes: u64) -> Plan {
         Plan { repo: repo.into(), r2: true, key, weight: 1, bytes, cap: WAIT_CAP }
+    }
+
+    /// While its build counts and nothing is written, a follower hears how many objects it has
+    /// counted (main.rs `count` adds into `counting()`); no other thread's build sees the counter.
+    #[test]
+    fn a_follower_hears_the_count_before_any_byte() {
+        let repo = format!("r2-{}", crate::unique_id());
+        let kept = Kept::default();
+        let lead = begin(r2_plan(&repo, Some(format!("{repo}\npacks\nwants\n")), 100)).unwrap();
+        let flight = find(&repo, lead.hash()).expect("known");
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        assert!(counting().is_none(), "no build on this thread");
+        std::thread::scope(|s| {
+            let kept = &kept;
+            let built = s.spawn(move || {
+                lead.fly(kept, part_size(100), |w| {
+                    counting().expect("a flight's build counts into it").fetch_add(66, std::sync::atomic::Ordering::Relaxed);
+                    wait.recv().ok();
+                    w.write_all(&[1u8; 40])?;
+                    Ok(())
+                })
+            });
+            let follower = s.spawn(|| {
+                let mut out = Vec::new();
+                let mut heard = String::new();
+                // The first lines, until the count is said.
+                let t = Instant::now();
+                while !heard.contains("\"counted\":66") && t.elapsed() < Duration::from_secs(5) {
+                    struct Once<'a>(&'a mut Vec<u8>);
+                    impl Write for Once<'_> {
+                        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                            self.0.extend_from_slice(b);
+                            Err(std::io::Error::other("enough"))
+                        }
+                        fn flush(&mut self) -> std::io::Result<()> {
+                            Ok(())
+                        }
+                    }
+                    follow_events(&flight, 0, &mut Once(&mut out)).ok();
+                    heard = String::from_utf8_lossy(&out).into_owned();
+                }
+                heard
+            });
+            let heard = follower.join().unwrap();
+            assert!(heard.contains(r#"{"progress":{"counted":66,"written":0}}"#), "{heard}");
+            release.send(()).unwrap();
+            built.join().unwrap().unwrap();
+        });
+        assert!(counting().is_none());
     }
 
     #[test]
