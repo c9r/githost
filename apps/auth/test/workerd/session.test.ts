@@ -1372,7 +1372,9 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
             AccountSql.update(c.sql, { accountId: AGENT, retiredAt: now });
           SessionOps.stopEnded(c, by, now);
           if (way === "stopped")
-            acted(c, () => StopOps.putStop(c, { ...by, rank: "person" }, "", now));
+            acted(c, () =>
+              StopOps.putStop(c, { ...by, rank: "person" }, "", now),
+            );
           if (way === "retired") StopOps.putRetired(c, by, now);
         };
         const queue = c.env.RunnerQueueDomain;
