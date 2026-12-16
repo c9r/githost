@@ -1051,7 +1051,7 @@ async function startByMod(
       error.status === 429
     )
       throw error;
-    answer = { key: m.key, session: null, why: error.message };
+    answer = { key: m.key, session: null, why: modWhy(error, entity.login) };
   }
   return SessionSql.insertModStart(sql, entity.accountId, answer, Date.now());
 }
@@ -1134,6 +1134,21 @@ function modLine(c: Session.Cause): string {
 
 const refusedByMod = (message: string): HttpError =>
   new HttpError({ status: 422, type: "mod-start", message });
+
+/**
+ * A refusal of a mod's start in the words of the docs' list (docs/using/mods.md, `$.start`), for the
+ * hook's run, where it follows "didn't start <agent>: ": the start by hand's own words are said to
+ * whoever asked, and some begin with a capital or tell them to stop or renew it.
+ */
+function modWhy(error: HttpError, login: string): string {
+  if (error.type === "busy")
+    return (
+      login + " is already running, and a mod starts only an agent that isn't"
+    );
+  if (error.type === "revoked") return login + " is retired or revoked";
+  const m = error.message;
+  return m.charAt(0).toLowerCase() + m.slice(1);
+}
 
 /** The agent, if it may start a session: not revoked or retired, with something left of its budget (422). */
 function requireRunnable(

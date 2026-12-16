@@ -90,11 +90,35 @@ type Saved = Omit<Keys.SaveBody, keyof Keys.Write>;
 type Changed = Omit<Keys.ChangeBody, keyof Keys.Write>;
 type Given = Omit<Keys.GiveBody, keyof Keys.Write | "admin">;
 
-const readSave = (body: Body): Saved => ({
-  name: nameOf(body.name),
-  about: aboutOf(body.about),
-  value: valueOf(body.value),
-  where: whereOf(body.where),
+const readSave = (body: Body): Saved => {
+  const workflows = body.workflows ?? false;
+  return {
+    name: nameOf(body.name),
+    about: aboutOf(body.about),
+    value: valueOf(body.value),
+    where: whereOf(body.where),
+    workflows:
+      typeof workflows === "boolean"
+        ? workflows
+        : invalid("workflows: true to give it to this repository's workflows"),
+  };
+};
+
+type Workflows = Omit<Keys.WorkflowsBody, keyof Keys.Write>;
+
+function readWorkflows(body: Body): Workflows {
+  const until = body.until ?? null;
+  return {
+    until:
+      until === null || isInt(until)
+        ? until
+        : invalid("until: a time in ms, or null"),
+  };
+}
+
+const parseWorkflows = (body: Body): Keys.WorkflowsBody => ({
+  ...readWorkflows(body),
+  ...parseWrite(body),
 });
 
 function readChange(body: Body): Changed {
@@ -234,7 +258,7 @@ function parseJob(body: Body): Keys.JobBody {
   };
 }
 
-export type { Changed, Given, Saved };
+export type { Changed, Given, Saved, Workflows };
 export {
   parseChange,
   parseGive,
@@ -253,4 +277,6 @@ export {
   readChange,
   readGive,
   readSave,
+  readWorkflows,
+  parseWorkflows,
 };

@@ -130,8 +130,16 @@ address. These routes do by name what the repository's Keys page does, so a prog
 - `PUT …/keys/:name/agents/:login`, `{until?}`: lets an agent use the key, until a time (in ms) or until
   you take it away.
 - `DELETE …/keys/:name/agents/:login`: takes that use away. The agent's next request with the key fails.
+- `PUT …/keys/:name/workflows`, `{until?}`: lets the repository's workflows use the key. A job of any run
+  githost trusts with the repository's secrets gets a stand-in for it: a run on a commit pushed here by someone
+  who may write, on any branch, but never a pull request from a fork, nor a run that waited for approval. A
+  key nobody gave to workflows reaches no job, whatever its workflow names; one given only to an agent stays
+  that agent's. A saved key can be given to workflows in the same write with `workflows: true`. Answering an
+  agent's ask never gives it. The key shows it as `workflows: {givenBy, givenAt, until, lastUsedAt}`, or null.
+- `DELETE …/keys/:name/workflows`: takes it away from workflows. A running job's next request with it fails,
+  and no job starts with it.
 - `GET …/keys/:name/uses?after=`: who used the key and when, latest first, 100 rows a page. Each row covers
-  one hour for one agent or CI job (`by`), one host and one call: the place's name for the call, or only the
+  one hour for one agent or CI job (`by`, with a job's `run: {id, number}`), one host and one call: the place's name for the call, or only the
   method. The path is never kept, since a path can carry a credential of its own. It counts what was `sent`
   and what was `refused`, with the last refusal's reason. Refused tries are in it too, including those by an
   agent nobody gave the key to. Rows are kept 90 days, and they go when the

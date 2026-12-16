@@ -242,7 +242,7 @@ describe("a mod's start", () => {
     expect((await answers())[1]).toEqual({
       key: "r977.6",
       session: null,
-      why: "This agent has a live session: stop or renew it",
+      why: "mona/scout is already running, and a mod starts only an agent that isn't",
     });
     expect(await jobs()).toHaveLength(1);
   });
