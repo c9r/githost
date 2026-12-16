@@ -570,6 +570,8 @@ impl Runner<'_> {
 
         let fail = |r: &mut Self, msg: &str| {
             r.line(&format!("##[error]{msg}"));
+            let msg = r.log.masker.mask_str(msg);
+            r.annotations.push(Annotation::failure(&msg));
             for s in r.steps.iter_mut() {
                 s.status = "completed".into();
                 s.conclusion = Some("skipped".into());
