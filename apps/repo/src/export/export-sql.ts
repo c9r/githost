@@ -72,8 +72,18 @@ function columnsOf(sql: SqlStorage, t: string): string[] {
     .map((c) => c.name);
 }
 
-/** Drop the snapshot, if any: its triggers on the live tables, its saved rows, copies and pins. */
+/**
+ * Drop the snapshot, if any: its triggers on the live tables, its saved rows, copies and pins. A
+ * pinned pack that's garbage starts its collection grace now, at the unpin, not from when it became
+ * garbage: a download of it the client began before its hold ran out has the grace to finish
+ * (rev-wire), where a pack garbage for hours would otherwise be deleted mid-stream.
+ */
 function drop(sql: SqlStorage): void {
+  if (hasTable(sql, "pack_garbage"))
+    sql.exec(
+      "UPDATE pack_garbage SET at = ?1 WHERE at < ?1 AND key IN (SELECT key FROM export_pins)",
+      Date.now(),
+    );
   for (const t of sql
     .exec<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",

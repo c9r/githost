@@ -319,7 +319,18 @@ describe("RepoService /export", () => {
       });
     expect(await collectable()).toEqual([]);
     expect((await call(r.name, "DELETE", "/" + m.id)).status).toBe(204);
-    expect(await collectable()).toEqual([pack]);
+    // Unpinned, it's collectable once a grace from the unpin has passed, however long it was
+    // garbage before: a download begun under the snapshot has the grace to finish (rev-wire).
+    const after = (dt: number): Promise<string[]> =>
+      sql(r.repoId, (s) =>
+        PacksSql.selectCollectable(
+          s,
+          Date.now() + dt - PacksSql.COLLECT_GRACE_MS,
+          10,
+        ),
+      );
+    expect(await after(0)).toEqual([]);
+    expect(await after(PacksSql.COLLECT_GRACE_MS + 1000)).toEqual([pack]);
     // B-2: an export that's gone is 404, and its triggers and saved rows went with it.
     expect(
       await body(await call(r.name, "GET", "/" + m.id), 404),
