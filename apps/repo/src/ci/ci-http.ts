@@ -22,6 +22,7 @@ import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
 import * as CiPlansSql from "./ci-plans-sql.ts";
 import * as CiRetentionOps from "./ci-retention-ops.ts";
+import * as CiTargetOps from "./ci-target-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSecretsOps from "./ci-secrets-ops.ts";
@@ -796,6 +797,15 @@ async function routeCi(
       await can(access, "members:admin");
       const set = CiRetentionOps.parseRetentionSet(await readBody(request));
       return json(CiRetentionOps.setRetention(access.context, set, now));
+    }
+    case "GET /ci/pull-target": {
+      await can(access, "members:admin");
+      return json(CiTargetOps.pullTarget(access.context));
+    }
+    case "PUT /ci/pull-target": {
+      await can(access, "members:admin");
+      const set = CiTargetOps.parsePullTargetSet(await readBody(request));
+      return json(CiTargetOps.setPullTarget(access.context, set));
     }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));

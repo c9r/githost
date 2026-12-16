@@ -229,7 +229,15 @@ export const WEBHOOK_EVENTS = {
   pull_request_review: ["submitted", "edited", "dismissed"],
   pull_request_review_comment: COMMENT_ACTIONS,
   pull_request_review_thread: ["resolved", "unresolved"],
-  release: ["created", "published", "edited", "deleted"],
+  release: [
+    "created",
+    "published",
+    "edited",
+    "deleted",
+    "prereleased",
+    "released",
+    "unpublished",
+  ],
   repository: [
     "created",
     "deleted",
@@ -341,6 +349,21 @@ const REPOSITORY = named<"repository">(
   ["created", "deleted", "transferred"],
 );
 
+const RELEASE = named<"release">(
+  (action) => ({ event: "release", action }),
+  ["created", "deleted"],
+);
+
+/** Whether a release event's `was` is a prerelease's. */
+function isPrerelease(was: unknown): boolean {
+  return (
+    typeof was === "object" &&
+    was !== null &&
+    "prerelease" in was &&
+    was.prerelease === true
+  );
+}
+
 /** One mapping per subject kind: GitHub's events for Repo's, by the type's action. */
 const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
   // repo.forked is GitHub's `fork`, which has no action; the rest are `repository`'s.
@@ -392,10 +415,27 @@ const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
             WEBHOOK_EVENTS.pull_request_review_comment,
           ),
         )(action, p),
-  release: named<"release">(
-    (action) => ({ event: "release", action }),
-    WEBHOOK_EVENTS.release,
-  ),
+  // Publishing is GitHub's `published` and then `released`, or `prereleased` for a prerelease (`was`
+  // is the release as it was published). An edit that unpublished a release, or made a published
+  // prerelease a release, says so beside its `edited` (releases-ops.ts updateRelease).
+  release: (action, p) => {
+    const one = (a: ActionOf<"release">): Listed => ({
+      event: "release",
+      action: a,
+    });
+    if (action === "published")
+      return [
+        one("published"),
+        one(isPrerelease(p["was"]) ? "prereleased" : "released"),
+      ];
+    if (action === "edited")
+      return [
+        one("edited"),
+        ...(p["unpublished"] === true ? [one("unpublished")] : []),
+        ...(p["released"] === true ? [one("released")] : []),
+      ];
+    return RELEASE(action, p);
+  },
   run: named<"workflow_run">(
     (action) => ({ event: "workflow_run", action }),
     WEBHOOK_EVENTS.workflow_run,
