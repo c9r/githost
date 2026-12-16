@@ -139,6 +139,12 @@ interface SessionView {
    * then to carry on. Null otherwise.
    */
   readonly waitsUntil: number | null;
+  /**
+   * What it can't get past by itself, while that lasts: its last turn failed for good (`turn`), its
+   * runner refused to wake it (`wake-refused`), or it never got going (`start`), with the runner's own
+   * words and when. Null otherwise.
+   */
+  readonly failed: SessionFailed | null;
   readonly goalSetAt: number;
   readonly goalSetBy: number;
   readonly goalVersion: number;
@@ -150,6 +156,55 @@ interface SessionView {
   readonly wokenAt: number | null;
   readonly kept: readonly Inbound.KeptWork[] | null;
   readonly guide: SessionGuide | null;
+}
+
+/** Why a session can't go on by itself, as its supervisors read it (the home's session moments). */
+type SessionFailedWhy = "turn" | "wake-refused" | "start";
+
+interface SessionFailed {
+  readonly why: SessionFailedWhy;
+  /** The runner's own words, at most MAX_FAILED_DETAIL characters; null when none. */
+  readonly detail: string | null;
+  readonly at: number;
+}
+
+const MAX_FAILED_DETAIL = 200;
+
+/** The runner's own words, cut to MAX_FAILED_DETAIL; null when there are none. */
+const wordsOf = (text: string): string | null =>
+  text === "" ? null : text.slice(0, MAX_FAILED_DETAIL);
+
+/**
+ * A refused wake's why (RunnerQueue's "failed: …") as its supervisors read it: its last turn, which
+ * githostd says as "its last turn failed: …", or its runner's refusal.
+ */
+function refusalOf(why: string): Omit<SessionFailed, "at"> {
+  const text = why.replace(/^failed: /, "");
+  const turn = /^its last turn failed: ?/;
+  return turn.test(text)
+    ? { why: "turn", detail: wordsOf(text.replace(turn, "")) }
+    : { why: "wake-refused", detail: wordsOf(text) };
+}
+
+/** What a session can't get past by itself, while that lasts (SessionView.failed). */
+function failedOf(
+  session: Pick<
+    SessionView,
+    "state" | "wakeRefused" | "since" | "endedWhy" | "endedAt"
+  >,
+): SessionFailed | null {
+  if (session.state === "asleep" && session.wakeRefused !== null)
+    return { ...refusalOf(session.wakeRefused), at: session.since };
+  if (
+    session.state === "ended" &&
+    session.endedWhy?.startsWith("failed: ") === true
+  )
+    return {
+      why: "start",
+      detail: wordsOf(session.endedWhy.slice("failed: ".length)),
+      at: session.endedAt ?? session.since,
+    };
+  return null;
 }
 
 /** What lists show of an agent's session. */
@@ -767,6 +822,7 @@ function fromSessionRow(row: SessionRow): SessionVal {
         : null,
     metered: row.metered === 1,
     cause: row.cause === null ? null : (JSON.parse(row.cause) as SessionCause),
+    failed: failedOf({ ...row, state: row.state }),
   };
 }
 
@@ -794,6 +850,7 @@ function viewOfSession(session: SessionVal): SessionView {
     unheardAt: session.unheardAt,
     wakeRefused: session.wakeRefused,
     waitsUntil: session.waitsUntil,
+    failed: session.failed,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,
     goalVersion: session.goalVersion,
@@ -939,6 +996,12 @@ export type {
   TranscriptAppended,
   TranscriptPage,
 };
+
+export type {
+  SessionFailed as Failed,
+  SessionFailedWhy as FailedWhy,
+};
+export { MAX_FAILED_DETAIL, failedOf, refusalOf, wordsOf };
 export {
   NO_SESSION,
   compactOfRow,

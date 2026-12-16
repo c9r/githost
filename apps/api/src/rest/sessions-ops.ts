@@ -210,6 +210,11 @@ function sessionOut(
     ended_at: iso(s.endedAt),
     ended_why: s.endedWhy,
     unheard_since: iso(s.unheardAt),
+    waiting_until: iso(s.waitsUntil),
+    failed:
+      s.failed === null
+        ? null
+        : { why: s.failed.why, detail: s.failed.detail, at: iso(s.failed.at) },
     role: s.guide?.role ?? null,
     guide:
       s.guide === null

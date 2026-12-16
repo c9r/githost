@@ -2455,6 +2455,10 @@ describe("a session's moments, for its supervisors", () => {
     await move(moveOf(id, 5, "running"));
     const failed = { why: "failed: its last turn failed: API Error: 400 away" };
     await move(moveOf(id, 6, "asleep", failed));
+    // While it lasts, its session says so, in the runner's own words.
+    expect(await newest()).toMatchObject({
+      failed: { why: "turn", detail: "API Error: 400 away" },
+    });
     await move(moveOf(id, 7, "running"));
     // Woken, it's refused: running, then asleep with why. While it's refused, nothing more is said.
     await move(moveOf(id, 8, "asleep", { why: "failed: githost couldn't run it" }));
@@ -2463,6 +2467,7 @@ describe("a session's moments, for its supervisors", () => {
     // Woken, a turn goes through and it sleeps plainly: back at work.
     await move(moveOf(id, 11, "running"));
     await move(moveOf(id, 12, "asleep"));
+    expect(await newest()).toMatchObject({ failed: null });
     await move(moveOf(id, 13, "ended", { why: "stopped" }));
     const plain = { why: null, until: null, detail: null };
     expect(await moments()).toEqual([

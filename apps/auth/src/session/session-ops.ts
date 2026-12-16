@@ -2234,10 +2234,6 @@ type Moment = Pick<
   "moment" | "why" | "until" | "detail"
 >;
 
-/** The runner's own words, as the home keeps them: at most MAX_SESSION_DETAIL characters. */
-const wordsOf = (text: string): string | null =>
-  text === "" ? null : text.slice(0, 200);
-
 /**
  * What a runner's move is to the agent's supervisors (the home's timeline, kind session): its first
  * run, back at work after a wait or a refused wake, a wait on the limit, a failure it can't get past
@@ -2250,7 +2246,6 @@ function momentOf(
   until: number | null,
 ): Moment | undefined {
   const plain = { why: null, until: null, detail: null };
-  const text = (body.why ?? "").replace(/^failed: /, "");
   switch (body.state) {
     case "running":
       // Running after a refused wake isn't back at work: a wake its runner refuses runs first too.
@@ -2267,20 +2262,7 @@ function momentOf(
           ? { moment: "resumed", ...plain }
           : undefined;
       if (before.wakeRefused !== null) return undefined;
-      const turn = /^its last turn failed: ?/;
-      return turn.test(text)
-        ? {
-            moment: "failed",
-            why: "turn",
-            until: null,
-            detail: wordsOf(text.replace(turn, "")),
-          }
-        : {
-            moment: "failed",
-            why: "wake-refused",
-            until: null,
-            detail: wordsOf(text),
-          };
+      return { moment: "failed", until: null, ...Session.refusalOf(body.why) };
     }
     case "ended":
       return endedMoment(before, body.why ?? "");
@@ -2307,12 +2289,12 @@ function endedMoment(before: Session.Val, why: string): Moment {
       moment: "failed",
       why: "start",
       until: null,
-      detail: wordsOf(why.slice("failed: ".length)),
+      detail: Session.wordsOf(why.slice("failed: ".length)),
     };
   // Stopped or retired without its runner's word, or ended there unasked.
   return ended(
     before.state === "starting" ? "start" : "runner-lost",
-    wordsOf(why),
+    Session.wordsOf(why),
   );
 }
 

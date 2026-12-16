@@ -369,6 +369,13 @@ A runner may refuse a wake: its disk is nearly full, say, or it can't keep the a
 [budget](#budgets). The session stays asleep and says why (`wake_refused`), whoever made the agent is
 told at the first refusal since it last ran, and githost asks again on the same schedule.
 
+While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
+where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)
+or `start` (it never got going), and `detail` is the runner's own words. A session asleep on its
+owner's Claude usage limit says `waiting_until`: nothing wakes it before then, and githost wakes it
+then to carry on. Whoever made the agent hears each of these as it happens, and again when the agent
+is back at work.
+
 A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or
 never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until
 something takes its deliveries again or the session next moves, sleeping, waking or stopping.

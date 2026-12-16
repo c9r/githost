@@ -277,6 +277,18 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
     goal_set_by: loginOf(named, s.goalSetBy),
     message: s.message,
     ...(s.unheardAt !== null ? { unheard_since: iso(s.unheardAt) } : {}),
+    // Asleep on its owner's Claude limit: githost wakes it then.
+    ...(s.waitsUntil !== null ? { waiting_until: iso(s.waitsUntil) } : {}),
+    // What it can't get past by itself, while that lasts, in the runner's own words.
+    ...(s.failed !== null
+      ? {
+          failed: {
+            why: s.failed.why,
+            detail: s.failed.detail,
+            at: iso(s.failed.at),
+          },
+        }
+      : {}),
     ...(s.state === "ended"
       ? {
           ended_at: iso(s.endedAt),
