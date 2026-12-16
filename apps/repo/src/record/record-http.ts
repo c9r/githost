@@ -12,6 +12,10 @@ import * as MergeOps from "../merge/merge-ops.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import type * as Issues from "../issues/issues.ts";
+import * as IssuesOps from "../issues/issues-ops.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import { actingOf } from "../repo/acting.ts";
 import { rank } from "../repo/actions.ts";
 import { can, type Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -347,6 +351,66 @@ function placed(
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** A board card's path for a numbered issue (`#12`, RecordBoard's BOARD_ITEMS): its number; else null. */
+function numberedOf(path: string): number | null {
+  return /^#\d+$/.test(path) ? Number(path.slice(1)) : null;
+}
+
+/**
+ * A move's numbered issues: each one's column, checked against the root board's columns (the issue
+ * folder's schema, else the default), and rank, through IssuesOps.placeOnBoard. Dates and assignees
+ * are an issue file's front matter: a numbered issue's assignees are set on the issue.
+ */
+function placeNumbered(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  cards: readonly Record_.CardMove[],
+  now: number,
+): void {
+  const schema = RecordSchema.effectiveSchema(
+    access.context.sql,
+    "",
+    RecordOps.issuesFolderOf(access.context.sql) ?? "issues",
+  );
+  IssuesOps.placeOnBoard(
+    access,
+    acting,
+    cards.map((c) => {
+      if (c.start !== undefined || c.due !== undefined)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: `${c.path} is a numbered issue, which has no dates`,
+        });
+      if (c.assignees !== undefined)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: `${c.path} is a numbered issue: assign it on the issue (update_issue)`,
+        });
+      if (
+        typeof c.column === "string" &&
+        !schema.state.values.includes(c.column)
+      )
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: `the board has no column ${c.column}: its columns are ${schema.state.values.join(", ")}`,
+        });
+      return {
+        number: numberedOf(c.path) ?? 0,
+        column: c.column,
+        rank: c.rank,
+      };
+    }),
+    {
+      closed: schema.state.closed,
+      first: schema.state.values.find((v) => v !== schema.state.closed) ?? null,
+    },
+    now,
+  );
+}
+
 /** PATCH /record/cards's body: only where a card stands, its dates and whom it's for. */
 function parseCardMoves(body: unknown): Record_.CardMoves {
   const b = Parse.record(body);
@@ -539,15 +603,18 @@ async function routeRecord(
         );
       }
       return json(
-        RecordOps.board(
-          access,
-          projectParam(url),
-          due === null || due === "" ? null : due,
-          Date.now(),
-          q.trim() === "" ? null : { q, me: me ?? undefined },
-          writes,
-          answer === null ? null : pushesTo(access.context, answer),
-          columnPage(url),
+        await namedCards(
+          access.context,
+          RecordOps.board(
+            access,
+            projectParam(url),
+            due === null || due === "" ? null : due,
+            Date.now(),
+            q.trim() === "" ? null : { q, me: me ?? undefined },
+            writes,
+            answer === null ? null : pushesTo(access.context, answer),
+            columnPage(url),
+          ),
         ),
       );
     }
@@ -601,6 +668,40 @@ async function routeRecord(
  * themselves where they can push, and githost commits it for them where they can't
  * (RecordNumbers.writerOf), so only a branch that's gone or locked holds it. Each branch once.
  */
+/**
+ * A board with its numbered issues' assignees named: their account ids (Card.accounts) to logins, in
+ * one directory read when any card has one, and none otherwise. An id the directory doesn't find is
+ * left out, as a deleted account is from an issue's own assignees.
+ */
+async function namedCards(
+  context: Repo.Context,
+  board: Record_.Board,
+): Promise<Record_.Board> {
+  const ids = [
+    ...new Set(
+      board.columns.flatMap((c) => c.cards.flatMap((k) => k.accounts ?? [])),
+    ),
+  ];
+  const logins =
+    ids.length === 0
+      ? new Map<number, string>()
+      : await context.ports.directory.logins(ids);
+  return {
+    ...board,
+    columns: board.columns.map((c) => ({
+      ...c,
+      cards: c.cards.map(({ accounts, ...card }) =>
+        accounts === undefined
+          ? card
+          : {
+              ...card,
+              assignees: accounts.flatMap((id) => logins.get(id) ?? []),
+            },
+      ),
+    })),
+  };
+}
+
 function heldOn(context: Repo.Context): RecordBoard.Writes {
   const judged = new Map<string, string | null>();
   return (_path, on) => {
@@ -706,17 +807,42 @@ async function routeWrite(
       );
     }
     case "PATCH /record/cards": {
-      const moves = parseCardMoves(await readBody(request));
+      const asked = parseCardMoves(await readBody(request));
+      const now = Date.now();
+      // A card named by number (`#12`, as an agent's update_issue names it) that's an issue file
+      // moves as its file: one move, whichever kind the issue is.
+      const moves = {
+        ...asked,
+        cards: asked.cards.map((c) => {
+          const n = numberedOf(c.path);
+          const file =
+            n === null
+              ? undefined
+              : IssuesSql.selectFilePath(access.context.sql, n);
+          return file === undefined ? c : { ...c, path: file };
+        }),
+      };
+      // Issue files move in one commit; numbered issues (`#12`) where they're kept, on the issue.
+      const files = moves.cards.filter((c) => numberedOf(c.path) === null);
+      const numbered = moves.cards.filter((c) => numberedOf(c.path) !== null);
+      if (numbered.length > 0)
+        placeNumbered(
+          access,
+          actingOf(access, await can(access, "issues:write")),
+          numbered,
+          now,
+        );
+      const [file] = files;
+      if (file === undefined) {
+        const path = numbered[0]?.path ?? "";
+        return json({ path, commit: null, number: numberedOf(path) });
+      }
       return json(
         await RecordWrites.moveCards(
           access,
-          await RecordNumbers.writerOf(
-            access,
-            moves.cards[0]?.path ?? "",
-            "triage",
-          ),
-          moves,
-          Date.now(),
+          await RecordNumbers.writerOf(access, file.path, "triage"),
+          { ...moves, cards: files },
+          now,
         ),
       );
     }

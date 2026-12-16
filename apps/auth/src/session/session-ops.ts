@@ -105,6 +105,10 @@ type SessionRoleAsk = NonNullable<Session.StartBody["role"]>;
 
 /** A guide as read from its program, before it's set on a session. */
 type SessionGuideRead = Omit<Session.Guide, "setAt" | "setBy">;
+/** A guide as read, with what its program gives its agents (for the start's job, never kept). */
+type SessionGuideKit = SessionGuideRead & {
+  readonly kit: RunnerQueue.JobKit | null;
+};
 
 function parseRole(value: unknown): SessionRoleAsk | null {
   if (value === null) return null;
@@ -748,7 +752,7 @@ function callerSeal(access: Account.ContextAccess): string {
 async function readGuide(
   access: Account.ContextAccess,
   role: SessionRoleAsk,
-): Promise<SessionGuideRead> {
+): Promise<SessionGuideKit> {
   const { context } = access;
   const refused = (message: string): HttpError =>
     new HttpError({ status: 422, type: "no-role", message });
@@ -770,7 +774,7 @@ async function readGuide(
       repo.id,
       role.role,
     );
-    return { ...read, program: role.program };
+    return { ...read, kit: read.kit ?? null, program: role.program };
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) {
       console.error("session/role: reading the guide", repo.id, error);
@@ -999,6 +1003,8 @@ async function startAs(
     goal: goal ?? undefined,
     message: body.message ?? undefined,
     repos: reposOf(body.repos, goal, origin),
+    // What its role's program gives its agents, read with the guide just now.
+    ...(read?.kit != null ? { kit: read.kit } : {}),
     // Off: the runner uploads none (and an append would be refused).
     ...(keepDays === 0 ? { transcripts: false as const } : {}),
   };
