@@ -686,6 +686,70 @@ void describe("server rendering", () => {
     assert.doesNotMatch((await page()).html, /id="halt-h"/);
   });
 
+  void test("Who started whom: each agent under the one that started it, what it's on only where the viewer reads it", async (t) => {
+    if (await skipPending(t, "/agents/tree")) return;
+    const headers = { cookie: `githost_session=${SESSION}` };
+    // The Agents page leads to it.
+    assert.match(
+      await (await fetch(`${base}/agents`, { headers })).text(),
+      /href="\/agents\/tree"[^>]*>Who started whom</,
+    );
+    const res = await fetch(`${base}/agents/tree`, { headers });
+    assert.equal(res.status, 200);
+    // Her organizations (2), the tree, which of its repositories she reads, plus the shell's.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 6);
+    const page = await res.text();
+    assert.match(page, /<h1[^>]*>Who started whom</);
+    // Depth first, each under the one that started it: helper and ledger-bot in a list inside
+    // builder-1's item, fold-diacritics-in-lookups in one inside helper's; old-bot at the top.
+    const at = (name: string) => page.indexOf(`>${name}</a>`);
+    const order = [
+      "builder-1",
+      "helper",
+      "fold-diacritics-in-lookups",
+      "ledger-bot",
+      "old-bot",
+    ].map(at);
+    assert.ok(
+      order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1]!)),
+      `not depth first: ${order.join(",")}`,
+    );
+    assert.equal(page.match(/<ul class="tree"/g)?.length, 2);
+    // builder-1 is running.
+    assert.match(page, />builder-1<\/a>[\s\S]*?class="tree-state"/);
+    // What it's on: atlas#3, which ada reads; nothing of the repository she doesn't.
+    assert.match(
+      page,
+      /on <a href="\/acceptance\/atlas\/issues\/3"[^>]*>atlas#3<\/a>/,
+    );
+    // old-bot's access is revoked.
+    assert.match(page, />old-bot<\/a>[\s\S]*?revoked/);
+    assert.doesNotMatch(page, /vault|hidden\.md/);
+    // Those it started that the page doesn't hold.
+    assert.match(page, /and 1 more it started/);
+    // "started 2" leads to the part of the tree below ledger-bot.
+    assert.match(
+      page,
+      /href="\/agents\/tree\?under=ada%2Fledger-bot"[^>]*>started 2</,
+    );
+    const below = await fetch(`${base}/agents/tree?under=ada%2Fledger-bot`, {
+      headers,
+    });
+    assert.equal(below.status, 200);
+    const belowPage = await below.text();
+    assert.match(belowPage, /<h1[^>]*>Started by ledger-bot</);
+    assert.match(belowPage, />csv-reader<\/a>[\s\S]*?>csv-writer<\/a>/);
+    assert.equal(
+      (await fetch(`${base}/agents/tree?under=ada%2Fnobody`, { headers }))
+        .status,
+      404,
+    );
+    // A cursor auth refuses reads from the top.
+    const stale = await fetch(`${base}/agents/tree?after=zz`, { headers });
+    assert.equal(stale.status, 200);
+    assert.match(await stale.text(), />builder-1</);
+  });
+
   void test("a person creates an organization they own, and a refused name is the form's error", async (t) => {
     if (await skipPending(t, "/organizations/new")) return;
     const cookie = `githost_session=${SESSION}`;
@@ -2373,7 +2437,7 @@ void describe("server rendering", () => {
     assert.match(open, /In the merge queue · 1st/);
     assert.match(
       open,
-      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View the main queue/,
+      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View <span class="mono"[^>]*>main<\/span>(?:&#39;|')s queue/,
     );
     // An agent in a sentence is its bare name.
     assert.doesNotMatch(open, /ada\/builder-1 needs/);
@@ -2686,13 +2750,16 @@ void describe("server rendering", () => {
     const own = ownHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     assert.match(own, /In the merge queue · 1st in line for main/);
     // Its merge box agrees: queued, not built yet, and ada (who queued it) may take it out.
-    assert.match(own, /Queued: 1st in line for main/);
+    assert.match(
+      ownHtml,
+      /Queued: 1st in line for <span class="ref"[^>]*><span class="ref-t"[^>]*>main<\/span><\/span>/,
+    );
     assert.match(own, /Not built yet Built with the ones ahead of it\./);
     assert.doesNotMatch(own, /Merge into main/);
     assert.match(own, /Remove from queue/);
     assert.match(
       ownHtml,
-      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View the main queue/,
+      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View <span class="ref"[^>]*><span class="ref-t"[^>]*>main<\/span><\/span>(?:&#39;|')s queue/,
     );
   });
 

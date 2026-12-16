@@ -10,6 +10,7 @@ import { can } from "../repo/can.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as RecordOps from "../record/record-ops.ts";
 import * as CommitsOps from "./commits-ops.ts";
 import { COMMITS_ROUTES } from "./commits-routes.ts";
 import type * as Commits from "./commits.ts";
@@ -125,7 +126,11 @@ async function routeCommits(
   const answer = await can(access, "contents:write", {
     ref: "refs/heads/" + req.branch,
   });
-  return json(await CommitsOps.commitFiles(access, answer, req), 201);
+  const committed = await CommitsOps.commitFiles(access, answer, req);
+  // On the default branch, where the record reads: into it before this answers (RecordOps.settle).
+  if (req.branch === context.entity.defaultBranch)
+    await RecordOps.settle(access, Date.now());
+  return json(committed, 201);
 }
 
 /** Whether this aspect takes the request (POST /commits); the rest of the segment is pulls'. */

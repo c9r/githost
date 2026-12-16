@@ -62,6 +62,7 @@ export async function repoPeople(
     await s.directory(),
     a.people.flatMap((p) => [
       p.accountId,
+      ...(p.limitedBy === null ? [] : [p.limitedBy.accountId]),
       ...p.sources.flatMap((x) => (x.maker === undefined ? [] : [x.maker])),
     ]),
   );
@@ -83,6 +84,11 @@ export async function repoPeople(
         type: agent !== undefined ? "Bot" : "User",
         owner: agent?.owner,
         role: p.role,
+        cappedBy:
+          p.limitedBy === null
+            ? undefined
+            : (named.agents.get(p.limitedBy.accountId)?.login ??
+              named.accounts.get(p.limitedBy.accountId)?.login),
         sources: p.sources.map((x) => ({
           kind: x.kind,
           role: x.role,
