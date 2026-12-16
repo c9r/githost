@@ -96,9 +96,10 @@ createServer((req, res) => {
     if (path === "/api/runner") return json({ id: "r1", name: "a1", capacity: 1, sessions: [] });
     if (path === "/api/runner/jobs/take") {
       const { wait } = JSON.parse((await body(req)).toString()) as { wait: number };
-      for (let i = 0; i < Math.min(wait, 5) * 10 && jobs.length === 0; i++)
+      for (let i = 0; i < Math.min(wait, 5) * 10 && jobs.length === 0 && !res.destroyed; i++)
         await new Promise((r) => setTimeout(r, 100));
-      const job = jobs.shift() ?? null;
+      // A killed container's call stays here a moment; it mustn't take the next one's job.
+      const job = res.destroyed ? null : (jobs.shift() ?? null);
       // The agent's live session, as githost's `session` tool tells the plugin.
       if (job !== null && job.kind !== "stop") {
         if (!started.has(job.session)) started.set(job.session, new Date().toISOString());

@@ -160,9 +160,10 @@ try {
     "a process of the last container isn't taken for a running one",
   );
   assert.equal(docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/work.txt"]), "half");
-  console.log(await ends());
+  // Its turn was cut off, and nothing tells it to go on: it stays up, read as still working.
+  await sleep(8000);
+  console.log(docker(["exec", NAME, "claude", "agents", "--json", "--all"]));
   job("j8", "stop", "s3");
-  boot();
   await until("stopped after dying", (x) => x.acks.j8?.ok === true);
   await ends();
   job("j9", "resume", "s4", { resumes: "s3", native_id: native, message: "RECALL" });
