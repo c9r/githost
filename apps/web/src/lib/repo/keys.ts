@@ -342,6 +342,7 @@ export async function keyPushers(
   const pushes = a.people.filter(
     (p) =>
       !shut.has(p.accountId) &&
+      p.role !== null &&
       PUSH_ROLES.has(p.role) &&
       (p.limitedBy === null ||
         (p.limitedBy.role !== null && PUSH_ROLES.has(p.limitedBy.role))),
