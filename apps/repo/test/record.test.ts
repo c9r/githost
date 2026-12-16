@@ -1326,6 +1326,7 @@ describe("record: the board, similar issues, and decision files", () => {
       await RecordOps.compute(access, T0);
       const paths = (b: Record_.Board) =>
         b.columns.find((c) => c.value === "todo")?.cards.map((k) => k.path);
+      const page = { column: "todo", offset: 2 };
       return {
         plain: paths(RecordOps.board(access, "", null, T0)),
         // A view's query reads the board another way (BOARD_ALL, sorted here): the same order.
@@ -1334,6 +1335,22 @@ describe("record: the board, similar issues, and decision files", () => {
             q: "is:open",
             me: undefined,
           }),
+        ),
+        // One column from an offset (an agent paging it), both ways, with its whole count.
+        paged: RecordOps.board(access, "", null, T0, null, null, null, page)
+          .columns.filter((c) => c.cards.length > 0)
+          .map((c) => [c.value, c.count, c.cards.map((k) => k.path)]),
+        pagedViewed: paths(
+          RecordOps.board(
+            access,
+            "",
+            null,
+            T0,
+            { q: "is:open", me: undefined },
+            null,
+            null,
+            page,
+          ),
         ),
       };
     });
@@ -1346,6 +1363,8 @@ describe("record: the board, similar issues, and decision files", () => {
     ];
     expect(out.plain).toEqual(order);
     expect(out.viewed).toEqual(order);
+    expect(out.paged).toEqual([["todo", 5, order.slice(2)]]);
+    expect(out.pagedViewed).toEqual(order.slice(2));
   });
 
   it("columns by the schema's states (none first, unlisted before the closed one), cards by rank as a number, and a due filter", async () => {

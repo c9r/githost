@@ -352,6 +352,17 @@ describe("a start's pick", () => {
     );
     expect(started.status).toBe(201);
     const runnerId = String(field(started.body, "runner"));
+    // Its calls to Claude are counted at the engine's door: that's its spend.
+    await runInDurableObject(stubOf("agent"), (_i, state) => {
+      expect(
+        state.storage.sql
+          .exec(
+            "SELECT id AS session FROM Session WHERE accountId = ? AND metered = 1",
+            ACCOUNTS.agent,
+          )
+          .toArray(),
+      ).toEqual([{ session: field(started.body, "id") }]);
+    });
     expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
       {
         body: {

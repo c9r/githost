@@ -110,6 +110,10 @@ async function routeKeys(
     }
     case "GET /keys/:number(\\d+)":
       return json(await KeysClient.view(keys, home, ref));
+    case "GET /keys/:number(\\d+)/uses":
+      return json(
+        await KeysClient.used(keys, home, ref, url.searchParams.get("after")),
+      );
     case "PUT /keys/:number(\\d+)": {
       requireChosen(access);
       const body = KeysParse.readChange(await readObject(request));
@@ -169,6 +173,15 @@ async function byName(
   switch (route.method) {
     case "GET":
       if (ref === undefined) throw notFound();
+      if (route.path.endsWith("/uses"))
+        return json(
+          await KeysClient.used(
+            keys,
+            home,
+            ref,
+            new URL(request.url).searchParams.get("after"),
+          ),
+        );
       return json(await KeysClient.view(keys, home, ref));
     case "PUT": {
       requireChosen(access);
