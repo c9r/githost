@@ -106,8 +106,8 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   // Each part only when its fields are given; one names batch for the answer.
   S(
     "updatePullRequest",
-    5,
-    "Repo GET /pulls/:n (baseRefName, checked unchanged), the directory's accounts a new body @mentions, PATCH /issues/:n (title, body, labels, assignees, milestone), PATCH /pulls/:n (state, maintainerCanModify), names",
+    4,
+    "the directory's accounts a new body @mentions, Repo PATCH /pulls/:n (baseRefName, state, maintainerCanModify; GET with nothing to write), PATCH /issues/:n (title, body, labels, assignees, milestone), names",
   ),
   // union: false replaces the requested set: read it, withdraw what goes, request what's new.
   S(

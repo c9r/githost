@@ -265,7 +265,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "teams")],
     subrequests: 0,
     summary:
-      "{slugs ≤10, actorId} to {teams: [{slug, teamId, members ≤50, truncated}]}, read live (notify's team mentions, one call per event); none unless actorId is the org's member. 422 too-many-slugs.",
+      "{slugs ≤10, actorId, after?} to {members ≤100, next}: whom the teams hold between them, read live, a page at a time (notify's team mentions, one call a page); none unless actorId is the org's member. 422 too-many-slugs.",
   },
   {
     aspect: "reach",

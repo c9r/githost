@@ -32,7 +32,6 @@ import {
   isResult,
   iso,
   loginOf,
-  mentionIds,
   mentionLogins,
   retiredIn,
   pageOf,
@@ -362,6 +361,7 @@ const openIssue: Tool = {
   // The directory batch, the write.
   bound: 2,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -388,7 +388,7 @@ const openIssue: Tool = {
         project: str(a, "project"),
         labels,
         assignees: assignees === undefined ? undefined : ids,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     const url = pageOf(ctx, names, opened.number, false);
@@ -431,6 +431,7 @@ const updateIssue: Tool = {
   purpose: COLLAB_PURPOSE,
   bound: 2,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -478,7 +479,7 @@ const updateIssue: Tool = {
         stateReason: reason,
         labels,
         assignees: assignees === undefined ? undefined : ids,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(
@@ -600,6 +601,7 @@ const comment: Tool = {
   // The directory batch, the comment, the thread settled.
   bound: 3,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -684,7 +686,7 @@ const editComment: Tool = {
     const edited = await ctx.call("repo", (token) =>
       IssuesClient.editComment(collab(ctx, token), repoId, id, {
         body,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(
