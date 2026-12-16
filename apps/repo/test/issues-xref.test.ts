@@ -357,7 +357,7 @@ describe("cross-references: within the repository", () => {
 });
 
 describe("cross-references: into the target", () => {
-  it("records each source once, with its title, and refuses an issue that isn't here", async () => {
+  it("records each source once, with its title and the sentence that named it, and refuses an issue that isn't here", async () => {
     await withCollab((access) => {
       const issue = IssuesOps.openIssue(
         access,
@@ -395,6 +395,8 @@ describe("cross-references: into the target", () => {
             state: null,
             draft: null,
             mergedAt: null,
+            // Kept with the event, so whoever reads the issue meets what it said, not only where.
+            sentence: "Needs acme/self#1.",
           },
         ],
       ]);
