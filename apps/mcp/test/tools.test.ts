@@ -2303,6 +2303,41 @@ describe("the issue tools", () => {
     ]);
   });
 
+  it("issue with `from` on a timeline that fits whole answers its items from there", async () => {
+    const w = fakeWorld({
+      repo: (s) => {
+        const answer = repoAnswer(s);
+        if (!s.path.startsWith("/issues/7/page")) return answer;
+        const body = answer.body;
+        if (typeof body !== "object" || body === null || !("timeline" in body))
+          return answer;
+        const timeline = body.timeline;
+        if (typeof timeline !== "object" || timeline === null) return answer;
+        return {
+          status: 200,
+          body: {
+            ...body,
+            // The repo's slice lies between head and tail: empty when they meet.
+            timeline: {
+              ...timeline,
+              middle: { from: 1, items: [], next: null },
+            },
+          },
+        };
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+      from: 0,
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "timeline", "from")).toBe(0);
+    expect(at(out, "timeline", "items")).toMatchObject([
+      { kind: "comment", id: 9, body: "Seen it too." },
+    ]);
+  });
+
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
     const file = {
       path: "issues/flaky.md",

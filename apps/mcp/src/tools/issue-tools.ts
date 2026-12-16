@@ -334,7 +334,17 @@ const issue: Tool = {
       }),
     );
     const t = page.timeline;
-    const items = t.middle !== null ? t.middle.items : [...t.head, ...t.tail];
+    // A timeline whose head and tail meet is all there: a slice of it is cut from them, since the
+    // repo's slice lies between the two and is empty there.
+    const whole = t.tailFrom <= t.head.length;
+    const start =
+      from === undefined || !whole ? undefined : Math.min(from, t.total);
+    const items =
+      start !== undefined
+        ? [...t.head, ...t.tail].slice(start)
+        : t.middle !== null
+          ? t.middle.items
+          : [...t.head, ...t.tail];
     const said =
       from === undefined ? await saidOf(ctx, repoId, page.issue) : [];
     const named = await namedByIds(ctx.directory, [
@@ -394,7 +404,7 @@ const issue: Tool = {
           }),
       timeline: {
         total: t.total,
-        from: t.middle?.from ?? 0,
+        from: start ?? t.middle?.from ?? 0,
         items: items.map((i) => itemView(i, named)),
         ...gap,
       },
