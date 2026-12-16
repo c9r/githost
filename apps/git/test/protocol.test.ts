@@ -162,6 +162,14 @@ describe("refs", () => {
       pkts(lsRefsBody(["symrefs", "unborn"], refsUnborn.response)),
     ).toEqual(["0000"]);
   });
+
+  it("answers HEAD for `ref-prefix HEAD` alone, though the refs came narrowed to it (git fetch origin HEAD)", () => {
+    const r: RefsResult = { ...refsUploadV2.response, refs: [] };
+    expect(pkts(lsRefsBody(["symrefs", "ref-prefix HEAD"], r))).toEqual([
+      `${"2".repeat(40)} HEAD symref-target:refs/heads/main\n`,
+      "0000",
+    ]);
+  });
 });
 
 describe("fetch", () => {
