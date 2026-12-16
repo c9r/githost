@@ -1748,7 +1748,6 @@ void describe("the budget", () => {
       headroom: 0.4,
       lowered: { by: "ines", at },
     });
-    if (b === null || b === undefined) throw new Error("no budget");
     assert.match(
       renderLow(b, 0.4, at + 5_000),
       /^githost budget: ines lowered your budget to \$1\.60\. About \$0\.40 of your \$1\.60 is left/,
