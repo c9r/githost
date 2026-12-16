@@ -3966,7 +3966,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/index.ts:613",
     check: "Subrequest budget enforced per request on the JSON API.",
-    system: "apps/api/src/routes.ts:44",
+    system: "apps/api/src/routes.ts:48",
     anchor: "accepts: [raw],",
     status: "same",
     how: "[G-rest-53] SYSTEM declares each route's bound and sets the Worker's limit to the worst; the runtime enforces it.",
