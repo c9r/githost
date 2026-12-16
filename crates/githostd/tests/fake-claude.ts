@@ -680,7 +680,8 @@ function resume(a: Parsed, target: string): number {
     const r = rows.find((x) => x.id === row.id);
     if (r !== undefined) r.pid = pid;
   });
-  if (copy)
+  // Claude Code 2.1.348 says nothing of a copy it makes for flags given again.
+  if (copy && knobs.copyQuietly !== true)
     process.stdout.write(
       `note: continuing as a copy, session ${row.sessionId}\n`,
     );
