@@ -4,7 +4,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { JOB_DEADLINE_MS } from "../src/engine.ts";
-import { BUSY_WAITS_MS, drained, restartAt } from "../src/restart.ts";
+import {
+  BUSY_WAITS_MS,
+  drained,
+  restartAt,
+  STALE_CEILING_MS,
+  staleStop,
+} from "../src/restart.ts";
 
 void describe("restartAt", () => {
   void it("restarts now when no job runs", () => {
@@ -87,5 +93,22 @@ void describe("drained", () => {
       BUSY_WAITS_MS.reduce((a, b) => a + b, 0),
       60_000,
     );
+  });
+});
+
+// A Container on an engine image a deploy replaced isn't stopped under its streams: it serves on
+// until nothing runs on it, and is drained only after STALE_CEILING_MS.
+void describe("staleStop", () => {
+  void it("stops at once when nothing runs on it", () => {
+    assert.equal(staleStop(0, 1_000, true), "now");
+  });
+
+  void it("serves on while it's busy, so new calls don't wait for its streams", () => {
+    assert.equal(staleStop(0, STALE_CEILING_MS - 1, false), "serve");
+  });
+
+  void it("drains it once the ceiling has passed", () => {
+    assert.equal(staleStop(0, STALE_CEILING_MS, false), "drain");
+    assert.equal(staleStop(0, STALE_CEILING_MS * 2, true), "now");
   });
 });

@@ -69,7 +69,7 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
-import { BUSY_WAITS_MS, drained, restartAt } from "./restart.ts";
+import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
 import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
 import {
@@ -612,6 +612,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   private go: ((drain: boolean) => void) | null = null;
   /** A memory restart held for the jobs running (restart), and its deadline's timer. */
   private restartHeld: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * When this instance found the running Container on an engine image a deploy has since replaced
+   * (restart.ts staleStop); undefined while it runs the current one.
+   */
+  private staleSince: number | undefined;
   /** Push bytes since the Container started: memory while a body streams, storage only at a call's start (ingest.ts). */
   private readonly ingested = new Ingest({
     get: () => this.ctx.storage.kv.get<number>("ingested"),
@@ -628,8 +633,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           engineIdleMs(env),
           c.images.engine,
         );
-        // A deploy changed the engine: the next call starts the new one, once a job running ends.
-        if (stale) this.restart(c);
+        // A deploy changed the engine: a call starts the new one once nothing runs on the old
+        // (send, staleStop).
+        if (stale) this.staleSince = Date.now();
       });
   }
 
@@ -1760,6 +1766,17 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.jobRecords().length === 0
     )
       this.stop(c);
+    // On an engine image a deploy replaced: stopped once nothing runs on it, which this call waits
+    // for; until then it serves on, this call too.
+    if (c.running && this.staleSince !== undefined && this.stopping === null) {
+      const quiet =
+        this.quiesce.idle() &&
+        this.jobRecords().length === 0 &&
+        ((await this.busy(c).catch(() => undefined)) ?? 0) === 0;
+      const next = staleStop(this.staleSince, Date.now(), quiet);
+      if (next === "now") this.stop(c);
+      else if (next === "drain") this.restart(c);
+    }
     // Past half its memory in push bytes (what earlier pushes streamed in, written now, at this
     // call's start, since no stream touches storage): the memory restart, which this call waits for.
     if (c.running && this.ingested.settle() >= restartAfter(this.running()))
@@ -1896,6 +1913,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         const cls = classFor(this.size(), engineClasses(this.env));
         this.ctx.storage.kv.put("instance", cls.instance);
         this.ingested.reset();
+        this.staleSince = undefined;
         // Which key this Container's secrets come from, for every call to it while it runs.
         const kid = kidOf(secrets[0]);
         if (kid !== undefined) this.ctx.storage.kv.put("container-kid", kid);

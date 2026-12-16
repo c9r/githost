@@ -69,6 +69,7 @@ mod push;
 mod reclaim;
 mod reaches;
 mod cover;
+mod flight;
 mod readable;
 mod logzip;
 mod jobs;
@@ -239,6 +240,8 @@ fn main() {
     let proxy = std::env::var("GITHOST_PROXY_KEY").expect("GITHOST_PROXY_KEY");
     std::fs::create_dir_all(&data).expect("data dir");
     sweep_tmp(&data);
+    flight::init(&data);
+    flight::builds();
     markdown::init_proxy(&proxy).expect("GITHOST_PROXY_KEY: 64 hex digits");
     let cfg = Cfg { data, gateway, inbound, egress: String::new(), grants: Arc::default(), fill: Arc::default() };
     highlight::warm();
@@ -499,7 +502,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     // What the engine holds in memory now and at most since it started (engine-ceiling: a
     // container's size is the peak of what it serves).
     if url == "/memory" {
-        return respond_json(req, 200, &serde_json::json!(memory()));
+        let mut v = serde_json::json!(memory());
+        v["load"] = flight::status();
+        return respond_json(req, 200, &v);
     }
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
     if let ["repos", repo, "search", op] = parts.as_slice()
@@ -730,6 +735,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             // Held while the response streams: no pack it lists is deleted under it.
             let view = match View::of(cfg, &repo, &keys) {
                 Ok(v) => v,
+                // A fill the gate turned away: git's own refusal, "remote error: githost: busy".
+                Err(e) if e.downcast_ref::<flight::Busy>().is_some() => return refuse_upload(req, &e.to_string()),
                 Err(e) => {
                     respond_json(req, 500, &serde_json::json!({"error": e.to_string()}));
                     return;
@@ -772,6 +779,12 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "rawdiff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" | "dirs" | "tree-delta" | "push-hooks" => respond_api(req, api::handle(cfg, &repo, &action, &body)),
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
+}
+
+/// An upload-pack refused in git's own terms: its `ERR` line, which git prints as "remote error: <msg>".
+fn refuse_upload(req: tiny_http::Request, msg: &str) {
+    let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
+    answer(req, tiny_http::Response::from_data(githost_wire::pkt(format!("ERR {msg}\n").as_bytes())).with_header(ctype));
 }
 
 /// A job route's work, for jobs::start: its status and answer as its call would have had them.
@@ -1002,7 +1015,7 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
         &AtomicBool::new(false),
         None::<gix::objs::find::Never>,
         gix::hash::Kind::Sha1,
-        gix_pack::bundle::write::Options::default(),
+        gix_pack::bundle::write::Options { thread_limit: Some(flight::threads()), ..Default::default() },
     )?;
     if let Some(keep) = &outcome.keep_path {
         std::fs::remove_file(keep).ok();
@@ -1012,9 +1025,25 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 
 /// Download the pack stored under `key` from the gateway and index it into the cache, as it
 /// arrives: the indexer's file is the only copy (a failed download leaves none).
+///
+/// Indexing holds memory by the pack's objects, so it waits for the builds' gate (flight.rs) with
+/// their count, read from the pack's header first (one ranged get of 12 bytes): forty fills at once
+/// were part of what OOM-killed the container (program #372). Where the header can't be read by
+/// range, the gate is taken with the stream's own header, the stream open while it waits.
 fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
+    use ranged::Ranges;
+    let objects = |h: &[u8]| h.get(8..12).and_then(|n| n.try_into().ok()).map(|n| u64::from(u32::from_be_bytes(n)));
+    let ahead = ranged::Gateway(cfg).read(key, 0, 12).ok().and_then(|(h, _)| objects(&h));
+    let permit = ahead.map(|n| flight::builds().admit(flight::index_weight(n), flight::WAIT_CAP)).transpose()?;
     let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key).call()?;
-    index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, resp.into_body().into_reader()))
+    let mut body = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
+    let permit = match permit {
+        Some(p) => p,
+        None => flight::builds().admit(flight::index_weight(objects(body.fill_buf()?).unwrap_or(0)), flight::WAIT_CAP)?,
+    };
+    let o = index_into(cfg, repo, &mut body);
+    eprintln!("fill {repo} {key}: indexed ({permit:?}); {}", flight::line());
+    o
 }
 
 /// Most bytes one request to the gateway carries (a single put, or one multipart part). Must
@@ -2003,6 +2032,10 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 return Err(Box::new(PushTooLarge { needs, max }));
             }
         }
+        // Indexing holds memory by the pack's objects: the pushes' own gate (flight.rs), so forty
+        // pushes at once wait their turn, and none waits behind a clone's build.
+        let objects = header.get(8..12).and_then(|n| n.try_into().ok()).map_or(0, |n| u64::from(u32::from_be_bytes(n)));
+        let permit = flight::pushes().admit(flight::index_weight(objects), flight::WAIT_CAP)?;
         // Indexed straight from the request: indexing keeps up with the upload, so the pack is
         // written once and hashed once, while it arrives.
         let stage = staging(cfg, repo, &r.key);
@@ -2048,7 +2081,8 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 return Err(e);
             }
         };
-        eprintln!("receive {repo} {}: pack received and indexed in {:?}", r.key, ti.elapsed());
+        eprintln!("receive {repo} {}: pack received and indexed in {:?} ({permit:?})", r.key, ti.elapsed());
+        drop(permit);
         res.objects = o.index.num_objects;
         new_pack = Some((r.key.clone(), o, put));
     }
@@ -2618,7 +2652,7 @@ fn count(
         Box::new(ids.into_iter().map(Ok)),
         &gix::progress::Discard,
         &AtomicBool::new(false),
-        gix_pack::data::output::count::objects::Options { thread_limit: None, chunk_size: 50, input_object_expansion: mode },
+        gix_pack::data::output::count::objects::Options { thread_limit: Some(flight::threads()), chunk_size: 50, input_object_expansion: mode },
     )?;
     Ok(counts)
 }
@@ -3274,6 +3308,13 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         let name = std::fs::read_to_string(marker(cfg, repo, k))?;
         Ok(gix_pack::index::File::at(pack_dir.join(format!("pack-{}.idx", name.trim())), gix::hash::Kind::Sha1)?)
     };
+    // The gate (flight.rs), once the fill above has given its permit back: what's merged is counted
+    // and written whole, so its objects are the weight. A job, so it waits as long as it takes.
+    let mut merging = 0u64;
+    for k in &r.merge {
+        merging += u64::from(idx(k)?.num_objects());
+    }
+    let permit = flight::builds().admit(flight::build_weight(merging), flight::JOB_WAIT_CAP)?;
     let mut ids = HashSet::new();
     for k in &r.merge {
         for e in idx(k)?.iter() {
@@ -3294,11 +3335,14 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let (o, bytes, stored) = store_counts(cfg, repo, &r.key, &db, counts)?;
     let new_name = o.index.data_hash.to_string();
     let freed = drop_merged(cfg, repo, &r, Some(&new_name));
+    // A finished flight built from the merged packs is never joined again (its key names them).
+    flight::forget(repo);
     eprintln!(
-        "repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?} ({filled}; select {selected:?}, count {counted:?}, {stored}); {freed} cache bytes freed",
+        "repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?} ({filled}; {permit:?}; select {selected:?}, count {counted:?}, {stored}); {freed} cache bytes freed; {}",
         r.merge.len(),
         o.index.num_objects,
-        t.elapsed()
+        t.elapsed(),
+        flight::line()
     );
     Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes}))
 }
@@ -3602,6 +3646,27 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         answer(req, tiny_http::Response::from_data(head).with_header(ctype));
         return;
     }
+    // The gate and the flights (flight.rs), before any byte of the answer: a request the gate turns
+    // away still gets git's own refusal. A whole clone that no path-restricted reader asks for
+    // shares its build with every other of the same wants from the same packs (the view's names:
+    // what the pack holds). Anything that narrows or thins the pack builds alone.
+    let pack_dir = view.objects().join("pack");
+    let whole = shares_a_flight(&spec, judge.is_some());
+    let plan = flight::Plan {
+        key: whole.then(|| flight::key(repo, &view_packs(&pack_dir), &spec.wants, &spec.tags)),
+        weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
+        bytes: flight::pack_bytes(&pack_dir),
+    };
+    let waiting = std::time::Instant::now();
+    let start = match flight::begin(plan) {
+        Ok(s) => s,
+        Err(busy) => {
+            eprintln!("engine: upload-pack {repo}: {busy}; {}", flight::line());
+            return refuse(req, &busy.to_string());
+        }
+    };
+    let waited = waiting.elapsed();
+    let how = format!("{start:?}");
 
     // The pack streams back in this response as it is written, after the protocol lines before it
     // (`x-githost-pack-stream`: their length; the gateway frames the rest in side-band). Writing it
@@ -3616,18 +3681,19 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
     );
     let mut out = Tally(Chunked::buffered(socket), 0);
-    let sent = started
+    let headed = started
         .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })
         .and_then(|()| Ok(out.write_all(&head)?))
-        .and_then(|()| Ok(out.flush()?))
-        .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out, &mut built))
         .and_then(|()| Ok(out.flush()?));
+    // Run even when the head didn't go: a flight this request leads has readers of its own.
+    let ran = start.run(&mut out, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built));
+    let sent = headed.and(ran).and_then(|()| Ok(out.flush()?));
     // One line a pack, sent or not, with where its time went: the view (the fill, on a cold
     // engine), the walk, the count and the write. A clone that stalls is otherwise silent until it
     // fails (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at
     // all), and a slow one says which part was slow.
     let (wants, common, bytes) = (spec.wants.len(), spec.common.len(), out.1);
-    let phases = format!("view {:?}, shallow {shallow_walked:?}, {built}, {bytes} bytes", view.took);
+    let phases = format!("view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}, {built}, {bytes} bytes; {}", view.took, flight::line());
     let Tally(out, _) = out;
     match sent {
         Ok(()) => {
@@ -3639,6 +3705,19 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
             Chunked::end(out, false);
         }
     }
+}
+
+/// Whether a fetch's pack is the same for every request of its wants (flight.rs): a whole clone,
+/// with nothing in common, nothing shallow, no filter, and no path-restricted reader (`restricted`,
+/// a `judge`), whose pack mustn't be one built for, or read by, anyone else.
+fn shares_a_flight(spec: &FetchSpec, restricted: bool) -> bool {
+    spec.common.is_empty() && spec.client_shallow.is_empty() && spec.deepen.is_none() && spec.filter.is_none() && !restricted
+}
+
+/// The packs a view holds, by name (`pack-<checksum>`): what a pack built from it can hold.
+fn view_packs(pack_dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(pack_dir) else { return Vec::new() };
+    entries.flatten().filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".pack")).map(str::to_owned)).collect()
 }
 
 /// A writer that counts the bytes written through it.
@@ -4876,6 +4955,20 @@ mod merge_fetch_tests {
         let sent: HashSet<&str> = listed.lines().filter_map(|l| l.split_whitespace().next().filter(|id| id.len() == 40)).collect();
         assert!(sent.contains(keep.as_str()), "the empty blob in entries/ is sent");
         assert_eq!(sent.len(), 3 + 4 + 3, "3 commits, 4 trees, 3 blobs: {sent:?}");
+    }
+
+    /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins
+    /// the pack, or a reader whose wants are judged, builds its own.
+    #[test]
+    fn only_an_unrestricted_whole_clone_shares_a_flight() {
+        let id = ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
+        let whole = || FetchSpec { wants: vec![id], common: Vec::new(), client_shallow: HashSet::new(), deepen: None, filter: filter::Filter::default(), tags: Vec::new() };
+        assert!(shares_a_flight(&whole(), false));
+        assert!(!shares_a_flight(&whole(), true), "a restricted reader");
+        assert!(!shares_a_flight(&FetchSpec { common: vec![id], ..whole() }, false), "haves");
+        assert!(!shares_a_flight(&FetchSpec { client_shallow: HashSet::from([id]), ..whole() }, false), "a shallow client");
+        assert!(!shares_a_flight(&FetchSpec { deepen: Some(Deepen::Depth(1)), ..whole() }, false), "deepen");
+        assert!(!shares_a_flight(&FetchSpec { filter: filter::parse(Some("blob:none")).unwrap_or_else(|_| panic!("a filter")), ..whole() }, false), "a filter");
     }
 
     /// A clone (nothing in common) walks the trees once with one seen set, instead of diffing each

@@ -1,0 +1,181 @@
+// The Project Domain's routes, within its object `p<id>` (projects.ts). The fronts call them on the
+// caller's seal, or none for a stranger; the Project decides who may (projects-ops.ts). Its owner's
+// Tenant alone constructs one. Bounds: the owner's Tenant for the caller's standing (1), and per
+// route what more it reaches: an item's Repo, the directory.
+import {
+  anonymous,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
+
+/** The owner's Tenant making the Project it just numbered. */
+const CONSTRUCT = service(["repo"], "projects");
+
+const READ = [anonymous, principal];
+const WRITE = [principal];
+
+const PROJECTS_ROUTES: readonly Route[] = [
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/",
+    accepts: [CONSTRUCT],
+    subrequests: 0,
+    summary:
+      "Projects.ProjectCreate: the Project its owner's Tenant numbered, with GitHub's built-in fields. 201 Projects.ProjectVal; 409 once made.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.ProjectView: the Project, the caller's role, its items and fields counted. The owner's Tenant for the caller's standing (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "Projects.ProjectPatch (updateProjectV2; an admin's, closing a writer's too) → the Project. The Tenant (1), the directory's row (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "deleteProjectV2 (an admin's) → the Project as it was; the object is emptied. The Tenant (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/links/:repoId(\\d+)",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "linkProjectV2ToRepository (an admin's, for a repository the caller reads). 204. The Tenant (1), the Repo's GET / (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/links/:repoId(\\d+)",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "unlinkProjectV2FromRepository (an admin's). 204. The Tenant (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/fields",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Every field in order (≤ 50): Projects.FieldVal[]. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/fields",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.FieldCreate (a writer's) → 201 the field. 422 for a name taken, past 50 fields, or a single select without options. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/fields/:fieldId(\\d+)",
+    accepts: READ,
+    subrequests: 1,
+    summary: "One field. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/fields/:fieldId(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.FieldPatch (a writer's): renamed, options or iterations replaced; values naming one gone are cleared. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/fields/:fieldId(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "A custom field and its values go (a writer's) → the field as it was. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/items",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/items",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. The Tenant (1), the Repo's GET /issues/:n (1), the directory's logins (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/drafts",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/items/:itemId(\\d+)",
+    accepts: READ,
+    subrequests: 1,
+    summary: "One item with its values. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/items/:itemId(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body → the item. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/items/:itemId(\\d+)/position",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "{after: item id | null} (updateProjectV2ItemPosition; a writer's) → the item. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/items/:itemId(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "The item goes, with its values (a writer's). 204. The Tenant (1).",
+  },
+];
+
+export { CONSTRUCT, PROJECTS_ROUTES };
