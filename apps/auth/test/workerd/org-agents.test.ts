@@ -727,6 +727,17 @@ describe("setting an organization's agent's grant", () => {
     }
   });
 
+  it("on agents: write, may let the agent make agents, and take it away", async () => {
+    const { seal } = await makeToken("person");
+    const leads = { ...GRANT, scopes: { ...GRANT.scopes, agents: "write" } };
+    const { id } = await makeAgent(seal, "lead", leads);
+    expect((await set(id, seal, GRANT)).status).toBe(200);
+    expect((await set(id, seal, leads, 1)).status).toBe(200);
+    // Making agents has no lesser level.
+    const reads = { ...GRANT, scopes: { agents: "read" } };
+    expect((await set(id, seal, reads, 2)).status).toBe(422);
+  });
+
   it("is recorded under the token that sets it, and only when it changes", async () => {
     const owner = await signedIn("person");
     const { id } = await makeAgent(owner, "deployer");

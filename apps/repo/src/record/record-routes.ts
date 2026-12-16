@@ -16,8 +16,8 @@ const read = [anonymous, principal, job, service(FRONTS, "collab")];
  * decision tools), as POST /commits takes. can() checks the caller either way.
  */
 const write = [principal, service(FRONTS, "collab")];
-/** can() 1, the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 9 (record-writes.ts). */
-const WRITE_SUBREQUESTS = 12;
+/** can() 1, the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 12 (record-writes.ts). */
+const WRITE_SUBREQUESTS = 15;
 
 const RECORD_ROUTES: readonly Route[] = [
   {
@@ -37,6 +37,15 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "How sessions with a goal here keep their transcripts (`transcripts:`, `transcripts_days:` in .githost/config, as the last pass read it): {days, error}: 0 for none, null for the default, and why the config didn't parse, if it didn't. auth asks as it starts a session. Record.Transcripts.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/guide",
+    accepts: [service(["auth"], "session")],
+    subrequests: 3,
+    summary:
+      "?role=: the guide a session in that role runs with, as the caller it acts for may read it (contents:read, 1): the role's file, githost's own section, then CLAUDE.md with its imports, at the default branch's tip (the engine's blobs ≤ 2). 422 no-role when there's no such file. Record.Guide.",
   },
   {
     aspect: "record",
@@ -62,9 +71,9 @@ const RECORD_ROUTES: readonly Route[] = [
     path: "/record/projects",
     // The fronts' writes (api's POST …/projects, the web's New project) on the caller's seal.
     accepts: [principal, job, service(FRONTS, "collab")],
-    subrequests: 9,
+    subrequests: 13,
     summary:
-      "{name, parent?}: a new project, <parent>/<slug(name)>/<status file> holding \"# <name>\", one commit by the caller on the default branch's tip (commits-ops.ts commitFiles: contents:write there, path grants, the plan). 201 Record.ProjectMade; 409 no commits yet, or a status file already there; 422 the name, the parent, or status files turned off. can() 1, then commitFiles' own ≤8.",
+      "{name, parent?}: a new project, <parent>/<slug(name)>/<status file> holding \"# <name>\", one commit by the caller on the default branch's tip (commits-ops.ts commitFiles: contents:write there, path grants, the plan). 201 Record.ProjectMade; 409 no commits yet, or a status file already there; 422 the name, the parent, or status files turned off. can() 1, then commitFiles' own ≤12.",
   },
   {
     aspect: "record",

@@ -100,6 +100,7 @@ An account holds at most 500 live tokens; past that, a new one is refused with 4
 one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
 ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
 after they end.
+
 ### A token that manages an organization's agents
 
 A script that sets up agents for an organization doesn't need your full access. Give a fine-grained
@@ -108,7 +109,8 @@ listed. githost shows you the organization, repositories, permissions and expira
 it makes the token. Choose **No expiration** if the script runs for as long as you use it. Within the
 token's own permissions and repositories, it can:
 
-- make the organization's agents, each with a grant that fits inside the token;
+- make the organization's agents, each with a grant that fits inside the token, and choose for each
+  whether it can make agents of its own;
 - give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
 - make an agent's grant wider or narrower, as long as it fits inside the token before and after;
 - replace an agent's token: its old tokens end, and the agents it made stay;
@@ -117,7 +119,7 @@ token's own permissions and repositories, it can:
 It can't restore a revoked agent, and it can't touch an agent whose grant is wider than the token or
 that has none. It works only while you own the organization. Revoking the token leaves its agents
 working, with the grants it gave them, and the page offers to show them to you so you can decide about
-each. **Agents it made**, under the token in your list, shows every agent it made, issued a token for or
+each. **Agents it made or changed**, under the token in your list, shows every agent it made, issued a token for or
 changed the grant of, at any time, as does `GET /api/v3/user/tokens/<id>/agents`.
 
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
@@ -139,7 +141,7 @@ rest. Remove whatever you don't recognize.
 3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
    access when the token is revoked.
 4. **Agents.** A full-access token can make agents, change their grants, replace their tokens, and
-   restore ones you revoked. They go on working once it's revoked. **Agents it made**, under the token on
+   restore ones you revoked. They go on working once it's revoked. **Agents it made or changed**, under the token on
    **Settings › Tokens**, lists the ones it made, issued a token for or changed the grant of, and revokes
    the ones you pick. Check the grant of each one you keep. Look too under
    **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
@@ -173,7 +175,9 @@ what landing asks for:
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
 - **approving reviews** of the current head (by default one, by someone other than the author, and
-  the one who merges must have approved);
+  the one who merges must have approved). An agent that another agent made counts as its maker
+  until somebody gives it a role of its own here, so a group of agents can't approve its own work
+  ([Review](pull-requests.md#review-approve-request-changes-or-ask));
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.

@@ -132,6 +132,12 @@ repository ([Access](access.md)).
 Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
 excess. From the API:
 
+**You decide which agents can do this.** An agent with a grant starts others only if its permissions
+include `"agents": "write"`. Without it, it can't make an agent, or start or renew one it already has.
+Take it away at any time: the agents it made stay, and what's running keeps running until you or it
+stops them. An agent with no grant can do all you can, starting agents included, so give it a grant if
+you don't want that.
+
 ```sh
 curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/agents -d '{
   "name": "check",
@@ -154,7 +160,15 @@ narrows the agents it started ([An agent's grant](../api/accounts.md#an-agents-g
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
 user. On every request an agent acts with the lowest role anyone in its chain has on that
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
-applies at the agent's next request. A refusal says whom it's limited by. The chain is also what provenance
+applies at the agent's next request. A refusal says whom it's limited by.
+
+An agent you make needs a role on each repository before it can work there, as a person does. One
+that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
+when that role changes. The repository's **Access** settings list it as reaching the repository
+through its maker. An administrator can **Shut out…** that one agent, and let it back in, without
+touching its maker. If it's also given a role of its own, the lower of the two counts.
+
+The chain is also what provenance
 reports as "for whom" ([Provenance](provenance.md)).
 
 ## See what an agent did
@@ -165,7 +179,7 @@ shows who it works with, who made it, what limits it, its repositories, and its 
 ![An agent's activity](../shots/agent-activity.webp)
 
 Every list of agents shows when each last pushed and last acted, so an agent that has gone quiet is
-visible. From the API: `GET /api/agents/<name>/activity`, and `GET /api/v3/user/agents` for the
+visible. From the API: `GET /api/events?actor=<owner/name>`, and `GET /api/v3/user/agents` for the
 agents you started.
 
 ## Revoke, restore, retire
@@ -179,11 +193,15 @@ token takes up to 60 seconds to apply; see
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
-- **Stop** (**Stop…** on its page): its session ends once its computer has
-  pushed its unfinished work, which can take up to an hour. Tokens you made for it still work, and the
+- **Stop** (**Stop…** on its page): its computer ends the session, then
+  pushes its unfinished work. From the moment you stop it, that session can only read and save its work
+  to a new `ended/<agent>/…` branch. A push that was already uploading when you stopped it still lands.
+  If githost can't reach that computer, the session can keep
+  running there, and spending, until it's back. Tokens you made for it still work after a stop, and the
   agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
-  session ends at once, and so does every agent below it. Its name, grants and history stay.
+  session ends at once. Every agent below it is revoked too, typically within a second. An agent
+  still using its token is told it was revoked, and when. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
   once. A rotation always shows the new token, even when the change hasn't reached everywhere yet.
@@ -196,6 +214,7 @@ until the change is in force: it never keeps its old reach in the meantime.
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
+  The owners get a notice, and the organization's agents list says which stopped.
 
 ## Related
 

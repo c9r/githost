@@ -16,6 +16,7 @@ import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
+import { postRestoredRepo } from "./admin/admin-restored-repo.ts";
 import * as AdminNotifyStats from "./admin/admin-notify-stats.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
@@ -208,7 +209,11 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   const get =
     routing.request.method === "GET" || routing.request.method === "HEAD";
   if (s.length === 1 && s[0] === "repos")
-    return get ? await AdminLists.getInstanceRepos(call) : notAllowed();
+    return get
+      ? await AdminLists.getInstanceRepos(call)
+      : routing.request.method === "POST"
+        ? await postRestoredRepo(call)
+        : notAllowed();
   // One account as a backup carries it (an agent's `owner/name` as one segment, `owner%2Fname`).
   if (s.length === 2 && s[0] === "accounts" && s[1] !== undefined)
     return get
@@ -1121,6 +1126,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           ? CiOps.getJob(call, b, c, jobId)
           : CiOps.getJobLogsLive(call, b, c, jobId),
       );
+    }
+    // What a job wrote to its step summary: …/actions/jobs/:id/summary.
+    if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "jobs" &&
+      tail[2] !== undefined &&
+      tail[3] === "summary"
+    ) {
+      const jobId = tail[2];
+      return await get(() => CiOps.getJobSummary(call, b, c, jobId));
     }
     // A run's logs, its latest attempt's or one attempt's: …/runs/:id[/attempts/:n]/logs.
     if (
@@ -2083,6 +2099,15 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
   if (v3 === "me" && isPathEnd(rest))
     return routing.request.method === "GET" || routing.request.method === "HEAD"
       ? await RestOps.getMe({
+          env: routing.env,
+          request: routing.request,
+          url: routing.url,
+        })
+      : notAllowed();
+  // What happened in the repositories the caller reads, followed by a cursor (docs/api/events.md).
+  if (v3 === "events" && isPathEnd(rest))
+    return routing.request.method === "GET" || routing.request.method === "HEAD"
+      ? await ReposOps.getFeed({
           env: routing.env,
           request: routing.request,
           url: routing.url,

@@ -55,6 +55,10 @@ export function agentShape(
     agent_owner: { login: owner.login, type: owner.type },
     created_at: iso(a.createdAt),
     revoked: a.key.revoked,
+    // An organization's agent whose creator left it (as its user says, agentTree).
+    stopped: a.creatorLeft
+      ? { reason: "creator_left", org: owner.login }
+      : null,
     // githost's: what it reaches and when it last pushed or acted, in the owner's own list.
     ...(stats === undefined
       ? {}

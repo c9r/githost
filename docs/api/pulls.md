@@ -26,7 +26,7 @@ merged pull request: it opens a new one. One push may carry at most **20** `refs
 push with more is refused whole, before anything changes (`this host accepts at most 20 refs/for
 refs in one push`). A push's pull requests open together or not at all.
 
-**`waiting_on`** (on a pull, and `waitingOn` on `/api/pulls` rows) says who must act next, by
+**`waiting_on`** (on a pull) says who must act next, by
 turn-taking: whoever spoke last waits for the other side. The author speaks by pushing or
 commenting; anyone else by commenting or reviewing. So: `merger` when approved and not known to
 conflict (`logins` are the approvers, who may merge); `author` while a check the base's
@@ -37,7 +37,7 @@ often answer in words) or nobody has spoken yet, with `logins` the reviewers who
 last round plus anyone whose review is requested; `nobody` when merged or closed. It is stored
 with the pull request, so the index carries it too.
 
-**`checks`** (on a pull and its list items, and on `/api/pulls` rows): the head's checks,
+**`checks`** (on a pull and its list items): the head's checks,
 `{"state": "failing"|"pending"|"passing", "failing": [{"name", "required", "url"}], "truncated"}` or `null`
 when nothing has reported and nothing is required. `state` is `failing` when any check failed,
 `pending` while one runs or a required one hasn't reported; `failing` lists required ones
@@ -47,24 +47,6 @@ head, `truncated` is true: `state` and `failing` are of the required ones and th
 others, and the checks page lists them all. Both `checks` and
 `waiting_on` are recomputed when a status, check run or workflow job at the head changes, not
 only on push or review.
-
-### `GET /api/pulls?state=open,approved&order=recent|waiting&limit=50&after=<cursor>&repo=<name>`
-Pull requests the caller holds a role on, across their orgs; with `repo=`, that repository's
-(any public repository's are readable by anyone) →
-`{"pulls": [row], "cursor": string|null}`. A row is `{"id" (the number), "title",
-"description", "source": "refs/pull/<n>/head", "target": "refs/heads/<branch>", "topic",
-"author", "authorKind", "state": "open"|"approved"|"rejected"|"merged"|"closed", "head",
-"base", "revision", "mergeable", "conflicts", "mergedOid", "mergedBy", "createdAt",
-"updatedAt", "waitingOn", "checks", "repo", "role", "verdicts", "commentCount", "size"}`.
-`order=recent` (default) is most recently updated first; `waiting` is longest waiting first.
-`limit` is at most 100; pass `cursor` as `after` for the next page (null: no more). `state`
-`all` or omitted: every state. `role` is the caller's role in that repository. `verdicts` is
-the latest review of each reviewer on the current revision (`{"by", "byKind", "verdict":
-"approve"|"reject", "revision", "at"}`). `mergeable`, `conflicts` and `size` (`{"files",
-"additions", "deletions"}`) are kept current on write: computed when the pull request's head
-moves and again when its base branch moves or it's retargeted, without anyone opening it.
-`"unknown"`, `null`, `null` mean that check is still pending (a moment after a push; a base with
-many open pull requests is checked a page of 25 at a time).
 
 ## Issues and pull requests (GitHub's v3 shapes)
 
@@ -144,31 +126,37 @@ most 10 teams.
 
 ### Issues
 
-#### `GET /api/repos/:repo/issues?state=open|closed|all&labels=a,b&assignee=<login>|none|*&creator=&mentioned=&milestone=<n>|none|*&since=<iso>&sort=created|updated|comments&direction=desc|asc&pulls=true|false`
+#### `GET /api/v3/repos/:owner/:repo/issues?state=open|closed|all&labels=a,b&assignee=<login>|none|*&creator=&mentioned=&milestone=<n>|none|*&since=<iso>&sort=created|updated|comments&direction=desc|asc&pulls=true|false`
+
 Issues and pull requests, newest first. `pulls` (ours) restricts to one kind.
 
-#### `POST /api/repos/:repo/issues`
+#### `POST /api/v3/repos/:owner/:repo/issues`
+
 `{"title", "body"?, "labels"?: [name], "assignees"?: [login], "milestone"?: number}` →
 `201 issue`. Labels that don't exist are created. Without triage access `labels`,
 `assignees` and `milestone` are dropped, as on GitHub. Assignees must have access to the
 repository (422 otherwise); at most 10.
 
-#### `GET /api/repos/:repo/issues/:number`
+#### `GET /api/v3/repos/:owner/:repo/issues/:number`
+
 **Issue**: `{"id", "node_id", "url", "html_url", "number", "state": "open"|"closed",
 "state_reason": "completed"|"not_planned"|"reopened"|null, "title", "body", "user", "labels":
 [label], "assignee", "assignees", "milestone", "locked", "comments", "pull_request"?,
 "closed_at", "created_at", "updated_at", "closed_by", "author_association", "reactions":
 {"total_count", "+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"}}`.
 
-#### `PATCH /api/repos/:repo/issues/:number`
+#### `PATCH /api/v3/repos/:owner/:repo/issues/:number`
+
 `{"title"?, "body"?, "state"?, "state_reason"?, "labels"?, "assignees"?, "assignee"?,
 "milestone"?: number|null}` → issue. Title, body and state: the author or triage; the rest:
 triage. Closing a pull request here closes it unmerged; a merged one can't be reopened (422).
 
-#### `PUT|DELETE /api/repos/:repo/issues/:number/lock`
+#### `PUT|DELETE /api/v3/repos/:owner/:repo/issues/:number/lock`
+
 `{"lock_reason"?}` (triage) → 204. A locked issue takes no new comments (403).
 
-#### `GET|POST /api/repos/:repo/issues/:number/comments`
+#### `GET|POST /api/v3/repos/:owner/:repo/issues/:number/comments`
+
 List (`?since=`), or `{"body", "reach"?}` → `201 comment`: `{"id", "node_id", "url", "html_url",
 "issue_url", "body", "user", "created_at", "updated_at", "author_association",
 "reactions", "reach"?}`. On a pull request these are its conversation comments.
@@ -188,28 +176,35 @@ commenter asked to look now ("ines commented and asked builder-7 to look now"). 
 has no mark. That's what the commenter did. What happened to the agent shows on the agent's own
 pages. Edits never wake or interrupt anyone. Without the field, a comment is as on GitHub.
 
-#### `GET /api/repos/:repo/issues/comments?since=` and `GET|PATCH|DELETE /api/repos/:repo/issues/comments/:id`
+#### `GET /api/v3/repos/:owner/:repo/issues/comments?since=` and `GET|PATCH|DELETE /api/v3/repos/:owner/:repo/issues/comments/:id`
+
 Every issue comment in the repository; one comment; edit (`{"body"}`) or delete (its author,
 or triage).
 
-#### `GET|POST|PUT|DELETE /api/repos/:repo/issues/:number/labels`, `DELETE …/labels/:name`
+#### `GET|POST|PUT|DELETE /api/v3/repos/:owner/:repo/issues/:number/labels`, `DELETE …/labels/:name`
+
 List; add (`{"labels": [name]}` or a bare list; unknown names are created); replace; clear;
 remove one (→ the remaining labels). Triage.
 
-#### `POST|DELETE /api/repos/:repo/issues/:number/assignees`
+#### `POST|DELETE /api/v3/repos/:owner/:repo/issues/:number/assignees`
+
 `{"assignees": [login]}` → issue (201 when adding). Triage.
 
-#### `GET /api/repos/:repo/assignees`, `GET /api/repos/:repo/assignees/:login`
+#### `GET /api/v3/repos/:owner/:repo/assignees`, `GET /api/v3/repos/:owner/:repo/assignees/:login`
+
 Who can be assigned (204 / 404).
 
-#### `GET|POST /api/repos/:repo/issues/:number/reactions`, `DELETE …/reactions/:id`
-#### `GET|POST /api/repos/:repo/issues/comments/:id/reactions`, `DELETE …/reactions/:id`
+#### `GET|POST /api/v3/repos/:owner/:repo/issues/:number/reactions`, `DELETE …/reactions/:id`
+
+#### `GET|POST /api/v3/repos/:owner/:repo/issues/comments/:id/reactions`, `DELETE …/reactions/:id`
+
 `{"content": "+1"|"-1"|"laugh"|"confused"|"heart"|"hooray"|"rocket"|"eyes"}` → `201
 reaction` (`200` if the caller already reacted so). `{"id", "node_id", "user", "content",
 "created_at"}`. List filters by `?content=`. Only the reaction's author (or an admin)
 deletes it.
 
-#### `GET /api/repos/:repo/issues/:number/timeline`
+#### `GET /api/v3/repos/:owner/:repo/issues/:number/timeline`
+
 The conversation as GitHub's timeline gives it, oldest first, paged (`Link`, and `x-total-count`
 with how many entries there are): each comment (`"event": "commented"`, the comment's fields with
 its author as `actor`), each submitted review on a pull request (`"event": "reviewed"`, the
@@ -222,7 +217,8 @@ and `timeline: {head, slice, tail, total, at}`, the conversation's first 50 entr
 and with `?timeline_from=k` the 100 from entry `k` (Load more), in one Repo DO call whatever the
 conversation's length; `at` says where the slice and tail start, so what's between is a count.
 
-#### `GET /api/repos/:repo/issues/:number/events`
+#### `GET /api/v3/repos/:owner/:repo/issues/:number/events`
+
 The issue's events: `{"id", "actor", "event", "created_at", "commit_id", …}` with `label`,
 `assignee`, `requested_reviewer`, `rename`, `milestone` or `state_reason` where they apply.
 `assignee` and `requested_reviewer` are user objects whose `type` is `Bot` for agents. A merged
@@ -263,12 +259,15 @@ notifies its members). A page of a push's commits leaves at most 50 `referenced`
 
 ### Labels and milestones
 
-#### `GET|POST /api/repos/:repo/labels`, `GET|PATCH|DELETE /api/repos/:repo/labels/:name`
+#### `GET|POST /api/v3/repos/:owner/:repo/labels`, `GET|PATCH|DELETE /api/v3/repos/:owner/:repo/labels/:name`
+
 `{"name", "color"?: "rrggbb", "description"?}`; PATCH takes `new_name`. Label: `{"id",
 "node_id", "url", "name", "color", "default", "description"}`. Writes need triage.
 
-#### `GET /api/repos/:repo/milestones?state=open|closed|all&sort=due_on|completeness&direction=asc|desc`
-#### `POST /api/repos/:repo/milestones`, `GET|PATCH|DELETE /api/repos/:repo/milestones/:number`
+#### `GET /api/v3/repos/:owner/:repo/milestones?state=open|closed|all&sort=due_on|completeness&direction=asc|desc`
+
+#### `POST /api/v3/repos/:owner/:repo/milestones`, `GET|PATCH|DELETE /api/v3/repos/:owner/:repo/milestones/:number`
+
 `{"title", "description"?, "state"?, "due_on"?: iso}` → milestone: `{"id", "number",
 "title", "description", "state", "creator", "open_issues", "closed_issues", "created_at",
 "updated_at", "closed_at", "due_on"}`. Writes need triage.
@@ -281,9 +280,10 @@ server's internal ref, `refs/reviews/<n>`, is never shown to clients). One opene
 the branch records a new revision, as a re-push to `refs/for/…` does. A new head dismisses
 earlier approvals (**re-review on push**).
 
-#### `GET /api/repos/:repo/pulls?state=open|closed|all&head=<branch>&base=<branch>&sort=created|updated|popularity|long-running&direction=desc|asc`
+#### `GET /api/v3/repos/:owner/:repo/pulls?state=open|closed|all&head=<branch>&base=<branch>&sort=created|updated|popularity|long-running&direction=desc|asc`
 
 #### `GET /api/v3/repos/{owner}/{repo}/commits/{commit_sha}/pulls?per_page=30&page=1`
+
 GitHub's "List pull requests associated with a commit": an array of pull requests, in the shape
 `GET …/pulls` lists them, newest first, with `Link`. It lists the pull requests that landed as this
 commit (their `merge_commit_sha`: the merge commit, the squash commit, or the tip a rebase left on
@@ -293,7 +293,8 @@ SHA: …`), and a commit no pull request landed as or opened from is `[]`. Unlik
 commits a merged pull request brought in (a merge's branch commits, a rebase's earlier ones) don't
 name it: only the commit it landed as does. One Repo DO read (`pulls:read`).
 
-#### `POST /api/repos/:repo/pulls`
+#### `POST /api/v3/repos/:owner/:repo/pulls`
+
 `{"title", "head": branch|"owner:branch", "base": branch, "body"?, "draft"?, "head_repo"?:
 "owner/name"}` → `201 pull`. Both branches must exist and differ; one open pull request per
 (head, base) (422 otherwise). At most 100 open pull requests from one branch of the repository,
@@ -335,7 +336,8 @@ revocation doesn't change it, reopening included. Anything that decides on trust
 fork's run for approval, say) must check the author's access live at the time of use (`can()`,
 one Repo DO call), never this field. Pull requests opened before it was kept read `COLLABORATOR`.
 
-#### `GET /api/repos/:repo/pulls/:number`
+#### `GET /api/v3/repos/:owner/:repo/pulls/:number`
+
 **Pull**: GitHub's pull request: `{"id", "number", "state", "locked", "title", "body",
 "user", "labels", "milestone", "assignees", "requested_reviewers", "head": {"label", "ref",
 "sha", "user", "repo"}, "base": {…, "sha": target tip when last updated}, "draft", "merged",
@@ -378,14 +380,21 @@ an entry for each `false` ability. Its `reason` is can()'s reason, a blocker's (
 `merged`, `locked`, or `not the author`. The `hint` says what would change it. Every write is still checked when
 it's made.
 
-#### `PATCH /api/repos/:repo/pulls/:number`
+#### `PATCH /api/v3/repos/:owner/:repo/pulls/:number`
+
 `{"title"?, "body"?, "state"?: "open"|"closed", "base"?: branch, "draft"?: boolean}` (the
 author, or triage). `draft` is githost's own (GitHub changes it only in GraphQL): `false` marks it
 ready for review (event `pull_request` `ready_for_review`), and an auto-merge it was waiting for
 goes ahead; `true` converts it to a draft (`converted_to_draft`), turning auto-merge off and taking
 it out of the merge queue. 422 on a closed or merged pull request.
 
-#### `GET /api/repos/:repo/pulls/:number/commits`, `GET …/files`
+**A new base** dismisses every approval: each was given to what the pull request changed on the old one,
+so ask for a new review. A stacked pull request's too, when it moves to the branch the one below it
+merged into. Change requests stand. The pull request leaves the merge queue, an approved merge decision opens again,
+and auto-merge turns off unless whoever changed the base is its enabler. The base it already has
+changes nothing.
+
+#### `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`, `GET …/files`
 Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
 `{"filename", "status", "additions", "deletions", "changes", "patch"?, "previous_filename"?,
 "blob_url", "raw_url", "contents_url"}`. Paged (`per_page` ≤ 100): the engine builds only the
@@ -402,7 +411,8 @@ email gives `null` (accounts keep no emails). For display only: a commit
 can carry any email, so these are claims, as on GitHub; `pushed_by` (code API) is the verified
 principal who pushed it.
 
-#### `GET|PUT /api/repos/:repo/pulls/:number/merge`
+#### `GET|PUT /api/v3/repos/:owner/:repo/pulls/:number/merge`
+
 GET: 204 if merged, else 404. PUT `{"merge_method"?: "merge"|"squash"|"rebase",
 "commit_title"?, "commit_message"?, "sha"?}` → `200 {"sha", "merged": true, "message",
 "merge_method"}`. `merge` always makes a merge commit (first parent the base); `squash` one
@@ -414,6 +424,7 @@ reviews rule holds: the pull request must be approved at its current head by som
 its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/v3/repos/:owner/:repo/pulls/:number/auto-merge`
+
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
 PUT `{"merge_method"?: "merge"|"squash"|"rebase", "commit_title"?, "commit_message"?}` (whoever
 may merge into the base) → `200 pull`, whose `auto_merge` is GitHub's `{"enabled_by": user,
@@ -434,6 +445,7 @@ pushes a new head. Each change is a `pull_request` event (`auto_merge_enabled`,
 is the usual `closed`/`merged`, by the enabler.
 
 #### Merge queue
+
 GitHub's merge queue in GitHub's shapes.
 
 **Turning it on.** A branch's protection rule takes
@@ -447,6 +459,7 @@ branch's ruleset (`GET …/rulesets/{id}`) report it as `{"type": "merge_queue",
 **Entering.** On such a branch, a direct merge is blocked for everyone except admins when admins
 aren't enforced. The blocker is `merge_queue`, scope `you`, so `mergeable_state` doesn't change.
 A pull request enters the queue in one of two ways:
+
 - **auto-merge** (`PUT …/auto-merge`, GraphQL `enablePullRequestAutoMerge`, `gh pr merge --auto`):
   it enters once nothing else blocks the enabler. `merge_method` is ignored, as on GitHub.
 - **`PUT /pulls/:number/queue {"expected_head_sha"?, "jump"?}`** (GraphQL `enqueuePullRequest`):
@@ -462,6 +475,7 @@ checks at its head.
 enqueuer, the author, or anyone who may merge can do this. It returns the entry as it was.
 
 **Reading the queue.**
+
 - `GET /merge-queue?branch=` (`Repository.mergeQueue`): `{branch, url, configuration, entries}`.
   Each entry also has the pull request's `title` and `user`. `url` is the queue's page,
   `/<owner>/<repo>/queue/<branch>`.
@@ -482,6 +496,7 @@ enqueuer, the author, or anyone who may merge can do this. It returns the entry 
 
 **How it runs.** Entries build in order, one at a time per branch, and at most
 `max_entries_to_build` are built.
+
 - **Groups.** Each entry's group merges it onto the group ahead of it (or onto the branch's tip),
   with the queue's merge method. A group is always a commit of its own, never the pull request's
   head: `MERGE` makes a merge commit even onto an unchanged branch, and `REBASE` replays the
@@ -499,6 +514,7 @@ enqueuer, the author, or anyone who may merge can do this. It returns the entry 
   - its group conflicts (`MERGE_CONFLICT`).
 
   The groups behind it are destroyed (`invalidated`) and rebuilt without it.
+
 - **Other removals.**
   - **A new head** removes the entry; auto-merge stays on, so the new head enters when it's ready.
   - **Closing, retargeting, or turning auto-merge off** removes the entry (`MANUAL`).
@@ -522,6 +538,7 @@ holds the first build until that many entries wait (or the wait runs out). Estim
 null.
 
 #### `GET|POST /api/v3/repos/:owner/:repo/pulls/:number/reviews`, `GET|PUT …/reviews/:id`
+
 `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?, "commit_id"?, "comments"?: [{"path",
 "line", "side"?, "start_line"?, "start_side"?, "body"}]}` → review: `{"id", "user", "body",
 "state": "APPROVED"|"CHANGES_REQUESTED"|"COMMENTED"|"DISMISSED", "commit_id",
@@ -537,11 +554,13 @@ judged for its body and for each line comment's text, handed to notify with each
 kept on each, and read back as `reach` on the review and on each comment.
 
 #### Pending reviews
+
 GitHub's draft review: a reviewer gathers line comments as they read, revises them, and sends
 them with a verdict as one review, with one notification. Only its author ever sees a pending
 review or its comments: everyone else gets 404 by id, and lists, counts, the timeline, events,
 notifications and search leave them out, because they live apart from submitted reviews until
 they're sent.
+
 - `POST …/reviews` without `event` (or with `"PENDING"`) starts yours: `{"body"?, "commit_id"?,
   "comments"?}` → the review with `"state": "PENDING"` and no `submitted_at`. One per reviewer per
   pull request (a second is `422`); at most 100 comments in it.
@@ -563,13 +582,16 @@ they're sent.
   `{review, comments}` or null.
 
 #### `PUT /api/v3/repos/:owner/:repo/pulls/:number/reviews/:id/dismissals`
+
 `{"message", "event"?: "DISMISS"}` (write access) → the review, now `DISMISSED`; the state falls back to the
 latest remaining verdict, or `open`.
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/:number/reviews/:id/comments`
+
 The line comments submitted with that review, or the drafts in your own pending one.
 
 #### `GET|POST /api/v3/repos/:owner/:repo/pulls/:number/comments`, `POST …/comments/:id/replies`
+
 Review comments on lines: `{"body", "path", "line", "side"?: "LEFT"|"RIGHT", "start_line"?,
 "start_side"?, "commit_id"?, "subject_type"?: "line"|"file", "in_reply_to"?}` → `201
 comment`: `{"id", "pull_request_review_id", "path", "line", "side", "start_line",
@@ -579,13 +601,15 @@ comment`: `{"id", "pull_request_review_id", "path", "line", "side", "start_line"
 current one). A reply takes its thread's anchor; replying to a reply joins the thread's first
 comment. `diff_hunk` is GitHub's: the pull request's diff (from the merge base of the base
 branch's tip at the current revision) from the `@@` header of the hunk holding the line through
-that line, computed when the comment is made; replies share their thread's; `""` for file
-comments and lines outside the diff.
+that line, computed when the comment is made; replies share their thread's. A line the diff doesn't
+have is a 422, as on GitHub. `""` for file comments, and for one made while the diff couldn't be
+read.
 Each review comment also carries `"thread_id"` (its thread's first comment) and
 `"thread_resolved"` (githost). A comment or reply takes `reach`, and carries `reach` when it asked an
 agent to look now (see "Reaching an agent from a comment").
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
+
 Conversations: a line comment that replies to nothing starts a review thread, and its replies
 join it. GitHub resolves threads only through GraphQL (`resolveReviewThread`); here it's REST in
 the same shape: a thread is `{"id" (its first comment's), "node_id", "path", "line",
@@ -601,8 +625,9 @@ author is notified), and the timeline gets `review_thread_resolved` / `review_th
 with the actor, `thread_id` and `path`.
 
 #### `POST /api/v3/repos/:owner/:repo/pulls/:number/suggestions` (githost)
+
 `{"comments": [review comment id], "commit_message"?}` (1 to 50) → `201 {"sha", "applied":
-[id], "revision"}`. Applies each comment's ```` ```suggestion ```` block (its lines replace the
+[id], "revision"}`. Applies each comment's ` ```suggestion ` block (its lines replace the
 comment's `start_line`..`line` on the RIGHT side; an empty block deletes them) as **one commit**
 on the head: author and committer the applier, a `Co-authored-by:` trailer per suggester; the
 default message is "Apply suggestion(s) from code review". A branch pull request's head branch
@@ -614,14 +639,17 @@ LEFT side; 409 if the commented lines changed since (the suggestion is outdated)
 moved meanwhile. GitHub applies suggestions only in its UI; this is the API for it.
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/comments` and `GET|PATCH|DELETE /api/v3/repos/:owner/:repo/pulls/comments/:id`
+
 Every review comment in the repository; one; edit or delete (its author, or triage).
 Reactions: `…/pulls/comments/:id/reactions` as for issue comments.
 
-#### `GET|POST|DELETE /api/repos/:repo/pulls/:number/requested_reviewers`
+#### `GET|POST|DELETE /api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers`
+
 `{"reviewers": [login]}` (triage) → pull. GET → `{"users", "teams": []}`. Submitting a
 review removes the reviewer from the list.
 
 #### Code owners
+
 The base branch's `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` (the first found, at
 most 3 MB), in GitHub's syntax: `pattern @login|@org/team…`, the last matching line deciding
 each path; email owners and `!`/`[…]` patterns are ignored. The engine reads it at the base's
@@ -660,7 +688,8 @@ collaborators with write access or more; at most 15.
 
 A protection rule's `required_pull_request_reviews.require_code_owner_reviews` makes each set
 need an approval at the head from one of its owners (merge blocker `require_code_owner_reviews`,
-naming the owners still needed). The author's own approval never counts. A team owner is met by
+naming the owners still needed). The author's own approval never counts, nor one that counts as the
+author's ([accounts](accounts.md#agents-that-make-agents)). A team owner is met by
 an approver who was in the team when they approved: the approval keeps the approver's teams,
 and a later change to the team isn't seen until they approve again. A truncated list can't be
 met by reviews and blocks (an admin merges, if `enforce_admins` is off, or split the pull

@@ -694,7 +694,7 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 | The author needs to rebase onto main and push                          | Has conflicts with main in x                                          |
 | builder-7 fixes and pushes                                             | (dropped: the failing check says it)                                  |
 | It's a draft: it can't be merged until it's marked ready               | This is a draft pull request                                          |
-| This run waits for approval                                            | This run is from a fork and hasn't started                            |
+| This run waits for approval                                            | This run needs approval and hasn't started                            |
 | Waiting for a runner                                                   | No runner has picked this up yet                                      |
 | action required (run state)                                            | not yet approved                                                      |
 | You're all caught up                                                   | No unread notifications                                               |

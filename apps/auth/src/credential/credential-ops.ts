@@ -1,7 +1,8 @@
 // The credential aspect's ops (design/account.md, "Verify"): verify, the one place a principal seal is
 // minted, and sealRunner, the one place a runner's is; tokens; and web sessions. A raw credential is
 // hashed and found by its hash: its text is never stored. Every refusal of a credential is the same
-// 401, so none says more than another.
+// 401, so none says more than another, but for one: a token an ended agent really held is told that
+// the agent was revoked or retired, and when (Credential.endedAgent).
 //
 // Interleaving: hashing and signing are the awaits. After the hash, the account row is read again
 // (refreshEntity) and the token row read fresh, so a revocation that landed meanwhile decides; the
@@ -56,7 +57,8 @@ function refreshEntity(context: Account.Context): Account.Val {
 
 /**
  * The live stored token a raw credential is, in this account: its tail must name this account,
- * its kind be one this aspect stores, and its row be live; anything else is the one 401.
+ * its kind be one this aspect stores, and its row be live; anything else is the one 401. An ended
+ * agent's own token says the agent ended.
  */
 async function liveToken(
   context: Account.Context,
@@ -72,20 +74,19 @@ async function liveToken(
     throw badCredentials();
   const hash = await Credential.hash(credential);
   const entity = refreshEntity(context);
-  if (
-    entity.type === "Organization" ||
-    entity.revokedAt !== null ||
-    entity.retiredAt !== null
-  )
-    throw badCredentials();
+  if (entity.type === "Organization") throw badCredentials();
   const token = CredentialSql.selectByHash(context.sql, hash);
   if (
     token === undefined ||
     token.accountId !== entity.accountId ||
-    token.kind !== parsed.kind ||
-    !Credential.isLive(token, now)
+    token.kind !== parsed.kind
   )
     throw badCredentials();
+  if (entity.revokedAt !== null || entity.retiredAt !== null)
+    throw entity.type === "Bot"
+      ? Credential.endedAgent(entity)
+      : badCredentials();
+  if (!Credential.isLive(token, now)) throw badCredentials();
   return token;
 }
 
@@ -374,6 +375,10 @@ async function verifySessionToken(
       token: null,
       credential: { kind: "session" },
       session: token.session,
+      // Stopping: from now on it reads and saves its work, and nothing else.
+      ...(session?.state === "stopping"
+        ? { stopped: { at: session.since } }
+        : {}),
     },
     params,
     token.expiresAt,
@@ -483,7 +488,7 @@ async function verifyConnector(
         owner: null,
         chain: [],
         token: null,
-        credential: { kind: "connector" },
+        credential: { kind: "connector", app: appLabel(stands.grant) },
         session: null,
         grantVersion: null,
       },
@@ -494,6 +499,35 @@ async function verifyConnector(
     params.now,
   );
   return { seal, ...answer };
+}
+
+/** What each half of an app's label keeps, so the label stays inside a seal's name. */
+const LABEL_HALF = 60;
+
+/**
+ * The app a connection was approved for, as its seal names it: "Claude (claude.ai)". The name is
+ * the app's own choice; the host is where its identity document lives (its client_id), which the
+ * approval page showed and another site can't claim, so it comes last whatever the name says.
+ */
+function appLabel(grant: {
+  readonly clientId: string;
+  readonly clientName: string;
+}): string {
+  const clean = grant.clientName
+    .replace(/[\s\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+/gu, " ")
+    .trim();
+  let name = "";
+  for (const ch of clean) {
+    if (name.length + ch.length > LABEL_HALF) break;
+    name += ch;
+  }
+  const host = URL.canParse(grant.clientId)
+    ? new URL(grant.clientId).host
+    : "unknown host";
+  // A host is told by its end.
+  const shown =
+    host.length > LABEL_HALF ? "…" + host.slice(1 - LABEL_HALF) : host;
+  return name.trim() === "" ? shown : name.trim() + " (" + shown + ")";
 }
 
 /** What a runner's seal names, read from its Runner row (runner-ops.ts), never from the request. */

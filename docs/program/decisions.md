@@ -91,7 +91,10 @@ sit under the options:
 
 Anyone the decision doesn't ask sees the options as a plain list. Someone it asks who can't write
 to the repository sees one line saying so. Once it's decided, the page shows the answer, who
-decided and when, and the commit; an answer recorded from words says it was reported.
+decided and when, and the commit; an answer recorded from words says it was reported, and one
+given from a [connected chat](../using/connect.md#decide-from-a-chat) says through which app.
+Whoever could decide it can **Take it back**: the decision is open again, the person who asked is
+told, and the file keeps a line under `## Feedback` that it was answered and taken back.
 
 The **Overview** tab's **For you** list shows each open decision that asks you as "Decide: <title>",
 linked to its page.
@@ -100,7 +103,7 @@ linked to its page.
 - the decision page and the Overview tab's For you list, above;
 - a project's page in the API lists its open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
-  ([Decisions](../api/decisions.md#decisions-get-apireposrepodecisionspath));
+  ([Decisions](../api/decisions.md#decisions-in-files));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
   ask, answer and record them ([MCP](../api/mcp.md#decisions)). The link each returns opens the
   decision's page.

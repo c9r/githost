@@ -182,6 +182,47 @@ const isCreated = (v: unknown): v is Created =>
   typeof v === "object" && v !== null && "repoId" in v;
 
 describe("POST /repos", () => {
+  it("makes one under any owner for a site administrator's restore, whom the owner's Tenant isn't asked about", async () => {
+    await applyDirectory(env.directory);
+    await addAccount(env.directory, { id: 4203, login: "restored" });
+    const tenant = fakeTenant();
+    const claim = () =>
+      testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: { kind: "service", purpose: "admin", for: OTHER },
+      });
+    const body = { owner: { id: 4203 }, name: "notes", visibility: "private" };
+    const res = await create(await claim(), body, tenant);
+    expect(res.status).toBe(201);
+    if (!isCreated(res.body)) throw new Error("not a create's answer");
+    const { repoId } = res.body;
+    expect(await row(4203, "notes")).toMatchObject({
+      id: repoId,
+      state: "ready",
+    });
+    // Its owner can see who made it, and why.
+    expect(
+      await runInDurableObject(
+        domain(repoId),
+        (_: RepoDomain, state: DurableObjectState) => {
+          const e = state.storage.sql
+            .exec<{ actor_id: number | null; payload: string }>(
+              "SELECT actor_id, payload FROM repo_events WHERE type = 'repo.created'",
+            )
+            .one();
+          const payload: unknown = JSON.parse(e.payload);
+          return { actor: e.actor_id, payload };
+        },
+      ),
+    ).toMatchObject({ actor: OTHER, payload: { restore: true } });
+    // No creator to judge, and no maker given a role: it's the owner's.
+    expect(tenant.reserves.map((r) => r.body)).toEqual([
+      { repoId, bytes: 0, use: "push", repo: true },
+    ]);
+    expect((await create(await claim(), body, tenant)).status).toBe(422);
+  });
+
   it("creates under the acceptance org: claimed, reserved, constructed, settled, its slot counted", async () => {
     await applyDirectory(env.directory);
     const tenant = fakeTenant();

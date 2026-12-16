@@ -666,6 +666,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/jobs/7/logs",
     undefined,
   ],
+  [
+    "GET",
+    R_ + "/actions/jobs/:job_id/summary",
+    PIN_ + "/actions/jobs/7/summary",
+    undefined,
+  ],
   ["GET", R_ + "/actions/jobs/:job_id", PIN_ + "/actions/jobs/7", undefined],
   ["GET", R_ + "/actions/workflows", PIN_ + "/actions/workflows", undefined],
   [
@@ -1627,6 +1633,8 @@ const CASES: readonly Case[] = [
         ["GET", "/:id"],
         ["DELETE", "/:id"],
         ["GET", "/:id/tables/:table"],
+        ["GET", "/:id/collaborators"],
+        ["GET", "/:id/teams"],
         ["GET", "/:id/objects"],
         ["GET", "/:id/object"],
       ] as const
@@ -1943,6 +1951,20 @@ const CASES: readonly Case[] = [
       },
     }),
   ),
+  {
+    method: "POST",
+    route: "/api/admin/repos",
+    name: "a site administrator not yet verified makes a repository to restore into",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/repos", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { owner: "mona", name: "notes" },
+      });
+      return w;
+    },
+  },
   {
     method: "POST",
     route: "/api/admin/pitr",
@@ -2380,6 +2402,47 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "GET",
+    route: "/api/events",
+    name: "one actor's events in one repository, from a cursor",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        service: (s) =>
+          s.path.startsWith("/reads/events?")
+            ? {
+                status: 200,
+                body: {
+                  events: [
+                    {
+                      tenantId: 1,
+                      seq: 9,
+                      at: 1,
+                      repoId: 501,
+                      actorId: 101,
+                      kind: "pulls.thread_resolved",
+                      payload: { pull: 5 },
+                      subject: { kind: "review-comment", id: "7" },
+                      title: null,
+                    },
+                  ],
+                  cursor: null,
+                  tail: "c1.next",
+                },
+              }
+            : undefined,
+      });
+      const r = await call(
+        w,
+        "GET",
+        "/api/events?repo=acceptance/pin&actor=mona&after=c1.here&wait=5",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(r.status).toBe(200);
+      return w;
+    },
+  },
   {
     method: "GET",
     route: "/api/user/decisions",
@@ -3258,6 +3321,7 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id/summary": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
       "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
       "GET /actions/workflows/:workflow_id": 3 + Actions.BOUNDS.getWorkflow,
@@ -3557,6 +3621,7 @@ describe("each route's subrequest bound", () => {
       "POST /acceptance/repos": 4,
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
+      "POST /api/admin/repos": 6,
       "GET /api/admin/export/accounts": 5,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "GET /api/admin/repos/:repo/reclaim": 6,
@@ -3587,6 +3652,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/me": 3 + Me.BOUNDS.viewerMe,
       "GET /api/signin": 2,
       "PUT /api/admin/instance": 4,
+      "GET /api/events": 3 + Events.BOUNDS.feed,
       "GET /api/user/decisions": 3 + DecisionsRest.BOUNDS.userDecisions,
       "GET /api/admin/accounts/:name": 10,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
@@ -3654,6 +3720,8 @@ describe("each route's subrequest bound", () => {
             ["GET " + p + "/:id", 3 + 2],
             ["DELETE " + p + "/:id", 3 + 2],
             ["GET " + p + "/:id/tables/:table", 3 + 2],
+            ["GET " + p + "/:id/collaborators", 3 + 4],
+            ["GET " + p + "/:id/teams", 3 + 3],
             ["GET " + p + "/:id/objects", 3 + 2],
             ["GET " + p + "/:id/object", 3 + 2],
           ],

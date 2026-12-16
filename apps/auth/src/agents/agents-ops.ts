@@ -8,7 +8,7 @@ import {
   checkGrantVersion,
   type Token as ClaimsToken,
 } from "@githost/lib/claims";
-import { excessOf, liesIn } from "@githost/lib/grant";
+import { excessOf, givenBy, liesIn } from "@githost/lib/grant";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -166,7 +166,7 @@ function requireInReach(context: Account.Context, token: ClaimsToken): void {
   if (view === undefined) throw notAnAgent();
   if (view.grant === null)
     throw outOfReach("this agent has no grant, so it isn't limited at all");
-  const excess = excessOf(token, view.grant);
+  const excess = excessOf(givenBy(token), view.grant);
   if (excess.length > 0)
     throw outOfReach(
       "this agent's grant is wider than the token (" + excess.join(", ") + ")",
@@ -231,6 +231,62 @@ async function getGrant(
   return view;
 }
 
+/** Another agent's grant as it stands, at its own Account (1). */
+async function grantAt(
+  access: Account.ContextAccess,
+  accountId: number,
+): Promise<Agents.GrantView> {
+  const { env, entity } = access.context;
+  const token = await signService({
+    keys: env.SERVICE_KEYS,
+    purpose: "grant",
+    aud: ["auth"],
+    acting: { for: entity.accountId },
+    rid: access.rid,
+  });
+  return await AgentsClient.getGrant(
+    { AccountDomain: env.AccountDomain, token },
+    { accountId },
+  );
+}
+
+/**
+ * 403 unless an agent with this grant makes agents and starts them: its grant has `agents: "write"`
+ * and hasn't ended, or it has no grant, so it may do all its owner may.
+ */
+function requireAgentsWrite(
+  login: string,
+  grant: Agents.Grant | null,
+  now: number,
+): void {
+  if (grant === null) return;
+  if (grant.expiresAt !== null && grant.expiresAt <= now)
+    throw forbidden(
+      login + "'s grant has ended, so it can't make agents or start them",
+    );
+  if (grant.scopes["agents"] !== "write")
+    throw forbidden(
+      login +
+        "'s grant doesn't include agents: write, so it can't make agents or start them. Its owner can add it: PUT /api/v3/agents/" +
+        login +
+        "/grant",
+    );
+}
+
+/**
+ * 403 unless the agent `agentId` may start agents (requireAgentsWrite), by its grant as it stands at
+ * its own Account (1). For whatever starts a session on an agent's say: a start by hand, or a file it
+ * wrote. Grants are read there, never from a seal, which carries the version alone.
+ */
+async function requireStartsAgents(
+  access: Account.ContextAccess,
+  agent: { readonly id: number; readonly login: string },
+  now: number,
+): Promise<void> {
+  const held = await grantAt(access, agent.id);
+  requireAgentsWrite(agent.login, held.grant, now);
+}
+
 /** An agent's creator, and its grant as of this read when it's an agent: a person's bounds nothing. */
 interface CreatorGrant {
   readonly creatorId: number | undefined;
@@ -241,22 +297,11 @@ interface CreatorGrant {
 async function creatorGrant(
   access: Account.ContextAccess,
 ): Promise<CreatorGrant> {
-  const { env, sql, entity } = access.context;
+  const { sql, entity } = access.context;
   const creatorId = AgentsSql.selectTree(sql, entity.accountId)?.creatorId;
   if (creatorId === undefined || creatorId < AGENT_IDS)
     return { creatorId, held: undefined };
-  const token = await signService({
-    keys: env.SERVICE_KEYS,
-    purpose: "grant",
-    aud: ["auth"],
-    acting: { for: entity.accountId },
-    rid: access.rid,
-  });
-  const held = await AgentsClient.getGrant(
-    { AccountDomain: env.AccountDomain, token },
-    { accountId: creatorId },
-  );
-  return { creatorId, held };
+  return { creatorId, held: await grantAt(access, creatorId) };
 }
 
 /**
@@ -379,7 +424,7 @@ function requireWithinToken(
     throw invalid(
       "grant: required, since a token gives an agent no more than it allows itself",
     );
-  const excess = excessOf(token, grant);
+  const excess = excessOf(givenBy(token), grant);
   if (excess.length > 0)
     throw invalid("grant: wider than the token (" + excess.join(", ") + ")");
 }
@@ -565,10 +610,49 @@ function requireFreshSeal(access: Account.ContextAccess): void {
   checkGrantVersion(caller.opened.claims, view.version);
 }
 
+/** Of these people, those who are members of the organization now (its Tenant, 1; none asked, none). */
+async function membersAmong(
+  access: Account.ContextAccess,
+  orgId: number,
+  ids: readonly number[],
+): Promise<readonly number[]> {
+  if (ids.length === 0) return [];
+  const { env } = access.context;
+  const token = await signService({
+    keys: env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: orgId },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: env.TenantDomain, token },
+    { tenantId: orgId },
+    { ids },
+  );
+  return which.members;
+}
+
+/** Whether an agent of `ownerId` is stopped (Agents.Stopped). 1 for an organization's, 0 for a person's. */
+async function stoppedOf(
+  access: Account.ContextAccess,
+  ownerId: number,
+  chain: readonly number[],
+): Promise<Agents.Stopped | null> {
+  const head = chain.at(-1);
+  // A person's agent is headed by its owner; an organization's, by the person who made the first.
+  if (head === undefined || head === ownerId) return null;
+  const members = await membersAmong(access, ownerId, [head]);
+  return members.includes(head)
+    ? null
+    : { reason: "creator_left", orgId: ownerId };
+}
+
 /**
- * GET /tree: the agent's place in its tree, by id. Its grant and narrowings go only to the near:
- * itself, an account in its chain, its person owner, or a site administrator (asked of the caller's
- * own Account, the route's one subrequest, and only when nothing nearer settles it).
+ * GET /tree: the agent's place in its tree, by id, and whether it's stopped (stoppedOf, 1). Its grant
+ * and narrowings go only to the near: itself, an account in its chain (an organization's Tenant, 1),
+ * its person owner, or a site administrator (the caller's own Account, 1), each asked only when
+ * nothing nearer settles it.
  */
 async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
   const { context } = access;
@@ -584,7 +668,7 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     retiredAt: entity.retiredAt,
     // A revocation running through its children; retirement's and stops come with their sagas.
     cascade: cascadeOf(context.sql, entity.retiredAt),
-    stopped: null,
+    stopped: await stoppedOf(access, entity.ownerId, tree.chain),
   };
   const near =
     AccountOps.isSelf(access) ||
@@ -611,8 +695,8 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
 // Interleaving: the awaits are the directory's block, the agent's construction and its token. The
 // name is checked and held in one synchronous stretch, and re-checked after the block's await.
 
-const forbidden = (): HttpError =>
-  new HttpError({ status: 403, message: "Forbidden" });
+const forbidden = (message = "Forbidden"): HttpError =>
+  new HttpError({ status: 403, type: "forbidden", message });
 
 /** Most agents one page lists, and the page when none is asked. */
 const MAX_PAGE = 100;
@@ -1427,8 +1511,24 @@ async function listAgents(
     skip,
   );
   const page = rows.slice(0, limit);
+  // An organization's whose chain starts from someone who left are stopped.
+  const heads =
+    context.entity.type === "Organization"
+      ? AgentsSql.selectHeads(
+          context.sql,
+          page.map((agent) => agent.accountId),
+        )
+      : new Map<number, number>();
+  const people = [...new Set(heads.values())].filter(
+    (id) => id !== context.entity.accountId,
+  );
+  const members = new Set(
+    await membersAmong(access, context.entity.accountId, people),
+  );
+  const left = new Set(people.filter((id) => !members.has(id)));
   return {
     agents: page.map((agent) => {
+      const head = heads.get(agent.accountId);
       // Its compact state, usage and budget, as the agent last told them (session/listed).
       const listed = SessionSql.selectListed(
         context.sql,
@@ -1440,8 +1540,7 @@ async function listAgents(
         displayName: agent.displayName,
         createdAt: agent.createdAt,
         creatorId: agent.creatorId,
-        // An organization's creators who left come with whichMembers (the tree aspect).
-        creatorLeft: false,
+        creatorLeft: head !== undefined && left.has(head),
         session: listed?.session ?? Session.NO_SESSION,
         usage: listed?.usage ?? null,
         budget: listed?.budget ?? null,
@@ -1544,7 +1643,9 @@ async function markListed(
 export {
   recordTokenAgent,
   replaceTokens,
+  requireAgentsWrite,
   requireInReach,
+  requireStartsAgents,
   selfKey,
   tokenUsed,
   bumpGrantVersion,

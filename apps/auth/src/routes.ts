@@ -222,6 +222,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "POST",
     path: "/rate/charge",
+    whileStopped: true,
     accepts: [service(FRONTS, "rate")],
     subrequests: 0,
     summary:
@@ -231,6 +232,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "POST",
     path: "/rate/late",
+    whileStopped: true,
     accepts: [service(FRONTS, "rate")],
     subrequests: 0,
     summary:
@@ -318,7 +320,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 4,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Recorded under the caller's personal token when one was used (their Account, 1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, an owner of its organization (1) or a site administrator (1), never the agents above it. Recorded under the caller's personal token when one was used (their Account, 1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
@@ -409,9 +411,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(FRONTS, "tree"),
       service(["auth"], "inbox/wake"),
     ],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
+      "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, and a stop (an organization's agent whose chain starts from someone who left: its Tenant, 1). Its grant and the roles its chain narrowed only to the near (itself, its chain, 1 for an organization's, its person owner, a site administrator, 1).",
   },
   {
     aspect: "agents",
@@ -465,7 +467,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 2,
     summary:
-      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers marks creators who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
+      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers (1) marks the agents whose chain starts from someone who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",
@@ -531,9 +533,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 6,
+    subrequests: 8,
     summary:
-      "Start the agent's session (mayRun: its person owner or its chain, or an administrator, whose own Account says so, 1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer). A refused enqueue is undone here.",
+      "Start the agent's session (mayRun: its person owner or its chain, or an administrator, whose own Account says so, 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and a role's guide is read from its program on the starter's seal (the directory 1, the Repo's GET /record/guide 1; 422 no-role). A refused enqueue is undone here.",
   },
   {
     aspect: "session",
@@ -558,9 +560,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 3,
+    subrequests: 5,
     summary:
-      "Set or clear its role (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
+      "Set or clear its role (mayRun, an administrator's check 1), its guide read from its program (2): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
   },
   {
     aspect: "session",
@@ -662,6 +664,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "usage",
     method: "POST",
     path: "/session/usage",
+    whileStopped: true,
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
@@ -843,7 +846,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "member-left")],
     subrequests: 0,
     summary:
-      "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each).",
+      "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each), and the first step tells its owners which agents stopped (1, the directory's name for who left).",
   },
   {
     aspect: "credential",

@@ -148,19 +148,32 @@ async function requestReviewers(
 
 // reviews
 
-/** `GET /pulls/:n/reviews`: submitted reviews, oldest first. */
+/** A page of reviews or threads, oldest first unless `order` is desc. */
+type OrderedPage = Repo.PageParams & {
+  readonly order?: Pulls.PageOrder | undefined;
+};
+
+const orderedQuery = (page: OrderedPage): string =>
+  query({
+    cursor: page.cursor ?? null,
+    limit: page.limit ?? null,
+    order: page.order ?? null,
+    skip: skipOf(page),
+  });
+
+/** `GET /pulls/:n/reviews`: submitted reviews. */
 async function listReviews(
   access: CollabAccess,
   repoId: number,
   number: number,
-  page: Repo.PageParams = {},
+  page: OrderedPage = {},
 ): Promise<Repo.Page<Pulls.ReviewVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      pullPath(number) + "/reviews" + pageQuery(page),
+      pullPath(number) + "/reviews" + orderedQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewVal>>();
 }
@@ -396,14 +409,14 @@ async function listThreads(
   access: CollabAccess,
   repoId: number,
   number: number,
-  page: Repo.PageParams = {},
+  page: OrderedPage = {},
 ): Promise<Repo.Page<Pulls.ReviewThreadVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      pullPath(number) + "/threads" + pageQuery(page),
+      pullPath(number) + "/threads" + orderedQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewThreadVal>>();
 }

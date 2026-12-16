@@ -1511,6 +1511,38 @@ try {
           JSON.stringify(left.structuredContent) === '{"delivery":null}',
           `still offered: ${JSON.stringify(left.structuredContent)}`,
         );
+        // An organization's agent hears the organization's owner, and may write back.
+        await api("POST", "/api/orgs", {
+          auth: `Bearer ${ada.token}`,
+          body: { login: "heard-org", owners: ["ada"] },
+        });
+        const bot = await api<{ login: string; token: string }>(
+          "POST",
+          "/api/v3/orgs/heard-org/agents",
+          { auth: `Bearer ${ada.token}`, body: { name: "porter" } },
+        );
+        const say = (to: string, token: string, text: string) =>
+          api("POST", `/api/v3/users/${to}/messages`, {
+            auth: `Bearer ${token}`,
+            body: { text },
+          });
+        await say(bot.login, ada.token, "Open the gates.");
+        await say("ada", bot.token, "They're open.");
+        const porter = await session(BASE, bot.token);
+        try {
+          const its = new Courier(port(porter.host));
+          for (let n = 0; n < 4 && porter.transcript.length === 0; n++)
+            await its.tick();
+          expect(
+            porter.transcript.length === 1 &&
+              porter.transcript[0]!.includes(
+                "Message from ada (your person):\n  > Open the gates.",
+              ),
+            `the organization's agent heard ${JSON.stringify(porter.transcript)}`,
+          );
+        } finally {
+          await porter.client.close();
+        }
         console.log(`INFO the session heard:\n${s.transcript.join("\n")}`);
       } finally {
         await s.client.close();
@@ -7038,6 +7070,25 @@ try {
         saved.status === 303 && saved.location!.includes("done="),
         `policy: ${saved.status} ${saved.location}`,
       );
+      const link = await b.post("/settings/instance/sign-in", {
+        action: "link",
+        login: "ada",
+        hours: "1",
+      });
+      expect(
+        link.status === 200 && /\/signin\/link\?code=/.test(link.html),
+        `a sign-in link: ${link.status} ${link.location ?? ""}`,
+      );
+      const lv = await audit("a sign-in link, shown", link.html);
+      expect(lv.length === 0, lv.join("\n    "));
+      const unlink = await b.post("/settings/instance/sign-in", {
+        action: "unlink",
+        login: "ada",
+      });
+      expect(
+        (unlink.location ?? "").includes("done="),
+        `revoking it: ${unlink.status} ${unlink.location ?? ""}`,
+      );
       const policy = await api<{ join: string; verifiedEmail: boolean }>(
         "GET",
         "/api/admin/signin",
@@ -7054,14 +7105,13 @@ try {
       // the claim page offers none; its worst case is the same calls).
       const anon = browser();
       for (const [path, status] of [
-        ["/signin/claim", 200],
-        ["/signin/link?for=ada", 200],
-        ["/signin/username?provider=github&login=ada", 200],
-        ["/signin/refused?reason=domain&provider=github&as=a%40b.example", 403],
+        ["/join/claim", 200],
+        ["/join/link?for=ada", 200],
+        ["/join/refused?reason=domain&provider=github&as=a%40b.example", 403],
       ] as [string, number][]) {
         const r = await anon.get(path);
         expect(
-          r.status === status || (path === "/signin/claim" && r.status === 410),
+          r.status === status || (path === "/join/claim" && r.status === 410),
           `${path}: ${r.status}`,
         );
         const v = await audit(path, r.html);
@@ -7484,6 +7534,74 @@ try {
       );
       is("widened, it opens one", await issue("widened"), 201);
 
+      // And git: the agent pushes with its token in a credential helper, which git empties when a
+      // server answers 401. A grant changed since its last push never costs it the token.
+      const wt = join(tmp, "enroll");
+      const held = join(tmp, "enroll-credentials");
+      const stored = new URL(BASE);
+      stored.username = "x-access-token";
+      stored.password = second;
+      writeFileSync(held, `${stored.href.replace(/\/$/, "")}\n`, {
+        mode: 0o600,
+      });
+      await git(tmp, "init", "-q", "-b", "main", wt);
+      // The empty helper first drops this machine's own.
+      await git(wt, "config", "credential.helper", "");
+      await git(
+        wt,
+        "config",
+        "--add",
+        "credential.helper",
+        `store --file="${held}"`,
+      );
+      await git(wt, "remote", "add", "origin", `${BASE}/${org}/plans.git`);
+      const push = async (title: string): Promise<string> => {
+        await git(wt, "commit", "-q", "--allow-empty", "-m", title);
+        let refused = "";
+        try {
+          await git(wt, "push", "-q", "origin", "main");
+        } catch (e) {
+          refused = String(e);
+        }
+        expect(
+          readFileSync(held, "utf8").includes(second),
+          `${title}: the helper lost the token: ${refused}`,
+        );
+        return refused;
+      };
+      const regrant = async (what: string, grant: unknown): Promise<void> => {
+        const now = await as(enroll, "GET", grantAt);
+        is(
+          what,
+          await as(enroll, "PUT", grantAt, {
+            version: now.body["version"],
+            grant,
+          }),
+          200,
+        );
+      };
+      const pushes = async (title: string): Promise<void> => {
+        const refused = await push(title);
+        expect(refused === "", `${title}: ${refused}`);
+        const tip = await as(second, "GET", `${plans}/commits/main`);
+        const head = await git(wt, "rev-parse", "HEAD");
+        expect(tip.body["sha"] === head, `${title}: main isn't at ${head}`);
+      };
+      await pushes("first push");
+      await regrant("a grant that still writes", {
+        ...reads,
+        permissions: { ...reads.permissions, contents: "write" },
+      });
+      await pushes("pushed after its grant changed");
+      await regrant("a grant that only reads", reads);
+      const refused = await push("pushed with a grant that only reads");
+      expect(
+        refused.includes("403"),
+        `with a grant that only reads: ${refused || "it pushed"}`,
+      );
+      await regrant("its grant again", limits);
+      await pushes("pushed once it writes again");
+
       // An agent with no grant is out of its reach, whoever made it.
       is(
         "made by the owner",
@@ -7505,7 +7623,17 @@ try {
       );
 
       is("revoked", await as(enroll, "POST", `${at}/revoke`), 200);
-      is("it's out", await as(second, "GET", plans), 401);
+      const out = await as(second, "GET", plans);
+      is("it's out", out, 401);
+      expect(
+        String(out.body["message"]).startsWith("This agent was revoked at 20"),
+        `it isn't told: ${JSON.stringify(out.body)}`,
+      );
+      const told = await push("pushed once it's revoked").catch(String);
+      expect(
+        told.includes("This agent was revoked at 20"),
+        `git doesn't say it was revoked: ${told}`,
+      );
       is("no new token", await as(enroll, "POST", `${at}/token`), 409);
       is("no restore", await as(enroll, "POST", `${at}/restore`), 403);
       const kept = await as(enroll, "POST", agents, {
@@ -8967,6 +9095,34 @@ try {
       await b.post("/seen", { at: "1" });
       await b.get("/settings/agents");
       await b.get("/-/front");
+      // The routes a page's links, forms and islands ask for, which no page visit does.
+      const atlas = "/acceptance/atlas";
+      const asked = async (path: string, status: number): Promise<void> => {
+        const got = (await b.get(path)).status;
+        expect(got === status, `${path}: ${got}, not ${status}`);
+      };
+      await asked(`${atlas}/archive/main.zip`, 200);
+      await asked(`${atlas}/compare/main...main`, 301);
+      await asked(`${atlas}/raw?path=README.md`, 200);
+      await asked(`${atlas}/similar?similar=retry`, 200);
+      await asked(`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200);
+      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
+      await asked(`${atlas}/actions/runs/${ci.done.runId}/logs`, 200);
+      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/live`, 200);
+      // Neither was made by the seeded job: refused after the same calls.
+      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/summary`, 404);
+      await asked(`${atlas}/actions/runs/${ci.done.runId}/artifacts/1`, 404);
+      await asked("/organizations/new", 200);
+      await asked("/settings/repositories", 200);
+      await asked("/orgs/guild/settings/repositories", 200);
+      await asked("/join", 303);
+      // Their tails aren't ones these reads gave: refused, which costs the most.
+      await asked("/-/read/events?after=none&wait=0", 410);
+      await asked("/-/read/activity/ada?after=&wait=0", 410);
+      const sid = "agent=ada%2Fada-runs&session=none";
+      await asked(`/-/read/session?${sid}`, 404);
+      await asked(`/-/read/transcript?${sid}&from=0`, 404);
+      await browser().get("/-/profile/ada");
       const b2 = browser();
       await b2.post("/signin", { name: "ada", token: ada.token });
       await b2.post("/signin/out", { next: "/signin" });

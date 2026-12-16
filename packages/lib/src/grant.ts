@@ -65,5 +65,17 @@ function excessOf(current: GrantLimits, next: GrantLimits): string[] {
   return excess;
 }
 
+/**
+ * What a person's token may give an agent: its own limits and, when it manages an organization's
+ * agents, `agents: "write"`, which it holds as that organization (`agentsOrg`), not as a permission.
+ */
+function givenBy(
+  token: GrantLimits & { readonly agentsOrg: number | null },
+): GrantLimits {
+  return token.agentsOrg === null
+    ? token
+    : { ...token, scopes: { ...token.scopes, agents: "write" } };
+}
+
 export type { GrantLimits as Limits };
-export { excessOf, liesIn };
+export { excessOf, givenBy, liesIn };

@@ -156,7 +156,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: "apps/api/src/rest/rest-ops.ts:409",
+      system: "apps/api/src/rest/rest-ops.ts:457",
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
@@ -168,7 +168,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1898",
       check:
         "POST /api/repos (a restore's empty repository) takes a valid name (400), for the caller or an owner it may create under.",
-      system: "apps/repo/src/repo/repo-ops.ts:80",
+      system: "apps/repo/src/repo/repo-ops.ts:84",
       anchor: "if (!validName(def.name))",
       status: "different",
       how: "backup.ts makes the empty repository through GitHub's POST /api/v3/user/repos (the caller's own) or POST /api/v3/orgs/:org/repos (the org's Tenant decides who may create there, 403 otherwise). The name is checked as every create's (repo-ops.ts validName: 422, as GitHub answers, where main said 400). Main let a site administrator make one in anyone's namespace; GitHub has no way to create a repository in another person's account, so that person restores their own, and backup.ts says so when the create is refused.",

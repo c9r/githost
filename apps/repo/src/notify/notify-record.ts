@@ -66,6 +66,7 @@ interface Told {
   readonly accountId: number;
   readonly reason: Inbox.Reason;
   readonly reach: Inbox.ReachChoice | null;
+  readonly mine?: boolean;
 }
 
 const reachOf = (v: unknown): Inbox.ReachChoice | null =>
@@ -97,7 +98,12 @@ function toldOf(event: Events.Val): Told[] {
     const given: unknown = Reflect.get(t, "reason");
     const reason = TOLD_REASONS.find((r) => r === given);
     if (typeof accountId === "number" && reason !== undefined)
-      out.push({ accountId, reason, reach: reachOf(Reflect.get(t, "reach")) });
+      out.push({
+        accountId,
+        reason,
+        reach: reachOf(Reflect.get(t, "reach")),
+        ...(Reflect.get(t, "mine") === true ? { mine: true } : {}),
+      });
   }
   return out;
 }
@@ -152,7 +158,6 @@ function recordFile(
       kind: "file",
       key: path,
       title,
-      body: "",
       authorId: null,
       updatedAt: event.at,
     },
@@ -248,7 +253,6 @@ function record(
       kind: isPull ? "pull" : "issue",
       key: String(number),
       title: row.title,
-      body: row.body,
       authorId: row.authorId,
       updatedAt: row.updatedAt,
     },

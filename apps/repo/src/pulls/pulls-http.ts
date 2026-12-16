@@ -16,6 +16,7 @@ import {
   openedOf,
   readBody,
   writer,
+  writerOrJob,
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -71,6 +72,18 @@ function settled(
     DecisionsOps.settleBy(access, acting, review.pull, s, now);
 }
 
+/** `?order=`: asc, the default, or desc (newest first); 400 for another. */
+function orderOf(url: URL): Pulls.PageOrder {
+  const v = url.searchParams.get("order");
+  if (v === null || v === "asc") return "asc";
+  if (v === "desc") return "desc";
+  throw new HttpError({
+    status: 400,
+    type: "contract",
+    message: "order must be asc or desc",
+  });
+}
+
 /** Every route of PULLS_ROUTES: the row, the caller, one op. */
 /**
  * Who may give a review: `pulls:review`, and for a verdict (approve or request changes) on the
@@ -82,6 +95,8 @@ async function reviewer(
   number: number,
   event: Pulls.ReviewVerdict | undefined,
 ): Promise<Issues.Acting> {
+  // A CI job comments, and never approves or asks for changes: its own change would pass its own gate.
+  if (event === "COMMENT") return writerOrJob(access, "pulls:review");
   if (event !== "APPROVE" && event !== "REQUEST_CHANGES")
     return writer(access, "pulls:review");
   const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;
@@ -237,7 +252,7 @@ async function routePulls(
     }
     case "POST /pulls": {
       const parsed = PullsParse.parsePullOpen(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       // A head in another repository must be in this one's fork network, readable by the author,
       // and its branch there must exist at the oid given (main's check): the head says so (1).
       const asked = parsed.create.head;
@@ -323,12 +338,21 @@ async function routePulls(
       const { patch, mentions } = PullsParse.parsePullPatch(
         await readBody(request),
       );
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       const edited = tx(() => {
+        const before = PullsSql.selectRow(sql, number())?.baseRef;
         const e = PullsOps.editPull(
           access,
           acting,
-          { number: number(), patch, mentions },
+          {
+            number: number(),
+            patch,
+            mentions,
+            keepApprovals:
+              patch.base !== undefined &&
+              MergeOps.ruleFor(sql, patch.base.ref)?.rule.reviews
+                ?.dismissStale !== true,
+          },
           now,
         );
         // Closing, a draft or a new base: auto-merge and the queue follow (merge-queue-ops).
@@ -339,7 +363,7 @@ async function routePulls(
           {
             state: patch.state,
             draft: patch.draft,
-            baseChanged: patch.base !== undefined,
+            baseBy: e.base.ref === before ? undefined : acting.actor.accountId,
           },
           e.base.ref,
           now,
@@ -356,7 +380,7 @@ async function routePulls(
       const { accounts, teams } = PullsParse.parseReviewers(
         await readBody(request),
       );
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       const mode = route.method === "POST" ? "add" : "remove";
       if (mode === "add") await mustAssign(access, "reviewers", accounts);
       return json(
@@ -386,6 +410,7 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          orderOf(url),
           skipParam(url),
         ),
       );
@@ -603,7 +628,7 @@ async function routePulls(
     }
     case "POST /pulls/:number(\\d+)/comments": {
       const asked = PullsParse.parseLineComment(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       const [comment = asked] = await withHunks(
         access,
         number(),
@@ -623,6 +648,7 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, Pulls.PAGE_THREADS),
+          orderOf(url),
         ),
       );
     }
@@ -655,13 +681,13 @@ async function routePulls(
     }
     case "PATCH /pulls/comments/:commentId(\\d+)": {
       const { body } = Parse.parseText(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       return json(
         PullsOps.editLineComment(access, acting, commentId(), body, now),
       );
     }
     case "DELETE /pulls/comments/:commentId(\\d+)": {
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       PullsOps.deleteLineComment(access, acting, commentId(), now);
       return noContent();
     }

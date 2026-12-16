@@ -11,6 +11,7 @@ import migration0005 from "../../migrations/issues/0005-reach.sql";
 import migration0006 from "../../migrations/issues/0006-closing.sql";
 import migration0007 from "../../migrations/issues/0007-open-pulls.sql";
 import migration0008 from "../../migrations/issues/0008-cross-references.sql";
+import migration0009 from "../../migrations/issues/0009-decision-notes.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -38,6 +39,12 @@ const issuesMigrations: readonly Migration[] = [
     version: 8,
     name: "cross-references",
     sql: migration0008,
+  },
+  {
+    aspect: "issues",
+    version: 9,
+    name: "decision-notes",
+    sql: migration0009,
   },
 ];
 

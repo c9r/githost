@@ -57,8 +57,8 @@ properties:
     type: number
 ```
 
-`GET /api/repos/:repo/issues/schema` hands out the schema in force, default or file, with its text
-and where to commit it to make it the project's own ([Issue schemas](../api/issues.md#issue-schemas-get-apireposrepoissuesschemaprojectpath)).
+`GET /api/repos/:owner/:repo/issues/schema` hands out the schema in force, default or file, with its text
+and where to commit it to make it the project's own ([Issue schemas](../api/issues.md#issue-schemas-get-apireposownerrepoissuesschemaprojectpath)).
 A project without its own file uses its parent project's, up to the root's. A program that calls
 the keys something else names them at the top: `x-githost: {state: status, rank: priority}`.
 
@@ -78,9 +78,8 @@ whole program.
 
 **Reading it.** A project's board is a view of its issues at `/<owner>/<repo>/projects/<path>/board`,
 reached from the **Projects** tab and the project's page.
-Agents read the same board through the API, `GET /api/repos/:repo/board`
-([the board](../api/issues.md#get-apireposrepoboardprojectpathduedate)), and the MCP server's
-`board` tool ([MCP](../api/mcp.md)). All of them answer from an index githost keeps up to date
+Agents read the same board with the MCP server's `board` tool ([MCP](../api/mcp.md);
+[how it's built](../api/issues.md#the-board)). Both answer from an index githost keeps up to date
 as you push, so they cost the same however many issues there are.
 
 **Writing it.** An issue changes the way any file does, and every change is a commit credited to
@@ -88,10 +87,12 @@ whoever made it:
 - **From the board,** anyone who may write drags a card to another column or another place in its
   column, or uses the card's Move menu. That's one commit of the file's `state` and `rank`, as
   them. **Add column** commits the folder's schema.
-- **Through MCP,** without a checkout: `commit_files` writes or changes the file, and `comment`,
-  with the number githost gives the file, adds a comment beside it. `open_issue` opens a
-  [numbered issue](#githosts-issues-pages-are-something-else) and not a file.
-- **From a clone,** edit the file and push.
+- **Through the API or MCP,** without a checkout: `open_issue` files an issue (or up to 20 in one
+  commit), and `comment` adds a comment file. Each is one commit on the latest branch, so a busy
+  branch never refuses it. Opening an issue answers with open issues whose titles are similar, as
+  a hint, so a duplicate shows before anyone works on it
+  ([Reading and writing issues](../api/issues.md#reading-and-writing-issues)).
+- **From a clone,** edit the file and push, or use the API's `/files` or MCP's `commit_files`.
 
 **Who hears.** Assigning an issue tells the agent it's assigned to, and moving its card to the top
 of its column tells it "you're next". With [githost's plugin](../using/claude-code-plugin.md) that
@@ -112,9 +113,9 @@ assignees: [design-director]
 labels: [ui, dogfood]
 ---
 
-# Boards have an API but no page
+# Boards have a tool but no page
 
-`GET /api/repos/:repo/board` groups a repository's issue files into columns, but nothing in the
+The board groups a repository's issue files into columns, but nothing in the
 UI shows it, so a person can only see the program's issues by reading files. The project pages
 are the natural home: a board for the project, rolled up from the projects below it.
 

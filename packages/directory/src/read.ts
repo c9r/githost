@@ -579,27 +579,54 @@ export async function agentNamed(
   return (await query(r, agentNamedQuery(ownerId, name))).length > 0;
 }
 
+/** Where a message's two ends stand in the directory (messageEnds). */
+export interface MessageEnds {
+  /** The recipient's root: a person's is its own id, a live agent's its owner's. */
+  readonly root: number;
+  /** Whether the recipient's root, and the sender's owner, are organizations. */
+  readonly rootIsOrg: boolean;
+  readonly senderOwnerIsOrg: boolean;
+}
+
 /**
- * Whom a message may reach, by the account's root: a person's is its own id, a live agent's its
- * owner's. Undefined for an organization, a revoked or retired agent, or no such account. One query.
+ * Whom a message may reach: the account's root, and which of it and the sender's owner (null for a
+ * person) are organizations. Undefined for an organization, a revoked or retired agent, or no such
+ * account. One query.
  */
-export async function messageRoot(
+export async function messageEnds(
   r: Reads,
   id: number,
-): Promise<number | undefined> {
-  const rows = await query<{ root: number }>(
-    r,
-    isAgentId(id)
-      ? {
-          sql: "SELECT owner_id AS root FROM agents WHERE id = ? AND revoked = 0 AND retired_at IS NULL",
-          params: [id],
-        }
-      : {
-          sql: "SELECT id AS root FROM accounts WHERE id = ? AND type = 'User'",
-          params: [id],
-        },
-  );
-  return rows[0]?.root;
+  senderOwner: number | null,
+): Promise<MessageEnds | undefined> {
+  const isOrg = (of: string): string =>
+    "(SELECT COUNT(*) FROM accounts o WHERE o.id = " +
+    of +
+    " AND o.type = 'Organization')";
+  const rows = await query<{
+    root: number;
+    rootIsOrg: number;
+    senderOwnerIsOrg: number;
+  }>(r, {
+    sql:
+      (isAgentId(id)
+        ? "SELECT a.owner_id AS root, " + isOrg("a.owner_id")
+        : "SELECT a.id AS root, 0") +
+      " AS rootIsOrg, " +
+      isOrg("?") +
+      " AS senderOwnerIsOrg FROM " +
+      (isAgentId(id)
+        ? "agents a WHERE a.id = ? AND a.revoked = 0 AND a.retired_at IS NULL"
+        : "accounts a WHERE a.id = ? AND a.type = 'User'"),
+    params: [senderOwner, id],
+  });
+  const [row] = rows;
+  return row === undefined
+    ? undefined
+    : {
+        root: row.root,
+        rootIsOrg: row.rootIsOrg !== 0,
+        senderOwnerIsOrg: row.senderOwnerIsOrg !== 0,
+      };
 }
 
 export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {
@@ -717,9 +744,34 @@ function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
   };
 }
 
+/**
+ * Who a CI job's token (its GITHUB_TOKEN) writes as, wherever a row names its author by id. No
+ * account has this id, so it holds no role, joins nothing and is told nothing: it's only a name to
+ * show. Repo alone writes it, for a caller that is a job (repo's acting.ts).
+ */
+export const JOB_ID = -1;
+/** Its name, as GitHub's: workflows and actions look for it. */
+export const JOB_LOGIN = "github-actions[bot]";
+
+/** What an id that isn't an owned agent's names: an account, or a CI job's token (JOB_ID), a Bot. */
+export interface NamedAccount extends Omit<DirectoryAccount, "type"> {
+  readonly type: AccountType | "Bot";
+}
+
+const jobAccount: NamedAccount = {
+  id: JOB_ID,
+  login: JOB_LOGIN,
+  type: "Bot",
+  createdAt: 0,
+  creatorId: undefined,
+  revoked: false,
+  retiredAt: undefined,
+  loginV: 0,
+};
+
 /** Who a page's ids name: directory accounts and owned agents. */
 export interface Named {
-  readonly accounts: Map<number, DirectoryAccount>;
+  readonly accounts: Map<number, NamedAccount>;
   readonly agents: Map<number, DirectoryAgent>;
 }
 
@@ -737,15 +789,24 @@ export async function namedByIds(
 ): Promise<Named> {
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
-  const people = unique.filter((id) => !isAgentId(id));
+  const people = unique.filter((id) => !isAgentId(id) && id !== JOB_ID);
   const owned = unique.filter(isAgentId);
-  if (unique.length === 0) return { accounts: new Map(), agents: new Map() };
+  const job = jobIn(unique);
+  if (people.length === 0 && owned.length === 0)
+    return { accounts: new Map(job), agents: new Map() };
   const [a, g] = await batch(r, [accountsIn(people), agentsIn(owned)] as const);
   return {
-    accounts: new Map(a.map((x) => [x.id, account(x)])),
+    accounts: new Map([
+      ...job,
+      ...a.map((x): [number, NamedAccount] => [x.id, account(x)]),
+    ]),
     agents: new Map(g.map((x) => [x.id, agent(x)])),
   };
 }
+
+/** A CI job's token, if `ids` names it: it has no row to read. */
+const jobIn = (ids: readonly number[]): [number, NamedAccount][] =>
+  ids.includes(JOB_ID) ? [[JOB_ID, jobAccount]] : [];
 
 /**
  * namedByIds, and ready repositories by id (at most MAX_LOOKUP) with their owners' names, in the same
@@ -759,12 +820,15 @@ export async function namedByIdsWithRepos(
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
   const [a, g, found] = await batch(r, [
-    accountsIn(unique.filter((id) => !isAgentId(id))),
+    accountsIn(unique.filter((id) => !isAgentId(id) && id !== JOB_ID)),
     agentsIn(unique.filter(isAgentId)),
     reposByIdsQuery([...new Set(repoIds)]),
   ] as const);
   return {
-    accounts: new Map(a.map((x) => [x.id, account(x)])),
+    accounts: new Map([
+      ...jobIn(unique),
+      ...a.map((x): [number, NamedAccount] => [x.id, account(x)]),
+    ]),
     agents: new Map(g.map((x) => [x.id, agent(x)])),
     repos: new Map(found.map((x) => [x.id, repo(x)])),
   };

@@ -5,8 +5,10 @@ import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, writer } from "../issues/issues-http.ts";
+import { json, openedOf, writerOrJob } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import { actingOf } from "../repo/acting.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
@@ -16,6 +18,7 @@ import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiJobRateOps from "./ci-job-rate-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
@@ -126,6 +129,22 @@ function groupOf(body: unknown): unknown {
 /** A 422 for a body GitHub's validation refuses. */
 function invalid(message: string): HttpError {
   return new HttpError({ status: 422, type: "validation", message });
+}
+
+/**
+ * Who reads Actions variables: anyone with a role here, as GitHub has it (collaborator access), or
+ * the owner's agent (can()'s `inside`). Sight of a public repository isn't enough, nor is a token or
+ * an agent's grant that lacks variables:read or leaves this repository out.
+ */
+async function readsVariables(access: Repo.ContextAccess): Promise<void> {
+  const { inside } = await can(access, "variables:read");
+  if (!inside)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "reading Actions variables needs a role here, or being the owner's agent, and variables:read on a fine-grained token",
+    });
 }
 
 /** POST /ci/workflows/dispatches' body: a workflow, a ref, and inputs of strings, numbers or booleans. */
@@ -388,12 +407,13 @@ async function routeCi(
         now,
       );
       // Its secrets, opened for its runner alone: none for a fork's pull or a run that waits.
-      const fork =
-        CiDispatchSql.select(sql, { dispatchId: id })?.body.pr?.fork === true;
+      const untrusted = CiDispatchOps.untrusted(
+        CiDispatchSql.select(sql, { dispatchId: id })?.body,
+      );
       const secrets =
         registered.cancelled === true
           ? {}
-          : await CiSecretsOps.secretsForRun(access.context, fork);
+          : await CiSecretsOps.secretsForRun(access.context, untrusted);
       return json(
         Object.keys(secrets).length === 0
           ? registered
@@ -628,6 +648,12 @@ async function routeCi(
       );
       return new Response(null, { status: 204 });
     }
+    case "GET /ci/jobs/:id(\\d+)/summary": {
+      await allows(access, "actions:read");
+      return json(
+        CiArtifactsOps.summaryPlan(access, Parse.numberParam(params, "id")),
+      );
+    }
     case "GET /ci/jobs/:id(\\d+)/log/plan": {
       await allows(access, "actions:read");
       return json(
@@ -844,7 +870,7 @@ async function routeCi(
       return new Response(null, { status: 204 });
     }
     case "GET /ci/variables": {
-      await allows(access, "actions:read");
+      await readsVariables(access);
       return json(
         CiSecretsOps.listVariables(
           access.context,
@@ -854,7 +880,7 @@ async function routeCi(
       );
     }
     case "POST /ci/variables": {
-      await can(access, "actions:write");
+      await can(access, "variables:write");
       const write = CiSecretsOps.parseVariableWrite(
         await readBody(request),
         true,
@@ -863,11 +889,11 @@ async function routeCi(
       return json({}, 201);
     }
     case "GET /ci/variables/:name": {
-      await allows(access, "actions:read");
+      await readsVariables(access);
       return json(CiSecretsOps.getVariable(access.context, nameParam(params)));
     }
     case "PATCH /ci/variables/:name": {
-      await can(access, "actions:write");
+      await can(access, "variables:write");
       const write = CiSecretsOps.parseVariableWrite(
         await readBody(request),
         false,
@@ -876,7 +902,7 @@ async function routeCi(
       return new Response(null, { status: 204 });
     }
     case "DELETE /ci/variables/:name": {
-      await can(access, "actions:write");
+      await can(access, "variables:write");
       CiSecretsOps.deleteVariable(access.context, nameParam(params));
       return new Response(null, { status: 204 });
     }
@@ -891,7 +917,7 @@ async function routeCi(
     }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       return json(CiOps.createCheck(access, acting, write, now), 201);
     }
     case "GET /ci/suites/:id(\\d+)": {
@@ -948,7 +974,7 @@ async function routeCi(
     }
     case "PATCH /ci/checks/:id(\\d+)": {
       const write = parseCheckWrite(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       const id = Parse.numberParam(params, "id");
       return json(CiOps.updateCheck(access, acting, id, write, now));
     }
@@ -1031,7 +1057,7 @@ async function routeCi(
     }
     case "POST /ci/statuses/:oid": {
       const create = parseStatusCreate(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       return json(
         CiOps.createStatus(
           access,
@@ -1183,6 +1209,10 @@ async function routeCi(
         201,
       );
     }
+    case "POST /ci/job/rate": {
+      const ask = CiJobRateOps.parse(await readBody(request));
+      return json(CiJobRateOps.charge(access, access.claims, ask, now));
+    }
     case "POST /ci/jobs/:id(\\d+)/rerun": {
       const answer = await can(access, "actions:write");
       const jobId = Parse.numberParam(params, "id");
@@ -1195,7 +1225,16 @@ async function routeCi(
       );
     }
     case "POST /ci/runs/:id(\\d+)/approve": {
-      const acting = await writer(access, "actions:write");
+      const answer = await can(access, "actions:write");
+      // Approving runs a stranger's code, at any path.
+      if (answer.paths.limited)
+        throw new HttpError({
+          status: 403,
+          type: "forbidden",
+          message:
+            "your writes are limited to some paths, so someone who can write the whole repository approves this run",
+        });
+      const acting = actingOf(access, answer);
       return json(
         CiControlOps.approve(
           access,

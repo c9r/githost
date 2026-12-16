@@ -13,7 +13,16 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import type { Accepts, Route } from "./routes.ts";
+import { whileStoppedOf } from "@githost/lib/route-table";
+import {
+  ACCOUNT_ROUTES,
+  SERVICE_ROUTES,
+  type Accepts,
+  type Route,
+} from "./routes.ts";
+
+/** What a stopped agent may still ask of auth, beside a GET: its tables' `whileStopped` routes. */
+const whileStopped = whileStoppedOf([...ACCOUNT_ROUTES, ...SERVICE_ROUTES]);
 
 /** The route a request matched, and its path parameters by name (percent-decoded). */
 interface Matched<R extends RouteShape = Route> {
@@ -29,7 +38,12 @@ interface RouteShape {
 
 /** Who is calling: opened claims, a raw credential (exchange routes only), or neither (anonymous). */
 type Caller =
-  | { readonly kind: "claims"; readonly opened: OpenedClaims }
+  | {
+      readonly kind: "claims";
+      readonly opened: OpenedClaims;
+      /** The seal as presented, to pass on in auth's own service claims (signService's `on`). */
+      readonly seal?: string | undefined;
+    }
   | { readonly kind: "raw"; readonly credential: string }
   | { readonly kind: "anonymous" };
 
@@ -127,10 +141,14 @@ async function readCaller(
     bearer !== ""
   )
     return { kind: "raw", credential: bearer };
-  const opened = await getAuthClaims(request, { keys, self: "auth" });
+  const opened = await getAuthClaims(request, {
+    keys,
+    self: "auth",
+    whileStopped,
+  });
   return opened === undefined
     ? { kind: "anonymous" }
-    : { kind: "claims", opened };
+    : { kind: "claims", opened, seal: bearer };
 }
 
 function accepted(a: Accepts, caller: Caller): boolean {

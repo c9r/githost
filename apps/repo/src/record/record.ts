@@ -118,6 +118,8 @@ interface Stored {
   readonly config: Config;
   /** Days its sessions' transcripts are kept: 0 for none, null for githost's default. */
   readonly transcriptDays: number | null;
+  /** The folder its roles are in; null for the convention's. */
+  readonly roles: string | null;
   readonly ref: string | null;
   readonly builtFrom: string | null;
   readonly configError: string | null;
@@ -137,6 +139,16 @@ interface Stored {
   readonly forYou: readonly ForYou[];
 }
 
+/** GET /record/guide?role=: a role's guide, read at `commit` from `files`, in order. */
+interface Guide {
+  readonly role: string;
+  readonly commit: string;
+  readonly files: readonly string[];
+  /** It was longer than the limit, and cut. */
+  readonly cut: boolean;
+  readonly text: string;
+}
+
 /** GET /record/transcripts: days kept, 0 for none, null for githost's default. */
 interface Transcripts {
   readonly days: number | null;
@@ -148,7 +160,7 @@ interface Transcripts {
  * GET /record (?project=): the root's page, or one project's. `pending` until the first pass is
  * stored. A project page carries its own status document and activity, and its sub-projects.
  */
-interface Summary extends Omit<Stored, "transcriptDays"> {
+interface Summary extends Omit<Stored, "transcriptDays" | "roles"> {
   readonly pending: boolean;
   readonly computedAt: number | null;
   readonly project: ProjectPage | null;
@@ -197,6 +209,10 @@ interface ForYouIssue extends RecordFile {
   readonly due: string | null;
   /** Due before today (UTC). */
   readonly pastDue: boolean;
+  /** Its rank as written (the schema's rank key); null without one. */
+  readonly rank: string | null;
+  /** How many comment files it has. */
+  readonly comments: number;
 }
 
 interface Issues {
@@ -293,6 +309,8 @@ interface RecordFileFull extends RecordFile {
  */
 interface Decided extends Signed {
   readonly pushedBy: Repo.Actor | null;
+  /** The app the decider's connection answered through (a chat), by the name they approved; or null. */
+  readonly app: string | null;
 }
 
 /** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */
@@ -916,6 +934,7 @@ export type {
   Config,
   Stored,
   Transcripts,
+  Guide,
   Summary,
   ProjectPage,
   ProjectList,
