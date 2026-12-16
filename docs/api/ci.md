@@ -19,7 +19,7 @@ statuses too.
 
 ### What starts a run
 
-- A **push** to a branch or tag (not deletions, not `refs/reviews/*` or `refs/for/*`), and a **pull request** `opened`, `synchronize` or `reopened` (run at its head commit, as `refs/pull/<n>/head`, with `github.event.action` set), both arriving from the repository's events through the `ci` queue; and `workflow_dispatch` through the API below. The runner reads `.github/workflows/*.yml` at the commit and runs the workflows whose `on:` matches. Each event dispatches once, even if it is delivered twice. CI's own events (`workflow_run`, `workflow_job` on each status change, `check_run`, `check_suite`, `status`) go to webhooks, not to the repository's event feed, which lists GitHub's feed types only.
+- A **push** to a branch or tag (not deletions, not `refs/reviews/*` or `refs/for/*`), and a **pull request** `opened`, `synchronize` or `reopened` (run at its head commit, as `refs/pull/<n>/head`, with `github.event.action` set), both arriving from the repository's events through the `ci` queue; `schedule`, `issues` and `issue_comment` for the default branch's workflows ([Schedules and issues](../using/ci.md#schedules-and-issues)); and `workflow_dispatch` through the API below. The runner reads `.github/workflows/*.yml` at the commit and runs the workflows whose `on:` matches. Each event dispatches once, even if it is delivered twice. CI's own events (`workflow_run`, `workflow_job` on each status change, `check_run`, `check_suite`, `status`) go to webhooks, not to the repository's event feed, which lists GitHub's feed types only.
 
 ### Workflow runs
 
@@ -30,7 +30,7 @@ statuses too.
 - `POST …/actions/runs/:run_id/rerun-failed-jobs` → 201. A new attempt of the failed, cancelled and timed-out jobs and the jobs that need them; the others are carried into the new attempt as they were (log included). 403 if none failed.
 - **When no runner is up** (starting, down, refusing), dispatches, re-runs and runs triggered by pushes and pull requests are not refused: the run is `queued` and its JSON says so in ours, `waiting_for_runner: {tries, next_try_at, last_error}` (null once a runner has taken it). The repository retries with backoff (15 s, 30 s, 1 min, 2 min, then every 5 min, a few runs per try); a run no runner takes within 6 hours ends `failure` with a `(runner)` job whose output says why. Cancelling a run no runner has taken ends it at once.
 - `POST …/actions/runs/:run_id/cancel` → 202. The runner stops the run's jobs; they end `cancelled`. 409 if already completed.
-- `POST …/actions/runs/:run_id/approve` → 201. A run from a fork that waits for approval (`conclusion: action_required`, one "Approval required" job; [CI and workflows](../using/ci.md#approval-for-runs-from-forks)) runs, as its next attempt. Needs write access (`actions:write`): readers 403, outsiders 404. 403 if the run isn't waiting. The run then carries ours, `approved_by: {login}` and `approved_at`; a `workflow_run` event with action `approved` names the approver. `rerun` refuses a waiting run (403).
+- `POST …/actions/runs/:run_id/approve` → 201. A run that waits for approval (`conclusion: action_required`, one "Approval required" job; [CI and workflows](../using/ci.md#runs-that-wait-for-approval)) runs, as its next attempt. Needs write access (`actions:write`): readers 403, outsiders 404. 403 if the run isn't waiting. The run then carries ours, `approved_by: {login}` and `approved_at`; a `workflow_run` event with action `approved` names the approver. `rerun` refuses a waiting run (403).
 
 ### Jobs and logs
 
@@ -43,14 +43,15 @@ statuses too.
 
 ### Workflows
 
-- `GET …/actions/workflows` → `{"total_count", "workflows": [{id, name, path, state, created_at, updated_at, url, html_url, badge_url}]}`: the workflows that have run at least once.
+- `GET …/actions/workflows` → `{"total_count", "workflows": [{id, name, path, state, created_at, updated_at, url, html_url, badge_url}]}`: the workflows that have run at least once, and every one in the default branch's latest push, so one that only runs by hand is listed before it has.
 - `GET …/actions/workflows/:workflow_id` (id or file name).
 - `POST …/actions/workflows/:workflow_id/dispatches` `{"ref": "main", "inputs": {…}}` → 204. Runs the workflow file (`.github/workflows/<file>`, even one that hasn't run before) at the tip of `ref` (a branch or tag), if it has a `workflow_dispatch` trigger. 422 for an unknown ref. The run shows at once, `queued` (named after the file until the runner reads it).
+- `PUT …/actions/workflows/:workflow_id/disable` and `…/enable` → 204 (`actions: write`). While a workflow is off nothing starts it, and its runs can't be re-run. `state` says why it's off: `disabled_manually`, `disabled_inactivity` (its schedules, after 60 days without activity in a public repository) or `disabled_fork`; `enable` turns on any of them.
 
 ### Variables
 
-- `GET …/actions/variables` → `{"total_count", "variables": [{name, value, created_at, updated_at}]}`, by name, paged. `GET …/actions/variables/:name` → one. Readers can read them.
-- `POST …/actions/variables` `{"name", "value"}` → 201 (409 if it exists). `PATCH …/actions/variables/:name` `{"name"?, "value"?}` → 204 (renames too; 404 if missing, 409 if the new name is taken). `DELETE …/actions/variables/:name` → 204. Writes need write access (`actions:write`; GitHub's fine-grained tokens call it `variables`, ours `actions`).
+- `GET …/actions/variables` → `{"total_count", "variables": [{name, value, created_at, updated_at}]}`, by name, paged. `GET …/actions/variables/:name` → one. Anyone with a role in the repository, or an agent of its owner, can read them; seeing a public one isn't enough (401 signed out, 403 without a role), as on GitHub.
+- `POST …/actions/variables` `{"name", "value"}` → 201 (409 if it exists). `PATCH …/actions/variables/:name` `{"name"?, "value"?}` → 204 (renames too; 404 if missing, 409 if the new name is taken). `DELETE …/actions/variables/:name` → 204. Writes need write access, and a fine-grained token `variables: write`.
 - Names are letters, digits and `_`, upper-cased, not starting with a digit or `GITHUB_`; values up to 48 KiB; at most 500 per repository and 256 KiB in all. Runs see them as `vars` ([CI and workflows](../using/ci.md#variables)), not masked.
 
 ### Secrets (write-only)
@@ -70,7 +71,7 @@ statuses too.
 - `GET …/check-runs/:check_run_id`.
 - `GET …/check-runs/:check_run_id/annotations?per_page=&page=` → `[{"path", "blob_href", "start_line", "start_column", "end_line", "end_column", "annotation_level", "title", "message", "raw_details"}]`, in the order they were made, paged with a `Link` header (GitHub's shape: a plain array).
 - **Ours:** `GET …/commits/:ref/check-annotations?path=` → `{"total_count", "dropped", "annotations": [annotation + "check_run": {"id", "name", "conclusion", "html_url"}]}`. This is not a GitHub route: it reads a commit's annotations in one call, for review (the pull request's Files tab uses it). It covers the newest check run per name and only the current attempt's jobs, sorted by path, then line. `path` narrows it to one file. It isn't paged: one answer holds at most 500. `total_count` is every annotation those check runs store, on any path, so more than the answer holds means some were left out. `dropped` counts those the check runs didn't store.
-- `GET …/commits/:ref/check-runs?check_name=&status=&filter=latest|all&sort=state` → `{"total_count", "check_runs": [check run]}`. `:ref` is a branch, tag or commit id. `latest` (default): the newest check run per name and suite, and only the current attempt's jobs. A job's check run also carries ours: `workflow_run_id`, `workflow_name` (its workflow's name) and `event` (its run's event). **Ours:** `sort=state` lists them by state, failing first (`failure`, `timed_out`, `action_required`, `cancelled`, as the roll-up counts failing), then in progress, then neutral and skipped, then successful, by name within each. So the first page of a commit with many checks never leaves a failure on a later page. Without it they are newest first, as on GitHub.
+- `GET …/commits/:ref/check-runs` → `{"total_count", "check_runs": [check run]}`. `:ref` is a branch, tag or commit id. It lists the newest check run of each name. `check_name`, `status`, `app_id` and `filter=all` aren't supported yet, and answer 422.
 - `GET …/commits/:ref/check-suites` → `{"total_count", "check_suites": [{id, head_sha, head_branch, status, conclusion, app, latest_check_runs_count, …}]}`, plus ours: `workflow_run_id`.
 - `GET …/check-suites/:id`.
 - `GET …/check-suites/:id/check-runs?filter=latest|all` → `{"total_count", "check_runs": [check run]}`, oldest first. `latest` (default) keeps the suite's check runs that are still the newest of their name at the commit.

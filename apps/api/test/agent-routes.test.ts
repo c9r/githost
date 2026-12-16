@@ -5,7 +5,8 @@ import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import { fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 
-const world = () => fakeWorld({ account: agentAccount, inbox: messageInbox });
+const world = (inbox = messageInbox) =>
+  fakeWorld({ account: agentAccount, inbox });
 
 describe("REST v3 an agent's budget", () => {
   it("reads it in main's shape, its ledger's people by login, Link to older rows", async () => {
@@ -78,6 +79,23 @@ describe("REST v3 messages", () => {
     expect(sent?.body).toEqual({ text: "hello", repoId: null });
   });
 
+  it("says who has one sent to a retired agent", async () => {
+    const w = world((s) =>
+      s.path === "/messages"
+        ? {
+            status: 201,
+            body: { messageId: "m-2", to: { id: 101, login: "mona" } },
+          }
+        : undefined,
+    );
+    const r = await call(w, "POST", "/api/v3/users/mona%2Fscout/messages", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { text: "hello" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ to: "mona", retired: "mona/scout" });
+  });
+
   it("refuses empty or oversized text and an unknown recipient", async () => {
     const w = world();
     const auth = "Bearer " + w.accounts.person.token;
@@ -99,5 +117,21 @@ describe("REST v3 messages", () => {
       ).status,
     ).toBe(404);
     expect(w.sent.some((s) => s.path === "/messages")).toBe(false);
+  });
+});
+
+describe("REST v3 stop", () => {
+  it("stops an agent, saying who and when and the session it's ending, and lifts the stop", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const path = "/api/v3/users/mona/scout/stop";
+    const r = await call(w, "POST", path, { auth });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toEqual({
+      stopped: { reason: "stopped", by: "mona", at: "2023-11-14T22:13:20Z" },
+      session: { id: "s-1", state: "stopping" },
+    });
+    expect((await call(w, "DELETE", path, { auth })).status).toBe(204);
+    expect((await call(w, "GET", path, { auth })).status).toBe(405);
   });
 });

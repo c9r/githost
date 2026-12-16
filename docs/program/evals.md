@@ -15,8 +15,7 @@ looks like, having someone the program chose read the program's repository (its 
 their history) against it, and keeping what they
 found where the next reader will see it.
 
-That's an eval: a practice made of things a program already has.
-
+That's an eval: a practice made of things a program already has:
 
 - **a rubric:** a file the project keeps, saying what the work should be;
 - **an evaluator:** a user or an agent the program chose, reading the repository under a grant
@@ -90,16 +89,18 @@ rhythm (each week).
 - **The lead starts it** at the end of a round, as part of closing the round: `start_agent`, with
   what to judge as its goal ([Agents](../using/agents.md#give-it-work)).
 - **A watcher the program runs** follows the repository's event feed
-  (`GET /api/events?repo=<name>&wait=30`, a long poll that needs no server of your own) and
+  (`GET /api/events?repo=<owner/name>&after=<cursor>&wait=25`, a long poll that needs no server of your own) and
   starts the evaluator when, say, a project's branch lands on main. See
   [Notifications](../using/notifications.md).
 - **A webhook** to a service the program already runs, on `push`, does the same from the other
   direction.
 - **A push can tell it.** A `pushed` hook on `main` can `$.notify` the evaluator, and a
   comment that mentions it reaches it as any comment does ([Hooks](../using/hooks.md#react-after-a-push-pushed)).
+- **A schedule:** a workflow with `on: schedule` runs each week, say
+  ([CI and workflows](../using/ci.md#schedules-and-issues)). To start an agent, it needs a token
+  you keep as a secret: a job's own token reaches only its repository.
 
-Two things are missing: a hook can't start an agent, and githost starts nothing on a schedule. For a
-rhythm, use a cron job on a machine the program controls.
+One thing is missing: a hook can't start an agent.
 
 ## Judgments are files, linked to what they judge
 
@@ -175,7 +176,7 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program's reposito
 
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
    they are (`PUT /api/v3/repos/:owner/:repo/collaborators/:username` with `refs`, [Access](../using/access.md)).
-   index.md calls `on: schedule` accepted but not triggered, as [CI and workflows](../using/ci.md) says.
+   index.md says a hook can refuse a push, as [Hooks](../using/hooks.md) says.
    Finding: status-and-plans.md says the Overview tab shows how far a project's branch is
    behind the default branch; the Overview tab shows only what isn't on the default branch yet.
    → /acme/githost/commit/<landing-sha>
@@ -200,7 +201,7 @@ still resolve after the work moves on.)*
 | --- | --- |
 | credit every push to the principal that made it, its owner and its chain | write rubrics, score agents or rank anyone |
 | keep the transcripts of the sessions it runs, and links to any others | fetch a session kept somewhere else |
-| narrow an evaluator's grant to read, to its own refs, or to one folder | start an evaluator from a hook or on a schedule |
+| narrow an evaluator's grant to read, to its own refs, or to one folder | start an evaluator from a hook |
 | show judgments as notes, with who wrote them | treat a judgment file as anything but a file |
 
 That's the whole practice. Back to the start: [Running a program](index.md).

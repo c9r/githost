@@ -12,6 +12,7 @@
 // directory batch), an agent's chain from its Account (1, for an agent only), the Tenant's roles (1).
 // The teams: the repository (1), then the Tenant's page (1), or for a repository no org owns, Repo's
 // GET / to say whether the caller reads it (1). A team's grant: the repository (1), the Tenant (1).
+import { signInRefusal } from "@githost/rest/names";
 import { getReach as accountReach } from "@githost/auth/session-client";
 import { isAgentId, repoAndLogins, repoByName } from "@githost/directory/read";
 import { teamShape } from "@githost/github-shapes/orgs";
@@ -27,7 +28,7 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import { cursorOf, keyOf, limitOf } from "@githost/rest/page";
+import { cursorOf, keyOf, spanOf } from "@githost/rest/page";
 import { onlyFields } from "@githost/rest/body";
 import { json, linkedResponse, pageQueryOf } from "./rest-http.ts";
 
@@ -95,11 +96,7 @@ async function roleOfLogin(
   const deps = await depsOf(call);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const viewer = deps.viewer.accountId;
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const now = Date.now();
@@ -148,7 +145,12 @@ async function roleOfLogin(
       ),
     },
     { tenantId: repo.ownerId },
-    { repos: [repo.id], accounts: [viewer, ...asked], granted: true },
+    {
+      repos: [repo.id],
+      accounts: [viewer, ...asked],
+      granted: true,
+      chains: TenantClient.Reach.chainsOf(asked),
+    },
   );
   const roleOf = (id: number): number =>
     rankOf(roles.find((r) => r.accountId === id)?.role);
@@ -246,7 +248,7 @@ async function getRepoTeams(
   name: string,
 ): Promise<Response> {
   const q = pageQueryOf(call.url);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const key = keyOf(q, "id");
   const after = key === undefined ? 0 : Number(key);
   if (!Number.isSafeInteger(after) || after < 0)
@@ -258,11 +260,7 @@ async function getRepoTeams(
   const deps = await depsOf(call);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined || isAgentId(repo.ownerId)) throw notFound();
   if (repo.ownerType !== "Organization") {
@@ -281,7 +279,7 @@ async function getRepoTeams(
     },
     { tenantId: repo.ownerId },
     repo.id,
-    { after, limit },
+    { after, limit, skip },
   );
   const org = { id: repo.ownerId, login: repo.owner };
   const teams = page.teams.map((t) => ({
@@ -353,11 +351,7 @@ async function teamRepo(
   const deps = await depsOf(call, method === "GET" ? READ_METER : WRITE_METER);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const repo = await repoByName(deps.directory, owner, name);
   const orgs =
     repo !== undefined &&

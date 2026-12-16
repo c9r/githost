@@ -270,15 +270,15 @@ for (const c of CASES) {
       return b;
     };
 
-    void it("auth and mcp name one resource: mcp's origin, from one setting", () => {
+    void it("api, auth and mcp name one resource: mcp's origin, from one setting", () => {
       const origins = specs
-        .filter((s) => s.role === "auth" || s.role === "mcp")
+        .filter((s) => ["api", "auth", "mcp"].includes(s.role))
         .map((s) => get(s).env.MCP_ORIGIN?.value);
       deepStrictEqual(
         origins,
         c.mode === "production"
-          ? ["https://mcp.example.com", "https://mcp.example.com"]
-          : [LOCAL_ORIGIN, LOCAL_ORIGIN],
+          ? Array(3).fill("https://mcp.example.com")
+          : Array(3).fill(LOCAL_ORIGIN),
       );
     });
 
@@ -421,7 +421,7 @@ for (const c of CASES) {
         ok(want !== undefined, `${q} isn't in config/workers.ts QUEUES`);
         deepStrictEqual(
           consumers.get(q) ?? [],
-          want.unconsumed === undefined ? [want.consumer] : [],
+          [want.consumer],
           `${q}'s consumer`,
         );
         deepStrictEqual(
@@ -433,20 +433,6 @@ for (const c of CASES) {
     });
   });
 }
-
-void it("lists the queues nothing consumes yet", (t) => {
-  const open = Object.entries(QUEUES).filter(
-    ([, q]) => q.unconsumed !== undefined,
-  );
-  for (const [name, q] of open)
-    t.diagnostic(
-      `${name}: unconsumed (${q.consumer}: ${String(q.unconsumed)})`,
-    );
-  ok(
-    open.every(([, q]) => q.unconsumed !== ""),
-    "an unconsumed queue says why",
-  );
-});
 
 void it("apex routes can't take web's own pages, and required secrets are declared", () => {
   for (const w of WORKERS) {

@@ -12,7 +12,7 @@
 import type * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
-import type * as Session from "@githost/auth/session";
+import * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
   agentsByLogins,
@@ -61,7 +61,8 @@ const GRANT = {
   properties: {
     permissions: {
       type: "object",
-      description: 'Each permission it has, `"read"` or `"write"`.',
+      description:
+        'Each permission it has, `"read"` or `"write"`. `"agents": "write"` lets it make agents and start them; leave it out and it can\'t. You can give it only if you have it.',
       additionalProperties: { enum: ["read", "write"] },
     },
     repositories: {
@@ -121,6 +122,14 @@ const PROGRAM = {
 /** A login: bare, or an owned agent's `owner/name`. */
 const LOGIN =
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,98}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,98})?$/;
+const REPOS = {
+  type: "array",
+  items: { type: "string" },
+  maxItems: 10,
+  description:
+    'The repositories its runner clones into its folder, each "owner/name". Default: the goal\'s repository alone, so name that one too when it needs it.',
+} as const;
+
 /** A repository's `owner/name`. */
 const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
 /** A session's id. */
@@ -461,6 +470,7 @@ const startAgent: Tool = {
       },
       role: ROLE,
       program: PROGRAM,
+      repos: REPOS,
       fresh: {
         type: "boolean",
         description:
@@ -482,6 +492,8 @@ const startAgent: Tool = {
     if (typeof message === "object") return badArguments(message.bad);
     const role = roleOf(a, goal);
     if (typeof role === "string") return badArguments(role);
+    const repos = Session.parseRepos(a.repos);
+    if (typeof repos === "string") return badArguments(repos);
     const runner = str(a, "runner") ?? null;
     if (a.fresh !== undefined && typeof a.fresh !== "boolean")
       return badArguments("fresh is true or false");
@@ -502,6 +514,7 @@ const startAgent: Tool = {
             goal: goal ?? null,
             message: message ?? null,
             role,
+            repos,
             fresh: false,
             resume: a.fresh !== true,
           },
@@ -595,7 +608,7 @@ const stopAgent: Tool = {
   name: "stop_agent",
   title: "Stop an agent",
   description:
-    "Stop a report's live session, keeping its work: its runner pushes what's unpushed to an ended branch, and the session ends (`agent` then says where it kept it). The agent stays yours, to start again.",
+    "Stop a report: from its next request it can only read, and save its work to an ended branch, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again.",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "Stop an agent", ...DESTRUCTIVE },
   purpose: "session",
@@ -605,13 +618,22 @@ const stopAgent: Tool = {
   async handler(a, ctx) {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
-    await ctx.call("auth", (token) =>
-      SessionClient.stopSession(at(ctx, token), { accountId: report.id }),
+    const { stopped, session } = await ctx.call("auth", (token) =>
+      SessionClient.stopAgent(at(ctx, token), { accountId: report.id }),
     );
     return toolResult(
       false,
-      { agent: report.login },
-      "Stopping: it ends when its runner answers.",
+      {
+        agent: report.login,
+        stopped: { by: stopped.by, at: new Date(stopped.at).toISOString() },
+        session: session?.id ?? null,
+        state: session?.state ?? null,
+      },
+      session === null
+        ? "Stopped: it can change nothing on githost. It has no session on a runner; one you started elsewhere may still be running there."
+        : session.state === "ended"
+          ? "Stopped."
+          : "Stopped: it can change nothing on githost. Its session ends when its runner answers.",
     );
   },
 };
@@ -620,7 +642,7 @@ const retireAgent: Tool = {
   name: "retire_agent",
   title: "Retire an agent",
   description:
-    "End a report for good: its tokens and session end at once (its runner keeps its unpushed work on an ended branch), what it held moves up to you, and the agents it made become yours. It can't be restored.",
+    "End a report for good: its tokens end at once, what it held moves up to you, and the agents it made become yours. It can't be restored. A session a runner is running is stopped, and its unpushed work kept on an ended branch.",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "Retire an agent", ...DESTRUCTIVE },
   purpose: "agents",
@@ -661,6 +683,7 @@ const renewAgent: Tool = {
       message: MESSAGE,
       role: ROLE,
       program: PROGRAM,
+      repos: REPOS,
     },
     ["agent"],
   ),
@@ -676,6 +699,8 @@ const renewAgent: Tool = {
     if (typeof message === "object") return badArguments(message.bad);
     const role = roleOf(a, goal);
     if (typeof role === "string") return badArguments(role);
+    const repos = Session.parseRepos(a.repos);
+    if (typeof repos === "string") return badArguments(repos);
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const renewed = await ctx.call("auth", (token) =>
@@ -687,6 +712,7 @@ const renewAgent: Tool = {
           goal: goal ?? null,
           message: message ?? null,
           role,
+          repos,
           fresh: true,
           resume: false,
         },

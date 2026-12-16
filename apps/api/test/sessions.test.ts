@@ -2,6 +2,7 @@
 // the agent's Account on the caller's seal, main's shapes back, people by login; a route naming a
 // session acts only when it is the live one.
 import { describe, expect, it } from "vitest";
+import { agentAccount } from "./agent-fakes.ts";
 import { fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 import { SESSION, sessionAccount } from "./session-fakes.ts";
@@ -160,6 +161,7 @@ describe("REST v3 agent sessions", () => {
             state: "idle",
             at: "2026-12-15T00:00:00Z",
             usage: [{ model: "m", input_tokens: 7 }],
+            cost_usd: 0.25,
           },
         ],
       },
@@ -183,11 +185,58 @@ describe("REST v3 agent sessions", () => {
               output: 0,
               cacheCreation: 0,
               cacheRead: 0,
+              cacheCreation1h: 0,
             },
           ],
         },
       ],
     });
+  });
+
+  it("says how fast the agent is spending, and since when its money is low", async () => {
+    const w = fakeWorld({ account: agentAccount });
+    const r = await call(w, "GET", "/api/v3/users/mona/scout/budget", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      pace: { usd_per_hour: 2, usd_last_day: 9.5 },
+      low_since: "2023-11-14T22:13:20Z",
+    });
+    // $3.50 left at $9.50 a day is a little under nine hours.
+    const out: unknown = Reflect.get(Object(r.body), "runs_out_at");
+    const hours = (Date.parse(String(out)) - Date.now()) / 3_600_000;
+    expect(hours).toBeGreaterThan(8.7);
+    expect(hours).toBeLessThan(8.9);
+  });
+
+  it("gives the agent's use by day and model, its tokens by what they cost", async () => {
+    const w = fakeWorld({ account: agentAccount });
+    const r = await call(w, "GET", "/api/v3/users/mona/scout/usage?days=7", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(w.sent.some((s) => s.path === "/usage/days?days=7")).toBe(true);
+    expect(r.body).toEqual({
+      days: [
+        {
+          day: "2026-12-14",
+          spent_usd: 1.5,
+          models: [
+            {
+              model: "claude-opus-5-5",
+              uncached_input_tokens: 40,
+              cached_input_tokens: 40,
+              output_tokens: 20,
+            },
+          ],
+        },
+      ],
+    });
+    const bad = await call(w, "GET", "/api/v3/users/mona/scout/usage?days=0", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(bad.status).toBe(422);
   });
 
   it("refuses a stranger and an unknown agent", async () => {

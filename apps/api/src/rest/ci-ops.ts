@@ -5,15 +5,18 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), each
 // route's sum in routes.ts.
+import { credentialed } from "@githost/rest/names";
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import {
+  enableWorkflow,
   getRetention,
   setRetention,
   workflowDispatch,
 } from "@githost/repo/ci-client";
 import {
   downloadArtifact,
+  downloadJobSummary,
   downloadJobLog,
   downloadRunLogs,
   runLogsFilename,
@@ -42,12 +45,7 @@ async function writing(
   call: RestCall,
 ): Promise<{ readonly deps: Deps; readonly body: Ci.Body }> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   return { deps, body: await bodyOf(call.request) };
 }
 
@@ -155,6 +153,43 @@ async function getJobLogsLive(
       call.url.searchParams.get("after"),
     ),
   );
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/actions/jobs/:job_id/summary
+ *
+ * What the job wrote to GITHUB_STEP_SUMMARY (ours), markdown of at most 1 MiB, piped from
+ * RepoService: the directory's row (1), then RepoService (1), whose Repo decides who reads it
+ * (actions:read). 404 when it wrote none.
+ */
+async function getJobSummary(
+  call: RestCall,
+  owner: string,
+  name: string,
+  jobId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  if (!/^[1-9]\d{0,15}$/.test(jobId))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  const repo = await repoNamed(deps, owner, name);
+  const summary = await downloadJobSummary(
+    { RepoService: call.env.RepoService, token: deps.collab.token },
+    repo.id,
+    Number(jobId),
+  );
+  return new Response(summary.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/markdown; charset=utf-8",
+      "Content-Length": String(summary.size),
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+    },
+  });
 }
 
 /** @route POST /api/v3/repos/:owner/:repo/statuses/:sha */
@@ -474,6 +509,26 @@ async function postWorkflowDispatch(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * @route PUT /api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/enable
+ * @route PUT /api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/disable
+ *
+ * 204, as GitHub's; 401 for a stranger. The directory's row (1), then the Repo (1; actions:write).
+ */
+async function putWorkflowEnabled(
+  call: RestCall,
+  owner: string,
+  name: string,
+  workflow: string,
+  enabled: boolean,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  credentialed(deps);
+  const repo = await repoNamed(deps, owner, name);
+  await enableWorkflow(deps.collab, repo.id, { workflow, enabled });
+  return new Response(null, { status: 204 });
+}
+
 /** A 422 for a body GitHub's validation refuses. */
 function invalid(message: string): HttpError {
   return new HttpError({ status: 422, type: "validation", message });
@@ -515,12 +570,7 @@ async function deleteProtection(
   branch: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   await Protection.deleteProtection(deps, owner, name, branch);
   return new Response(null, { status: 204 });
 }
@@ -561,12 +611,7 @@ async function deleteArtifact(
   artifactId: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   await Ci.deleteArtifact(deps, owner, name, artifactId);
   return new Response(null, { status: 204 });
 }
@@ -868,6 +913,7 @@ async function getCommitStates(
 }
 
 export {
+  putWorkflowEnabled,
   getCheckRun,
   getCombinedStatus,
   getCommitAnnotations,
@@ -899,6 +945,7 @@ export {
   getJob,
   getJobLogs,
   getJobLogsLive,
+  getJobSummary,
   deleteProtection,
   getCheckRuns,
   getProtection,

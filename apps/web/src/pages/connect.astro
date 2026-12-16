@@ -88,6 +88,9 @@ if (returnOrigin !== undefined) {
 }
 Astro.response.headers.set("cache-control", "no-store");
 const login = me?.name ?? "you";
+// An app acts as you after any token is revoked, so auth takes the approval only from a session you
+// signed in to yourself: someone a token signed in is told so, and can only go back.
+const mayConnect = me?.signedIn === true;
 ---
 <AuthSheet title={request !== undefined ? `Connect ${request.clientName}?` : req === "" && refused === null ? "No connection request" : "Can't connect this app"} pageTitle="Connect an app">
   {request === undefined ? (
@@ -105,13 +108,14 @@ const login = me?.name ?? "you";
       <p>It will act as <strong>{login}</strong>, at githost's MCP server only:</p>
       <ul class="consent-what">
         <li>It reads what you can read.</li>
-        <li>What it does is yours, labeled as made through this app.</li>
+        <li>It can answer decisions for you, when they ask you. Each answer is yours, labeled as made through this app, and your Inbox tells you about it.</li>
         <li>It can't use the API or git, and you can end it any time in <a href={settingsPath("connections")}>Settings → Connections</a>.</li>
       </ul>
+      {!mayConnect && <Flash variant="attention" title="You signed in with a token.">A token can't connect an app: the app would keep its access after the token is revoked. Sign out, sign in with a provider, then start connecting again from the app.</Flash>}
       <input type="hidden" name="req" value={req} />
       <div class="consent-foot">
         <Button type="submit" name="action" value="decline">Cancel</Button>
-        <Button type="submit" variant="primary" name="action" value="approve">Connect</Button>
+        {mayConnect && <Button type="submit" variant="primary" name="action" value="approve">Connect</Button>}
       </div>
     </form>
   )}

@@ -2,8 +2,7 @@
 // list"). It declares the shared D1 databases (it writes repositories to `directory` and is the
 // only writer of `facts`; auth writes accounts to `directory`). It consumes the queues whose
 // Domains it defines (system-design.md: consumers run where what they write is defined), each as
-// its route table bounds it (src/routes.ts CONSUMERS); the rest wait for their ports
-// (config/workers.ts QUEUES `unconsumed`).
+// its route table bounds it (src/routes.ts CONSUMERS).
 import {
   DEAD,
   NONE,
@@ -25,16 +24,7 @@ const RETRIES: Readonly<Record<string, number>> = {
 
 /** What repo sends: its own queues, and what it tells Account (consumed in auth). */
 const PRODUCED: readonly QueueProducer[] = [
-  { binding: "EVENTS", queue: "githost-events" },
-  { binding: "INDEX_QUEUE", queue: "githost-index" },
-  { binding: "CI_QUEUE", queue: "githost-ci" },
-  { binding: "COLLAB_QUEUE", queue: "githost-collab" },
-  { binding: "PUSHED_QUEUE", queue: "githost-pushed" },
-  { binding: "NOTIFY_QUEUE", queue: "githost-notify" },
-  { binding: "NotifyDeliverQueue", queue: "githost-notify-deliver" },
-  { binding: "HOOKS_QUEUE", queue: "githost-hooks" },
   { binding: "HookDeliveriesQueue", queue: "githost-hook-deliveries" },
-  { binding: "SEARCH_INDEX", queue: "githost-search" },
   { binding: "WakeQueue", queue: "githost-wake" },
   { binding: "SessionMovedQueue", queue: "githost-session-moved" },
   { binding: "MemberLeftQueue", queue: "githost-member-left" },
@@ -82,7 +72,8 @@ export const resources: ResourcesOf = (mode) => {
           c.maxBatchSize,
           c.maxBatchSize,
           RETRIES[c.queue] ?? 10,
-          DEAD,
+          // Where every queue ends has nowhere further to send.
+          c.queue === DEAD ? undefined : DEAD,
           c.subrequestsPerMessage,
         ),
       ),
@@ -105,6 +96,11 @@ export const resources: ResourcesOf = (mode) => {
       ...VERIFY_VARS,
       PUBLIC_ORIGIN: LOCAL_ORIGIN,
       VAPID_SUBJECT: "",
+      // A stand-in push service's origin, for tests (src/inbox/push/push-service.ts): "" is the browser
+      // vendors' alone, as every deploy has it.
+      PUSH_ORIGINS: "",
+      // What a saved key is sealed to, the engine's public half (config/keys.ts). "": none is kept.
+      KEYS_PUBLIC_KEYS: "",
       // Imports' direct parts (src/imports): "" is unset, and parts come through RepoService.
       R2_S3_ENDPOINT: "",
       R2_BUCKET: "",

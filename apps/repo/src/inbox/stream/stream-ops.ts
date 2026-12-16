@@ -6,7 +6,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject, isStr, isStrs } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
-import { decisionEntryOf, deliveryOf } from "../inbox-json.ts";
+import { decisionEntryOf, deliveryOf, onceOf } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
 import * as ThreadsOps from "../threads/threads-ops.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -59,7 +59,15 @@ function watchCopyOf(v: unknown, repoId: number): Inbox.WatchCopy | null {
   if (!isObject(v) || v.repoId !== repoId || !isWatchId(v.watchId)) return null;
   if (v.ref !== null && !isStr(v.ref)) return null;
   if (!isStrs(v.paths) || v.paths.length > MAX_WATCH_PATHS) return null;
-  return { repoId, watchId: v.watchId, ref: v.ref, paths: v.paths };
+  const once = onceOf(v.once);
+  if (v.once !== undefined && once === undefined) return null;
+  return {
+    repoId,
+    watchId: v.watchId,
+    ref: v.ref,
+    paths: v.paths,
+    ...(once === undefined ? {} : { once }),
+  };
 }
 
 function appliedOf(
@@ -134,6 +142,21 @@ function apply(context: Ctx.Context, applied: Applied, now: number): void {
   }
 }
 
+/** The batch's deliveries not acked yet: what a retired agent's Inbox passes on before it acks them. */
+function unacked(
+  context: Ctx.Context,
+  batch: ParsedBatch,
+): readonly Inbox.Delivery[] {
+  const at = StreamSql.place(context.sql, batch.stream);
+  const acked =
+    at === undefined || batch.stream.epoch > at.epoch ? 0 : at.acked;
+  if (at !== undefined && batch.stream.epoch < at.epoch) return [];
+  if ((batch.events[0]?.seq ?? 0) > acked + 1) return [];
+  return batch.events.flatMap((e) =>
+    e.seq > acked && e.applied?.kind === "delivery" ? [e.applied.delivery] : [],
+  );
+}
+
 /**
  * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
  * ack are acked again; a batch that starts past the next seq is answered `resendFrom`, and nothing
@@ -141,8 +164,7 @@ function apply(context: Ctx.Context, applied: Applied, now: number): void {
  * past, as the Tenant does. A newer
  * epoch starts over at seq 1; an older one is 410 `stream-superseded`.
  */
-function deliver(context: Ctx.Context, body: unknown): Stream.Answer {
-  const batch = parseBatch(body);
+function deliver(context: Ctx.Context, batch: ParsedBatch): Stream.Answer {
   const now = context.ports.now();
   return context.storage.transactionSync((): Stream.Answer => {
     const at = StreamSql.place(context.sql, batch.stream);
@@ -184,4 +206,4 @@ function deliver(context: Ctx.Context, body: unknown): Stream.Answer {
   });
 }
 
-export { deliver };
+export { deliver, parseBatch as parse, unacked };

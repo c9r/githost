@@ -21,7 +21,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
-import type { Action } from "../src/repo/actions.ts";
+import { type Action, ACTIONS } from "../src/repo/actions.ts";
 import {
   allows,
   can,
@@ -89,7 +89,7 @@ const agent = (
     owner,
     chain: [owner],
     token: null,
-    credential: { kind: "token", id: "t-agent" },
+    credential: { kind: "token", id: "t-agent", expiresAt: null },
     grantVersion,
     session: null,
   };
@@ -167,6 +167,7 @@ async function decideCounted(
         refs: [],
         paths: [],
         hooks: false,
+        countsAs: null,
         grantVersion: null,
         teams: [],
         ...c.reach,
@@ -199,6 +200,7 @@ async function decideCounted(
               accountId,
               version: c.reach?.grantVersion ?? 0,
               grant: home,
+              stopped: null,
             };
           },
           reserve: async () => ({ ok: true, reservationId: "r" }),
@@ -219,7 +221,7 @@ async function decideCounted(
               warnings: [],
             }),
           teamIds: async () => [],
-          expandTeams: async () => [],
+          expandTeams: async () => ({ members: [], next: null }),
           deliver: async (_t, b) => ({
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
@@ -425,6 +427,56 @@ describe("can: an agent's ended work", () => {
         reach,
       }),
     ).toEqual(refused(403, "forbidden"));
+  });
+});
+
+const isAction = (a: string): a is Action => Object.hasOwn(ACTIONS, a);
+
+describe("can: a stopped agent", () => {
+  const stopped = { ...agent(null), stopped: { at: 1, by: "mona" } };
+  const reach = { ...writer, grantVersion: 1 };
+  const ask = (action: Action, params: Params = {}) =>
+    decide({ claims: stopped, action, params, reach });
+  it("reads, and saves its work to its own new ended/ branch", async () => {
+    expect(await ask("contents:read")).toMatchObject({ ok: true });
+    expect(await ask("issues:read")).toMatchObject({ ok: true });
+    expect(
+      await ask(
+        "contents:write",
+        push("refs/heads/ended/builder-7/20261213T2315Z", { create: true }),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+  it("does nothing else, whatever its role: no push, proposal, comment, review or merge", async () => {
+    for (const ref of [
+      "refs/heads/topic",
+      "refs/tags/v1",
+      "refs/for/main",
+      "refs/heads/ended/other/20261213T2315Z",
+    ])
+      expect(
+        await ask("contents:write", push(ref, { create: true })),
+        ref,
+      ).toEqual(
+        // Another agent's saved work is closed to every agent, stopped or not.
+        refused(
+          403,
+          ref.startsWith("refs/heads/ended/") ? "forbidden" : "agent-stopped",
+        ),
+      );
+    const writes = Object.keys(ACTIONS)
+      .filter(isAction)
+      .filter((a) => !a.endsWith(":read") && a !== "contents:write");
+    expect(writes.length).toBeGreaterThan(5);
+    for (const action of writes)
+      expect(
+        await decide({
+          claims: stopped,
+          action,
+          reach: { ...reach, role: "admin" },
+        }),
+        action,
+      ).toEqual(refused(403, "agent-stopped"));
   });
 });
 
@@ -729,6 +781,22 @@ describe("can: an agent's grant", () => {
 });
 
 describe("can: who may act at all", () => {
+  // An agent a person made counts as itself in a required review (Reach.RoleAnswer.countsAs), role
+  // or none: so one nobody gave a role must never give a review, or a person's own agent could
+  // approve for them.
+  it("refuses a review by an agent that only reads a public repository", async () => {
+    expect(
+      await decide({ claims: agent(), action: "pulls:review" }),
+    ).toMatchObject({ ok: false, status: 403 });
+    expect(
+      await decide({
+        claims: agent(),
+        action: "pulls:review",
+        reach: { role: "write", inside: true, grantVersion: 1 },
+      }),
+    ).toMatchObject({ ok: true, role: "write" });
+  });
+
   it("lets anyone read a public repository, and asks a signed-out writer to sign in", async () => {
     expect(
       await decide({ claims: undefined, action: "contents:read" }),
@@ -778,6 +846,7 @@ describe("can: path grants", () => {
           refs: [],
           paths,
           hooks: false,
+          countsAs: null,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -810,7 +879,7 @@ describe("can: path grants", () => {
                 warnings: [],
               }),
             teamIds: async () => [],
-            expandTeams: async () => [],
+            expandTeams: async () => ({ members: [], next: null }),
             deliver: async (_t, b) => ({
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],
@@ -928,7 +997,8 @@ describe("can: a credential never sees less than a visitor with none", () => {
       {
         claims,
         action,
-        reach: admin,
+        // Granted admin, so inside.
+        reach: { ...admin, inside: true },
         tell: (a) => {
           told = a;
         },

@@ -19,9 +19,12 @@ interface RepoEnv {
   readonly RunnerQueueDomain: DurableObjectNamespace;
   /** A fork network's ledger (forks.md): repo's alone, bound by no other Worker. */
   readonly NetworkDomain: DurableObjectNamespace;
+  /** A repository's keys, and who may use them (src/keys). */
+  readonly KeysDomain: DurableObjectNamespace;
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
   readonly RunnerDomain: DurableObjectNamespace;
+  readonly ContainerDomain: DurableObjectNamespace;
   /** The engine's and the hooks leaf's services (config/workers.ts: repo → {engine, hooks}). */
   readonly EngineService: Fetcher;
   readonly HooksService: Fetcher;
@@ -51,6 +54,8 @@ interface RepoEnv {
   readonly SERVICE_KEYS: string;
   /** Seals CI secrets and webhook secrets at rest, with rotation slots. */
   readonly DATA_KEYS: string;
+  /** Who a saved key is sealed to, `{kid: publicJwk}`: the engine, which alone opens one. */
+  readonly KEYS_PUBLIC_KEYS: string;
   /** The Inbox's Web Push signing key pair, `{publicKey, privateKey}`; "" is unset, and nothing is pushed. */
   readonly VAPID_KEYS: string;
   /** auth's principal public keys. */

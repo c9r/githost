@@ -11,6 +11,11 @@
 // owner, only its SHA-256 is kept, and it is found by that hash. Its seal is minted by the
 // credential aspect (CredentialOps.sealRunner) from the row, never from the request.
 //
+// An agent's container is a runner too, but nobody's computer: githost makes its row at the agent's
+// first start there, it has no credential, and it can't be sized or removed, since it's the agent's. The
+// engine Worker speaks for it with a claim of its own, signed for each call and naming the agent
+// (`container`), which becomes the runner's seal here as a credential does.
+//
 // Interleaving: the awaits are the Tenant's answer, a credential's hash and the seal's signing. After
 // them the account row and the runner rows are read afresh, and the writes run in the synchronous
 // stretch that follows.
@@ -19,9 +24,14 @@ import * as TenantClient from "@githost/repo/tenant";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
+import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Credential from "../credential/credential.ts";
+import * as CredentialClient from "../credential/credential-client.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
+import * as Claude from "../claude/claude.ts";
+import * as ClaudeSql from "../claude/claude-sql.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
 import { signService } from "../sign.ts";
 import * as Runner from "./runner.ts";
 import * as RunnerSql from "./runner-sql.ts";
@@ -71,8 +81,8 @@ function parseCreateBody(body: unknown): Runner.CreateBody {
     throw invalid(
       "name: 1 to " + String(Runner.MAX_RUNNER_NAME) + " characters",
     );
-  if (!Runner.isKind(kind))
-    throw invalid("kind: one of " + Runner.RUNNER_KINDS.join(", "));
+  if (kind !== "local")
+    throw invalid("kind: local, a computer running githostd");
   if (capacity !== null && !isCapacity(capacity)) throw invalid(CAPACITY);
   return { name: trimmed, kind, capacity };
 }
@@ -90,13 +100,9 @@ const MAX_RUNNER_ID = 128;
 /** POST /runners/pick's body. */
 function parsePickBody(body: unknown): Runner.PickBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
-  const { agentId, runner } = body;
-  if (
-    typeof agentId !== "number" ||
-    !Number.isSafeInteger(agentId) ||
-    agentId <= 0
-  )
-    throw invalid("agentId: an agent's id");
+  const { agentId, by, runner } = body;
+  if (!AccountOps.isId(agentId)) throw invalid("agentId: an agent's id");
+  if (!AccountOps.isId(by)) throw invalid("by: the id of who starts it");
   if (
     runner !== null &&
     (typeof runner !== "string" ||
@@ -104,7 +110,7 @@ function parsePickBody(body: unknown): Runner.PickBody {
       runner.length > MAX_RUNNER_ID)
   )
     throw invalid("runner: null or a runner's id");
-  return { agentId, runner };
+  return { agentId, by, runner };
 }
 
 /** Who a role asks for at an organization: its owners, or any member. */
@@ -171,7 +177,45 @@ function newRunnerId(): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, 16);
 }
 
-/** POST /runners: register a runner; its credential is answered once, and only its hash kept. */
+/** Record at `personId`'s Account (1) the runner their token is registering for an organization. */
+async function recordTokenRunner(
+  { context, rid }: Account.ContextAccess,
+  personId: number,
+  tokenId: string,
+  body: Credential.TokenRunnerBody,
+): Promise<void> {
+  await CredentialClient.addTokenRunner(
+    {
+      AccountDomain: context.env.AccountDomain,
+      token: await signService({
+        keys: context.env.SERVICE_KEYS,
+        purpose: "runner",
+        aud: ["auth"],
+        acting: { for: personId },
+        rid,
+      }),
+    },
+    { accountId: personId },
+    tokenId,
+    body,
+  );
+}
+
+const tooManyRunners = (): HttpError =>
+  new HttpError({
+    status: 422,
+    type: "too_many_runners",
+    message:
+      "This account has as many runners as it may (" +
+      String(Runner.MAX_RUNNERS) +
+      ")",
+  });
+
+/**
+ * POST /runners: register a runner; its credential is answered once, and only its hash kept. On a
+ * personal token, or a session one opened, it's recorded under that token at the person's Account, so
+ * it's found when the token leaks: before the runner exists, so none is ever missing from the list.
+ */
 async function registerRunner(
   access: Account.ContextAccess,
   body: Runner.CreateBody,
@@ -181,25 +225,41 @@ async function registerRunner(
   const { context } = access;
   const token = Credential.mint("n", context.entity.accountId);
   const hash = await Credential.hash(token);
-  const entity = requireLiveOwner(context);
-  if (RunnerSql.countLive(context.sql, entity.accountId) >= Runner.MAX_RUNNERS)
-    throw new HttpError({
-      status: 422,
-      type: "too_many_runners",
-      message:
-        "This account has as many runners as it may (" +
-        String(Runner.MAX_RUNNERS) +
-        ")",
+  const full = (): boolean =>
+    RunnerSql.countLive(context.sql, context.entity.accountId) >=
+    Runner.MAX_RUNNERS;
+  const id = newRunnerId();
+  const tokenId = AgentsOps.tokenUsed(access);
+  const here = by === context.entity.accountId;
+  if (tokenId !== null && !here) {
+    if (full()) throw tooManyRunners();
+    await recordTokenRunner(access, by, tokenId, {
+      ownerId: context.entity.accountId,
+      runnerId: id,
+      name: body.name,
     });
-  const runner = RunnerSql.insert(context.sql, {
-    accountId: entity.accountId,
-    id: newRunnerId(),
-    name: body.name,
-    kind: body.kind,
-    capacity: body.capacity ?? Runner.DEFAULT_CAPACITY,
-    hash,
-    createdBy: by,
-    createdAt: now,
+  }
+  const runner = context.storage.transactionSync(() => {
+    const entity = requireLiveOwner(context);
+    if (full()) throw tooManyRunners();
+    if (tokenId !== null && here)
+      CredentialSql.insertTokenRunner(
+        context.sql,
+        tokenId,
+        { ownerId: entity.accountId, runnerId: id, name: body.name },
+        now,
+      );
+    return RunnerSql.insert(context.sql, {
+      accountId: entity.accountId,
+      id,
+      name: body.name,
+      kind: body.kind,
+      capacity: body.capacity ?? Runner.DEFAULT_CAPACITY,
+      hash,
+      agentId: null,
+      createdBy: by,
+      createdAt: now,
+    });
   });
   return { runner: Runner.viewOf(runner), token };
 }
@@ -232,6 +292,14 @@ async function getRunner(
   return Runner.viewOf(runner);
 }
 
+/** A container is its agent's: it isn't sized or removed as a computer is. */
+function requireComputer(context: Account.Context, ref: Runner.Ref): void {
+  if (RunnerSql.select(context.sql, ref)?.kind === "container")
+    throw invalid(
+      "This is the container githost runs an agent in: it's kept with its agent",
+    );
+}
+
 /** PUT /runners/:id/capacity: size a runner. Its RunnerQueue is sized by its own route. */
 async function setRunnerCapacity(
   access: Account.ContextAccess,
@@ -240,6 +308,7 @@ async function setRunnerCapacity(
 ): Promise<Runner.View> {
   await requireRunnerRole(access, "owner");
   const entity = requireLiveOwner(access.context);
+  requireComputer(access.context, { accountId: entity.accountId, id });
   const runner = RunnerSql.setCapacity(
     access.context.sql,
     { accountId: entity.accountId, id },
@@ -257,6 +326,7 @@ async function removeRunner(
 ): Promise<void> {
   await requireRunnerRole(access, "owner");
   const entity = requireLiveOwner(access.context);
+  requireComputer(access.context, { accountId: entity.accountId, id });
   const runner = RunnerSql.revoke(
     access.context.sql,
     { accountId: entity.accountId, id },
@@ -286,6 +356,50 @@ async function verifyRunner(
   )
     throw badCredentials();
   const hash = await Credential.hash(credential);
+  return await sealLive(access, RunnerSql.selectByHash(context.sql, hash), now);
+}
+
+/** The agent the engine's claim names, whose container is calling. */
+function containerAgentOf(access: Account.ContextAccess): number {
+  const { caller } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.iss !== "engine" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for"
+  )
+    throw badCredentials();
+  return caller.opened.claims.acting.id;
+}
+
+/**
+ * POST /runner/container: the engine's claim for one agent's container to that runner's seal. The
+ * engine signs one for each call it passes on, so there's no credential to keep or to leak; what the
+ * container may do is the row's, read here each time.
+ */
+async function verifyContainer(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<Runner.Verified> {
+  const { context } = access;
+  return await sealLive(
+    access,
+    RunnerSql.selectByAgent(
+      context.sql,
+      context.entity.accountId,
+      containerAgentOf(access),
+    ),
+    now,
+  );
+}
+
+/** `runner`'s seal, if it isn't removed and its owner is live; the one 401 otherwise. */
+async function sealLive(
+  access: Account.ContextAccess,
+  runner: Runner.Val | undefined,
+  now: number,
+): Promise<Runner.Verified> {
+  const { context } = access;
   const entity = AccountSql.select(context.sql);
   if (
     entity === undefined ||
@@ -296,7 +410,6 @@ async function verifyRunner(
   )
     throw badCredentials();
   context.entity = entity;
-  const runner = RunnerSql.selectByHash(context.sql, hash);
   if (
     runner === undefined ||
     runner.accountId !== entity.accountId ||
@@ -318,10 +431,43 @@ async function verifyRunner(
 }
 
 /**
+ * An agent's container as the one its start goes to: its row, made the first time. Synchronous, so
+ * two starts find one row.
+ */
+function pickContainer(
+  context: Account.Context,
+  body: Runner.PickBody,
+  now: number,
+): Runner.Pick {
+  const { accountId, type } = context.entity;
+  if (type === "Bot") throw forbidden("An agent holds no runners");
+  const runner =
+    RunnerSql.selectByAgent(context.sql, accountId, body.agentId) ??
+    RunnerSql.insert(context.sql, {
+      accountId,
+      id: newRunnerId(),
+      name: Runner.CONTAINER_NAME,
+      kind: "container",
+      capacity: 1,
+      hash: null,
+      agentId: body.agentId,
+      createdBy: body.by,
+      createdAt: now,
+    });
+  return Runner.pickedOf({ runner, live: 0 }, now, {
+    runnerId: runner.id,
+    ownerType: type,
+    name: runner.name,
+  });
+}
+
+/**
  * POST /runners/pick: the runner an owned agent's session goes to, at its owner. The caller is auth
  * `session` acting for that agent, and the agent is this owner's, made and not revoked (404
- * otherwise). A named runner is answered as it stands if it's here and not removed; none named is
- * Runner.choose's. A revoked owner, or one with no such runner, answers none.
+ * otherwise). A named runner is answered as it stands if it's here and not removed. None named is the
+ * agent's own container when this instance runs them (AGENT_CONTAINERS) and the owner has given a
+ * Claude key for it to run on, and otherwise one of
+ * the owner's computers (Runner.choose). A revoked owner, or one with neither, answers none.
  */
 function pickRunner(
   access: Account.ContextAccess,
@@ -345,6 +491,16 @@ function pickRunner(
     });
   if (context.entity.revokedAt !== null || context.entity.retiredAt !== null)
     return { picked: false, why: "none" };
+  if (
+    body.runner === null &&
+    Claude.containersOn(context.env.AGENT_CONTAINERS) &&
+    (ClaudeSql.selectKey(context.sql, context.entity.accountId) !== undefined ||
+      Claude.runsOnToken(
+        context.env.CLAUDE_TOKEN_ACCOUNT,
+        context.entity.accountId,
+      ))
+  )
+    return pickContainer(context, body, now);
   const loads = RunnerSql.selectLoads(context.sql, context.entity.accountId);
   if (body.runner === null) return Runner.choose(loads, now);
   const named = loads.find((load) => load.runner.id === body.runner);
@@ -354,6 +510,7 @@ function pickRunner(
 }
 
 export {
+  containerAgentOf,
   getRunner,
   listRunners,
   parseCapacityBody,
@@ -362,6 +519,9 @@ export {
   pickRunner,
   registerRunner,
   removeRunner,
+  requireLiveOwner,
+  requireRunnerRole as requireRole,
   setRunnerCapacity,
+  verifyContainer,
   verifyRunner,
 };

@@ -26,6 +26,8 @@ interface ForkPack {
   readonly objects: number;
   readonly bytes: number;
   readonly duplicates: number;
+  /** It may hold commits no ref of the lender's reaches (packs-sql.ts PackDef): nor then one of the borrower's. */
+  readonly stray: boolean;
 }
 
 /** The parent's `POST /forks/snapshot` body: the fork RepoService has claimed. */
@@ -122,8 +124,8 @@ interface ForkSynchronized {
   readonly before: Repo.Oid;
   readonly after: Repo.Oid;
   readonly forced: boolean;
-  /** Who pushed, as the head's ref write recorded them; null for no one. */
-  readonly by: Repo.Actor | null;
+  /** Who pushed, as the head recorded them, and what set that off. */
+  readonly act: Acts.Told;
 }
 
 /** The most readers one POST /forks/readers asks about (the Tenant's MAX_ROLES_ACCOUNTS). */

@@ -2,7 +2,12 @@
 // one call to `r<repoId>`, on issues-client.ts's callRepo. A pull's title, body, labels and
 // conversation go through the issues client with its number.
 import type { VersionSummary } from "@githost/lib/versions";
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pageQuery,
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   callRepo,
   type CollabAccess,
@@ -39,6 +44,7 @@ async function listPulls(
       direction: q.direction ?? null,
       cursor: q.cursor ?? null,
       limit: q.limit ?? null,
+      skip: skipOf(q),
     });
   return (await callRepo(access, repoId, "GET", path)).json<
     Issues.List<Pulls.Listed>
@@ -142,21 +148,32 @@ async function requestReviewers(
 
 // reviews
 
-/** `GET /pulls/:n/reviews`: submitted reviews, oldest first. */
+/** A page of reviews or threads, oldest first unless `order` is desc. */
+type OrderedPage = Repo.PageParams & {
+  readonly order?: Pulls.PageOrder | undefined;
+};
+
+const orderedQuery = (page: OrderedPage): string =>
+  query({
+    cursor: page.cursor ?? null,
+    limit: page.limit ?? null,
+    order: page.order ?? null,
+    skip: skipOf(page),
+  });
+
+/** `GET /pulls/:n/reviews`: submitted reviews. */
 async function listReviews(
   access: CollabAccess,
   repoId: number,
   number: number,
-  page: Repo.PageParams = {},
+  page: OrderedPage = {},
 ): Promise<Repo.Page<Pulls.ReviewVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      pullPath(number) +
-        "/reviews" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      pullPath(number) + "/reviews" + orderedQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewVal>>();
 }
@@ -209,7 +226,10 @@ async function addPendingComment(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: Omit<Pulls.ReviewCommentCreate, "mentions" | "reach">,
+  comment: Omit<
+    Pulls.ReviewCommentCreate,
+    "mentions" | "mentionedTeams" | "reach"
+  >,
 ): Promise<Pulls.PendingReviewVal> {
   return (
     await callRepo(
@@ -284,6 +304,7 @@ async function submitPending(
     readonly body?: string;
     /** Whom the whole review mentions, and how they hear it. */
     readonly mentions?: readonly number[];
+    readonly mentionedTeams?: readonly string[];
     readonly reach?: WireReach;
   },
 ): Promise<Pulls.ReviewVal> {
@@ -364,9 +385,7 @@ async function listLineComments(
       access,
       repoId,
       "GET",
-      pullPath(number) +
-        "/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      pullPath(number) + "/comments" + pageQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
@@ -394,16 +413,14 @@ async function listThreads(
   access: CollabAccess,
   repoId: number,
   number: number,
-  page: Repo.PageParams = {},
+  page: OrderedPage = {},
 ): Promise<Repo.Page<Pulls.ReviewThreadVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      pullPath(number) +
-        "/threads" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      pullPath(number) + "/threads" + orderedQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewThreadVal>>();
 }
@@ -442,7 +459,7 @@ async function listReviewLineComments(
         "/reviews/" +
         seg(reviewId) +
         "/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+        pageQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
@@ -471,13 +488,7 @@ async function listRepoLineComments(
   page: Repo.PageParams = {},
 ): Promise<Repo.Page<Pulls.ReviewCommentVal>> {
   return (
-    await callRepo(
-      access,
-      repoId,
-      "GET",
-      "/pulls/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
-    )
+    await callRepo(access, repoId, "GET", "/pulls/comments" + pageQuery(page))
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
 
@@ -518,14 +529,21 @@ async function listLineReactions(
   access: CollabAccess,
   repoId: number,
   commentId: number,
-  limit?: number,
+  page: Issues.ReactionsQuery = {},
 ): Promise<Repo.Page<Issues.ReactionVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      linePath(commentId) + "/reactions" + query({ limit: limit ?? null }),
+      linePath(commentId) +
+        "/reactions" +
+        query({
+          cursor: page.cursor ?? null,
+          limit: page.limit ?? null,
+          skip: skipOf(page),
+          content: page.content ?? null,
+        }),
     )
   ).json<Repo.Page<Issues.ReactionVal>>();
 }

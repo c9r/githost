@@ -280,7 +280,7 @@ describe("RepoService /export", () => {
     expect(refs.rows).toHaveLength(2);
     expect(refs.next).toBeNull();
     expect((await page("watches")).rows).toEqual([
-      [OWNER_ID, "w1", "main", "[]", 1, 1],
+      [OWNER_ID, "w1", "main", "[]", 1, 1, null, null, null],
     ]);
     // Who the rows name, with their logins: a restore resolves them first.
     expect(await page("people")).toEqual({
@@ -457,9 +457,71 @@ describe("restore", () => {
         A,
       );
       s.exec(
-        "INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at) VALUES (?, 'w1', 'main', '[]', 1, 1)",
+        `INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at) VALUES (?, 'w1', 'main', '["src/**"]', 1, 1)`,
         OWNER_ID,
       );
+      // What derived tables are built again from: an open pull approved and then commented on, a
+      // closed one, a check run again and a job that never ended, a status posted twice.
+      for (const [n, state] of [
+        [1, "open"],
+        [2, "closed"],
+      ] as const) {
+        s.exec(
+          "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'pull', 1)",
+          n,
+        );
+        s.exec(
+          "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 1, 't', ?, 'OWNER', ?, 1, 1)",
+          n,
+          OWNER_ID,
+          state,
+        );
+        s.exec(
+          "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (?, 'refs/heads/x', ?, ?, 'refs/heads/main', ?, 0)",
+          n,
+          A,
+          src.repoId,
+          A,
+        );
+      }
+      for (const [id, state] of [
+        [1, "APPROVED"],
+        [2, "COMMENTED"],
+      ] as const)
+        s.exec(
+          "INSERT INTO reviews (review_id, number, author_id, author_relation, state, revision, commit_oid, submitted_at, updated_at, act) VALUES (?, 1, ?, 'OWNER', ?, 1, ?, 1, 1, 0)",
+          id,
+          OWNER_ID,
+          state,
+          A,
+        );
+      s.exec(
+        "INSERT INTO ci_suites (suite_id, head_oid, creator_id, created_at, updated_at) VALUES (1, ?, ?, 1, 1)",
+        A,
+        OWNER_ID,
+      );
+      for (const [id, name, kind, status, conclusion] of [
+        [1, "test", "check", "completed", "failure"],
+        [2, "test", "check", "completed", "success"],
+        [3, "build", "job", "in_progress", null],
+      ] as const)
+        s.exec(
+          "INSERT INTO ci_checks (check_id, kind, suite_id, head_oid, name, status, conclusion, creator_id, created_at, updated_at) VALUES (?, ?, 1, ?, ?, ?, ?, ?, 1, 1)",
+          id,
+          kind,
+          A,
+          name,
+          status,
+          conclusion,
+          OWNER_ID,
+        );
+      for (const state of ["success", "failure"])
+        s.exec(
+          "INSERT INTO ci_statuses (oid, context, state, creator_id, created_at) VALUES (?, 'lint', ?, ?, 1)",
+          A,
+          state,
+          OWNER_ID,
+        );
       s.exec(
         "INSERT INTO packs (key, objects, bytes, agent, at, merged) VALUES (?, 1, 4, 'git/2.50', 1, ?)",
         srcKey + "/1-x.pack",
@@ -591,6 +653,17 @@ describe("restore", () => {
       repo: s
         .exec("SELECT repo_id, name, description, default_branch FROM repo")
         .toArray(),
+      checks: s
+        .exec("SELECT name, check_id, rank FROM ci_check_latest ORDER BY name")
+        .toArray(),
+      statuses: s
+        .exec("SELECT context, status_id, rank FROM ci_status_latest")
+        .toArray(),
+      verdicts: s
+        .exec("SELECT number, review_id FROM review_verdicts")
+        .toArray(),
+      open: s.exec("SELECT number, base_ref FROM merge_open").toArray(),
+      globs: s.exec("SELECT ref, glob, watch_id FROM watch_globs").toArray(),
       edited: s
         .exec(
           "SELECT actor_id, json_extract(payload, '$.restore') AS restore FROM repo_events WHERE type = 'repo.edited'",
@@ -615,6 +688,16 @@ describe("restore", () => {
           default_branch: "trunk",
         },
       ],
+      // Built again, as no export carries them. The job that never ended ends cancelled: failing.
+      checks: [
+        { name: "build", check_id: 3, rank: 0 },
+        { name: "test", check_id: 2, rank: 2 },
+      ],
+      statuses: [{ context: "lint", status_id: 2, rank: 0 }],
+      // The approval stands under the later remark, as the review's own write keeps it.
+      verdicts: [{ number: 1, review_id: 1 }],
+      open: [{ number: 1, base_ref: "refs/heads/main" }],
+      globs: [{ ref: "main", glob: "src/**", watch_id: "w1" }],
       edited: [{ actor_id: OTHER_ID, restore: 1 }],
       staging: [],
     });
@@ -623,6 +706,73 @@ describe("restore", () => {
     expect((await restore(dst.name, "POST", "", { manifest: m })).status).toBe(
       409,
     );
+  });
+
+  it("takes rows before the ones they reference, and refuses one whose reference never comes", async () => {
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      s.exec(
+        "INSERT INTO releases (release_id, repo_id, tag, target, author_id, created_at) VALUES (5, ?, 'v1', 'main', ?, 1)",
+        src.repoId,
+        OWNER_ID,
+      );
+      s.exec(
+        "INSERT INTO release_assets (asset_id, repo_id, release_id, name, content_type, bytes, state, uploader_id, created_at, updated_at) VALUES (6, ?, 5, 'a.zip', 'application/zip', 1, 'uploaded', ?, 1, 1)",
+        src.repoId,
+        OWNER_ID,
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    type Page = { columns: string[]; rows: unknown[][] };
+    const pages = new Map<string, Page>();
+    for (const { name } of m.tables)
+      pages.set(
+        name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        ),
+      );
+    const names = [...pages.keys()];
+    // The export lists the assets first, which is the order that failed.
+    expect(names.indexOf("release_assets")).toBeLessThan(
+      names.indexOf("releases"),
+    );
+
+    /** Restore every table but `without` into a new repository: the commit's answer, and its assets. */
+    const into = async (
+      without: string | null,
+    ): Promise<{ status: number; assets: unknown[] }> => {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: m }),
+        201,
+      );
+      for (const [table, p] of pages)
+        if (table !== without && p.rows.length > 0)
+          await body(
+            await restore(dst.name, "POST", `/${id}/tables/${table}`, {
+              columns: p.columns,
+              rows: p.rows,
+            }),
+          );
+      const done = await restore(dst.name, "POST", `/${id}/commit`);
+      await done.body?.cancel();
+      return {
+        status: done.status,
+        assets: await sql(dst.repoId, (s) =>
+          s.exec("SELECT asset_id, release_id FROM release_assets").toArray(),
+        ),
+      };
+    };
+    expect(await into(null)).toEqual({
+      status: 200,
+      assets: [{ asset_id: 6, release_id: 5 }],
+    });
+    expect(await into("releases")).toEqual({
+      status: 409,
+      assets: [],
+    });
   });
 
   it("restores only on the githost version that wrote it: an older or a newer export is refused", async () => {

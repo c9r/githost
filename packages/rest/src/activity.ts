@@ -13,7 +13,7 @@ import { namesOf, notFound } from "./names.ts";
 import {
   cursorOf,
   idKeyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -25,12 +25,11 @@ export const BOUNDS = {
 
 /** GitHub's activity_type for one ref update. */
 function activityType(u: Repo.RefUpdate): string {
-  if (/^0+$/.test(u.old)) return "branch_creation";
-  if (/^0+$/.test(u.new)) return "branch_deletion";
+  if (u.old !== null && /^0+$/.test(u.old)) return "branch_creation";
+  if (u.new !== null && /^0+$/.test(u.new)) return "branch_deletion";
   if (u.reason === "merge") return "pr_merge";
   if (u.reason === "queue") return "merge_queue_merge";
-  // A tip still kept was replaced, not built on: what a force push leaves.
-  return u.kept ? "force_push" : "push";
+  return u.replaced ? "force_push" : "push";
 }
 
 function activityShape(
@@ -40,6 +39,7 @@ function activityShape(
 ) {
   return {
     id: u.seq,
+    // null for what a later force push or deletion took back, to a reader who can't write.
     before: u.old,
     after: u.new,
     ref: u.ref,
@@ -81,16 +81,17 @@ export async function listActivity(
         : "refs/heads/" + f.ref;
   if (ref !== undefined && direction === "asc")
     throw invalid("ref filters direction=desc only");
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const key = idKeyOf(q);
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
   const page =
     direction === "asc"
-      ? await logAfter(deps.collab, d.id, key, limit)
+      ? await logAfter(deps.collab, d.id, { after: key, limit, skip })
       : await logBefore(deps.collab, d.id, {
           before: key === 0 ? undefined : key,
           limit,
+          skip,
           ref,
         });
   const names = await namesOf(

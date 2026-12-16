@@ -55,6 +55,45 @@ const start = {
   match: ["state", "startedBy", "goal"],
 } satisfies Fixture<Session.StartBody, Session.View>;
 
+const stop = {
+  name: "an agent's person owner stops it, with no session to end",
+  method: "PUT",
+  route: "/stop",
+  path: "/stop",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { stopped: { at: 0, by: "mona" }, session: null },
+  match: ["session"],
+} satisfies Fixture<null, Session.Stopped>;
+
+const stopStranger = {
+  name: "someone with nothing to do with an agent can't stop it, or learn it's there",
+  method: "PUT",
+  route: "/stop",
+  path: "/stop",
+  account: "agent",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: null,
+  status: 404,
+  answer: { message: "Not Found" },
+  match: ["message"],
+} satisfies Fixture<null, Session.Stopped>;
+
+const liftStop = {
+  name: "an agent's person owner lifts its stop without starting a session",
+  method: "DELETE",
+  route: "/stop",
+  path: "/stop",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
+
 const sessionById = {
   name: "an agent's person owner reads one of its sessions",
   method: "GET",
@@ -232,6 +271,7 @@ const usage = {
             output: 20,
             cacheCreation: 0,
             cacheRead: 0,
+            cacheCreation1h: 0,
           },
         ],
       },
@@ -251,6 +291,19 @@ const usage = {
   },
   match: ["budget", "lowered"],
 } satisfies Fixture<Session.UsageBody, Session.UsageRecorded>;
+
+const usageDays = {
+  name: "an agent's person owner reads its use by day",
+  method: "GET",
+  route: "/usage/days",
+  path: "/usage/days?days=7",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { days: [] },
+  match: [],
+} satisfies Fixture<null, Session.Days>;
 
 const transcriptCheck = {
   name: "a runner asks where a transcript part starts",
@@ -297,6 +350,8 @@ const budgetView = {
   status: 200,
   answer: {
     state: budgetState,
+    pace: { perHour: 0, lastDay: 0 },
+    lowAt: null,
     ledger: [
       {
         id: "fund:1",
@@ -316,8 +371,21 @@ const budgetView = {
     ],
     next: null,
   },
-  match: ["state", "ledger", "next"],
+  match: ["state", "pace", "lowAt", "next", "funded", "spendsFrom"],
 } satisfies Fixture<null, Budget.View>;
+
+const budgetSpare = {
+  name: "an agent above says what it could hand on to one running low",
+  method: "GET",
+  route: "/budget/spare",
+  path: "/budget/spare",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "stranger" },
+  body: null,
+  status: 200,
+  answer: { login: "mona/scout", able: true, spare: null },
+  match: ["login", "able", "spare"],
+} satisfies Fixture<null, Budget.Spare>;
 
 /** The agent has 1 USD left (fixtures.test.ts funds it first). */
 const allotShort = {
@@ -518,16 +586,21 @@ const SESSION_FIXTURES = {
   reachStranger,
   start,
   startStranger,
+  stop,
+  stopStranger,
+  liftStop,
   moved,
   wakeCheck,
   listed,
   sessionToken,
   usage,
+  usageDays,
   transcriptCheck,
   fund,
   budgetView,
   allotShort,
   returned,
+  budgetSpare,
   setPlan,
   sessionById,
   setPlanRefused,

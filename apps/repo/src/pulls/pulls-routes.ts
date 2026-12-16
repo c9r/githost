@@ -11,7 +11,8 @@
 // with their real bounds. GET /pulls/:number/files and GET /pulls/:number/commits are code reads,
 // the engine's through plat-pack's code aspect; they join the table when that aspect serves them.
 //
-// Bounds, as issues-routes.ts: can() once (at most 1), then one transaction here. The front
+// Bounds, as issues-routes.ts: can() once (at most 1), then one transaction here. Asking for reviews
+// also asks the Tenant whether each reviewer may be asked (1). The front
 // resolves branches to oids before POST /pulls and PATCH's base: from this repository's refs in the
 // same object, read by the handler (0), or for a fork's head, by the front's call to the fork's
 // object, counted on the front's route. A new line comment's diff hunk is the engine's, asked here
@@ -91,16 +92,16 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/pulls/:number(\\d+)",
     accepts: write,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Edit: title, body and state through the issue part's rules; base, draft and maintainer edits for the author or write. Prior values are kept.",
+      "Edit: title, body and state through the issue part's rules; base, draft and maintainer edits for the author or write. Prior values are kept. Teams a new body newly mentions are expanded (1).",
   },
   {
     aspect: "pulls",
     method: "POST",
     path: "/pulls/:number(\\d+)/requested_reviewers",
     accepts: write,
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "Request reviews from accounts and teams (the author or triage; at most 15 at once; never the author).",
   },
@@ -118,16 +119,17 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/:number(\\d+)/reviews",
     accepts: read,
     subrequests: 1,
-    summary: "A page of submitted reviews, oldest first. Never a pending one.",
+    summary:
+      "A page of submitted reviews, oldest first, or newest first with ?order=desc. Never a pending one.",
   },
   {
     aspect: "pulls",
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews",
     accepts: write,
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "Review (pulls:review): with an event, submitted with its line comments; without, the caller's pending review. An author can't approve or request changes on their own. can() 1, then for its line comments' diff hunks a fork head's loan ≤1 and the engine ≤1.",
+      "Review (pulls:review): with an event, submitted with its line comments; without, the caller's pending review. An author can't approve or request changes on their own. can() 1, then for its line comments' diff hunks a fork head's loan ≤1 and the engine ≤1. Teams it mentions are expanded (1).",
   },
   {
     aspect: "pulls",
@@ -171,16 +173,16 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: [principal, COLLAB],
     subrequests: 14,
     summary:
-      "Apply review comments' suggestion blocks ({comments: [ids, ≤50], commit_message?}) as one commit on the head branch by the caller (contents:write on it), the suggesters co-authors. 201 {sha, applied, revision}; 409 the head moved or a file changed since an older comment; 422 an outdated, old-side (or starting there) or suggestion-less comment, overlapping lines, a head in another repository, a commit_message over 10,000 characters. An empty block deletes the lines; a CRLF file keeps CRLF. The pull follows its head as on a push. can() 1, the engine's blobs ≤4, the directory 1, then commitFiles' reserve 1, login ≤1 and per try (≤3) dirs and putPack.",
+      "Apply review comments' suggestion blocks ({comments: [ids, ≤50], commit_message?}) as one commit on the head branch by the caller (contents:write on it), the suggesters co-authors. 201 {sha, applied, revision}; 409 the head moved or a file changed since an older comment; 422 an outdated, old-side (or starting there) or suggestion-less comment, overlapping lines, a head in another repository, a commit_message over 10,000 characters. An empty block deletes the lines; a CRLF file keeps CRLF. The pull follows its head as on a push. can() 1, the engine's blobs ≤4, the directory 1, then commitFiles' reserve 1, login ≤1 and one try's ≤5 (a head that moved meanwhile refuses a second).",
   },
   {
     aspect: "pulls",
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/events",
     accepts: [principal, COLLAB],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Submit the caller's pending review with an event; it and its comments keep their ids.",
+      "Submit the caller's pending review with an event; it and its comments keep their ids. Teams it mentions are expanded (1).",
   },
   {
     aspect: "pulls",
@@ -206,7 +208,8 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)/comments",
     accepts: read,
     subrequests: 1,
-    summary: "A page of a submitted review's live line comments, oldest first.",
+    summary:
+      "A page of a submitted review's live line comments, oldest first; the caller's own pending review's drafts, all of them.",
   },
   {
     aspect: "pulls",
@@ -214,7 +217,8 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)",
     accepts: write,
     subrequests: 1,
-    summary: "Edit a review's body (its author). The prior body is kept.",
+    summary:
+      "Edit a review's body (its author), a pending one's too. A submitted one's prior body is kept.",
   },
   {
     aspect: "pulls",
@@ -238,9 +242,9 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls/:number(\\d+)/comments",
     accepts: write,
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201; 409 when `commitOid` (the head the diff was read at) isn't the head now. Stored with its diff hunk: can() 1, a fork head's loan ≤1, the engine 1.",
+      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201; 409 when `commitOid` (the head the diff was read at) isn't the head now. Stored with its diff hunk: can() 1, a fork head's loan ≤1, the engine 1. Teams it mentions are expanded (1).",
   },
   {
     aspect: "pulls",
@@ -249,7 +253,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of the pull's threads, each with its live comments (at most 100), resolution and whether it's outdated.",
+      "A page of the pull's threads, each with its live comments (at most 100), resolution and whether it's outdated; oldest first, or newest first with ?order=desc.",
   },
   {
     aspect: "pulls",
@@ -275,7 +279,7 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/comments/:commentId(\\d+)",
     accepts: read,
     subrequests: 1,
-    summary: "One live review comment.",
+    summary: "One live review comment, or the caller's own draft.",
   },
   {
     aspect: "pulls",
@@ -284,7 +288,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Edit a review comment (its author or triage). The prior body is kept.",
+      "Edit a review comment (its author or triage). The prior body is kept. The caller's own draft too.",
   },
   {
     aspect: "pulls",
@@ -293,7 +297,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Delete a review comment (its author or triage): hidden at once, restorable for the window. 204.",
+      "Delete a review comment (its author or triage): hidden at once, restorable for the window; the caller's own draft is removed. 204.",
   },
   {
     aspect: "pulls",

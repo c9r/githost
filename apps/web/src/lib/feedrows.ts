@@ -56,7 +56,7 @@ export function feedRows(events: GitEvent[]): FeedRow[] {
         act !== undefined &&
         (e.reason === "review" || e.reason === "pull_request")
       ) {
-        if (!headOf.has(act)) headOf.set(act, e.new);
+        if (e.new !== null && !headOf.has(act)) headOf.set(act, e.new);
         continue;
       }
       if (e.reason === "merge" && merges.has(`${e.repo}@${e.new}`)) continue;

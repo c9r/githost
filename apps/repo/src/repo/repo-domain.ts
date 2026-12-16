@@ -16,9 +16,11 @@
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { postPitr, postPitrRestart } from "@githost/lib/pitr";
+import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
+import { routeKeys } from "../keys/keys-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routePushHooks } from "../pushhooks/pushhooks-http.ts";
 import { routeReleases } from "../releases/releases-http.ts";
@@ -88,6 +90,8 @@ import * as RepoSql from "./repo-sql.ts";
 import { routeWebhooks } from "../webhooks/webhooks-http.ts";
 import * as WebhooksSql from "../webhooks/webhooks-sql.ts";
 import * as GitRoutes from "../git/git-routes.ts";
+import { routeObjects } from "../objects/objects-http.ts";
+import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
 
@@ -118,6 +122,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...SearchSql.migrations,
   ...WebhooksSql.migrations,
   ...PushHooksSql.migrations,
+  ...ObjectsSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -154,8 +159,10 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
       ? routeCommits(access, routing)
       : routePulls(access, routing),
   git: GitRoutes.routeGit,
+  objects: routeObjects,
   code: routeCode,
   ci: routeCi,
+  keys: routeKeys,
   packs: routePacks,
   protection: routeProtection,
   rules: routeProtection,
@@ -313,6 +320,7 @@ class RepoDomain extends DurableObject<Env> {
     const opened = await getAuthClaims(routing.request, {
       keys,
       self: "repo",
+      whileStopped,
       ...(startedAt === undefined ? {} : { now: startedAt }),
     });
     const [segment, rest] = nextPathSegment(routing.path);
@@ -507,14 +515,17 @@ class RepoDomain extends DurableObject<Env> {
     return json(await RepoOps.transferRepo(access, t, bytes, Date.now()));
   }
 
-  /** `/events?after=&limit=`: the repository's recent events. */
+  /**
+   * `/events?after=&limit=`: the repository's recent events as recorded, for who may write here
+   * (they name commits a forced push or a deletion took back). Readers read the feed's.
+   */
   async routeEvents(
     access: Repo.ContextAccess,
     routing: Routing<Env>,
   ): Promise<Response> {
     if (!isPathEnd(routing.path)) return notFound();
     if (routing.request.method !== "GET") return methodNotAllowed();
-    await can(access, "metadata:read");
+    await can(access, "contents:write");
     const after = Number(routing.url.searchParams.get("after") ?? "0");
     const limit = Math.min(
       100,

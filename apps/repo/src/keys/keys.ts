@@ -1,0 +1,214 @@
+// The keys Domain's types: the keys people save for a repository (later, for an account), where each may
+// go, and which agents may use it (program projects/keys/notebooks/where-a-key-lives.md). An agent gets
+// the use of a key and never the key. One object for each repository that has keys, `r<repoId>`, apart
+// from the repository's own, so a program's requests never wait behind a push.
+import type {
+  SqlStorage,
+  DurableObjectStorage,
+} from "@cloudflare/workers-types";
+import type * as KeyPlace from "@githost/lib/key-place";
+import type { OpenedClaims } from "@githost/lib/claims";
+import type { Env } from "../cloudflare.ts";
+
+/** Most keys one repository keeps, as GitHub's secrets. */
+const MAX_KEYS = 100;
+/** Most agents one key is given to. */
+const MAX_USERS = 100;
+/** A key's value, at most, in characters: it travels in one header. */
+const MAX_VALUE = 8 * 1024;
+/** What a key is for, in a person's sentence: at most, in characters. */
+const MAX_ABOUT = 200;
+/** How many of a key's agents the list names; the key's own page has them all. */
+const LISTED_USERS = 3;
+/** Where requests with a person's Claude key already go, by a way of their own. */
+const CLAUDE_HOST = "api.anthropic.com";
+
+/** A key's object: the repository that has it. */
+interface KeysRef {
+  readonly repoId: number;
+}
+
+/** Its object's name, which is also the first part of its keys' ids (lib's key-place.ts). */
+const keysName = (ref: KeysRef): string => "r" + String(ref.repoId);
+
+interface KeyRef {
+  readonly number: number;
+}
+
+interface KeyDef extends KeyRef {
+  readonly name: string;
+  /** What it's for, as a person wrote it; "" when nobody did. */
+  readonly about: string;
+  /** Sealed to the engine: nothing in this Worker opens it. */
+  readonly box: string;
+  readonly place: KeyPlace.Place;
+  readonly savedBy: number;
+  readonly savedAt: number;
+}
+
+interface KeyVal extends KeyDef {
+  readonly version: number;
+  readonly changedBy: number;
+  readonly changedAt: number;
+}
+
+interface UserRef extends KeyRef {
+  readonly agentId: number;
+  /** 0: a person gave it. Else the agent that passed it on. */
+  readonly fromId: number;
+}
+
+interface UserVal extends UserRef {
+  /** The agent's owner, whose Tenant holds its grant. */
+  readonly ownerId: number;
+  readonly givenBy: number;
+  readonly givenAt: number;
+  /** When the use ends; null: when it's taken away. */
+  readonly until: number | null;
+  readonly mayPassOn: boolean;
+}
+
+/** An agent that may use a key, as its page shows it. */
+interface UserView {
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly fromId: number | null;
+  readonly givenBy: number;
+  readonly givenAt: number;
+  readonly until: number | null;
+  readonly mayPassOn: boolean;
+}
+
+/** A key as people see it: never the key, nor its box. */
+interface KeyView {
+  /** `r12.7`. */
+  readonly id: string;
+  readonly number: number;
+  readonly name: string;
+  readonly about: string;
+  readonly where: KeyPlace.Place;
+  /** Up with every change: a change names the one it was made from. */
+  readonly version: number;
+  readonly savedBy: number;
+  readonly savedAt: number;
+  /** Who last changed where it may go, or the key itself, and when. */
+  readonly changedBy: number;
+  readonly changedAt: number;
+  readonly users: readonly UserView[];
+}
+
+/** A key in the list. */
+interface KeyRow {
+  readonly id: string;
+  readonly number: number;
+  readonly name: string;
+  readonly about: string;
+  readonly where: KeyPlace.Place;
+  /** The first LISTED_USERS it was given to, and how many there are in all. */
+  readonly users: readonly UserView[];
+  readonly userCount: number;
+}
+
+/** GET /keys: every key here, by name. */
+interface KeysAnswer {
+  /** False on an instance that was given nothing to seal a key with: it can keep none. */
+  readonly canSave: boolean;
+  readonly keys: readonly KeyRow[];
+}
+
+/** Whose the repository is, as Repo holds it: with every write from there, and by itself at a transfer. */
+interface KeysOwner {
+  /** Its payer, whose Tenant says what an agent may do there. */
+  readonly tenantId: number;
+  /** How many times it has changed hands (Repo.Val's). */
+  readonly generation: number;
+}
+
+/** POST /keys, from Repo. */
+interface SaveBody extends KeysOwner {
+  readonly name: string;
+  readonly about: string;
+  readonly value: string;
+  readonly where: KeyPlace.Place;
+}
+
+/** PUT /keys/:number, from Repo: what's to be different; null for what isn't. */
+interface ChangeBody extends KeysOwner {
+  /**
+   * The key's version that whoever asks was looking at. Required: a change made from an older one could
+   * put back what someone narrowed meanwhile, with neither of them knowing.
+   */
+  readonly version: number;
+  readonly about: string | null;
+  readonly value: string | null;
+  readonly where: KeyPlace.Place | null;
+}
+
+/** PUT /keys/:number/users/:agentId, from Repo. */
+interface GiveBody extends KeysOwner {
+  readonly ownerId: number;
+  readonly until: number | null;
+  /** As a change's: a person who administers the repository gives a key whose agent has retired. */
+  readonly admin: boolean;
+}
+
+/** POST /use, from the engine: the agent is the claim's. */
+interface UseBody extends KeyPlace.Request {
+  /** The key's id. */
+  readonly key: string;
+}
+
+/**
+ * POST /use's answer: may this agent's request carry this key now, and the key, sealed to the engine. A
+ * refusal's `message` is for whoever reads the program's output.
+ */
+type UseAnswer =
+  | {
+      readonly may: true;
+      readonly box: string;
+      /** What the box is bound to, so the engine can open it (key-place.ts boxContext). */
+      readonly where: Pick<KeyPlace.Place, "hosts" | "headers">;
+    }
+  | { readonly may: false; readonly message: string };
+
+interface KeysContext {
+  readonly env: Env;
+  readonly storage: DurableObjectStorage;
+  readonly sql: SqlStorage;
+  readonly ref: KeysRef;
+}
+
+interface KeysContextAccess {
+  readonly context: KeysContext;
+  readonly opened: OpenedClaims | undefined;
+}
+
+export type {
+  ChangeBody,
+  GiveBody,
+  KeyDef as Def,
+  KeyRef as Ref,
+  KeyRow as Row,
+  KeyVal as Val,
+  KeyView as View,
+  KeysAnswer as Answer,
+  KeysContext as Context,
+  KeysContextAccess as ContextAccess,
+  KeysOwner as Owner,
+  KeysRef as Home,
+  SaveBody,
+  UseAnswer,
+  UseBody,
+  UserRef,
+  UserVal,
+  UserView,
+};
+export {
+  CLAUDE_HOST,
+  LISTED_USERS,
+  MAX_ABOUT,
+  MAX_KEYS,
+  MAX_USERS,
+  MAX_VALUE,
+  keysName,
+};

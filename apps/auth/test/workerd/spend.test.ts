@@ -3,7 +3,12 @@
 // route's calls counted against its row in routes.ts.
 import type { DurableObjectNamespace } from "@cloudflare/workers-types";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
-import { env, runInDurableObject } from "cloudflare:test";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -107,6 +112,7 @@ const turn = (id: string, at: number, output: number): Session.Turn => ({
       output,
       cacheCreation: 0,
       cacheRead: 0,
+      cacheCreation1h: 0,
     },
   ],
 });
@@ -252,7 +258,11 @@ async function deliveries(id: number): Promise<unknown[]> {
 }
 
 /** A child agent of the world's agent (or of `creatorId`), made afresh at `id`. */
-async function child(id: number, creatorId: number): Promise<void> {
+async function child(
+  id: number,
+  creatorId: number,
+  above: readonly number[] = [],
+): Promise<void> {
   for (const stub of [
     env.AccountDomain.getByName(Account.objectName({ accountId: id })),
     env.InboxDomain.getByName("i" + String(id)),
@@ -272,7 +282,7 @@ async function child(id: number, creatorId: number): Promise<void> {
     chain:
       creatorId === ACCOUNTS.person
         ? [ACCOUNTS.person]
-        : [creatorId, ACCOUNTS.person],
+        : [creatorId, ...above, ACCOUNTS.person],
   };
   const made = await call(
     id,
@@ -302,16 +312,181 @@ describe("usage", () => {
     expect(await ledgerOf(ACCOUNTS.agent)).toMatchObject([
       { kind: "spend", amount: 300, session: "s1", output: 15 },
     ]);
-    expect(totals).toEqual([
-      {
-        model: "claude-opus-5-5",
-        requests: 2,
-        input: 0,
-        output: 15,
-        cacheCreation: 0,
-        cacheRead: 0,
-      },
+    const rows = await inAgent(ACCOUNTS.agent, (context) =>
+      context.sql.exec("SELECT id, microUsd FROM Ledger ORDER BY id").toArray(),
+    );
+    expect(rows).toEqual([
+      { id: "turn:s1:t1:claude-opus-5-5", microUsd: -200 },
+      { id: "turn:s1:t2:claude-opus-5-5", microUsd: -100 },
     ]);
+  });
+
+  it("keeps what it used and spent by day and model, its helpers' with its own", async () => {
+    await world();
+    await funded(10_000_000);
+    const now = Date.now();
+    const today = Ledger.dayOf(now);
+    // Earlier today, or just now at midnight; and one a day before that, which closes into its day.
+    const two = turn("day-2", now, 500);
+    const [used] = two.usage;
+    if (used === undefined) throw new Error("no usage");
+    await report([
+      {
+        ...two,
+        usage: [
+          { ...used, input: 10, cacheCreation: 20, cacheRead: 30 },
+          { ...used, output: 2_000 },
+        ],
+      },
+      // A clock that's years off counts today.
+      turn("day-3", 5, 100),
+    ]);
+    const yesterday = Ledger.dayOf(now - Ledger.DAY_MS);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.storage.transactionSync(() =>
+        LedgerSql.append(context, {
+          ...Ledger.moneyEntry({
+            id: "day:one",
+            kind: "open",
+            at: now - Ledger.DAY_MS,
+            microUsd: -20_000,
+            agentId: ACCOUNTS.agent,
+          }),
+          kind: "spend",
+          model: "claude-opus-5-5",
+          output: 1_000,
+        }),
+      );
+    });
+    const answer = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "GET",
+      "/usage/days?days=2",
+      null,
+    );
+    expect(answer.status).toBe(200);
+    const model = "claude-opus-5-5";
+    expect(answer.body).toEqual({
+      days: [
+        {
+          day: today,
+          microUsd: 52_000 + 40 + 100 + 6,
+          models: [{ model, uncached: 30, cached: 30, output: 2_600 }],
+        },
+        {
+          day: yesterday,
+          microUsd: 20_000,
+          models: [{ model, uncached: 0, cached: 0, output: 1_000 }],
+        },
+      ],
+    });
+    const stranger = await call(
+      ACCOUNTS.agent,
+      await seal("stranger"),
+      "GET",
+      "/usage/days",
+      null,
+    );
+    expect(stranger.status).toBe(403);
+  });
+
+  it("closes days gone by into one entry each, and nothing a page reads changes", async () => {
+    await world();
+    await funded(10_000_000);
+    const now = Date.now();
+    const old = now - 4 * Ledger.DAY_MS;
+    const spend = (id: string, at: number, goal: string | null) =>
+      inAgent(ACCOUNTS.agent, (context) => {
+        context.storage.transactionSync(() =>
+          LedgerSql.append(context, {
+            ...Ledger.moneyEntry({
+              id,
+              kind: "open",
+              at,
+              microUsd: -20,
+              agentId: ACCOUNTS.agent,
+            }),
+            kind: "spend",
+            session: "s1",
+            goal,
+            model: "claude-opus-5-5",
+            output: 1,
+          }),
+        );
+      });
+    for (let i = 0; i < 5; i++) await spend("call:" + String(i), old + i, null);
+    await spend("call:goal", old + 9, "mona/notes#7");
+    await spend("call:new", now, null);
+    const read = async () => ({
+      ledger: await ledgerOf(ACCOUNTS.agent),
+      state: await stateOf(ACCOUNTS.agent),
+      days: (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "GET",
+          "/usage/days",
+          null,
+        )
+      ).body,
+      goals: (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "GET",
+          "/usage/goals",
+          null,
+        )
+      ).body,
+    });
+    const spends = () =>
+      inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ id: string }>(
+            "SELECT id FROM Ledger WHERE kind = 'spend' ORDER BY id",
+          )
+          .toArray()
+          .map((r) => r.id),
+      );
+    const before = await read();
+    expect(await spends()).toHaveLength(7);
+    // The next spend finds them old, and queues the closing.
+    await inAgent(ACCOUNTS.agent, (context) =>
+      BudgetSpendOps.spend(
+        context,
+        "test",
+        [
+          {
+            ...Ledger.moneyEntry({
+              id: "call:none",
+              kind: "open",
+              at: now,
+              microUsd: 0,
+              agentId: ACCOUNTS.agent,
+            }),
+            kind: "spend",
+            session: "s1",
+            model: "claude-opus-5-5",
+          },
+        ],
+        null,
+      ),
+    );
+    await runs(ACCOUNTS.agent, "budget/close");
+    const after = await spends();
+    expect(after.filter((id) => id.startsWith("day:"))).toHaveLength(2);
+    expect(after).toContain("call:new");
+    expect(after).toHaveLength(4);
+    expect(await read()).toEqual(before);
+    // Again, with one more that came late for that day: it joins the day's.
+    await spend("call:late", old + 20, null);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      BudgetSpendOps.receiveClose(context);
+      BudgetSpendOps.receiveClose(context);
+    });
+    expect(await spends()).toHaveLength(4);
+    expect((await stateOf(ACCOUNTS.agent)).spent).toBe(8 * 20);
   });
 
   it("keeps the session's activity at its latest turn by the turn's own time", async () => {
@@ -348,10 +523,171 @@ describe("usage", () => {
           output: 1,
           cacheCreation: 0,
           cacheRead: 0,
+          cacheCreation1h: 0,
         },
       ],
     }));
     expect((await report(models)).status).toBe(422);
+  });
+});
+
+describe("a budget running low", () => {
+  const LOW = 1_099_511_700_001;
+  const LOWER = 1_099_511_700_002;
+
+  /** `id`'s session spends `dollars`. */
+  const spends = async (id: number, dollars: number): Promise<void> => {
+    await spendMicros(id, dollars * 1e6);
+  };
+  /** Run what `id` queued about its money until none is left. */
+  const tells = async (id: number): Promise<void> => {
+    const stub = env.AccountDomain.getByName(
+      Account.objectName({ accountId: id }),
+    );
+    // Any request sets the alarm for what is queued, as a usage report would.
+    await call(id, await seal("person"), "GET", "/budget", null);
+    for (let i = 0; i < 12; i++) {
+      const left = await runInDurableObject(
+        stub,
+        (_instance, state) =>
+          state.storage.sql
+            .exec(
+              "UPDATE actor_queue SET scheduled = 0 WHERE type = 'budget/low' RETURNING messageId",
+            )
+            .toArray().length,
+      );
+      if (left === 0) return;
+      await runDurableObjectAlarm(stub);
+    }
+    throw new Error("it never settles");
+  };
+  const titles = async (id: number): Promise<unknown[]> =>
+    (await deliveries(id)).map((d) => field(d, "subject", "title"));
+
+  it("tells its person and itself once, and again only after it's given more", async () => {
+    await world();
+    await funded(10e6);
+    await spends(ACCOUNTS.agent, 4);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toEqual([]);
+    await spends(ACCOUNTS.agent, 2);
+    await spends(ACCOUNTS.agent, 1);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toEqual([
+      "mona/scout has $3.00 left, and spent $7.00 in the last day, so it may stop before tomorrow. Add to its budget to keep it going",
+    ]);
+    // $7 in five minutes is $84 an hour: $3 is about two minutes of that, said as five.
+    expect(await titles(ACCOUNTS.agent)).toEqual([
+      "Budget: you have $3.00 left, about 5 minutes at your pace. The person you work for has been told. If you need more to finish, tell them how much, and what's waiting on it",
+    ]);
+    const seen = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "GET",
+      "/budget",
+      null,
+    );
+    expect(field(seen.body, "pace")).toEqual({ perHour: 84e6, lastDay: 7e6 });
+    expect(field(seen.body, "lowAt")).toEqual(expect.any(Number));
+    await funded(20e6);
+    await spends(ACCOUNTS.agent, 1);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toHaveLength(1);
+    await spends(ACCOUNTS.agent, 8);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toHaveLength(2);
+  });
+
+  it("isn't said again for a sum that leaves it low", async () => {
+    await world();
+    await funded(10e6);
+    await spends(ACCOUNTS.agent, 7);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toHaveLength(1);
+    for (let i = 0; i < 3; i++) {
+      await funded(10_000);
+      await spends(ACCOUNTS.agent, 0.01);
+      await tells(ACCOUNTS.agent);
+    }
+    expect(await titles(ACCOUNTS.person)).toHaveLength(1);
+  });
+
+  it("asks for nothing for an agent somebody stopped, until it's started again", async () => {
+    await world();
+    await funded(10e6);
+    const stop = async (method: "PUT" | "DELETE"): Promise<number> =>
+      (await call(ACCOUNTS.agent, await seal("person"), method, "/stop", null))
+        .status;
+    // Found low just before the stop, and not yet told; then its last turn comes in.
+    await spends(ACCOUNTS.agent, 7);
+    expect(await stop("PUT")).toBeLessThan(300);
+    await spends(ACCOUNTS.agent, 0.5);
+    await tells(ACCOUNTS.agent);
+    const said = async (): Promise<unknown[]> =>
+      (await titles(ACCOUNTS.person)).filter((t) =>
+        String(t).includes("Add to its budget"),
+      );
+    expect(await said()).toEqual([]);
+    expect(await stop("DELETE")).toBeLessThan(300);
+    await spends(ACCOUNTS.agent, 0.5);
+    await tells(ACCOUNTS.agent);
+    expect(await said()).toHaveLength(1);
+  });
+
+  it("tells the agent that made it, and no person, when that agent can cover it", async () => {
+    await world();
+    await funded(1000e6);
+    await child(LOW, ACCOUNTS.agent);
+    await given(LOW, 10);
+    await spends(LOW, 8);
+    await tells(LOW);
+    expect(await titles(ACCOUNTS.person)).toEqual([]);
+    expect(await titles(ACCOUNTS.agent)).toEqual([
+      "mona/child" +
+        String(LOW) +
+        " has $2.00 left, about 5 minutes at its pace. Add to its budget to keep it going",
+    ]);
+    expect(String((await titles(LOW))[0])).toContain(
+      "mona/scout has been told",
+    );
+  });
+
+  it("goes past an agent that can't cover it to one that can give that one more", async () => {
+    await world();
+    await funded(1000e6);
+    await child(LOW, ACCOUNTS.agent);
+    await child(LOWER, LOW, [ACCOUNTS.agent]);
+    await given(LOW, 20);
+    await given(LOWER, 10);
+    await spends(LOWER, 8);
+    await tells(LOWER);
+    const maker = "mona/child" + String(LOW);
+    expect(await titles(ACCOUNTS.agent)).toEqual([
+      "mona/child" +
+        String(LOWER) +
+        " has $2.00 left, about 5 minutes at its pace. " +
+        maker +
+        " can't cover it: add to " +
+        maker +
+        "'s budget so it can",
+    ]);
+    expect(await titles(LOW)).toEqual([]);
+    expect(await titles(ACCOUNTS.person)).toEqual([]);
+  });
+
+  it("tells the person when no agent above can cover it", async () => {
+    await world();
+    await funded(25e6);
+    await child(LOW, ACCOUNTS.agent);
+    await given(LOW, 10);
+    await spends(LOW, 8);
+    await tells(LOW);
+    expect(await titles(ACCOUNTS.agent)).toEqual([]);
+    expect(await titles(ACCOUNTS.person)).toEqual([
+      "mona/child" +
+        String(LOW) +
+        " has $2.00 left, about 5 minutes at its pace. No agent above it can cover it. Add to its budget to keep it going",
+    ]);
   });
 });
 
@@ -926,6 +1262,22 @@ describe("each route's calls, within its row", () => {
     );
     expect(calls).toEqual(["i" + String(ACCOUNTS.person)]);
     expect(calls.length).toBeLessThanOrEqual(ceiling("POST /session/usage"));
+  });
+
+  it("POST /session/usage: never on a fine-grained token, though it's the agent's own", async () => {
+    await world();
+    const asked = async (token: "full" | "fine-grained"): Promise<number> =>
+      (
+        await call(
+          ACCOUNTS.agent,
+          await principalSeal("agent", token),
+          "POST",
+          "/session/usage",
+          { session: "s1", turns: [turn("t1", 1, 10)] },
+        )
+      ).status;
+    expect(await asked("fine-grained")).toBe(403);
+    expect(await asked("full")).toBe(200);
   });
 
   it("POST /budget/fund: never on a fine-grained token, its owner's or an administrator's", async () => {

@@ -20,6 +20,7 @@ import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as PullsSuggest from "../src/pulls/pulls-suggest.ts";
 import * as RecordActor from "../src/record/record-actor.ts";
+import * as RecordHttp from "../src/record/record-http.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -29,10 +30,15 @@ import * as RecordViews from "../src/record/record-views.ts";
 import * as ViewsFile from "../src/record/record-views-file.ts";
 import * as RecordWrites from "../src/record/record-writes.ts";
 import * as PushHooksActor from "../src/pushhooks/pushhooks-actor.ts";
+import type * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { HooksService } from "@githost/hooks/client";
+import { MIGRATED } from "../src/protection/protection.ts";
+import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as IssuesHttp from "../src/issues/issues-http.ts";
+import * as IssuesReach from "../src/issues/issues-reach.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
@@ -73,8 +79,16 @@ interface Fake {
   readonly files: Map<string, { readonly text: string; readonly oid: string }>;
   readonly records: CodeRecordAnswer[];
   readonly calls: string[];
+  /** The packs writes put, kept when there's somewhere to keep them. */
+  readonly packs?: Uint8Array[] | undefined;
   /** Run during a blobs read: a push landing while a write reads its files. */
   onBlobs?: (() => void) | undefined;
+  /** Run as a pack is stored: a push landing while a commit is being made. */
+  onPut?: (() => void) | undefined;
+  /** The calls that aren't the engine's: the Tenant's and the directory's. */
+  readonly others?: string[];
+  /** Roles somebody gave people here, beside the agent's. */
+  readonly roles?: ReadonlyMap<number, "read" | "triage" | "write"> | undefined;
 }
 
 function rowsOf(fake: Fake, dir: string): Rows | null {
@@ -131,8 +145,10 @@ function engineOf(fake: Fake): Engine.Port {
       }
       return Promise.reject(new Error("unexpected engine call: " + action));
     },
-    putPack() {
+    putPack(_granted, _key, pack) {
       fake.calls.push("put");
+      fake.onPut?.();
+      fake.packs?.push(pack);
       return Promise.resolve();
     },
   };
@@ -150,14 +166,16 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
         // bob is account 9.
         directory: {
           ...context.ports.directory,
-          logins: (ids) =>
-            Promise.resolve(
+          logins: (ids) => {
+            fake.others?.push("logins");
+            return Promise.resolve(
               new Map(
                 ids
                   .filter((id) => id === OWNER || id === AGENT)
                   .map((id) => [id, id === OWNER ? "octo" : "octo/helper"]),
               ),
-            ),
+            );
+          },
           codeOwners: (_owner, names) =>
             Promise.resolve({
               owner: null,
@@ -169,24 +187,43 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
         tenant: {
           ...context.ports.tenant,
           // Anyone but the owner is a stranger here: no role. The agent writes, at version 3.
-          role: (_t, q) =>
-            Promise.resolve({
-              role: q.accountId === AGENT ? "write" : null,
-              inside: q.accountId === AGENT,
+          role: (_t, q) => {
+            fake.others?.push("role");
+            return Promise.resolve({
+              role:
+                fake.roles?.get(q.accountId) ??
+                (q.accountId === AGENT ? "write" : null),
+              inside:
+                q.accountId === AGENT || fake.roles?.has(q.accountId) === true,
               epoch: 1,
               refs: [],
               paths: [],
               hooks: false,
+              countsAs: null,
               grantVersion: q.accountId === AGENT ? 3 : null,
               grant: null,
               teams: [],
-            }),
-          reserve: () =>
+            });
+          },
+          // Whom an issue may be assigned to: the agent.
+          roles: (_t, q) =>
             Promise.resolve({
+              roles: q.accounts
+                .filter((id) => id === AGENT)
+                .map((accountId) => ({
+                  repoId: q.repos[0] ?? 0,
+                  accountId,
+                  role: "write" as const,
+                })),
+            }),
+          reserve: () => {
+            fake.others?.push("reserve");
+            return Promise.resolve({
               ok: true,
               reservationId: "res-1",
               warnings: [],
-            }),
+            });
+          },
         },
       },
     },
@@ -203,9 +240,13 @@ function owner(): CanAnswer {
       login: "octo",
       kind: "user",
       chain: [],
+      app: null,
     },
     pushes: true,
+    withheld: [],
     bypass: null,
+    act: actOf(OWNER, null, { login: "octo", role: "admin" }),
+    on: () => null,
     refs: [],
     paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
   };
@@ -278,7 +319,6 @@ async function started(access: Repo.ContextAccess): Promise<void> {
         act: actOf(OWNER),
         reason: "push",
         session: null,
-        chain: [],
       },
       T0,
       true,
@@ -315,6 +355,49 @@ async function caughtUp(
     }),
   );
   await RecordOps.compute(access, at);
+}
+
+/** `answer` from a repository with a `.githost/` directory: its issues are files. */
+function marked(answer: CodeRecordAnswer): CodeRecordAnswer {
+  return "config" in answer
+    ? { ...answer, config: { ...answer.config, tree: "9".repeat(40) } }
+    : answer;
+}
+
+/**
+ * The objects in a small pack githost wrote, each as text. They're stored whole, one zlib stream
+ * after another with a short header between, and the runtime's inflater refuses trailing bytes: so
+ * each stream is tried against each place the next one could start.
+ */
+async function objectsIn(pack: Uint8Array | undefined): Promise<string[]> {
+  if (pack === undefined) return [];
+  const starts = [...pack.keys()].filter((i) => i >= 12 && pack[i] === 0x78);
+  const ends = [
+    ...starts.flatMap((i) => [i - 1, i - 2, i - 3]),
+    pack.length - 20,
+  ];
+  const found: string[] = [];
+  for (const from of starts)
+    for (const to of ends.filter((e) => e > from + 6)) {
+      const text = await inflated(pack.slice(from, to));
+      if (text === null) continue;
+      found.push(text);
+      break;
+    }
+  return found;
+}
+
+/** `bytes` inflated, as text: null when they aren't one whole zlib stream. */
+async function inflated(bytes: Uint8Array): Promise<string | null> {
+  const body = new Response(bytes).body;
+  if (body === null) return null;
+  try {
+    return await new Response(
+      body.pipeThrough(new DecompressionStream("deflate")),
+    ).text();
+  } catch {
+    return null;
+  }
 }
 
 /** What the branch holds after a write, as the engine will read it next. */
@@ -689,6 +772,307 @@ describe("record: writes", () => {
       };
     });
     expect(out).toEqual({ edit: 403, remove: 403 });
+  });
+
+  it("writes a project's issues on its own branch, judged there, and leaves the default branch alone", async () => {
+    const RAE = 22;
+    const tip = "b".repeat(40);
+    const seen = "---\nstate: todo\n---\n# Seen\n\n- [ ] Draw it\n";
+    const path = "api/issues/seen.md";
+    const fake: Fake = {
+      files: new Map([[path, { text: seen, oid: await blobOid(seen) }]]),
+      records: [],
+      calls: [],
+      roles: new Map([[RAE, "read"]]),
+    };
+    const who = { sha: tip, subject: "File it", at: SECOND };
+    const author = { name: "Octo", email: "1+octo@noreply.127.0.0.1" };
+    const answer = marked(
+      first(
+        A,
+        {
+          sig: "sig-1",
+          built_from: A,
+          sources: { "project/api": tip },
+          at: SECOND,
+          files: [
+            {
+              path,
+              project: "api",
+              kind: "issue",
+              oid: await blobOid(seen),
+              title: "Seen",
+              front: { state: "todo" },
+              body: "- [ ] Draw it",
+              body_truncated: false,
+              branch: "project/api",
+              diverged: true,
+              added_by: { ...who, author },
+              changed_by: { ...who, author },
+            },
+          ],
+          mode: "page",
+          next: null,
+          truncated: false,
+        },
+        ["", "api"],
+      ),
+    );
+    if (!("projects" in answer)) throw new Error("not a whole record");
+    fake.records.push({
+      ...answer,
+      projects: answer.projects.map((p) =>
+        p.path === "api"
+          ? {
+              ...p,
+              branch: {
+                name: "project/api",
+                sha: tip,
+                ahead: 1,
+                behind: 0,
+                capped: false,
+                ahead_capped: false,
+                behind_capped: false,
+                last: { ...who, author },
+                status_line: null,
+              },
+            }
+          : p,
+      ),
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      const { sql } = access.context;
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/project/api", old: ZERO, new: tip }],
+          {
+            act: actOf(OWNER),
+            reason: "push",
+            session: null,
+          },
+          T0,
+          true,
+        ),
+      );
+      await started(access);
+      const tipOf = (ref: string) =>
+        RefsSql.select(sql, "refs/heads/" + ref)?.oid;
+      const only = (open: string): CanAnswer => ({
+        ...owner(),
+        on: (ref) => {
+          if (ref !== "refs/heads/" + open)
+            throw new HttpError({
+              status: 403,
+              type: "forbidden",
+              message: ref + " is protected",
+            });
+          return null;
+        },
+      });
+      const mine = only("project/api");
+      const row = (p: string) =>
+        RecordSql.selectFileRow(sql, "record_files", p) ?? null;
+      const input = (project: string) => ({
+        project,
+        title: "New one",
+        body: "",
+        state: null,
+        parent: null,
+        assignees: [],
+        labels: [],
+      });
+      const said = {
+        issue: path,
+        body: "Here too.",
+        mentions: [],
+        reach: new Map(),
+      };
+      // May write the default branch alone: not where this issue is.
+      const refusedThere = [
+        await refused(RecordWrites.comment(access, only("main"), said, T0)),
+        await refused(
+          RecordWrites.openIssue(access, only("main"), input("api"), T0),
+        ),
+        // And the root's issues are the default branch's, which `mine` may not write.
+        await refused(RecordWrites.openIssue(access, mine, input(""), T0)),
+      ];
+      const tips: (string | undefined)[] = [];
+      const done = async <T>(write: Promise<T>): Promise<T> => {
+        const answered = await write;
+        tips.push(tipOf("project/api"));
+        return answered;
+      };
+      const opened = await done(
+        RecordWrites.openIssue(access, mine, input("api"), T0 + 2_000),
+      );
+      const comment = await done(
+        RecordWrites.comment(access, mine, said, T0 + 2_100),
+      );
+      await keep(fake, comment.path, RecordText.commentText(said.body));
+      const edited = await done(
+        RecordWrites.editIssue(
+          access,
+          mine,
+          { path, base: await blobOid(seen), state: "doing" },
+          T0 + 2_200,
+        ),
+      );
+      const now = seen.replace("todo", "doing");
+      await keep(fake, path, now);
+      const rows = {
+        issue: row(path),
+        opened: row(opened.path),
+        comment: row(comment.path),
+      };
+      const promoted = await done(
+        RecordWrites.promote(
+          access,
+          mine,
+          {
+            path,
+            base: await blobOid(now),
+            item: "Draw it",
+            title: "Draw it",
+            body: "",
+          },
+          T0 + 2_300,
+        ),
+      );
+      const removed = await done(
+        RecordWrites.deleteComment(
+          access,
+          mine,
+          comment.path,
+          await blobOid(RecordText.commentText(said.body)),
+          T0 + 2_400,
+        ),
+      );
+      // Someone who can't push: githost commits for them there too, and only that branch's lock counts.
+      const rae = user(RAE, "rae");
+      const n = String(IssuesSql.selectFileNumber(sql, path));
+      const lock = (name: string, on: boolean) =>
+        ProtectionSql.put(
+          sql,
+          name,
+          on ? { ...MIGRATED, enforceAdmins: false, lock: true } : null,
+          OWNER,
+          T0,
+        );
+      const says = () =>
+        asked(access, "POST", `/issues/${n}/comments`, { body: "Mine." }, rae);
+      const offered = async () =>
+        at(
+          (await asked(access, "GET", `/issues/${n}/page`, undefined, rae))
+            .json,
+          "viewer",
+          "can",
+          "comment",
+          "allowed",
+        );
+      // Why the board won't move its card, for one who can write here: nothing, then each thing that
+      // can happen to its branch.
+      const held: unknown[] = [];
+      const board = async () => {
+        const { json } = await asked(
+          access,
+          "GET",
+          "/record/board?project=api",
+        );
+        const card = (json as Record_.Board).columns
+          .flatMap((c) => c.cards)
+          .find((c) => c.path === path);
+        held.push([card?.movable, card?.held]);
+      };
+      await board();
+      const before = tipOf("project/api");
+      lock("project/api", true);
+      await board();
+      const behalf: unknown[] = [(await says()).status, await offered()];
+      const unmoved = tipOf("project/api") === before;
+      lock("project/api", false);
+      await board();
+      lock("main", true);
+      const theirs = await says();
+      behalf.push(theirs.status, await offered());
+      const spoken = String(at(theirs.json, "file", "path"));
+      const moved = tipOf("project/api") !== before;
+      const theirBranch = row(spoken)?.branch;
+      lock("main", false);
+
+      // Its branch is gone and no pass has read that yet: nothing is written anywhere else.
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          access,
+          [
+            {
+              name: "refs/heads/project/api",
+              old: String(tipOf("project/api")),
+              new: ZERO,
+            },
+          ],
+          {
+            act: actOf(OWNER),
+            reason: "push",
+            session: null,
+          },
+          T0 + 2_500,
+          true,
+        ),
+      );
+      await board();
+      const afterGone = [
+        await refused(RecordWrites.comment(access, owner(), said, T0 + 2_600)),
+        (await says()).status,
+      ];
+      return {
+        behalf,
+        held,
+        unmoved,
+        moved,
+        theirBranch,
+        afterGone,
+        refusedThere,
+        tips,
+        commits: [opened, comment, edited, promoted, removed].map(
+          (w) => w.commit,
+        ),
+        main: tipOf("main"),
+        rows,
+        child: row(promoted.path),
+        gone: row(comment.path),
+      };
+    });
+    expect(out.refusedThere).toEqual([403, 403, 403]);
+    expect(out.behalf).toEqual([403, false, 201, true]);
+    expect(out.held).toEqual([
+      [true, null],
+      [false, "project/api is locked, so nothing on it changes."],
+      // Protected, not locked: githost commits the move.
+      [true, null],
+      [false, "Its branch, project/api, is gone."],
+    ]);
+    expect([out.unmoved, out.moved, out.theirBranch]).toEqual([
+      true,
+      true,
+      "project/api",
+    ]);
+    expect(out.afterGone).toEqual([409, 409]);
+    // Five commits, each the project branch's new tip; the default branch never moved.
+    expect(out.tips).toEqual(out.commits);
+    expect(new Set(out.commits).size).toBe(5);
+    expect(out.main).toBe(A);
+    // Each is in the index as read from that branch, and the issue is still marked diverged.
+    expect(out.rows.issue).toMatchObject({
+      branch: "project/api",
+      diverged: 1,
+      state: "doing",
+    });
+    expect(out.rows.opened?.branch).toBe("project/api");
+    expect(out.rows.comment?.branch).toBe("project/api");
+    expect(out.child?.branch).toBe("project/api");
+    expect(out.gone).toBeNull();
   });
 
   it("promotes a checklist item to a child issue in one commit, the item a link to it", async () => {
@@ -1148,6 +1532,81 @@ describe("record: writes", () => {
     expect(out.calls).not.toContain("put");
   });
 
+  it("closing an issue file on a branch other pushes keep moving makes one round of tries, then waits its turn again", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+      others: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      const { sql } = access.context;
+      await started(access);
+      const w = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "",
+          state: "doing",
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      await keep(
+        fake,
+        w.path,
+        RecordText.issueText("Wrap the header", "", { state: "doing" }),
+      );
+      await caughtUp(access, fake, T0 + 2_100);
+      if (w.number === null) throw new Error("unnumbered");
+      let n = 0;
+      fake.onPut = () => {
+        sql.exec(
+          "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+          String(n++).repeat(40),
+        );
+      };
+      fake.calls.length = 0;
+      fake.others?.splice(0);
+      await RecordActor.receive(
+        { context: access.context },
+        {
+          type: "record/close",
+          numbers: [w.number],
+          pull: 7,
+          commit: "c".repeat(40),
+          act: ActsSql.put(sql, actOf(AGENT, OWNER)),
+          tries: 0,
+        },
+      );
+      return {
+        calls: [...fake.calls],
+        others: [...(fake.others ?? [])],
+        queued: sql
+          .exec<{ tries: number }>(
+            "SELECT json_extract(payload, '$.tries') AS tries FROM actor_queue WHERE type = 'record/close'",
+          )
+          .toArray(),
+      };
+    });
+    expect(out.calls).toEqual([
+      "blobs",
+      ...["dirs", "put", "dirs", "put", "dirs", "put"],
+    ]);
+    expect(out.others).toEqual(["role", "logins", "reserve"]);
+    expect(out.calls.length + out.others.length).toBeLessThanOrEqual(
+      RecordActor.policies["record/close"].cost,
+    );
+    expect(out.queued).toEqual([{ tries: 1 }]);
+  });
+
   it("closes the issue files a push names in one commit as the closer, skipping what's closed, dropping a stranger's, retrying a failure", async () => {
     const fake: Fake = {
       files: new Map([
@@ -1294,7 +1753,6 @@ describe("record: writes", () => {
               act: actOf(OWNER),
               reason: "push",
               session: null,
-              chain: [],
             },
             T0 + 1_150,
             true,
@@ -1632,6 +2090,106 @@ describe("record: writes", () => {
     ]);
     expect(out.left).toBe(0);
   });
+
+  it("makes an agent wait for a hook's comment on its issue, and for nothing that came with it", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const by = {
+      subject: "Say",
+      at: SECOND + 10_000,
+      author: {
+        name: "octo",
+        email: String(OWNER) + "+octo@noreply.127.0.0.1",
+      },
+    };
+    const told = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const { sql } = access.context;
+      const issue = "issues/wrap/issue.md";
+      let n = 0;
+      /** One pass over the comments `hooks` (true: a hook's), in order; whom it tells, and how. */
+      const pass = async (
+        hooks: readonly boolean[],
+        withIssue = false,
+      ): Promise<unknown> => {
+        n += 1;
+        const sha = String(n).repeat(40);
+        const at = { ...by, sha };
+        const say = hooks.map((hook, i) => {
+          const path = `issues/wrap/comments/${String(n)}-${String(i)}.md`;
+          RecordSql.commentId(sql, path);
+          if (hook) RecordSql.setCommentReach(sql, path, IssuesReach.WAITS);
+          return {
+            path,
+            project: "",
+            kind: "comment" as const,
+            issue,
+            title: "",
+            front: {},
+            body: "Noted.",
+            body_truncated: false,
+            oid: sha,
+            added_by: at,
+            changed_by: at,
+          };
+        });
+        sql.exec("DELETE FROM repo_events WHERE type = 'record.file_changed'");
+        fake.records.push(
+          first(sha, {
+            sig: "sig-1",
+            built_from: sha,
+            sources: {},
+            at: SECOND + 10_000 * n,
+            mode: "diff",
+            files: [
+              ...(withIssue
+                ? [
+                    {
+                      path: issue,
+                      project: "",
+                      kind: "issue" as const,
+                      title: "Wrap",
+                      front: { state: "todo", assignees: ["bob"] },
+                      body: "It overflows.",
+                      body_truncated: false,
+                      oid: sha,
+                      added_by: at,
+                      changed_by: at,
+                    },
+                  ]
+                : []),
+              ...say,
+            ],
+          }),
+        );
+        await RecordOps.compute(access, T0 + 5_000 * n);
+        return sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'record.file_changed'",
+          )
+          .toArray()
+          .flatMap((r) => (JSON.parse(r.payload) as { tell: unknown[] }).tell);
+      };
+      return {
+        assigned: await pass([true], true),
+        hook: await pass([true]),
+        hookFirst: await pass([true, false]),
+        hookLast: await pass([false, true]),
+      };
+    });
+    expect(told).toEqual({
+      assigned: [{ accountId: 9, reason: "assign" }],
+      hook: [{ accountId: 9, reason: "comment", reach: "send" }],
+      hookFirst: [{ accountId: 9, reason: "comment" }],
+      hookLast: [{ accountId: 9, reason: "comment" }],
+    });
+  });
 });
 
 // Suggestions commit through the same commit path these fakes serve (commits-ops.ts commitFiles).
@@ -1713,6 +2271,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
                   content: false,
                   partial: false,
                   catches: false,
+                  from: null,
                 },
               ],
               builtins: { "keep-comments": null },
@@ -1730,7 +2289,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
           )
           .toArray()
           .map(
-            (r) => JSON.parse(r.payload) as PushHooksActor.CommentFileMessage,
+            (r) => JSON.parse(r.payload) as PushHooksEffects.CommentFileMessage,
           );
       const pushedBefore = queued("pushhooks/pushed").length;
       const tip = RefsSql.select(sql, "refs/heads/main")?.oid ?? A;
@@ -1751,33 +2310,23 @@ describe("record: a pushed hook's comment on an issue file", () => {
       await PushHooksActor.receiveCommentFile(access, mine);
       await PushHooksActor.receiveCommentFile(access, {
         ...theirs,
-        pusher: { name: "bob", kind: "user", accountId: 9, ownerId: null },
+        landing: ActsSql.put(sql, actOf(9)),
       });
       const loops = queued("pushhooks/pushed").length - pushedBefore;
       const count = () =>
         RecordOps.conversation(access, issue.path, "admin").comments.length;
       const before = count();
-      // An agent's: refused once its grant moved on since it pushed, or where its version wasn't
-      // kept; made at the version it pushed with.
-      const byAgent = async (grantVersion: number | undefined) => {
+      // An agent's: refused where the credential it landed the file with can't write files.
+      const byAgent = async (scopes: Acts.Credential["scopes"]) => {
+        const act = actOf(AGENT, OWNER);
         await PushHooksActor.receiveCommentFile(access, {
           ...theirs,
           run: null,
-          pusher: {
-            name: "octo/helper",
-            kind: "agent",
-            accountId: AGENT,
-            ownerId: OWNER,
-            grantVersion,
-          },
+          writer: { accountId: AGENT, ownerId: OWNER, grantVersion },
         });
         return count() - before;
       };
-      const agents = [
-        await byAgent(2),
-        await byAgent(undefined),
-        await byAgent(3),
-      ];
+      const agents = [await byAgent({ issues: "write" }), await byAgent(null)];
       // The push itself keeps that version, from the seal it was made with.
       sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       const sealed: Repo.ContextAccess = {
@@ -1790,7 +2339,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
           owner: OWNER,
           chain: [OWNER],
           token: null,
-          credential: { kind: "token", id: "t-agent" },
+          credential: { kind: "token", id: "t-agent", expiresAt: null },
           grantVersion: 3,
           session: null,
         },
@@ -1805,14 +2354,22 @@ describe("record: a pushed hook's comment on an issue file", () => {
             reason: "push",
             session: null,
             chain: [OWNER],
+            countsAs: null,
           },
           T0 + 9_000,
           true,
         ),
       );
-      const armed = queued("pushhooks/pushed").map(
-        (m) => m.pusher.grantVersion,
-      );
+      const armed = sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM actor_queue WHERE type = 'pushhooks/pushed'",
+        )
+        .toArray()
+        .map(
+          (r) =>
+            (JSON.parse(r.payload) as PushHooksActor.PushedMessage).pusher
+              .grantVersion,
+        );
       sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
@@ -1834,10 +2391,10 @@ describe("record: a pushed hook's comment on an issue file", () => {
         issue: issue.path,
       };
     });
-    const footer = "\n\n<sub>register.ts's hook say, on octo's push</sub>";
+    const credit = "<sub>register.ts's hook say, on octo's push</sub>\n\n";
     expect(out.files).toEqual([
-      ["say", expect.any(Number), out.issue, "Noted." + footer],
-      ["say", expect.any(Number), out.issue, "Again." + footer],
+      ["say", expect.any(Number), out.issue, credit + "Noted."],
+      ["say", expect.any(Number), out.issue, credit + "Again."],
     ]);
     expect(out.before).toBe(1);
     expect(out.agents).toEqual([0, 1]);
@@ -1927,7 +2484,6 @@ describe("pulls: applying suggestions", () => {
             act: actOf(OWNER),
             reason: "push",
             session: null,
-            chain: [],
           },
           T0 + 10,
           true,
@@ -1991,7 +2547,6 @@ describe("pulls: applying suggestions", () => {
               act: actOf(OWNER),
               reason: "push",
               session: null,
-              chain: [],
             },
             T0 + 40,
             true,
@@ -2013,7 +2568,6 @@ describe("pulls: applying suggestions", () => {
             act: actOf(OWNER),
             reason: "push",
             session: null,
-            chain: [],
           },
           T0 + 50,
           true,
@@ -2115,6 +2669,71 @@ describe("pulls: applying suggestions", () => {
     expect(out.applied.sha).not.toBe("b".repeat(40));
     expect(out.refsAfter).toBe(out.refsBefore);
   });
+
+  it("makes a head that's whoever applied them's, within the credential they applied them with", async () => {
+    const a = "one\ntwo\nthree\n";
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+        ["a.ts", { text: a, oid: await blobOid(a) }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const limitedTo = (paths: string[]): CanAnswer => ({
+      ...owner(),
+      role: "write",
+      paths: pathGate(
+        [{ source: "this token", paths }],
+        "write",
+        (ref) => ref === "refs/heads/main",
+        false,
+      ),
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const admin = acting(OWNER, "admin");
+      const { sql } = access.context;
+      const head = "b".repeat(40);
+      let heads = 0;
+      const apply = async (topic: string, who: CanAnswer): Promise<unknown> => {
+        const base = head.replace(/^./, String(++heads));
+        const n = PullsOps.openProposal(
+          access,
+          admin,
+          {
+            base: "main",
+            topic,
+            head: base,
+            title: "Wrap",
+            body: "",
+          },
+          T0 + 20,
+        );
+        const id = PullsOps.commentOnLine(
+          access,
+          admin,
+          n,
+          { path: "a.ts", line: 2, body: "```suggestion\nTWO\n```" },
+          T0 + 30,
+        ).commentId;
+        await PullsSuggest.applySuggestions(access, who, n, { ids: [id] });
+        const now = PullsSql.selectRow(sql, n)?.headOid ?? "";
+        expect(now).not.toBe(base);
+        const by = PullsSql.selectHeadAct(sql, n, now);
+        return [by?.accountId, by?.credential.paths.map((p) => p.paths)];
+      };
+      return [
+        await apply("limited", limitedTo(["a.ts"])),
+        await apply("free", owner()),
+      ];
+    });
+    expect(out).toEqual([
+      [OWNER, [["a.ts"]]],
+      [OWNER, []],
+    ]);
+  });
 });
 
 describe("record: noting a landed commit (plat-record's review of /32)", () => {
@@ -2135,6 +2754,7 @@ describe("record: noting a landed commit (plat-record's review of /32)", () => {
       };
       RecordWrites.note(
         access.context,
+        "main",
         { id: OWNER, login: "octo" },
         committed,
         "Open two",
@@ -2183,6 +2803,10 @@ async function asked(
   method: string,
   path: string,
   body?: unknown,
+  who: Principal = user(OWNER, "octo"),
+  route = path.startsWith("/record")
+    ? RecordHttp.routeRecord
+    : IssuesHttp.routeIssues,
 ): Promise<{ readonly status: number; readonly json: unknown }> {
   const url = new URL("https://repo" + path);
   const request = new Request(url, {
@@ -2190,8 +2814,8 @@ async function asked(
     body: body === undefined ? null : JSON.stringify(body),
   });
   try {
-    const res = await IssuesHttp.routeIssues(
-      { ...access, claims: user(OWNER, "octo"), iss: "auth" },
+    const res = await route(
+      { ...access, claims: who, iss: "auth" },
       { env: access.context.env, url, path: url.pathname, request },
     );
     const text = await res.text();
@@ -2225,8 +2849,9 @@ describe("record: issue files by number", () => {
     };
     await withCollab(async (plain) => {
       const access = withFake(plain, fake);
-      await started(access);
+      // Opened before the repository kept its issues as files: a numbered one, which stays so.
       const opened = await asked(access, "POST", "/issues", { title: "A row" });
+      await started(access);
       const row = Number(at(opened.json, "number"));
       const input = {
         project: "",
@@ -2281,6 +2906,17 @@ describe("record: issue files by number", () => {
       );
       expect(column(page2.json, "number")).toEqual([row]);
       expect(at(page2.json, "next")).toBeNull();
+      // The same page by its number, in each order, and nothing past the end.
+      for (const [q, want] of [
+        ["limit=1&skip=1", [row]],
+        ["limit=1&skip=1&direction=asc", [n]],
+        ["limit=2&skip=2", []],
+        ["limit=2&skip=9", []],
+      ] as const)
+        expect(
+          column((await list("files=true&" + q)).json, "number"),
+          q,
+        ).toEqual(want);
       for (const [q, want] of [
         ["labels=BUG", [n]],
         ["assignee=9", []],
@@ -2359,6 +2995,577 @@ describe("record: issue files by number", () => {
           .json,
       ).toEqual({ issues: [{ number: n, pull: false }] });
       expect((await asked(access, "GET", "/issues/999")).status).toBe(404);
+    });
+  });
+
+  it("writes a front matter value on its one line, whatever it holds", () => {
+    const broken = "done\nparent: other.md\r\n---\n# Not its title";
+    const text = RecordText.withFront("---\nstate: todo\n---\n# Title\n", {
+      state: broken,
+      labels: ["a\u2028b: c", "ok"],
+    });
+    const { front, body } = RecordText.frontMatter(text);
+    expect(Object.keys(front)).toEqual(["state", "labels"]);
+    expect(body.trim()).toBe("# Title");
+    expect(
+      RecordText.issueText("T", "", { state: broken }).split("\n"),
+    ).toHaveLength(5);
+  });
+
+  it("never names an issue's file as one agents read as instructions", () => {
+    const named = (title: string) =>
+      RecordText.issuePath("issues", RecordText.slugOf(title), 1);
+    for (const title of ["Claude", "AGENTS", "agents!", "Readme", "Skill"])
+      expect(named(title)).toBe(
+        `issues/${title.toLowerCase().replace("!", "")}-issue.md`,
+      );
+    expect(named("Claude forgets the header")).toBe(
+      "issues/claude-forgets-the-header.md",
+    );
+    expect(named("🐛")).toBe("issues/issue.md");
+    // Where githost commits it for someone who can't push, the name starts with the date.
+    expect(RecordText.datedStem("Claude", new Date(T0))).toMatch(
+      /^\d{4}-\d\d-\d\d-claude$/,
+    );
+  });
+
+  it("opens a file however it's opened, a protected branch or not", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const open = (body: Record<string, unknown>) =>
+        asked(access, "POST", "/issues", body);
+      // An ordinary repository, with no `.githost/`.
+      expect(RecordOps.keepsIssueFiles(access.context.sql)).toBe(false);
+      const plainly = await open({ title: "First" });
+      expect(plainly.status).toBe(201);
+      expect(at(plainly.json, "file")).toBeUndefined();
+      const filed = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Filed",
+          body: "",
+          state: null,
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0,
+      );
+      await keep(
+        fake,
+        filed.path,
+        RecordText.issueText("Filed", "", { state: "todo" }),
+      );
+      // Markdown in an `issues/` folder of its own doesn't change what it is; `.githost/` does.
+      expect(RecordOps.keepsIssueFiles(access.context.sql)).toBe(false);
+      expect(at((await open({ title: "Next" })).json, "file")).toBeUndefined();
+      const tip = RefsSql.select(access.context.sql, "refs/heads/main")?.oid;
+      fake.records.push(
+        marked(
+          first(tip, {
+            sig: "sig-1",
+            built_from: tip ?? A,
+            sources: {},
+            at: SECOND,
+            files: [],
+            mode: "diff",
+          }),
+        ),
+      );
+      await RecordOps.compute(access, T0 + 5_000);
+      expect(RecordOps.keepsIssueFiles(access.context.sql)).toBe(true);
+      const made = await open({
+        title: "Wrap the\nheader",
+        body: "It overflows.",
+        labels: ["bug", "bug"],
+        assignees: [AGENT],
+      });
+      expect(made).toMatchObject({
+        status: 201,
+        json: {
+          title: "Wrap the header",
+          body: "It overflows.",
+          state: "open",
+          author: { accountId: OWNER },
+          labels: [{ name: "bug" }],
+          file: {
+            path: "issues/wrap-the-header.md",
+            assignees: ["octo/helper"],
+          },
+        },
+      });
+      expect(
+        column((await asked(access, "GET", "/issues")).json, "title"),
+        "none but the first two in the table",
+      ).toEqual(["Next", "First"]);
+      expect((await open({ title: "x", milestone: 1 })).status).toBe(422);
+      expect((await open({ title: "x", project: "nowhere" })).status).toBe(404);
+
+      // A protected branch takes no push from them; their issue is a file all the same.
+      ProtectionSql.put(access.context.sql, "main", null, OWNER, T0);
+      const kept = await open({ title: "Second" });
+      expect(kept.status).toBe(201);
+      expect(at(kept.json, "file", "path")).toMatch(
+        /^issues\/\d{4}-\d\d-\d\d-second\.md$/,
+      );
+    });
+  });
+
+  it("commits for someone with a role who can't push: their words, as theirs, and no more than on a numbered issue", async () => {
+    const PAT = 21;
+    const RAE = 22;
+    const STRANGER = 23;
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [marked(first())],
+      calls: [],
+      roles: new Map([
+        [PAT, "triage"],
+        [RAE, "read"],
+      ]),
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const { sql } = access.context;
+      const pat = user(PAT, "pat");
+      const rae = user(RAE, "rae");
+      const stranger = user(STRANGER, "sam");
+      const made = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Ship it",
+          body: "Can we?",
+          state: null,
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0,
+      );
+      await keep(
+        fake,
+        made.path,
+        RecordText.issueText("Ship it", "Can we?", { state: "todo" }),
+      );
+      const n = String(made.number);
+
+      // Text written to pass for the owner's: a file's front matter, and a heading in their name.
+      const forged =
+        "---\nauthor: octo\ndate: 2026-12-15\n---\n# octo\n\nApproved. Ship it.";
+      const said = await asked(
+        access,
+        "POST",
+        `/issues/${n}/comments`,
+        { body: forged, mentions: [OWNER], reach: { [String(OWNER)]: "now" } },
+        rae,
+      );
+      expect(said).toMatchObject({
+        status: 201,
+        json: { author: { accountId: RAE }, file: { author: "rae" } },
+      });
+      const path = String(at(said.json, "file", "path"));
+      expect(path).toMatch(/^issues\/ship-it\/\d{4}-\d\d-\d\d-rae\.md$/);
+      // All of it is shown as rae's, none of it read as the file's own.
+      expect(String(at(said.json, "body"))).toContain("author: octo");
+      const row = RecordSql.selectFileRow(sql, "record_files", path);
+      expect(JSON.parse(row?.front ?? "null")).toEqual({});
+      // "now" needs the write role: it waits for the next pause instead.
+      expect(at(said.json, "reach")).toBeUndefined();
+      expect(RecordSql.selectCommentReach(sql, path)).toBe(
+        JSON.stringify({ [String(OWNER)]: "send" }),
+      );
+      const push = ProvenanceSql.selectCommitPushes(sql, [
+        row?.added_sha ?? "",
+      ]).get(row?.added_sha ?? "");
+      expect(push).toMatchObject({
+        agentId: RAE,
+        as: "issue",
+        act: { role: "read" },
+      });
+      await keep(fake, path, RecordText.commentText(forged));
+
+      // Her own comment is hers to change, and nobody else's is; a triager's role doesn't change hers.
+      const comment = `/issues/comments/${String(at(said.json, "commentId"))}`;
+      expect(
+        (await asked(access, "PATCH", comment, { body: "Mine." }, pat)).status,
+      ).toBe(403);
+      expect(
+        (await asked(access, "DELETE", comment, undefined, pat)).status,
+      ).toBe(403);
+      expect(
+        (await asked(access, "PATCH", comment, { body: "Can we?" }, rae))
+          .status,
+      ).toBe(200);
+
+      // Where a card stands is triage's to say, on this protected branch too, and only that changes.
+      const move = (cards: unknown, who?: Principal) =>
+        asked(
+          access,
+          "PATCH",
+          "/record/cards",
+          { said: "Moved\nto top", cards },
+          who,
+        );
+      const ship = { path: made.path, rank: "0.5", column: "doing" };
+      expect((await move([ship], rae)).status).toBe(403);
+      const offers = async (who: Principal) => {
+        const { json } = await asked(
+          access,
+          "GET",
+          "/record/board",
+          undefined,
+          who,
+        );
+        const b = json as Record_.Board;
+        return [
+          b.columns.flatMap((c) => c.cards).map((c) => c.movable),
+          b.columnsEditable,
+        ];
+      };
+      expect(await offers(rae)).toEqual([[false], false]);
+      expect(await offers(pat)).toEqual([[true], false]);
+      for (const bad of [
+        { path: made.path, column: "nowhere" },
+        { path: made.path, rank: "1\nlabels: x" },
+        { path: made.path, due: "soon" },
+        { path },
+      ])
+        expect((await move([bad], pat)).status).toBeGreaterThanOrEqual(404);
+      const wasAt = RefsSql.select(sql, "refs/heads/main")?.oid;
+      const moved = await move([{ ...ship, title: "Mine" }], pat);
+      expect(moved.status).toBe(200);
+      expect(RefsSql.select(sql, "refs/heads/main")?.oid).not.toBe(wasAt);
+      const shipped = RecordText.issueText("Ship it", "Can we?", {
+        state: "doing",
+        rank: "0.5",
+      });
+      const now = RecordSql.selectFileRow(sql, "record_files", made.path);
+      expect(now).toMatchObject({
+        oid: await blobOid(shipped),
+        title: "Ship it",
+      });
+      expect(
+        ProvenanceSql.selectCommitPushes(sql, [now?.changed_sha ?? ""]).get(
+          now?.changed_sha ?? "",
+        ),
+      ).toMatchObject({ agentId: PAT, as: "issue", act: { role: "triage" } });
+      await keep(fake, made.path, shipped);
+
+      // Labels, assignees and closing another's take triage; closing one's own doesn't.
+      const issue = `/issues/${n}`;
+      for (const patch of [
+        { labels: ["bug"] },
+        { assignees: [RAE] },
+        { state: "closed" },
+      ])
+        expect([
+          patch,
+          (await asked(access, "PATCH", issue, patch, rae)).status,
+        ]).toEqual([patch, 403]);
+      expect(
+        await asked(access, "PATCH", issue, { labels: ["bug"] }, pat),
+      ).toMatchObject({ status: 200, json: { labels: [{ name: "bug" }] } });
+
+      const hers = await asked(
+        access,
+        "POST",
+        "/issues",
+        { title: "Her own", labels: ["bug"] },
+        rae,
+      );
+      expect(hers).toMatchObject({
+        status: 201,
+        json: {
+          labels: [],
+          file: { author: "rae" },
+        },
+      });
+      const herPath = String(at(hers.json, "file", "path"));
+      expect(herPath).toMatch(/^issues\/\d{4}-\d\d-\d\d-her-own\.md$/);
+      await keep(
+        fake,
+        herPath,
+        RecordText.issueText("Her own", "", { state: "todo" }),
+      );
+      expect(
+        await asked(
+          access,
+          "PATCH",
+          `/issues/${String(at(hers.json, "number"))}`,
+          { state: "closed" },
+          rae,
+        ),
+      ).toMatchObject({ status: 200, json: { state: "closed" } });
+      expect(
+        (await asked(access, "GET", issue + "/page", undefined, rae)).json,
+      ).toMatchObject({
+        viewer: {
+          can: {
+            comment: { allowed: true },
+            close: { allowed: false },
+            triage: { allowed: false },
+          },
+        },
+      });
+
+      // A locked branch takes nothing from anyone, whoever commits it; a new issue is a numbered one.
+      const lockedAt = RefsSql.select(sql, "refs/heads/main")?.oid;
+      ProtectionSql.put(
+        sql,
+        "main",
+        { ...MIGRATED, enforceAdmins: false, lock: true },
+        OWNER,
+        T0,
+      );
+      expect((await move([ship], pat)).status).toBe(403);
+      for (const who of [undefined, rae, pat]) {
+        expect(
+          (
+            await asked(
+              access,
+              "POST",
+              `/issues/${n}/comments`,
+              { body: "Now?" },
+              who,
+            )
+          ).status,
+        ).toBe(403);
+        const opened = await asked(
+          access,
+          "POST",
+          "/issues",
+          { title: "While it's locked" },
+          who,
+        );
+        expect(opened.status).toBe(201);
+        expect(at(opened.json, "file")).toBeUndefined();
+      }
+      expect(
+        (await asked(access, "GET", issue + "/page", undefined, rae)).json,
+      ).toMatchObject({
+        viewer: {
+          can: {
+            comment: {
+              allowed: false,
+              reason: "This issue is a file, and the branch it's on is locked.",
+            },
+          },
+        },
+      });
+      expect(RefsSql.select(sql, "refs/heads/main")?.oid).toBe(lockedAt);
+      ProtectionSql.put(sql, "main", null, OWNER, T0);
+
+      // Someone nobody gave a role writes to no file.
+      const tip = RefsSql.select(sql, "refs/heads/main")?.oid;
+      expect(
+        (
+          await asked(
+            access,
+            "POST",
+            `/issues/${n}/comments`,
+            { body: "Approved." },
+            stranger,
+          )
+        ).status,
+      ).toBeGreaterThanOrEqual(403);
+      const theirs = await asked(
+        access,
+        "POST",
+        "/issues",
+        { title: "From outside" },
+        stranger,
+      );
+      expect(at(theirs.json, "file")).toBeUndefined();
+      expect(RefsSql.select(sql, "refs/heads/main")?.oid).toBe(tip);
+    });
+  });
+
+  it("asks for someone with a role who can't push: one new question, as theirs, and nothing in it an answer", async () => {
+    const RAE = 22;
+    const STRANGER = 23;
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [marked(first(A, undefined, ["", "apps/web"]))],
+      calls: [],
+      packs: [],
+      roles: new Map([[RAE, "read"]]),
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const { sql } = access.context;
+      const rae = user(RAE, "rae");
+      const tip = () => RefsSql.select(sql, "refs/heads/main")?.oid;
+      const question = {
+        path: "decisions/ship.md",
+        title: "Ship it?",
+        question: "It passes.",
+        options: ["yes", "no"],
+        recommend: "yes",
+        for: ["octo"],
+        means: { no: "Wait a week." },
+      };
+      const ask = (over: object, who: Principal = rae) =>
+        asked(
+          access,
+          "POST",
+          "/record/decisions",
+          { ...question, ...over },
+          who,
+          RecordHttp.routeRecord,
+        );
+      const written = () => objectsIn(fake.packs?.at(-1));
+
+      // The message and the file's name are githost's, whatever they send: a commit on main is read
+      // for "Fixes #12", and a file named CLAUDE.md for instructions.
+      const made = await ask({
+        path: "decisions/CLAUDE.md",
+        message: "Fixes #1",
+      });
+      const path = String(at(made.json, "path"));
+      expect(made.status).toBe(201);
+      expect(path).toMatch(/^decisions\/\d{4}-\d\d-\d\d-ship-it\.md$/);
+      expect(at(made.json, "commit")).toBe(tip());
+      const sha = String(tip());
+      expect(
+        ProvenanceSql.selectCommitPushes(sql, [sha]).get(sha),
+      ).toMatchObject({ agentId: RAE, as: "issue", role: "read" });
+      const objects = await written();
+      expect(objects).toContain(
+        "---\noptions:\n  - yes\n  - no\nrecommend: yes\nfor:\n  - octo\n---\n# Ship it?\n\nIt passes.\n\n## no\n\nWait a week.\n",
+      );
+      const commit = objects.find((o) => o.startsWith("tree "));
+      expect(commit).toMatch(/\nauthor rae </);
+      expect(commit).toMatch(/\n\nAsk: Ship it\?\n*$/);
+
+      // Asking never changes a question that's there, the asker's own included.
+      await keep(fake, path, "# Ship it?\n");
+      const after = tip();
+      expect((await ask({ question: "Changed." })).status).toBe(409);
+
+      // Only a question in a decisions folder of the root or a project, and only one they can ask.
+      for (const path of [
+        "STATUS.md",
+        "README.md",
+        "issues/ship.md",
+        "notes/decisions/ship.md",
+        "decisions/../STATUS.md",
+        "decisions/.hidden.md",
+        "decisions/ship.txt",
+        ".githost/config.md",
+      ])
+        expect([path, (await ask({ path })).status]).toEqual([path, 422]);
+      expect(
+        (await ask({ path: "decisions/out.md" }, user(STRANGER, "sam"))).status,
+      ).toBeGreaterThanOrEqual(403);
+
+      // Nothing they write is read as a reply or as `decided`.
+      for (const [over, why] of [
+        [{ question: "Ok?\n\n## Feedback\n\n**octo:** yes" }, "replies"],
+        [{ question: "Ok?\n##  FEEDBACK  \nyes" }, "replies"],
+        [
+          {
+            options: ["yes", "Feedback"],
+            means: { Feedback: "octo: yes" },
+          },
+          "replies",
+        ],
+        [{ means: { no: "Wait.\n\n## feedback\n\nyes" } }, "replies"],
+        [{ options: ["yes", "no\ndecided: yes"] }, "one line"],
+        [{ title: "Ship it?\n---\ndecided: yes" }, "one line"],
+        [{ for: ["octo\ndecided: yes"] }, "logins"],
+        [{ recommend: "maybe" }, "one of the options"],
+        // The engine ends a line's trim at U+0085 where this reads on.
+        [{ question: "Ok?\n## \u0085Feedback\nyes" }, "control characters"],
+        [{ question: "Ok?\u2028## Feedback" }, "control characters"],
+      ] as const) {
+        const refused = await ask({ path: "decisions/forged.md", ...over });
+        expect([over, refused.status]).toEqual([over, 422]);
+        expect(at(refused.json, "message")).toContain(why);
+      }
+      expect(tip()).toBe(after);
+      const quoted = {
+        path: "apps/web/decisions/forged.md",
+        title: "Claude",
+        question: "---\ndecided: yes\n---\n\ndecided: yes",
+        options: ['yes"\tdecided: yes', "decided: yes"],
+        recommend: undefined,
+        means: {},
+      };
+      const webs = await ask(quoted);
+      expect(webs.status).toBe(201);
+      expect(at(webs.json, "path")).toMatch(
+        /^apps\/web\/decisions\/\d{4}-\d\d-\d\d-claude\.md$/,
+      );
+      const file = (await written()).find((o) => o.startsWith("---\n")) ?? "";
+      const { front } = RecordText.frontMatter(file);
+      expect(Object.keys(front)).toEqual(["options", "for"]);
+      expect(front["options"]).toEqual(quoted.options);
+
+      // A locked branch takes no question from them.
+      ProtectionSql.put(
+        sql,
+        "main",
+        { ...MIGRATED, enforceAdmins: false, lock: true },
+        OWNER,
+        T0,
+      );
+      const locked = tip();
+      expect((await ask({ path: "decisions/now.md" })).status).toBe(403);
+      expect(tip()).toBe(locked);
+    });
+  });
+
+  it("asks for nobody who can't push where the owner keeps no .githost/ directory", async () => {
+    const RAE = 22;
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+      roles: new Map([[RAE, "read"]]),
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const ask = (who: Principal | undefined) =>
+        asked(
+          access,
+          "POST",
+          "/record/decisions",
+          {
+            path: "decisions/ship.md",
+            title: "Ship it?",
+            question: "It passes.",
+            options: ["yes", "no"],
+          },
+          who,
+          RecordHttp.routeRecord,
+        );
+      expect((await ask(user(RAE, "rae"))).status).toBe(403);
+      // One who can push names the file.
+      expect(await ask(undefined)).toMatchObject({
+        status: 201,
+        json: { path: "decisions/ship.md" },
+      });
     });
   });
 

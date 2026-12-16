@@ -93,7 +93,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:191",
       check:
         "A restore starts from a manifest body of at most 4 MiB that is a JSON object (400); its format and shape are checked before anything is staged.",
-      system: "apps/repo/src/export/restore-ops.ts:68",
+      system: "apps/repo/src/export/restore-ops.ts:73",
       anchor: "const m = RestoreSql.restorable(body, EXPORT_FORMAT);",
       status: "same",
       how: "RepoService reads at most 4 MiB (413 past it); RestoreSql.restorable checks the format first, then the shape, 400 before anything is staged. An export from a newer githost is 409, as is a repository that isn't empty. An older export is carried forward as main's was: the commit rebuilds each aspect that owns an exported table at the export's migrations, puts the rows in, then applies the migrations the export predates over them (test/export.test.ts).",
@@ -156,7 +156,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: "apps/api/src/rest/rest-ops.ts:409",
+      system: "apps/api/src/rest/rest-ops.ts:457",
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
@@ -278,7 +278,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1600",
       check:
         "POST /api/admin/accounts/:login/identities (a person's linked sign-in identities) is for administrators only (403).",
-      system: "apps/auth/src/signin/signin-service.ts:255",
+      system: "apps/auth/src/signin/signin-service.ts:265",
       anchor: "await requireSiteAdmin(access);",
       status: "different",
       how: "api's POST /api/admin/accounts/:login/identities (admin/admin-accounts.ts) checks the body with main's 400s, then auth's POST /service/signin/accounts/:login/identities, which asks the caller's own Account whether they're a site administrator (403) before linking. Stronger than main: api refuses an agent, a connector or a fine-grained token on sight (adminCaller), where main took any administrator's credential. As main: 404 for no such person, 409 for another account's identity or a full list, 201 linked or 200 already, the backup's times kept (test/admin.test.ts, auth test/workerd/signin.test.ts).",

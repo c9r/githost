@@ -87,9 +87,11 @@ const hostOf = (u: string) => {
                     <div class="set-row-main">
                       <p class="set-row-h">{c.clientName}</p>
                       <p class="set-row-d">From {hostOf(c.clientId)}, returning to {hostOf(c.redirectUri)}</p>
-                      <p class="set-row-d">
-                        Connected <Time at={c.createdAt} /> · {c.lastUsedAt !== null ? <>Last used <Time at={c.lastUsedAt} /></> : "Not used yet"} · Ends <Time at={c.endsAt} /> unless used
-                      </p>
+                      <dl class="set-facts">
+                        <div><dt>Ends</dt><dd><Time at={c.endsAt} format="long" />, unless it's used before then</dd></div>
+                        <div><dt>Last used</dt><dd>{c.lastUsedAt !== null ? <Time at={c.lastUsedAt} format="words" /> : "Never"}</dd></div>
+                        <div><dt>Connected</dt><dd><Time at={c.createdAt} format="words" /></dd></div>
+                      </dl>
                     </div>
                   </div>
                   {confirming !== c && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: c.id })} aria-label={`End the connection to ${c.clientName}`}>End…</Button></div>}

@@ -16,6 +16,7 @@ import migration0008 from "../../migrations/record/0008-renames.sql";
 import migration0009 from "../../migrations/record/0009-assigned-by.sql";
 import migration0010 from "../../migrations/record/0010-parent-from-top.sql";
 import migration0011 from "../../migrations/record/0011-changed-keys.sql";
+import migration0012 from "../../migrations/record/0012-workers.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -35,6 +36,7 @@ const migrations: readonly Migration[] = [
     sql: migration0010,
   },
   { aspect: "record", version: 11, name: "changed-keys", sql: migration0011 },
+  { aspect: "record", version: 12, name: "workers", sql: migration0012 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -198,6 +200,32 @@ function replaceProjects(
       p.doc === null ? null : JSON.stringify(p.doc),
       JSON.stringify(p.activity),
     );
+}
+
+/** The agents whose commits a pass read, kept: seen again, each is the latest. */
+function putWorkers(
+  sql: SqlStorage,
+  accounts: readonly Repo.AccountId[],
+  now: number,
+): void {
+  if (accounts.length === 0) return;
+  sql.exec(
+    "INSERT INTO record_workers (account_id, seen_at) SELECT value, ? FROM json_each(?) WHERE true " +
+      "ON CONFLICT (account_id) DO UPDATE SET seen_at = excluded.seen_at",
+    now,
+    JSON.stringify(accounts),
+  );
+}
+
+/** The agents who have worked here, the latest first, at most Record.WORKERS. */
+function selectWorkers(sql: SqlStorage): Repo.AccountId[] {
+  return sql
+    .exec<{ account_id: number }>(
+      "SELECT account_id FROM record_workers ORDER BY seen_at DESC, account_id DESC LIMIT ?",
+      Record_.WORKERS,
+    )
+    .toArray()
+    .map((r) => r.account_id);
 }
 
 type ProjectRow = {
@@ -807,15 +835,20 @@ function selectNumbered(
     .toArray()[0];
 }
 
-/**
- * A page of the numbered issue files and their open and closed counts under the same filters but
- * state: keyset paging on (sort key, number), as issues-sql.ts pages the issues they're listed with.
- */
-function selectNumberedPage(
+/** What a filter matches, in its order, and the counts under it but for state. */
+interface NumberedMatch {
+  readonly key: string;
+  /** From `WHERE` on, ending in `LIMIT ?`. */
+  readonly rest: string;
+  readonly values: readonly (string | number | null)[];
+  readonly counts: Issues.Counts;
+}
+
+function matchNumbered(
   sql: SqlStorage,
   by: readonly ClosedBy[],
   q: NumberedFilter,
-): { readonly rows: NumberedRow[]; readonly counts: Issues.Counts } {
+): NumberedMatch {
   let where = " WHERE 1 = 1" + FILTERED;
   const values: (string | number | null)[] = [
     JSON.stringify(by),
@@ -860,17 +893,49 @@ function selectNumberedPage(
     values.push(q.after.key, q.after.key, q.after.number);
   }
   return {
+    key,
+    rest: where + ` ORDER BY ${key} ${order}, n.number ${order} LIMIT ?`,
+    values,
+    counts: { open: counts.open, closed: counts.closed },
+  };
+}
+
+/**
+ * A page of the numbered issue files and their open and closed counts under the same filters but
+ * state: keyset paging on (sort key, number), as issues-sql.ts pages the issues they're listed with.
+ */
+function selectNumberedPage(
+  sql: SqlStorage,
+  by: readonly ClosedBy[],
+  q: NumberedFilter,
+): { readonly rows: NumberedRow[]; readonly counts: Issues.Counts } {
+  const { rest, values, counts } = matchNumbered(sql, by, q);
+  return {
     rows: sql
       .exec<NumberedRow & Record<string, SqlStorageValue>>(
-        NUMBERED +
-          where +
-          ` ORDER BY ${key} ${order}, n.number ${order} LIMIT ?`,
+        NUMBERED + rest,
         ...values,
         q.limit,
       )
       .toArray(),
-    counts: { open: counts.open, closed: counts.closed },
+    counts,
   };
+}
+
+/** The first `limit` places in the same list: what its merge with the issues counts by. */
+function selectNumberedPlaces(
+  sql: SqlStorage,
+  by: readonly ClosedBy[],
+  q: NumberedFilter,
+): { readonly key: number; readonly number: number }[] {
+  const { key, rest, values } = matchNumbered(sql, by, q);
+  return sql
+    .exec<{ readonly key: number; readonly number: number }>(
+      `SELECT ${key} AS key, n.number AS number` + NUMBERED_FROM + rest,
+      ...values,
+      q.limit,
+    )
+    .toArray();
 }
 
 /** The comment file an id names, while the index holds it. */
@@ -1344,11 +1409,14 @@ function pruneAssignedBy(sql: SqlStorage): void {
 }
 
 export {
+  putWorkers,
+  selectWorkers,
   selectIssueChanges,
   selectNumberedIssues,
   selectIssueProjects,
   selectNumbered,
   selectNumberedPage,
+  selectNumberedPlaces,
   selectCommentById,
   settleParents,
   countComments,

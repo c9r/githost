@@ -7,6 +7,8 @@
 // credential (the Inbox's FULL_CREDENTIAL).
 //
 // Subrequests: the caller (CALLER_CALLS), then @githost/rest's watches functions (its BOUNDS, 3).
+import { thingOf } from "@githost/github-shapes/notifications";
+import { signedIn } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import * as Overlaps from "@githost/rest/overlaps";
 import * as Watches from "@githost/rest/watches";
@@ -18,13 +20,6 @@ import {
   type RestCall,
 } from "./rest-ops.ts";
 import { json } from "./rest-http.ts";
-
-const unauthenticated = (): HttpError =>
-  new HttpError({
-    status: 401,
-    type: "unauthenticated",
-    message: "Requires authentication",
-  });
 
 /** `{ignored?}`: a boolean, false when absent (main's ignoredOf); 422 for anything else. */
 function ignoredOf(body: Readonly<Record<string, unknown>>): boolean {
@@ -45,7 +40,7 @@ async function getSubscription(
   name: string,
 ): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   return json(await Watches.getRepoSubscription(deps, owner, name));
 }
 
@@ -57,7 +52,7 @@ async function putSubscription(
 ): Promise<Response> {
   const body = await bodyOf(call.request);
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   return json(
     await Watches.setRepoSubscription(deps, owner, name, ignoredOf(body)),
   );
@@ -70,7 +65,7 @@ async function deleteSubscription(
   name: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   await Watches.deleteRepoSubscription(deps, owner, name);
   return new Response(null, { status: 204 });
 }
@@ -92,7 +87,8 @@ function watchDefOf(body: Readonly<Record<string, unknown>>): {
     throw new HttpError({
       status: 422,
       type: "validation",
-      message: "paths is required: a list of path globs",
+      message:
+        "paths is required: a list of path globs (or one of run, commit, issue or pull_request, to be told once when it's done)",
     });
   const ref = body["ref"] ?? null;
   if (ref !== null && typeof ref !== "string")
@@ -101,7 +97,7 @@ function watchDefOf(body: Readonly<Record<string, unknown>>): {
       type: "validation",
       message: "ref is a branch name or a full ref",
     });
-  return { ref, paths: given as string[] };
+  return { ref, paths: given };
 }
 
 /**
@@ -120,24 +116,40 @@ async function watches(
   if (id === undefined) {
     if (method !== "GET") return json({ message: "Method Not Allowed" }, 405);
     const deps = await depsOf(call, READ_METER);
-    if (deps.viewer === undefined) throw unauthenticated();
+    signedIn(deps);
     return json(await Watches.repoWatches(deps, owner, name));
   }
   if (method === "GET") {
     const deps = await depsOf(call, READ_METER);
-    if (deps.viewer === undefined) throw unauthenticated();
+    signedIn(deps);
     return json(await Watches.readRepoWatch(deps, owner, name, id));
   }
   if (method === "PUT") {
     const deps = await depsOf(call, WRITE_METER);
-    if (deps.viewer === undefined) throw unauthenticated();
-    const def = watchDefOf(await bodyOf(call.request));
+    signedIn(deps);
+    const body = await bodyOf(call.request);
+    const named = thingOf(body);
+    if (named !== undefined) {
+      if ("wrong" in named)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: named.wrong,
+        });
+      const why = body["why"];
+      const once = await Watches.putRepoOnce(deps, owner, name, id, {
+        thing: named.thing,
+        why: typeof why === "string" ? why : "",
+      });
+      return json(once, "done" in once ? 200 : 201);
+    }
+    const def = watchDefOf(body);
     const put = await Watches.putRepoWatch(deps, owner, name, id, def);
     return json(put.watch, put.created ? 201 : 200);
   }
   if (method === "DELETE") {
     const deps = await depsOf(call, WRITE_METER);
-    if (deps.viewer === undefined) throw unauthenticated();
+    signedIn(deps);
     await Watches.deleteRepoWatch(deps, owner, name, id);
     return new Response(null, { status: 204 });
   }
@@ -159,6 +171,7 @@ async function overlaps(
     const v = q.get(k);
     return v === null || v === "" ? undefined : v;
   };
+  const path = (q.get("path") ?? "").replace(/^\/+|\/+$/g, "");
   const per = Number(q.get("per_page") ?? Number.NaN);
   const list = await Overlaps.listOverlaps(
     await depsOf(call, READ_METER),
@@ -166,7 +179,7 @@ async function overlaps(
     name,
     {
       ref: given("ref"),
-      path: given("path")?.replace(/^\/+|\/+$/g, "") || undefined,
+      path: path === "" ? undefined : path,
       perPage: Number.isFinite(per) && per >= 1 ? per : 50,
     },
   );

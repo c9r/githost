@@ -7,6 +7,8 @@ import migration0001 from "../../migrations/credential/0001-initial.sql";
 import migration0002 from "../../migrations/credential/0002-session-tokens.sql";
 import migration0003 from "../../migrations/credential/0003-made-by.sql";
 import migration0004 from "../../migrations/credential/0004-agents-org.sql";
+import migration0005 from "../../migrations/credential/0005-token-runner.sql";
+import migration0006 from "../../migrations/credential/0006-ending.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Credential from "./credential.ts";
 
@@ -21,6 +23,13 @@ const credentialMigrations: readonly Migration[] = [
   },
   { aspect: "credential", version: 3, name: "made-by", sql: migration0003 },
   { aspect: "credential", version: 4, name: "agents-org", sql: migration0004 },
+  {
+    aspect: "credential",
+    version: 5,
+    name: "token-runner",
+    sql: migration0005,
+  },
+  { aspect: "credential", version: 6, name: "ending", sql: migration0006 },
 ];
 
 const TOKEN_COLUMNS =
@@ -265,6 +274,40 @@ function pageTokenAgents(
     .toArray();
 }
 
+/** Record a runner the token registers; a repeat changes nothing. */
+function insertTokenRunner(
+  sql: SqlStorage,
+  tokenId: string,
+  { ownerId, runnerId, name }: Credential.TokenRunnerBody,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO TokenRunner (tokenId, ownerId, runnerId, name, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (tokenId, runnerId) DO NOTHING",
+    tokenId,
+    ownerId,
+    runnerId,
+    name,
+    at,
+  );
+}
+
+/** The runners the token registered, with ids past `after`, by id. */
+function pageTokenRunners(
+  sql: SqlStorage,
+  tokenId: string,
+  after: string,
+  limit: number,
+): readonly Credential.TokenRunner[] {
+  return sql
+    .exec<Credential.TokenRunner>(
+      "SELECT ownerId, runnerId, name, at FROM TokenRunner WHERE tokenId = ? AND runnerId > ? ORDER BY runnerId LIMIT ?",
+      tokenId,
+      after,
+      limit,
+    )
+    .toArray();
+}
+
 /** Delete the web session with this hash, if there is one. */
 function deleteTokenSession(
   sql: SqlStorage,
@@ -455,6 +498,8 @@ export {
   revokeAllTokens as revokeAll,
   insertTokenAgent,
   pageTokenAgents,
+  insertTokenRunner,
+  pageTokenRunners,
   deleteTokenSession as deleteSession,
   deleteSessionsOpenedBy,
   deleteExpiredTokenSessions as deleteExpiredSessions,

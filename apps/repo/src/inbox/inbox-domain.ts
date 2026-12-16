@@ -35,6 +35,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import { FRONTS } from "@githost/lib/route-table";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
@@ -50,15 +51,18 @@ import {
   readObject,
   type Json,
 } from "../tenant/tenant-parse.ts";
+import type { AgentGrant } from "../tenant/reach/reach.ts";
 import * as ChainSql from "./chain/chain-sql.ts";
+import * as HandoffOps from "./heir/handoff-ops.ts";
+import * as HeirOps from "./heir/heir-ops.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { decisionEntryOf, deliveryOf, isIdList } from "./inbox-json.ts";
+import { decisionEntryOf, deliveryOf } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES, STATS_PURPOSE } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
-import { keyInScope } from "./inbox-scope.ts";
+import { keyInScope, reaches, scopeOf, withheldBy } from "./inbox-scope.ts";
 import * as Inbox from "./inbox.ts";
 import * as InvolvedSql from "./involved/involved-sql.ts";
 import * as MutesOps from "./mutes/mutes-ops.ts";
@@ -93,16 +97,6 @@ const MIGRATIONS: readonly Migration[] = [
   ...ChainSql.migrations,
 ];
 
-/** `PUT /chain`'s body: the agent's person, and the agents above it (≤ MAX_CHAIN), at a version. */
-function chainOf(body: Json): Inbox.Chain | string {
-  const { owner, chain, version } = body;
-  if (!isInt(owner) || owner < 1) return "owner must be an account id";
-  if (!isIdList(chain) || chain.length > Inbox.MAX_CHAIN)
-    return "chain must be at most " + String(Inbox.MAX_CHAIN) + " ids";
-  if (!isInt(version) || version < 0) return "version must be a count";
-  return { owner, chain: [...chain], version };
-}
-
 /** A page of a list. */
 const PAGE = 100;
 /** The threads a page holds when the caller names no limit, as GitHub's notifications. */
@@ -135,6 +129,21 @@ const FULL_CREDENTIAL: ReadonlySet<string> = new Set([
   "PATCH /devices/:deviceId",
   "DELETE /devices/:deviceId",
   "POST /devices/:deviceId/test",
+]);
+
+/** A mute's label is its thread's title, so it's shown only to who may see every kind of line there. */
+const muteShown = (
+  scope: Inbox.Scope | null,
+  m: Pick<Inbox.Mute, "kind" | "repoId">,
+): boolean =>
+  reaches(scope, m.repoId) &&
+  (scope === null || m.kind === "repo" || scope.lacks.length === 0);
+
+/** Lists of titles and text whose rows don't say what they'd ask for: nothing narrowed reads them. */
+const WHOLE: ReadonlySet<string> = new Set([
+  "GET /involved",
+  "GET /open-work",
+  "GET /decisions/repos",
 ]);
 
 const json = (body: unknown, status = 200): Response =>
@@ -421,7 +430,7 @@ class InboxDomain extends DurableObject<Env> {
     if (key === "POST /") return this.construct(request);
     if (key === "DELETE /") return this.remove();
     if (this.initContext() === undefined) return notFound();
-    await this.requireFreshGrant(opened);
+    const grant = await this.freshGrant(opened);
     // Re-read the entity after the await: another request may have changed it meanwhile.
     const context = this.initContext();
     if (context === undefined) return notFound();
@@ -458,29 +467,49 @@ class InboxDomain extends DurableObject<Env> {
         message:
           "This takes your own full credential, not a fine-grained token",
       });
-    // A token narrowed to some repositories sees only their notifications (design/inbox.md).
-    const scope: Inbox.RepoScope =
-      principal === undefined ||
-      principal.token === null ||
-      principal.token.repos === "all"
-        ? null
-        : principal.token.repos;
+    // The agent itself: who's above it, for its lines' "who's asking" and who may message it.
+    if (
+      principal !== undefined &&
+      principal.kind === "agent" &&
+      principal.owner !== null &&
+      principal.id === context.entity.accountId
+    ) {
+      ChainSql.hear(context.sql, {
+        owner: principal.owner,
+        chain: principal.chain,
+        version: principal.grantVersion ?? 0,
+      });
+      ChainSql.hearScope(
+        context.sql,
+        scopeOf({ ...principal, token: null }, grant, context.ports.now()),
+      );
+    }
+    // What a token, or an agent's grant, lets its caller see of this Inbox.
+    const scope = scopeOf(principal, grant, context.ports.now());
+    if (scope !== null && WHOLE.has(key))
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: "This takes a credential that nothing narrows",
+      });
     const access: Ctx.ContextAccess = { context, opened, scope };
     switch (route.aspect) {
-      case "inbox":
-        return json(context.entity);
+      case "inbox": {
+        if (key !== "PUT /retired") return json(context.entity);
+        const { at } = await readObject(request);
+        if (!isInt(at)) return contract("at must be a time in milliseconds");
+        context.storage.transactionSync(() => {
+          InboxSql.retire(context.sql, at);
+          HandoffOps.arm(context);
+        });
+        return noContent();
+      }
       case "threads":
         return this.threads(access, key, url, params, request, principal);
       case "stream":
-        return json(StreamOps.deliver(context, await readObject(request)));
-      case "chain": {
-        const c = chainOf(await readObject(request));
-        if (typeof c === "string") return contract(c);
-        const version = context.storage.transactionSync(() =>
-          ChainSql.put(context.sql, c),
-        );
-        return json(ChainSql.select(context.sql) ?? { ...c, version });
-      }
+        return this.stream(context, await readObject(request));
+      case "heir":
+        return this.forwarded(context, key, await readObject(request));
       case "decisions":
         return this.decisions(context, key, url, request, scope);
       case "channel":
@@ -527,16 +556,76 @@ class InboxDomain extends DurableObject<Env> {
   /**
    * An agent's seal names the grant version auth sealed; its home Tenant (its owner's) holds the
    * latest. An older one is 401 `grant-stale`, and the front fetches a fresh seal once. This is the
-   * +1 subrequest every principal route counts.
+   * +1 subrequest every principal route counts. The grant it answers narrows what the agent is shown
+   * (inbox-scope.ts); null for anyone else, and for an agent with no limits.
    */
-  async requireFreshGrant(opened: OpenedClaims | undefined): Promise<void> {
+  async freshGrant(
+    opened: OpenedClaims | undefined,
+  ): Promise<AgentGrant | null> {
     const context = this.context;
     const c = actingAgent(opened);
     if (context === undefined || opened === undefined || c === undefined)
-      return;
-    if (c.owner === null) return;
-    const latest = await context.ports.tenant.grantVersion(c.owner, c.id);
-    checkGrantVersion(opened.claims, latest);
+      return null;
+    if (c.owner === null) return null;
+    const latest = await context.ports.tenant.grant(c.owner, c.id);
+    checkGrantVersion(opened.claims, latest.version);
+    return latest.grant;
+  }
+
+  /** `POST /replication/deliver`: a retired agent's deliveries go on before the batch is acked. */
+  async stream(context: Ctx.Context, body: Json): Promise<Response> {
+    const batch = StreamOps.parse(body);
+    if (context.entity.retiredAt !== null)
+      await HeirOps.forward(context, StreamOps.unacked(context, batch));
+    return json(StreamOps.deliver(context, batch));
+  }
+
+  /** A message to this account, or to whoever stands in for a retired one. */
+  async message(
+    context: Ctx.Context,
+    sender: Inbox.Sender,
+    body: Inbox.MessageBody,
+    how: ThreadsOps.Reachable,
+    meantFor: number | null,
+    id: string | null = null,
+  ): Promise<Inbox.MessageAnswer> {
+    return context.entity.retiredAt === null
+      ? ThreadsOps.message(context, sender, body, how, meantFor, id)
+      : HeirOps.forwardMessage(context, sender, body, { meantFor, id });
+  }
+
+  /** The heir aspect: what a retired agent's Inbox passes on to this one. */
+  async forwarded(
+    context: Ctx.Context,
+    key: string,
+    body: Json,
+  ): Promise<Response> {
+    switch (key) {
+      case "POST /forwarded/deliveries": {
+        const deliveries = HeirOps.deliveriesOf(body);
+        if (context.entity.retiredAt !== null)
+          await HeirOps.forward(context, deliveries);
+        else HeirOps.take(context, deliveries);
+        return noContent();
+      }
+      case "POST /forwarded/message": {
+        const m = HeirOps.messageOf(body);
+        const how = await ThreadsOps.requireMessageable(context, m.sender);
+        return json(
+          await this.message(
+            context,
+            m.sender,
+            m.message,
+            how,
+            m.meantFor,
+            m.id,
+          ),
+          201,
+        );
+      }
+      default:
+        return notFound();
+    }
   }
 
   /** `POST /`: the body names this object (400 `wrong-inbox`); 409 `constructed` once it exists. */
@@ -595,7 +684,9 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /deliver": {
         const d = deliveryOf(await readObject(request));
         if (typeof d === "string") return contract(d);
-        ThreadsOps.deliver(context, d);
+        if (context.entity.retiredAt !== null)
+          await HeirOps.forward(context, [d]);
+        else ThreadsOps.deliver(context, d);
         return noContent();
       }
       case "GET /threads": {
@@ -608,6 +699,7 @@ class InboxDomain extends DurableObject<Env> {
           place: placeParam(url),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
+          skip: skipParam(url),
         };
         const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
           sql,
@@ -615,11 +707,12 @@ class InboxDomain extends DurableObject<Env> {
           threadsCursor(url),
           access.scope,
         );
-        return json(answer);
+        return json({ ...answer, ...withheldBy(access.scope) });
       }
       case "GET /threads/count": {
         const answer: Inbox.CountAnswer = {
           unread: ThreadsSql.countUnread(sql, access.scope),
+          ...withheldBy(access.scope),
         };
         return json(answer);
       }
@@ -674,8 +767,11 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /messages": {
         if (principal === undefined) return notFound();
         const body = ThreadsOps.messageOf(await readObject(request));
-        await ThreadsOps.requireMessageable(context, principal);
-        return json(ThreadsOps.message(context, principal, body), 201);
+        const how = await ThreadsOps.requireMessageable(context, principal);
+        return json(
+          await this.message(context, principal, body, how, null),
+          201,
+        );
       }
       case "POST /marks/:thing": {
         const thing = idParam(params, "thing", THING);
@@ -697,7 +793,7 @@ class InboxDomain extends DurableObject<Env> {
     key: string,
     url: URL,
     request: Request,
-    scope: Inbox.RepoScope,
+    scope: Inbox.Scope | null,
   ): Promise<Response> {
     const sql = context.sql;
     switch (key) {
@@ -710,22 +806,37 @@ class InboxDomain extends DurableObject<Env> {
         return noContent();
       }
       case "GET /decisions": {
-        // Within a narrowed token's repositories (an empty ask is every repository, so a scope
-        // that leaves none answers none).
+        // A decision is its project's conversation, so it asks for `issues`, as its event does. Its row
+        // doesn't say the repository is public, so a credential without it is shown none.
         const asked = idsParam(url, "repoIds");
-        const ids =
-          scope === null
-            ? asked
-            : asked.length === 0
-              ? scope
-              : asked.filter((id) => scope.includes(id));
-        if (scope !== null && ids.length === 0) {
-          const none: Inbox.DecisionsAnswer = { decisions: [], total: 0 };
+        const within = [scope?.repos, scope?.granted].flatMap((r) =>
+          r === null || r === undefined ? [] : [r],
+        );
+        const [first, ...rest] =
+          asked.length === 0 ? within : [asked, ...within];
+        const ids = (first ?? []).filter((id) =>
+          rest.every((r) => r.includes(id)),
+        );
+        if (
+          scope?.lacks.includes("issues") === true ||
+          (first !== undefined && ids.length === 0)
+        ) {
+          const none: Inbox.DecisionsAnswer = {
+            decisions: [],
+            total: 0,
+            ...withheldBy(scope),
+          };
           return json(none);
         }
-        return json(
-          DecisionsSql.list(sql, ids, offsetCursor(url), limitParam(url, PAGE)),
-        );
+        return json({
+          ...DecisionsSql.list(
+            sql,
+            ids,
+            offsetCursor(url),
+            limitParam(url, PAGE),
+          ),
+          ...withheldBy(scope),
+        });
       }
       case "GET /decisions/repos":
         return json(DecisionsSql.repos(sql, limitParam(url, PAGE)));
@@ -742,7 +853,7 @@ class InboxDomain extends DurableObject<Env> {
   channel(
     context: Ctx.Context,
     request: Request,
-    scope: Inbox.RepoScope,
+    scope: Inbox.Scope | null,
   ): Response {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError({
@@ -761,6 +872,7 @@ class InboxDomain extends DurableObject<Env> {
     const hello: Inbox.ChannelFrame = {
       kind: "hello",
       pending: SlotsOps.pending(context, now, scope),
+      ...withheldBy(scope),
     };
     server.send(JSON.stringify(hello));
     SlotsOps.offer(context, now);
@@ -771,7 +883,7 @@ class InboxDomain extends DurableObject<Env> {
     context: Ctx.Context,
     key: string,
     url: URL,
-    scope: Inbox.RepoScope,
+    scope: Inbox.Scope | null,
   ): Response {
     const sql = context.sql;
     switch (key) {
@@ -783,14 +895,11 @@ class InboxDomain extends DurableObject<Env> {
             ? null
             : (WatchesSql.cursorOf(raw) ??
               contract("cursor is not one this list gave"));
-        const watches = WatchesSql.list(sql, after, limit);
+        const watches = WatchesSql.list(sql, after, limit, skipParam(url));
         const last = watches.at(-1);
         const answer: Inbox.WatchesAnswer = {
           // A narrowed token lists only its repositories' watches; a page may come out short.
-          watches:
-            scope === null
-              ? watches
-              : watches.filter((w) => scope.includes(w.repoId)),
+          watches: watches.filter((w) => reaches(scope, w.repoId)),
           next:
             watches.length === limit && last !== undefined
               ? WatchesSql.cursorAfter(last)
@@ -859,24 +968,19 @@ class InboxDomain extends DurableObject<Env> {
     url: URL,
     params: Readonly<Record<string, string>>,
     request: Request,
-    scope: Inbox.RepoScope,
+    scope: Inbox.Scope | null,
   ): Promise<Response> {
     const now = context.ports.now();
     switch (key) {
       case "GET /mutes": {
-        const offset = offsetCursor(url);
+        const offset = offsetCursor(url) + skipParam(url);
         const limit = limitParam(url, PAGE);
         const mutes = context.storage.transactionSync(() =>
           MutesSql.list(context.sql, offset, limit, now),
         );
         const answer: Inbox.MutesAnswer = {
           // A narrowed token lists only its repositories' mutes; a page may come out short.
-          mutes:
-            scope === null
-              ? mutes
-              : mutes.filter(
-                  (m) => m.repoId !== null && scope.includes(m.repoId),
-                ),
+          mutes: mutes.filter((m) => muteShown(scope, m)),
           next: nextOffset(offset, mutes.length, limit),
         };
         return json(answer);
@@ -889,11 +993,7 @@ class InboxDomain extends DurableObject<Env> {
           now,
         );
         // A narrowed token sees only its repositories' mutes, as GET /mutes lists them.
-        if (
-          mute === undefined ||
-          (scope !== null &&
-            (mute.repoId === null || !scope.includes(mute.repoId)))
-        )
+        if (mute === undefined || !muteShown(scope, mute))
           throw new HttpError({
             status: 404,
             type: "not-found",
@@ -925,7 +1025,7 @@ class InboxDomain extends DurableObject<Env> {
     key: string,
     params: Readonly<Record<string, string>>,
     request: Request,
-    scope: Inbox.RepoScope,
+    scope: Inbox.Scope | null,
   ): Promise<Response> {
     const now = context.ports.now();
     switch (key) {

@@ -87,6 +87,7 @@ function fakes(
             refs: [],
             paths: [],
             hooks: false,
+            countsAs: null,
             grantVersion: null,
             grant: null,
             teams: [],
@@ -132,7 +133,7 @@ function fakes(
           };
         },
         teamIds: async () => [],
-        expandTeams: async () => [],
+        expandTeams: async () => ({ members: [], next: null }),
         deliver: async (_t, b) => {
           if (!tenant.up) throw new Error("tenant unreachable");
           for (const e of b.events)
@@ -146,7 +147,14 @@ function fakes(
         },
       },
       // Listed two at a time, so a purge takes more than one page.
-      engine: enginePacks(stored, packCalls, 2),
+      engine: {
+        ...enginePacks(stored, packCalls, 2),
+        // A new default branch's hooks: none, with nothing in `.githost/`.
+        code: async <A>() => ({
+          ok: true as const,
+          value: { refs: [] } as A,
+        }),
+      },
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -360,7 +368,11 @@ describe("Repo shell", () => {
       return r.json<Repo.View>();
     };
     const owner = await view(await as(OWNER));
-    expect(owner).toMatchObject({ inside: true, record: false });
+    expect(owner).toMatchObject({
+      inside: true,
+      record: false,
+      issueFiles: false,
+    });
     expect(owner.usage?.warnings).toEqual([{ limit: "storage", level: 80 }]);
     // A reader by grant is inside; someone reading only because it's public isn't; neither sees usage.
     expect(await view(await as(MEMBER))).toMatchObject({
@@ -533,7 +545,11 @@ describe("Repo shell", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/next", old: ZERO, new: "a".repeat(40) }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );

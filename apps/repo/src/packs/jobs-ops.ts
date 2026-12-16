@@ -72,6 +72,9 @@ function noteInsert(sql: SqlStorage, now: number): void {
   if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
     ReclaimOps.markReclaim(sql, now);
   else if (PacksSql.selectUnsettled(sql, 0)) ReclaimOps.noteReclaim(sql, now);
+  // A borrowed pack's is its owner's to drop.
+  if (ownPacks(sql).some((p) => p.stray !== undefined))
+    ReclaimOps.noteStray(sql, now);
   noteRepack(sql, now);
 }
 
@@ -191,7 +194,8 @@ function recordReport(
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId },
-      { priority: Queue.PRIORITY_BACKGROUND },
+      // Any job's: reclaim waits for the one running, whatever it is.
+      { priority: ReclaimOps.stepPriority(sql) },
     );
     return "reported";
   });
@@ -230,8 +234,8 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         for (const x of result.value.extras)
           PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
-    } else if (result.kind === "check")
-      // Read-only: its answer stays on the row (pack_jobs.result) for GET /packs/check/:id.
+    } else if (result.kind === "check" || result.kind === "reaches")
+      // Read-only: its answer stays on the row (pack_jobs.result) for whoever asked.
       PacksSql.endJob(sql, job.jobId, "swapped", null);
     else if (result.kind === "index")
       SearchOps.swapIndex(context, job, result.value, now);
@@ -276,13 +280,17 @@ function swapRepack(
     refuse(context, job.jobId, "the engine stored " + value.key, now);
     return;
   }
-  const cut = mergedCut(live, new Set(job.inputs));
+  const inputs = new Set(job.inputs);
+  const cut = mergedCut(live, inputs);
+  // A merge drops no object, so it holds every stray tip its inputs did.
+  const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
   for (const k of job.inputs) {
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, PacksSql.REPACKED, now);
   }
   // What only the dropped packs held (a rewrite's leftovers) is no longer served: nor cached.
   if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);
+  if (job.inputs.length > 0) ReclaimOps.noteMerged(sql);
   // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
   // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
   // it (Overlap).
@@ -296,6 +304,7 @@ function swapRepack(
         agent: "githost",
         cut,
         merged: job.inputs,
+        stray,
       },
       {
         kind: "counted",
@@ -484,8 +493,72 @@ function parseResult(v: unknown): JobResult {
         },
       };
     }
+    case "reaches": {
+      const ids = (x: unknown, what: string): string[] =>
+        Array.isArray(x)
+          ? x.map((id: unknown) => (typeof id === "string" ? id : bad(what)))
+          : bad(what);
+      if (typeof value.commit !== "string" || typeof value.stored !== "boolean")
+        return bad("what holds a commit names it, and whether it's stored");
+      const { commit, stored, kind, names } = value;
+      if (kind === "tag" || kind === "tree" || kind === "blob")
+        return {
+          ok: true,
+          kind: "reaches",
+          value: {
+            commit,
+            kind,
+            stored,
+            names: typeof names === "string" ? names : null,
+          },
+        };
+      if (
+        (kind !== "commit" && kind !== null) ||
+        !count(value.files_unread) ||
+        !count(value.copies_unread) ||
+        !count(value.roots) ||
+        !count(value.holding_total) ||
+        !count(value.broken_total) ||
+        !count(value.files_total) ||
+        !count(value.files_checked) ||
+        !count(value.copies_total) ||
+        !Array.isArray(value.copies)
+      )
+        return bad(
+          "what holds a commit says what it is, its totals and copies",
+        );
+      return {
+        ok: true,
+        kind: "reaches",
+        value: {
+          commit,
+          kind,
+          stored,
+          roots: value.roots,
+          holding: ids(value.holding, "holding lists object ids"),
+          holding_total: value.holding_total,
+          broken: ids(value.broken, "broken lists object ids"),
+          broken_total: value.broken_total,
+          files_total: value.files_total,
+          files_checked: value.files_checked,
+          files_unread: value.files_unread,
+          copies_unread: value.copies_unread,
+          copies_total: value.copies_total,
+          copies: value.copies.map((c: unknown) =>
+            isRecord(c) &&
+            typeof c.id === "string" &&
+            typeof c.path === "string" &&
+            typeof c.root === "string"
+              ? { id: c.id, path: c.path, root: c.root }
+              : bad("a copy names its id, path and root"),
+          ),
+        },
+      };
+    }
     default:
-      return bad("result.kind must be repack, scan, rewrite, index or check");
+      return bad(
+        "result.kind must be repack, scan, rewrite, index, check or reaches",
+      );
   }
 }
 
