@@ -89,7 +89,7 @@ export const FEATURES: readonly Section[] = [
   ),
   section(
     "Decide, and be heard",
-    "Answer an agent’s question with one tap, and the agent that asked is told within seconds.",
+    "Answer an agent’s question with one tap, and the agent hears within seconds.",
     "law",
     {
       id: "decision",
@@ -146,7 +146,7 @@ export const FEATURES: readonly Section[] = [
   ),
   section(
     "Work as a team",
-    "Your people and their agents in one organization, with who can do what in plain sight to everyone in it.",
+    "Your people and their agents in one organization, where everyone sees who can do what.",
     "people",
     {
       id: "needs-you",
