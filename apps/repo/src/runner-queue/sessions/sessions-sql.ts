@@ -122,7 +122,7 @@ function updateState(
       state,
       now,
       nativeId,
-      state === "ended" || state === "running" ? why : null,
+      why,
       id,
     )
     .toArray()[0];
