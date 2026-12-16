@@ -839,7 +839,7 @@ describe("starting", () => {
       role: { role: "lead", program: "mona/program" },
     });
     await move(moveOf(first, 1, "running"));
-    // A renew needs a live session past starting, on its own runner.
+    // A renew needs a live session, on its own runner.
     const renew = await start({ fresh: true, goal: null });
     expect(renew.status).toBe(201);
     const second = text(renew.body, "id");
@@ -910,6 +910,68 @@ describe("starting", () => {
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "resume", resumes: second, native_id: "n-" + second },
     });
+  });
+
+  it("renews a session still starting, whose runner never answered, though a plain start over it is busy", async () => {
+    await world();
+    const first = await started();
+    expect((await start()).status).toBe(409);
+    const renew = await start({ fresh: true, goal: null });
+    expect(renew.status, JSON.stringify(renew.body)).toBe(201);
+    const second = text(renew.body, "id");
+    expect(renew.body).toMatchObject({
+      renews: first,
+      state: "starting",
+      goal: { repo: "mona/site", number: 7 },
+    });
+    const list = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/list",
+      null,
+    );
+    expect(field(list.body, "sessions")).toMatchObject([
+      { id: second, state: "starting" },
+      { id: first, state: "stopping", endedBy: ACCOUNTS.person },
+    ]);
+    expect(await jobs()).toMatchObject([
+      { spec: { kind: "start", session: first } },
+      { spec: { kind: "fresh", session: second, ends: first } },
+    ]);
+    // The new one is live and starting: a plain start over it is still busy.
+    expect((await start()).status).toBe(409);
+  });
+
+  it("an undo of a renew of a session that never started puts it back starting, and a refused renew leaves it so", async () => {
+    await world();
+    const first = await started();
+    await nextEnqueue({ refuse: "busy" });
+    expect((await start({ fresh: true, goal: null })).status).not.toBe(201);
+    expect(await newest()).toMatchObject({ id: first, state: "starting" });
+    const second = text((await start({ fresh: true, goal: null })).body, "id");
+    expect(
+      (
+        await call(
+          AGENT,
+          await serviceSeal("auth", "session", { for: AGENT }),
+          "POST",
+          "/session/undo",
+          { session: second, why: "the queue didn't answer" },
+        )
+      ).status,
+    ).toBe(204);
+    const list = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/list",
+      null,
+    );
+    expect(field(list.body, "sessions")).toMatchObject([
+      { id: second, state: "ended" },
+      { id: first, state: "starting" },
+    ]);
   });
 
   it("an undo of a renew's start puts the renewed session back, asleep; twice changes nothing", async () => {
