@@ -42,6 +42,8 @@ async function createProject(
   access: Repo.ContextAccess,
   answer: CanAnswer,
   req: Record_.NewProject,
+  /** A new branch to start it on instead, from the default branch's tip (proposalBranch's). */
+  onto: string | null = null,
 ): Promise<Record_.ProjectMade> {
   const { sql, entity } = access.context;
   const slug = projectSlug(req.name);
@@ -77,8 +79,9 @@ async function createProject(
   const path = dir + "/" + status;
   try {
     const made = await CommitsOps.commitFiles(access, answer, {
-      branch,
-      expect: tip,
+      ...(onto === null
+        ? { branch, expect: tip }
+        : { branch: onto, expect: null, from: tip }),
       message: "Project: " + req.name + "\n",
       edits: [
         {
@@ -91,7 +94,7 @@ async function createProject(
         },
       ],
     });
-    return { path, commit: made.commit };
+    return { path, commit: made.commit, branch: onto, pull: null };
   } catch (e) {
     if (
       e instanceof HttpError &&
@@ -108,4 +111,20 @@ async function createProject(
   }
 }
 
-export { createProject, projectSlug };
+/**
+ * The branch a project is proposed on where the default branch takes only pull requests: the
+ * config's `branch:` pattern for it (`project/{name}`), else `project/<slug>`.
+ */
+function proposalBranch(access: Repo.ContextAccess, name: string): string {
+  const row = RecordSql.selectSummary(access.context.sql);
+  const pattern =
+    row === undefined || row.githost === 0
+      ? null
+      : (JSON.parse(row.body) as Record_.Stored).config.branch;
+  const slug = projectSlug(name);
+  return pattern !== null && pattern.includes("{name}")
+    ? pattern.replace("{name}", slug)
+    : "project/" + slug;
+}
+
+export { createProject, projectSlug, proposalBranch };

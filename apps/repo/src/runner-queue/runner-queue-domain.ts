@@ -37,6 +37,8 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as BootActor from "./boot/boot-actor.ts";
+import * as CutOps from "./boot/cut-ops.ts";
+import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
@@ -62,7 +64,10 @@ const MIGRATIONS: readonly Migration[] = [
 ];
 
 /** The Domain's messages: the outbox's send, and a `container` runner's boot. */
-type RunnerQueueMessage = OutboxActor.Message | BootActor.Message;
+type RunnerQueueMessage =
+  | OutboxActor.Message
+  | BootActor.Message
+  | ForgetActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -73,6 +78,8 @@ async function receive(
       return OutboxActor.receive(access, message);
     case "boot/ask":
       return BootActor.receive(access, message);
+    case "boot/forget":
+      return ForgetActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -83,6 +90,7 @@ async function receive(
 const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...OutboxActor.policies,
   ...BootActor.policies,
+  ...ForgetActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -250,10 +258,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "PUT /sessions/:sessionId/state": {
-        const state = Parse.parseState(await readObject(request));
+        const body = Parse.parseState(await readObject(request));
         const sessionId = params.sessionId ?? "";
         const out = storage.transactionSync(() =>
-          SessionsOps.sessionState(context, sessionId, state, now),
+          SessionsOps.sessionState(context, sessionId, body, now),
         );
         if (!out.found) return notFound();
         if (out.moved !== undefined) this.ready(context);
@@ -273,6 +281,17 @@ class RunnerQueueDomain extends DurableObject<Env> {
         );
         if (out.moved.length > 0) this.ready(context);
         return json(out.answer);
+      }
+      case "POST /ended": {
+        const { cut } = Parse.parseEnded(await readObject(request));
+        const moved = storage.transactionSync(() => [
+          // Before the reconcile, which would put them to sleep as if they'd finished.
+          ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
+          ...SessionsOps.reconcile(context, { sessions: [], folders: [] }, now)
+            .moved,
+        ]);
+        if (moved.length > 0) this.ready(context);
+        return noContent();
       }
       default:
         return notFound();

@@ -807,6 +807,15 @@ function deleting(context: Repo.Context): void {
 }
 
 /**
+ * Whether this deleted repository is still telling the bases its branches head pulls in
+ * (forks/head-gone, held or not): its purge keeps its packs, and its storage, until it's done or
+ * dropped. A head-gone that throws holds only its own lane, so the purge looks.
+ */
+function telling(context: Repo.Context): boolean {
+  return QueueSql.pending(context.sql, "forks/head-gone");
+}
+
+/**
  * The packs a base keeps of a deleted head (a public one's listed there, a private one's adopted from): this repository's listed packs but the base's own, or
  * none past MAX_LENT_PACKS (a deleted repository never repacks; its pulls then lose their heads at
  * its purge, as before).
@@ -924,6 +933,7 @@ export {
   borrowedFor,
   copyRefsStep,
   deleting,
+  telling,
   followStep,
   headGone,
   headGoneStep,
