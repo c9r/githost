@@ -470,9 +470,6 @@ async function commitFiles(
           },
           reason: "push",
           session: null,
-          chain: answer.subject.chain,
-          countsAs: answer.countsAs,
-          refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
           ...(req.as === undefined ? {} : { as: req.as }),
           ...(under === undefined

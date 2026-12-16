@@ -455,8 +455,9 @@ A pull request enters the queue in one of two ways:
 Either way, the pull request must satisfy the rest of the rule first, including the required
 checks at its head.
 
-**Leaving.** GraphQL's `dequeuePullRequest` takes it out, as does the pull request's page; the enqueuer,
-the author, or anyone who may merge can do this. REST has no route for it yet.
+**Leaving.** `DELETE /pulls/:number/queue` takes it out and answers 204, whether or not it was in the
+queue, as do GraphQL's `dequeuePullRequest` and the pull request's page. The enqueuer, the author, or
+anyone who may merge can do this.
 
 **Reading the queue.**
 

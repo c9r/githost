@@ -259,6 +259,7 @@ function tellingLeftOut(
 }
 
 export {
+  CACHE_HEADERS,
   tellingLeftOut,
   MAX_BODY_BYTES,
   bodyTooLarge,
