@@ -809,6 +809,7 @@ const NS: Record<string, number> = {
   GitLimiter: 2,
   GitStartLimiter: 3,
   RawLimiter: 4,
+  VerifyLimiter: 5,
 };
 /** What a deploy would leave a Worker without, or pointing at this machine; all said at once. */
 const problems: string[] = [];
