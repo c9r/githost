@@ -15,11 +15,13 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, keptName, ZERO_OID } from "./refs.ts";
@@ -125,7 +127,7 @@ function applyRefs(
         access.context.sql,
         branch,
         { before: c.old, after: c.new, forced: c.forced !== false },
-        by?.actor ?? null,
+        write.act,
       );
       if (c.new !== ZERO_OID)
         MergeQueueOps.pushedHead(
@@ -154,10 +156,70 @@ const notKept = (): never => {
   });
 };
 
+/** Whether the caller may write here: what decides who sees a tip that was taken back. */
+async function mayWrite(access: Repo.ContextAccess): Promise<boolean> {
+  try {
+    await can(access, "contents:write");
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && [401, 403, 404].includes(error.status))
+      return false;
+    throw error;
+  }
+}
+
+/**
+ * A page of the log without the ids that were taken back: those of updates a later deletion or
+ * forced update of the same ref came after, and what that one replaced. Every id before it, since
+ * which of them it undid takes a walk of history to say; but one a ref points at now, or a pull
+ * request shows, stays. Undefined when there's nothing to leave out.
+ */
+function withoutTakenBack(
+  sql: SqlStorage,
+  updates: readonly Repo.RefUpdate[],
+): Repo.RefUpdate[] | undefined {
+  const replaced = new Map<string, number>();
+  const shown = new Map<string, boolean>();
+  const of = (ref: string, oid: Repo.Oid | null): Repo.Oid | null => {
+    if (oid === null || oid === ZERO_OID) return oid;
+    const key = `${ref} ${oid}`;
+    let show = shown.get(key);
+    if (show === undefined) {
+      show = RefsSql.isTip(sql, ref, oid) || PullsSql.selectShows(sql, oid);
+      shown.set(key, show);
+    }
+    return show ? oid : null;
+  };
+  const items = updates.map((u) => {
+    let last = replaced.get(u.ref);
+    if (last === undefined) {
+      last = RefsSql.selectLastReplaced(sql, u.ref);
+      replaced.set(u.ref, last);
+    }
+    if (u.seq > last) return u;
+    const old = of(u.ref, u.old);
+    return {
+      ...u,
+      old,
+      new: u.seq < last ? of(u.ref, u.new) : u.new,
+      kept: u.kept && old !== null,
+    };
+  });
+  return items.some((u) => u.old === null || u.new === null)
+    ? items
+    : undefined;
+}
+
+/** Who can() let through, for the record: an administrator is always someone. */
+function actorOf(answer: CanAnswer): Repo.Actor | null {
+  const { accountId, ownerId } = answer.subject;
+  return accountId === null ? null : { accountId, ownerId };
+}
+
 /**
  * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
  * reclaim is due now. Its commits are served by SHA until reclaim has rewritten the packs holding
- * them, and after that only if something else reaches them. `name` guards against another tip's seq.
+ * them, and after that only if something else reaches them. Who removed it is recorded. `name` guards against another tip's seq.
  */
 async function removeKept(
   access: Repo.ContextAccess,
@@ -165,14 +227,21 @@ async function removeKept(
   name: string | undefined,
   now: number,
 ): Promise<void> {
-  await can(access, "members:admin");
+  const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
   storage.transactionSync(() => {
     const kept = RefsSql.selectKept(sql, seq);
     if (kept === undefined || (name !== undefined && keptName(kept) !== name))
       return notKept();
     RefsSql.deleteKept(sql, seq);
-    ReclaimOps.markReclaim(sql, now);
+    RefsSql.insertKeptRemoval(sql, {
+      ref: kept.ref,
+      replacedAt: kept.at,
+      tips: 1,
+      by,
+      at: now,
+    });
+    ReclaimOps.askReclaim(sql, now);
   });
 }
 
@@ -181,9 +250,11 @@ async function removeAllKept(
   access: Repo.ContextAccess,
   now: number,
 ): Promise<number> {
-  await can(access, "members:admin");
+  const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
-  return storage.transactionSync(() => RefsSql.askExpireKept(sql, now, now));
+  return storage.transactionSync(() =>
+    RefsSql.askExpireKept(sql, now, by, now),
+  );
 }
 
 /**
@@ -292,6 +363,7 @@ async function restoreKept(
         reason,
         session,
         chain: subject.chain,
+        countsAs: answer.countsAs,
         login: subject.login,
         accepted: true,
       },
@@ -476,6 +548,7 @@ async function deleteRef(
         reason,
         session,
         chain: subject.chain,
+        countsAs: answer.countsAs,
         login: subject.login,
       },
       now,
@@ -605,7 +678,9 @@ export {
   deleteMergedHead,
   deleteRef,
   recordPushed,
+  mayWrite,
   removeAllKept,
   removeKept,
   restoreKept,
+  withoutTakenBack,
 };

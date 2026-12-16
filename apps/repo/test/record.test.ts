@@ -204,6 +204,7 @@ function push(
         reason: "push",
         session: null,
         chain: [],
+        countsAs: null,
       },
       at,
       true,
@@ -789,6 +790,7 @@ describe("record: whom a diff tells", () => {
           reason: "push",
           session: null,
           chain: [],
+          countsAs: null,
         },
         1,
         T0,
@@ -905,6 +907,7 @@ describe("record: whom a diff tells", () => {
           reason: "push",
           session: null,
           chain: [],
+          countsAs: null,
         },
         1,
         T0,
@@ -1273,8 +1276,12 @@ describe("record: the board, similar issues, and decision files", () => {
             { value: "blocked", count: 1 },
             { value: "doing", count: 1 },
             { value: "done", count: 1 },
-          ].toSorted(
-            (x, y) => y.count - x.count || (x.value < y.value ? -1 : 1),
+          ].toSorted((x, y) =>
+            x.count === y.count
+              ? x.value < y.value
+                ? -1
+                : 1
+              : y.count - x.count,
           ),
           values_complete: true,
         },
@@ -3281,6 +3288,7 @@ describe("record: who pushed a decision's deciding commit", () => {
           reason: "push",
           session: null,
           chain: [7],
+          countsAs: null,
         },
         1,
         T0,

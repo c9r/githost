@@ -36,6 +36,7 @@ const REPO_SERVICE_ROUTES: readonly Route[] = [
     accepts: [
       service(["api", "mcp", "web"], "create"),
       service(["api"], "acceptance"),
+      service(["api"], "admin"),
     ],
     subrequests: 4,
     summary:
@@ -144,9 +145,10 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "events",
     method: "GET",
     path: "/events",
-    accepts: [anonymous, principal],
+    accepts: [principal],
     subrequests: 1,
-    summary: "The repository's events after `after`, oldest first.",
+    summary:
+      "The repository's events after `after`, oldest first, as recorded (contents:write).",
   },
   // refs
   {
@@ -154,9 +156,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/log",
     accepts: [anonymous, principal, service(["api"], "acceptance"), COLLAB],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The ref log: `?before=` newest first (contents:read), `?after=` oldest first, or `?format=acceptance` (api's acceptance claim only): the whole log as the acceptance interface's JSON array, streamed in pages, whatever its size.",
+      "The ref log: `?before=` newest first (contents:read), `?after=` oldest first, or `?format=acceptance` (api's acceptance claim only): the whole log as the acceptance interface's JSON array, streamed in pages, whatever its size. What a later deletion or forced update took back has null ids for a reader who can't write (contents:write, asked when a page holds any: 1).",
   },
   {
     aspect: "refs",
@@ -200,6 +202,15 @@ const REPO_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:write: it lists what was taken back).",
+  },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs/kept/removed",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Removals of kept tips before they expired, newest first: who, when, and which ref's (null: every one's), never the ids. Paged by `before` (contents:write).",
   },
   {
     aspect: "refs",

@@ -1,7 +1,12 @@
 // What a CI runner's Container starts with, and the secret at its door.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { runnerSecret, runnerStart } from "../src/runner-start.ts";
+import {
+  RUNNER_IDLE_MS,
+  runnerSecret,
+  runnerStart,
+} from "../src/runner-start.ts";
 
 const SECRET = "s".repeat(64);
 const start = (dispatch: string, image?: string) =>
@@ -23,6 +28,17 @@ void describe("a runner Container's start (runner-start.ts)", () => {
       GITHOST_RUNNER_NETWORK: "1",
     });
     assert.equal("image" in (await start("d-1")), false);
+  });
+
+  void it("has a working runner heard from well before it's taken for idle", () => {
+    const main = readFileSync(
+      new URL("../../../crates/runner/src/main.rs", import.meta.url),
+      "utf8",
+    );
+    const beat = /heartbeat: Duration::from_secs\((\d+)\)/.exec(main)?.[1];
+    assert.ok(beat !== undefined, "crates/runner's heartbeat");
+    // Several may be lost on the way without ending the job.
+    assert.ok(Number(beat) * 1000 * 5 <= RUNNER_IDLE_MS, beat);
   });
 
   void it("gives each dispatch a secret of its own, and no Container the one they come from", async () => {

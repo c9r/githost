@@ -161,11 +161,11 @@ function said(
         kind: d.kind,
         holder: d.holder,
         askedBy: d.askedBy.accountId,
-        chain: d.chain.map((h) => ({ from: h.from, to: h.to, note: h.note })),
+        // Never a note: the decision is read for its words (events/words.ts).
+        chain: d.chain.map((h) => ({ from: h.from, to: h.to })),
         from,
         outcome,
         counts: d.counts,
-        note: d.note,
         tell: tell.map((t) => ({ accountId: t.accountId, reason: t.reason })),
       },
     },
@@ -185,7 +185,6 @@ function said(
         holder: d.holder,
         from,
         outcome,
-        note: d.note,
       },
       now,
     );

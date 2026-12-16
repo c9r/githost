@@ -2,7 +2,8 @@
 // "When a change of access takes effect"), on the whole system with real credentials. Each case reads
 // first, so the repository holds its owner's yes, then takes it away and reads again at once, with no
 // wait and no retry: a collaborator removed, a role lowered, a member leaving an organization, and
-// someone taken off a team. The many-repositories case is apps/repo/test/tenant-domain.test.ts's.
+// someone taken off a team; and the event feed, read from a cursor held from before. The
+// many-repositories case is apps/repo/test/tenant-domain.test.ts's.
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -237,6 +238,82 @@ void describe("access taken away holds on the next request", () => {
     deepStrictEqual(await reads(cal, VAULT), READS);
     await did(bob, "DELETE", `${team}/memberships/${MEMBER}`);
     deepStrictEqual(await reads(cal, VAULT), NOTHING);
+  });
+
+  // The feed a program follows its work by (docs/api/events.md): one cursor, read before and after.
+  void it("the event feed, whatever cursor is held", async () => {
+    interface Feed {
+      readonly cursor: string;
+      readonly seen: readonly (readonly [unknown, unknown, unknown])[];
+    }
+    const feed = async (credential: string, q: string): Promise<Feed> => {
+      const a = await did(credential, "GET", `/api/events?${q}`);
+      const events = field(a, "events");
+      const cursor = field(a, "cursor");
+      ok(typeof cursor === "string", JSON.stringify(a));
+      return {
+        cursor,
+        seen: (Array.isArray(events) ? events : []).map((e: unknown) => [
+          field(e, "type"),
+          field(e, "repo", "name"),
+          field(e, "actor", "login"),
+        ]),
+      };
+    };
+    /** Follows from `cursor` as a program does, until something comes; the last cursor with it. */
+    const follow = async (
+      credential: string,
+      q: string,
+      cursor: string,
+    ): Promise<Feed> => {
+      let at = cursor;
+      for (let i = 0; i < 6; i++) {
+        const next = await feed(
+          credential,
+          `${q}&wait=20&after=${encodeURIComponent(at)}`,
+        );
+        if (next.seen.length > 0) return next;
+        at = next.cursor;
+      }
+      return { cursor: at, seen: [] };
+    };
+
+    await did(bob, "PATCH", `/api/v3/orgs/${ORG}`, {
+      default_repository_permission: "read",
+    });
+    deepStrictEqual(await reads(cal, VAULT), READS);
+    const opened = ["IssuesEvent", VAULT, KEEPER];
+    const start = (await feed(cal, "limit=1")).cursor;
+    const inVault = (await feed(cal, `repo=${VAULT}&limit=1`)).cursor;
+    const waiting = follow(cal, "limit=10", start);
+    await did(bob, "POST", `/api/v3/repos/${VAULT}/issues`, {
+      title: "Count the vault",
+    });
+    deepStrictEqual((await waiting).seen, [opened]);
+    deepStrictEqual((await follow(cal, `repo=${VAULT}`, inVault)).seen, [
+      opened,
+    ]);
+
+    // What one agent did is the same feed, by its name.
+    const scoutFrom = (await feed(ada, `actor=${AGENT}&limit=1`)).cursor;
+    await did(ada, "PUT", scoutAt, { permission: "push" });
+    await did(ada, "POST", `/api/v3/repos/${DEN}/issues`, { title: "Ours" });
+    await did(scout, "POST", `/api/v3/repos/${DEN}/issues`, { title: "Mine" });
+    deepStrictEqual((await follow(ada, `actor=${AGENT}`, scoutFrom)).seen, [
+      ["IssuesEvent", DEN, AGENT],
+    ]);
+
+    // The same cursors, once cal has left: what they showed is gone with the access.
+    await did(bob, "DELETE", `/api/v3/orgs/${ORG}/members/${MEMBER}`);
+    const held = encodeURIComponent(start);
+    deepStrictEqual((await feed(cal, `after=${held}`)).seen, []);
+    deepStrictEqual((await feed(cal, "limit=100")).seen, []);
+    const gone = await call(
+      cal,
+      "GET",
+      `/api/events?repo=${VAULT}&after=${encodeURIComponent(inVault)}`,
+    );
+    strictEqual(gone.status, 404);
   });
 
   void it("kept every invocation within its bound", async () => {
