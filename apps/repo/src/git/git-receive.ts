@@ -832,6 +832,14 @@ function applyReceive(
     }
     // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
     const told = OverlapOps.pushLines(context, applied, actor);
+    const ignored =
+      o.sessionsIgnored === 0
+        ? []
+        : [
+            "provenance: sessions_ignored=" +
+              String(o.sessionsIgnored) +
+              " (Agent-Session trailers that aren't valid session URLs)",
+          ];
     const links = [...keptLinks(applied, now), ...proposed.links];
     return {
       unpack: "ok",
@@ -847,6 +855,7 @@ function applyReceive(
       ...(hookLines.length +
         told.lines.length +
         fanout.lines.length +
+        ignored.length +
         gone.length ===
       0
         ? {}
@@ -855,6 +864,7 @@ function applyReceive(
               ...gone.map(() => "warning: deleting a non-existent ref"),
               ...hookLines,
               ...fanout.lines,
+              ...ignored,
               ...told.lines,
             ],
           }),
