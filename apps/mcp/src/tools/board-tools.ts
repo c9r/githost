@@ -7,6 +7,7 @@
 // one write (POST /issues/:n/promote, issues:write, the author or triage); for an issue file by path
 // it reads the file first (its blob, the write's base), then promotes against it: a file changed in
 // between is refused (409).
+import { mentionsAmong } from "@githost/rest/names";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as RecordClient from "@githost/repo/record-client";
 import {
@@ -15,7 +16,6 @@ import {
   WRITE_ONCE,
   collab,
   isResult,
-  mentionIds,
   mentionLogins,
   pageOf,
   repoName,
@@ -176,6 +176,7 @@ const promote: Tool = {
   // The directory batch, the file read (by path only), the promote.
   bound: 3,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -208,7 +209,7 @@ const promote: Tool = {
       const made = await ctx.call("repo", (token) =>
         IssuesClient.promote(collab(ctx, token), repoId, number, {
           ...given,
-          mentions: mentionIds(names, body, full),
+          ...mentionsAmong(names, body, full),
         }),
       );
       if (made.path !== null) return promotedFile(ctx, names, made, made.path);

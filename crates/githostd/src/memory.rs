@@ -1,0 +1,697 @@
+//! An agent's memory across containers: its home folder (its work, its conversation and githostd's
+//! own record) kept outside the container, whose disk is lost each time it sleeps or dies.
+//!
+//! What's stored is a manifest (every file, folder and link) and packs (the files' bytes, about
+//! 16 MiB each, compressed). A save writes new packs holding only the files that changed since the
+//! last one, then the manifest, then deletes the packs nothing uses. The manifest is written last and
+//! replaced whole, so a container that dies mid-save leaves the save before it, complete. Saving is
+//! therefore cheap enough to do while the agent works, which bounds what a sudden death can lose.
+//!
+//! A file is unchanged when its size, mode and change time are. The change time is the kernel's, so
+//! no program can set it back. A file written while it's read is saved as it was read, and the next
+//! save takes it again.
+//!
+//! Restoring never guesses: no manifest is a new agent, and anything else wrong is an error. Starting
+//! fresh over a memory that couldn't be read would replace it at the next save.
+
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+type Res<T> = Result<T, String>;
+
+/// A pack's size before compression, about. A larger file spans several.
+const PACK: usize = 16 << 20;
+const MANIFEST: &str = "manifest";
+const VERSION: u32 = 1;
+
+/// Where the memory is kept, by name.
+pub trait Store: Send + Sync {
+    /// None: there's no such object.
+    fn get(&self, name: &str) -> Res<Option<Vec<u8>>>;
+    fn put(&self, name: &str, bytes: &[u8]) -> Res<()>;
+    fn delete(&self, name: &str) -> Res<()>;
+}
+
+/// `<url>/<name>` over HTTP: what githost serves a container at gateway.internal/disk.
+pub struct Http {
+    url: String,
+    token: String,
+    http: ureq::Agent,
+}
+
+impl Http {
+    pub fn new(url: &str, token: &str) -> Http {
+        Http {
+            url: url.trim_end_matches('/').into(),
+            token: token.into(),
+            http: ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(120)))
+                .http_status_as_error(false)
+                .build()
+                .into(),
+        }
+    }
+
+    /// Up to four tries: one dropped connection mustn't cost a save or a wake.
+    fn tries<T>(&self, what: &str, f: impl Fn() -> Res<T>) -> Res<T> {
+        let mut wait = Duration::from_millis(250);
+        for _ in 0..3 {
+            if let Ok(v) = f() {
+                return Ok(v);
+            }
+            std::thread::sleep(wait);
+            wait *= 4;
+        }
+        f().map_err(|e| format!("{what}: {e}"))
+    }
+}
+
+impl Store for Http {
+    fn get(&self, name: &str) -> Res<Option<Vec<u8>>> {
+        self.tries(&format!("reading {name}"), || {
+            let mut r = self
+                .http
+                .get(format!("{}/{name}", self.url))
+                .header("Authorization", format!("Bearer {}", self.token))
+                .call()
+                .map_err(|e| e.to_string())?;
+            match r.status().as_u16() {
+                404 => Ok(None),
+                200 => {
+                    let mut b = Vec::new();
+                    r.body_mut()
+                        .as_reader()
+                        .read_to_end(&mut b)
+                        .map_err(|e| e.to_string())?;
+                    Ok(Some(b))
+                }
+                s => Err(format!("answered {s}")),
+            }
+        })
+    }
+
+    fn put(&self, name: &str, bytes: &[u8]) -> Res<()> {
+        self.tries(&format!("writing {name}"), || {
+            let r = self
+                .http
+                .put(format!("{}/{name}", self.url))
+                .header("Authorization", format!("Bearer {}", self.token))
+                .send(bytes)
+                .map_err(|e| e.to_string())?;
+            match r.status().as_u16() {
+                200..=299 => Ok(()),
+                s => Err(format!("answered {s}")),
+            }
+        })
+    }
+
+    fn delete(&self, name: &str) -> Res<()> {
+        let r = self
+            .http
+            .delete(format!("{}/{name}", self.url))
+            .header("Authorization", format!("Bearer {}", self.token))
+            .call()
+            .map_err(|e| e.to_string())?;
+        match r.status().as_u16() {
+            200..=299 | 404 => Ok(()),
+            s => Err(format!("deleting {name}: answered {s}")),
+        }
+    }
+}
+
+/// Bytes of a file: `len` at `at` in pack `pack`, uncompressed.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Part {
+    pack: String,
+    at: u64,
+    len: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Entry {
+    Dir {
+        mode: u32,
+    },
+    Link {
+        to: String,
+    },
+    File {
+        mode: u32,
+        /// Modified, in nanoseconds: git and build tools compare it.
+        mtime: i64,
+        /// On this disk, in nanoseconds: whether the file changed since. Set anew on a restore.
+        ctime: i64,
+        size: u64,
+        parts: Vec<Part>,
+    },
+}
+
+#[derive(Serialize, Deserialize, Default, Debug)]
+struct Manifest {
+    version: u32,
+    entries: BTreeMap<String, Entry>,
+    /// Each pack's size before compression.
+    packs: BTreeMap<String, u64>,
+}
+
+/// What a save did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Saved {
+    pub files: usize,
+    /// Files whose bytes were sent.
+    pub changed: usize,
+    /// Bytes sent, compressed, the manifest included.
+    pub sent: usize,
+}
+
+pub struct Memory {
+    root: PathBuf,
+    /// Paths under the root that aren't kept: caches the harness or a tool makes again.
+    skip: Vec<PathBuf>,
+    store: Box<dyn Store>,
+    last: Manifest,
+}
+
+fn ctime(m: &fs::Metadata) -> i64 {
+    m.ctime() * 1_000_000_000 + m.ctime_nsec()
+}
+
+fn mtime(m: &fs::Metadata) -> i64 {
+    m.mtime() * 1_000_000_000 + m.mtime_nsec()
+}
+
+fn pack_name() -> String {
+    format!(
+        "pack-{}",
+        crate::util::hex(&crate::util::rand_bytes::<12>())
+    )
+}
+
+fn compress(b: &[u8]) -> Res<Vec<u8>> {
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+    z.write_all(b)
+        .and_then(|()| z.finish())
+        .map_err(|e| e.to_string())
+}
+
+fn decompress(b: &[u8]) -> Res<Vec<u8>> {
+    let mut out = Vec::new();
+    ZlibDecoder::new(b)
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// A path from the manifest, under `root`: only plain names, so none leaves it.
+fn under(root: &Path, rel: &str) -> Res<PathBuf> {
+    let p = Path::new(rel);
+    if rel.is_empty() || !p.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(format!("the saved memory names {rel:?}"));
+    }
+    Ok(root.join(p))
+}
+
+/// The pack being filled.
+struct Packer<'a> {
+    store: &'a dyn Store,
+    name: String,
+    buf: Vec<u8>,
+    done: BTreeMap<String, u64>,
+    sent: usize,
+}
+
+impl Packer<'_> {
+    fn flush(&mut self) -> Res<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let z = compress(&self.buf)?;
+        self.store.put(&self.name, &z)?;
+        self.sent += z.len();
+        self.done.insert(
+            std::mem::replace(&mut self.name, pack_name()),
+            self.buf.len() as u64,
+        );
+        self.buf.clear();
+        Ok(())
+    }
+
+    /// The whole of `f`, as it reads now.
+    fn add(&mut self, mut f: fs::File) -> Res<Vec<Part>> {
+        let mut parts = Vec::new();
+        loop {
+            let at = self.buf.len();
+            let room = (PACK - at) as u64;
+            let n = (&mut f)
+                .take(room)
+                .read_to_end(&mut self.buf)
+                .map_err(|e| e.to_string())? as u64;
+            if n > 0 {
+                parts.push(Part {
+                    pack: self.name.clone(),
+                    at: at as u64,
+                    len: n,
+                });
+            }
+            if self.buf.len() < PACK {
+                return Ok(parts);
+            }
+            self.flush()?;
+        }
+    }
+}
+
+impl Memory {
+    pub fn new(root: &Path, skip: Vec<PathBuf>, store: Box<dyn Store>) -> Memory {
+        Memory {
+            root: root.into(),
+            skip,
+            store,
+            last: Manifest::default(),
+        }
+    }
+
+    /// Put the saved memory back. False: there is none, so the agent is new here.
+    pub fn restore(&mut self) -> Res<bool> {
+        let Some(raw) = self.store.get(MANIFEST)? else {
+            return Ok(false);
+        };
+        let mut m: Manifest = serde_json::from_slice(&decompress(&raw)?)
+            .map_err(|e| format!("the saved memory's manifest: {e}"))?;
+        if m.version != VERSION {
+            return Err(format!(
+                "the saved memory is version {}, and this githostd reads {VERSION}",
+                m.version
+            ));
+        }
+        let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+        // Folders first, writable until everything is in them (a manifest's order puts each
+        // folder before what it holds).
+        for (rel, e) in &m.entries {
+            if let Entry::Dir { .. } = e {
+                let p = under(&self.root, rel)?;
+                fs::create_dir_all(&p).map_err(|e| at(&p, e))?;
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o700))
+                    .map_err(|e| at(&p, e))?;
+            }
+        }
+        // What each pack gives, to which file, and where in it: each pack is read once.
+        let mut wants: HashMap<&str, Vec<(PathBuf, u64, &Part)>> = HashMap::new();
+        for (rel, e) in &m.entries {
+            let p = under(&self.root, rel)?;
+            match e {
+                Entry::Dir { .. } => {}
+                Entry::Link { to } => {
+                    let _ = fs::remove_file(&p);
+                    std::os::unix::fs::symlink(to, &p).map_err(|e| at(&p, e))?;
+                }
+                Entry::File { parts, .. } => {
+                    let _ = fs::remove_file(&p);
+                    fs::File::create(&p).map_err(|e| at(&p, e))?;
+                    let mut off = 0;
+                    for part in parts {
+                        wants
+                            .entry(&part.pack)
+                            .or_default()
+                            .push((p.clone(), off, part));
+                        off += part.len;
+                    }
+                }
+            }
+        }
+        for (pack, files) in wants {
+            let raw = self
+                .store
+                .get(pack)?
+                .ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
+            let bytes = decompress(&raw).map_err(|e| format!("{pack}: {e}"))?;
+            for (p, off, part) in files {
+                let b = bytes
+                    .get(part.at as usize..(part.at + part.len) as usize)
+                    .ok_or_else(|| format!("{pack} is short for {}", p.display()))?;
+                fs::File::options()
+                    .write(true)
+                    .open(&p)
+                    .and_then(|f| f.write_all_at(b, off))
+                    .map_err(|e| at(&p, e))?;
+            }
+        }
+        // Times and modes last, the deepest first, so a folder closes after what it holds.
+        for (rel, e) in m.entries.iter_mut().rev() {
+            let p = under(&self.root, rel)?;
+            match e {
+                Entry::Link { .. } => {}
+                Entry::Dir { mode } => {
+                    fs::set_permissions(&p, fs::Permissions::from_mode(*mode))
+                        .map_err(|e| at(&p, e))?;
+                }
+                Entry::File {
+                    mode,
+                    mtime,
+                    ctime: c,
+                    ..
+                } => {
+                    let t = SystemTime::UNIX_EPOCH + Duration::from_nanos((*mtime).max(0) as u64);
+                    fs::File::options()
+                        .write(true)
+                        .open(&p)
+                        .and_then(|f| f.set_modified(t))
+                        .and_then(|()| fs::set_permissions(&p, fs::Permissions::from_mode(*mode)))
+                        .map_err(|e| at(&p, e))?;
+                    *c = ctime(&fs::symlink_metadata(&p).map_err(|e| at(&p, e))?);
+                }
+            }
+        }
+        self.last = m;
+        Ok(true)
+    }
+
+    /// Every file, folder and link under the root but what's skipped, by its path there. Sockets,
+    /// pipes and devices aren't kept, nor a name that isn't UTF-8.
+    fn walk(&self) -> BTreeMap<String, fs::Metadata> {
+        let mut out = BTreeMap::new();
+        let mut dirs = vec![self.root.clone()];
+        while let Some(d) = dirs.pop() {
+            let Ok(list) = fs::read_dir(&d) else { continue };
+            for e in list.flatten() {
+                let p = e.path();
+                if self.skip.contains(&p) {
+                    continue;
+                }
+                // It may be gone by now: the agent is working.
+                let Ok(m) = fs::symlink_metadata(&p) else {
+                    continue;
+                };
+                let t = m.file_type();
+                if !(t.is_dir() || t.is_file() || t.is_symlink()) {
+                    continue;
+                }
+                if t.is_dir() {
+                    dirs.push(p.clone());
+                }
+                if let Some(rel) = p.strip_prefix(&self.root).ok().and_then(|r| r.to_str()) {
+                    out.insert(rel.to_string(), m);
+                }
+            }
+        }
+        out
+    }
+
+    /// Keep the memory as it is now. Sends nothing when nothing changed.
+    pub fn save(&mut self) -> Res<Saved> {
+        let found = self.walk();
+        // A file kept as it is: same size, mode and change time as when its bytes were sent.
+        let same = |rel: &str, m: &fs::Metadata| -> Option<Entry> {
+            let e = self.last.entries.get(rel)?;
+            match e {
+                Entry::File {
+                    mode,
+                    ctime: c,
+                    size,
+                    ..
+                } if m.is_file() && *mode == m.mode() && *c == ctime(m) && *size == m.len() => {
+                    Some(e.clone())
+                }
+                _ => None,
+            }
+        };
+        let mut kept: BTreeMap<&String, Entry> = found
+            .iter()
+            .filter_map(|(rel, m)| Some((rel, same(rel, m)?)))
+            .collect();
+        // A pack mostly of bytes nothing uses is let go: its files are sent again.
+        let mut live: HashMap<String, u64> = HashMap::new();
+        for e in kept.values() {
+            if let Entry::File { parts, .. } = e {
+                for p in parts {
+                    *live.entry(p.pack.clone()).or_default() += p.len;
+                }
+            }
+        }
+        let thin: BTreeSet<&String> = self
+            .last
+            .packs
+            .iter()
+            .filter(|(name, size)| live.get(*name).copied().unwrap_or(0) * 2 < **size)
+            .map(|(name, _)| name)
+            .collect();
+        kept.retain(|_, e| match e {
+            Entry::File { parts, .. } => !parts.iter().any(|p| thin.contains(&p.pack)),
+            _ => true,
+        });
+
+        let mut packer = Packer {
+            store: self.store.as_ref(),
+            name: pack_name(),
+            buf: Vec::new(),
+            done: BTreeMap::new(),
+            sent: 0,
+        };
+        let mut next = Manifest {
+            version: VERSION,
+            ..Manifest::default()
+        };
+        let mut saved = Saved::default();
+        let mut shape_changed = found.len() != self.last.entries.len();
+        for (rel, m) in &found {
+            let path = self.root.join(rel);
+            let e = if m.is_dir() {
+                Entry::Dir { mode: m.mode() }
+            } else if m.is_symlink() {
+                let Ok(to) = fs::read_link(&path) else {
+                    continue;
+                };
+                let Some(to) = to.to_str() else { continue };
+                Entry::Link { to: to.into() }
+            } else if let Some(e) = kept.remove(rel) {
+                saved.files += 1;
+                e
+            } else {
+                // Gone, or closed to us: left out, rather than failing everything else's save.
+                let Ok(f) = fs::File::open(&path) else {
+                    continue;
+                };
+                let parts = packer.add(f)?;
+                saved.files += 1;
+                saved.changed += 1;
+                Entry::File {
+                    mode: m.mode(),
+                    mtime: mtime(m),
+                    // As it was before reading: a write since shows as a change next time.
+                    ctime: ctime(m),
+                    size: m.len(),
+                    parts,
+                }
+            };
+            shape_changed |= match (&e, self.last.entries.get(rel)) {
+                (Entry::Dir { mode: a }, Some(Entry::Dir { mode: b })) => a != b,
+                (Entry::Link { to: a }, Some(Entry::Link { to: b })) => a != b,
+                (Entry::File { .. }, Some(Entry::File { .. })) => false,
+                _ => true,
+            };
+            next.entries.insert(rel.clone(), e);
+        }
+        if saved.changed == 0 && !shape_changed && self.last.version == VERSION {
+            return Ok(saved);
+        }
+        packer.flush()?;
+        saved.sent = packer.sent;
+        next.packs = packer.done;
+        for e in next.entries.values() {
+            if let Entry::File { parts, .. } = e {
+                for p in parts {
+                    if let Some(size) = self.last.packs.get(&p.pack) {
+                        next.packs.insert(p.pack.clone(), *size);
+                    }
+                }
+            }
+        }
+        let z = compress(&serde_json::to_vec(&next).map_err(|e| e.to_string())?)?;
+        self.store.put(MANIFEST, &z)?;
+        saved.sent += z.len();
+        // The new manifest stands: what only the old one used can go. One left behind is only
+        // storage.
+        for old in self.last.packs.keys() {
+            if !next.packs.contains_key(old) {
+                let _ = self.store.delete(old);
+            }
+        }
+        self.last = next;
+        Ok(saved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Fake {
+        objects: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+        /// Refuse the manifest: a container that dies mid-save.
+        dies: Arc<Mutex<bool>>,
+    }
+
+    impl Store for Fake {
+        fn get(&self, name: &str) -> Res<Option<Vec<u8>>> {
+            Ok(self.objects.lock().unwrap().get(name).cloned())
+        }
+        fn put(&self, name: &str, bytes: &[u8]) -> Res<()> {
+            if name == MANIFEST && *self.dies.lock().unwrap() {
+                return Err("died".into());
+            }
+            self.objects
+                .lock()
+                .unwrap()
+                .insert(name.into(), bytes.into());
+            Ok(())
+        }
+        fn delete(&self, name: &str) -> Res<()> {
+            self.objects.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "githostd-memory-{name}-{}",
+            crate::util::hex(&crate::util::rand_bytes::<6>())
+        ));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn mem(root: &Path, store: &Fake) -> Memory {
+        Memory::new(root, vec![root.join("cache")], Box::new(store.clone()))
+    }
+
+    #[test]
+    fn a_new_disk_gets_back_files_links_modes_and_times() {
+        let (a, b, store) = (dir("a"), dir("b"), Fake::default());
+        fs::create_dir_all(a.join("work/closed")).unwrap();
+        fs::create_dir_all(a.join("cache")).unwrap();
+        fs::write(a.join("cache/big"), b"made again").unwrap();
+        fs::write(a.join("work/run.sh"), b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(a.join("work/run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(a.join("work/closed/read-only"), b"x").unwrap();
+        fs::write(a.join("work/empty"), b"").unwrap();
+        std::os::unix::fs::symlink("run.sh", a.join("work/link")).unwrap();
+        // Larger than two packs, so it spans three.
+        let big: Vec<u8> = (0..PACK * 2 + 77).map(|i| (i * 7 % 251) as u8).collect();
+        fs::write(a.join("work/big"), &big).unwrap();
+        let then = SystemTime::UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+        fs::File::options()
+            .write(true)
+            .open(a.join("work/run.sh"))
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        fs::set_permissions(a.join("work/closed"), fs::Permissions::from_mode(0o555)).unwrap();
+
+        assert!(!mem(&a, &store).restore().unwrap(), "a new agent");
+        let s = mem(&a, &store).save().unwrap();
+        assert_eq!((s.files, s.changed), (4, 4));
+
+        let mut m = mem(&b, &store);
+        assert!(m.restore().unwrap());
+        assert_eq!(fs::read(b.join("work/big")).unwrap(), big);
+        assert_eq!(fs::read(b.join("work/empty")).unwrap(), b"");
+        assert_eq!(fs::read(b.join("work/closed/read-only")).unwrap(), b"x");
+        assert_eq!(
+            fs::read_link(b.join("work/link")).unwrap(),
+            Path::new("run.sh")
+        );
+        let meta = fs::metadata(b.join("work/run.sh")).unwrap();
+        assert_eq!(meta.mode() & 0o777, 0o755);
+        assert_eq!(meta.modified().unwrap(), then);
+        assert_eq!(
+            fs::metadata(b.join("work/closed")).unwrap().mode() & 0o777,
+            0o555
+        );
+        assert!(!b.join("cache").exists(), "skipped");
+        // What was just put back isn't sent again.
+        assert_eq!(m.save().unwrap().sent, 0);
+        for d in [a, b] {
+            let _ = fs::set_permissions(d.join("work/closed"), fs::Permissions::from_mode(0o755));
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn a_save_sends_only_what_changed_and_lets_old_bytes_go() {
+        let (a, b, store) = (dir("a"), dir("b"), Fake::default());
+        let noise = crate::util::rand_bytes::<200_000>();
+        fs::write(a.join("large"), noise).unwrap();
+        fs::write(a.join("log"), b"one\n").unwrap();
+        let mut m = mem(&a, &store);
+        assert!(m.save().unwrap().sent > 200_000);
+        for i in 0..20 {
+            fs::write(a.join("log"), format!("{i}\n").repeat(i + 2)).unwrap();
+            let s = m.save().unwrap();
+            assert_eq!(s.changed, 1);
+            assert!(s.sent < 2_000, "{s:?}");
+        }
+        // The first pack, the latest log's and the manifest: the logs between are gone.
+        assert_eq!(store.objects.lock().unwrap().len(), 3);
+        fs::remove_file(a.join("large")).unwrap();
+        m.save().unwrap();
+        assert_eq!(store.objects.lock().unwrap().len(), 2);
+        mem(&b, &store).restore().unwrap();
+        assert!(!b.join("large").exists());
+        assert_eq!(
+            fs::read_to_string(b.join("log")).unwrap(),
+            "19\n".repeat(21)
+        );
+        let _ = fs::remove_dir_all(a);
+        let _ = fs::remove_dir_all(b);
+    }
+
+    #[test]
+    fn dying_mid_save_leaves_the_save_before_it() {
+        let (a, b, store) = (dir("a"), dir("b"), Fake::default());
+        fs::write(a.join("note"), b"first").unwrap();
+        let mut m = mem(&a, &store);
+        m.save().unwrap();
+        *store.dies.lock().unwrap() = true;
+        fs::write(a.join("note"), b"second!").unwrap();
+        assert!(m.save().is_err());
+        mem(&b, &store).restore().unwrap();
+        assert_eq!(fs::read(b.join("note")).unwrap(), b"first");
+        // The same process, alive after all, saves it next time.
+        *store.dies.lock().unwrap() = false;
+        m.save().unwrap();
+        mem(&b, &store).restore().unwrap();
+        assert_eq!(fs::read(b.join("note")).unwrap(), b"second!");
+        let _ = fs::remove_dir_all(a);
+        let _ = fs::remove_dir_all(b);
+    }
+
+    #[test]
+    fn a_memory_that_cant_be_read_is_an_error_never_a_new_agent() {
+        let (a, store) = (dir("a"), Fake::default());
+        fs::write(a.join("note"), b"kept").unwrap();
+        mem(&a, &store).save().unwrap();
+        let pack = store
+            .objects
+            .lock()
+            .unwrap()
+            .keys()
+            .find(|k| k.starts_with("pack-"))
+            .unwrap()
+            .clone();
+        store.objects.lock().unwrap().remove(&pack);
+        assert!(mem(&a, &store).restore().unwrap_err().contains("missing"));
+        store.put(MANIFEST, b"not a manifest").unwrap();
+        assert!(mem(&a, &store).restore().is_err());
+        assert!(under(&a, "../out").is_err() && under(&a, "/etc/x").is_err());
+        let _ = fs::remove_dir_all(a);
+    }
+}

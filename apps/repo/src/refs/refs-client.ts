@@ -8,7 +8,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
-import { queryString as query } from "../client-url.ts";
+import { queryString as query, skipOf } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -29,9 +29,25 @@ async function listRefs(
           prefix: q.prefix,
           after: q.after === "" ? null : q.after,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Repo.Page<Refs.Val>>();
+}
+
+/**
+ * `GET /refs?leads=`: the branches and tags whose name `path` starts with, whole segments only: how
+ * `docs/folding/README.md` is told to be README.md on docs/folding. One call, however many refs.
+ */
+async function refsLeading(
+  access: CollabAccess,
+  repoId: number,
+  path: string,
+): Promise<readonly Refs.Val[]> {
+  const page = await (
+    await callRepo(access, repoId, "GET", "/refs" + query({ leads: path }))
+  ).json<Repo.Page<Refs.Val>>();
+  return page.items;
 }
 
 /**
@@ -95,11 +111,19 @@ async function refCounts(
 async function logAfter(
   access: CollabAccess,
   repoId: number,
-  after: number,
-  limit: number,
+  q: {
+    readonly after: number;
+    readonly limit: number;
+    readonly skip?: number | undefined;
+  },
 ): Promise<Repo.Page<Repo.RefUpdate>> {
   return (
-    await callRepo(access, repoId, "GET", "/log" + query({ after, limit }))
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/log" + query({ after: q.after, limit: q.limit, skip: skipOf(q) }),
+    )
   ).json<Repo.Page<Repo.RefUpdate>>();
 }
 
@@ -118,7 +142,12 @@ async function logBefore(
       repoId,
       "GET",
       "/log" +
-        query({ before: q.before ?? null, limit: q.limit, ref: q.ref ?? null }),
+        query({
+          before: q.before ?? null,
+          limit: q.limit,
+          skip: skipOf(q),
+          ref: q.ref ?? null,
+        }),
     )
   ).json<Repo.Page<Repo.RefUpdate>>();
 }
@@ -139,7 +168,12 @@ async function listKept(
       repoId,
       "GET",
       "/refs/kept" +
-        query({ ref: q.ref ?? null, before: q.before ?? null, limit: q.limit }),
+        query({
+          ref: q.ref ?? null,
+          before: q.before ?? null,
+          limit: q.limit,
+          skip: skipOf(q),
+        }),
     )
   ).json<Repo.Page<Refs.KeptVal>>();
 }
@@ -176,7 +210,12 @@ async function listDeleted(
       repoId,
       "GET",
       "/refs/kept" +
-        query({ deleted: 1, before: q.before ?? null, limit: q.limit }),
+        query({
+          deleted: 1,
+          before: q.before ?? null,
+          limit: q.limit,
+          skip: skipOf(q),
+        }),
     )
   ).json<Repo.Page<Refs.KeptVal>>();
 }
@@ -246,18 +285,21 @@ interface KeptParams {
   readonly ref?: string | undefined;
   readonly before?: number | undefined;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** listDeleted's page: below seq `before` (a previous page's `next`), its size. */
 interface DeletedParams {
   readonly before?: number | undefined;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** logBefore's page: a seq to continue below (a previous page's `next`), its size, one ref's only. */
 interface LogBeforeParams {
   readonly before?: number | undefined;
   readonly limit: number;
+  readonly skip?: number | undefined;
   readonly ref?: string | undefined;
 }
 
@@ -322,6 +364,7 @@ export {
   listKept,
   listKeptRemovals,
   listRefs as list,
+  refsLeading as leading,
   logAfter,
   logBefore,
   refCounts as counts,

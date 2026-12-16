@@ -4,6 +4,7 @@
 // aspect says why in WAITING.
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
+import { CLAUDE_FIXTURES } from "../fixtures/claude.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
@@ -48,6 +49,11 @@ const PORTED = new Set([
   "POST /tokens",
   "POST /tokens/full",
   "DELETE /credentials",
+  "PUT /tokens/end",
+  "GET /tokens/ending",
+  "PUT /tokens/ending",
+  "DELETE /tokens/ending/:id",
+  "POST /tokens/ending",
   "GET /tokens/:tokenId/agents",
   "POST /tokens/:tokenId/agents",
   "GET /tokens/:tokenId/runners",
@@ -112,6 +118,7 @@ const PORTED = new Set([
   "PUT /transcripts/:session",
   "POST /transcripts/:session",
   "GET /budget",
+  "GET /budget/spare",
   "PUT /budget/children/:id",
   "POST /budget/fund",
   "POST /budget/ask",
@@ -125,8 +132,16 @@ const PORTED = new Set([
   "GET /runners",
   "GET /runners/:id",
   "PUT /runners/:id/capacity",
+  "GET /runners/:id/allowed",
+  "PUT /runners/:id/allowed/:accountId",
+  "DELETE /runners/:id/allowed/:accountId",
   "DELETE /runners/:id",
   "POST /runner/verify",
+  "POST /runner/container",
+  "PUT /claude-key",
+  "GET /claude-key",
+  "DELETE /claude-key",
+  "POST /claude/spend",
   "POST /runners/pick",
   "POST /connector/codes",
   "POST /connector/token",
@@ -237,6 +252,9 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
   "a person sizes their runner": personsRunner,
   "a capacity past 64 is refused": personsRunner,
   "a person removes their runner": personsRunner,
+  "a person lets their agent start agents on their computer": personsRunner,
+  "a person reads who may start agents on their computer": personsRunner,
+  "a person takes someone off their computer's list": personsRunner,
   "the owner's one runner is picked, though it hasn't been seen": personsRunner,
   "an agent's person owner starts its session": personsRunner,
   "an agent tells its owner its compact state": personsRunner,
@@ -316,6 +334,7 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
 const FIXTURES: readonly AnyFixture[] = [
   ...Object.values(ACCOUNT_FIXTURES),
   ...Object.values(CREDENTIAL_FIXTURES),
+  ...Object.values(CLAUDE_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),
   ...Object.values(RUNNER_FIXTURES),

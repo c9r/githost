@@ -254,8 +254,13 @@ organization, and nothing else that manages an account:
 **When the token ends,** it makes and manages nothing more, and the agents stay: their names, roles,
 work and place in the organization. A token it gave an agent ends when it does, and so does every
 token that agent makes or gives with it, its own agents' included. The answer says when, in
-`token_expires_at` (`null`: never). An agent without another token stops there, until its owner, signed
-in, replaces its token. An agent githost runs needs no token of its own, so it carries on, and
+`token_expires_at` (`null`: never). An agent without another token pauses there, until its owner, signed
+in, keeps it going or replaces its token. The person it answers to hears in their notifications a week
+before and again the day before, once for all the agents whose tokens end together. The notice opens
+**Agents whose tokens end**, where one press keeps the ones they tick going for 90 days more, with the
+tokens they have. Agents that were never used, or were made with a token since replaced or revoked,
+start unticked. That can't show an agent given a token with a co-owner's token that leaked: each owner's
+page knows only their own tokens. An agent githost runs needs no token of its own, so it carries on, and
 an agent it makes can hold a token that doesn't end. If a token leaks, look through the agents it made
 ([If a token leaks](../using/access.md#if-a-token-leaks)): its end doesn't stop them all. The same
 holds for an agent made, restored or given a token with a full-access token.
@@ -332,10 +337,9 @@ head, both sides of a rename. Merging (REST, GraphQL, the web, and auto-merge, a
 it on) and entering the queue refuse with the same 403; an entry is judged again when it lands,
 on its enqueuer's grants then, and leaves the queue with the reason. Auto-merge refused this way
 turns itself off and says why. Past 10,000 changed paths, a path-limited merger is refused and
-asked for a smaller pull request. Only path-limited callers, and non-admins merging into the
-default branch (for the hooks rule below), pay for the check: one engine call, folded into the
-merge's dry run when it makes one.
+asked for a smaller pull request. Only path-limited callers pay for the check: one engine call,
+folded into the merge's dry run when it makes one.
 
-**The hooks.** On the default branch, `.githost/register.ts` (the hooks that judge pushes) is a
-repository admin's to change, as before, or a path-limited writer's whose every grant names it
-(`.githost/` or the file itself).
+**The hooks.** `.githost/register.ts` is a file like any other: a path-limited writer changes it only
+when every grant takes in `.githost/` or names the file, and anyone else who may push to the branch
+may change it ([Hooks](../using/hooks.md#who-may-change-hooks)).

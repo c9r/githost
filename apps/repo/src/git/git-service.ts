@@ -261,7 +261,6 @@ async function postReceive(
       refused: s.refused,
       bypass: s.bypass,
       scopes: s.scopes,
-      hooksRule: s.hooksRule,
       admin: s.admin,
       choosesDefault: s.choosesDefault,
       act: s.act,
@@ -274,7 +273,18 @@ async function postReceive(
       propose: proposeOptions(head.options.pushOptions),
     })
   ).json<{ report: Report }>();
-  return answer([line({ report: inOrder(head.commands, committed.report) })]);
+  const report = inOrder(head.commands, committed.report);
+  return answer([
+    line({
+      report:
+        s.notice === undefined
+          ? report
+          : {
+              ...report,
+              messages: [...(report.messages ?? []), "githost: " + s.notice],
+            },
+    }),
+  ]);
 }
 
 /**
@@ -327,7 +337,6 @@ async function judgePush(
     updates: s.engine.commands,
     pusher: h.pusher,
     admin: h.admin,
-    hooksGranted: h.hooksGranted,
     skip: h.skip,
     registering: h.registering,
   });
@@ -455,14 +464,28 @@ function changedOf(t: TipPaths): Refs.Changed | null {
   };
 }
 
-/** The report's refs in the order the client sent its commands. */
+/**
+ * The report's refs in the order the client sent its commands, and the codes of its refusals as one
+ * more line: what a program reads, as REST's `code` is, where git shows a person the words.
+ */
 function inOrder(commands: readonly Command[], report: Report): Report {
+  const codes = new Set(
+    report.refs.flatMap((r) =>
+      "code" in r && r.code !== undefined ? [r.code] : [],
+    ),
+  );
+  const messages = [
+    ...(report.messages ?? []),
+    ...(codes.size === 0
+      ? []
+      : ["githost: refusal code: " + [...codes].sort().join(", ")]),
+  ];
   const at = new Map(commands.map((c, i) => [c.ref, i]));
   const rank = (ref: string): number => at.get(ref) ?? commands.length;
   return {
     unpack: report.unpack,
     refs: [...report.refs].sort((a, b) => rank(a.ref) - rank(b.ref)),
-    ...(report.messages === undefined ? {} : { messages: report.messages }),
+    ...(messages.length === 0 ? {} : { messages }),
     ...(report.link === undefined ? {} : { link: report.link }),
     ...(report.links === undefined ? {} : { links: report.links }),
   };

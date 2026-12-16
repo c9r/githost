@@ -34,7 +34,7 @@ const error = JOIN_ERRORS[q.get("error") ?? ""] ?? null;
         class="mono"
         required
         maxlength="39"
-        pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,38}"
+        pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*"
         value={login}
         autocomplete="username"
         spellcheck="false"
@@ -43,7 +43,7 @@ const error = JOIN_ERRORS[q.get("error") ?? ""] ?? null;
         aria-describedby={`login-hint${error ? " username-error" : ""}`}
         aria-invalid={error ? "true" : undefined}
       />
-      <span class="hint" id="login-hint">Letters, digits, dots, hyphens and underscores; up to 39.</span>
+      <span class="hint" id="login-hint">Letters, digits and single hyphens, starting and ending with a letter or digit; up to 39.</span>
     </div>
     <Button variant="primary" type="submit" size="lg" block>Create account</Button>
     {claim && <p class="hint">Next, you'll confirm claiming this instance.</p>}

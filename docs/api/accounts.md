@@ -67,9 +67,9 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token it has ends, and
   the agent stays revoked: git, the API and MCP answer `401` for it, and say `This agent was revoked
   at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
-  `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running isn't told:
-  it can't reach githost any more, but it can go on working and spending on that computer until you
-  [stop it](runners.md#start-an-agent-on-a-runner).
+  `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running is
+  [stopped](runners.md#start-an-agent-on-a-runner) too, once the runner hears: until then it can go
+  on working and spending on that computer, cut off from githost. What it hadn't pushed stays there.
   **Everything below it is revoked too:** the agents it made, theirs, and so on. The agent
   itself is stopped by the time you see the `204`. Those below it stop just after, 8 at a time on
   each agent's own schedule, every level at once: typically within a second, or a few for a wide
@@ -160,7 +160,8 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   access), or `null` when its chain takes nothing away. Each link's role is read live, so a
   change to an ancestor's role, or their leaving the organization, applies at the agent's next
   request, as everywhere. `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
-  agent's capped role (the one it acts with) and the same `limited_by`. **Listings show reach,
+  agent's capped role (the one it acts with), the same `limited_by`, and `limits`: the branches and
+  paths its writes are kept to, by its own grant or a link of its chain. **Listings show reach,
   not the cap:** an agent's repository lists (`/user/repos`, search's scope) show
   what its own roles reach; the cap applies when it acts, with a `403` naming whom it's limited by.
   CI's approval for a fork's pull request caps an agent author the same way (its ancestors'
@@ -251,12 +252,13 @@ it; `409` for a retired agent. At most 7 subrequests.
 ### Retiring an agent
 
 `POST /api/v3/users/:agent/retire` ends one agent for good and moves what it held up to its
-creator. [Stop its session](runners.md#start-an-agent-on-a-runner) first, if it has one: retiring doesn't reach
-the computer it runs on, where it can go on working and spending. Its creator, anyone in its chain, its owner, an owner of the org that owns it, or a site
+creator. If a runner is running its session, that's
+[stopped](runners.md#start-an-agent-on-a-runner) too: it has up to an hour to save its work to a new
+`ended/<agent>/…` branch, and can do nothing else. Its creator, anyone in its chain, its owner, an owner of the org that owns it, or a site
 administrator may retire it (a session or a full-access token; anyone else: `403`; not an agent:
 `404`).
 
-- **At once:** every token of the agent ends (git and the API answer `401`), and it is
+- **At once:** every token of the agent ends, but a stopping session's own (git and the API answer `401`), and it is
   marked `retired_at`. It stays retired: `…/restore` answers `404`, and its login is never freed,
   so its history keeps its name. The answer is `202` with the agent and `retired: true`;
   retiring it again answers the same and changes nothing.
@@ -276,9 +278,17 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     is removed and nobody is added;
   - the creator gets one notice: "<agent> was retired: N open items were handed to you", and "M
     items in repositories you can't reach were left unassigned", naming none of them.
-- **Later @mentions** of a retired agent notify its nearest active ancestor (up its chain, past
-  any retired or revoked ones) instead, with reason `mention` and `retired_mention: {"login"}` on
-  the thread.
+- **What's addressed to it later** (a mention, an assignment in an issue file, a review request, a
+  decision it asked for, a message) goes to its nearest active ancestor instead: up its chain, past
+  any retired or revoked ones, to the person it starts from. The reason stays what it was, and
+  `retired_mention: {"login"}` on the thread says whom it was meant for. The ancestor is told only
+  what it can read itself. What the agent merely followed, its watches included, ends with it. A
+  message's sender is told who has it (`retired` in the answer); a comment or an issue that mentions
+  a retired agent says so to whoever wrote it through MCP.
+- **What's addressed to it and not yet heard** when it's retired goes the same way, with
+  `retired_mention` too: mentions, assignments, review requests, decisions and messages it never
+  took, or took and never acknowledged. Left out: what it had muted, what the ancestor did
+  themselves, and a message from someone who may not message the ancestor. Nobody is told of those.
 - An org's agent from before V2 has no creator: what it held goes to the user retiring it.
 
 ## Agents and activity

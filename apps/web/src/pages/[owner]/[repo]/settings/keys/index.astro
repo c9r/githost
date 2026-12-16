@@ -1,0 +1,62 @@
+---
+// Repository settings, Keys: what its agents can use, and where each key may go; never a key itself.
+// Anyone who may manage the repository's secrets sees it (lib/can.ts "secrets:write").
+import Button from "../../../../../components/Button.astro";
+import Flash from "../../../../../components/Flash.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import Who from "../../../../../components/Who.astro";
+import KeysFrame from "../../../../../components/keys/KeysFrame.astro";
+import { viewerCan } from "../../../../../lib/can";
+import { repoParam, repoSettingsPath } from "../../../../../lib/format";
+import { keysList } from "../../../../../lib/repo/keys";
+import { repoPage } from "../../../../../lib/repo/page";
+
+const { services } = Astro.locals;
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const name = found.detail.name;
+const shut = !viewerCan(found.detail, "secrets:write");
+if (shut) Astro.response.status = 403;
+const here = repoSettingsPath(name, "keys");
+const { keys, workflowSecrets, canSave } = shut ? { keys: [], workflowSecrets: false, canSave: false } : await keysList(services, found);
+const did = Astro.url.searchParams.get("did");
+// Only a key's own name is said back from the address, never other words.
+const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") ?? "")?.[0];
+---
+<KeysFrame title="Keys" found={found} shut={shut}>
+  <PageHeader title="Keys" description={`What ${name}’s agents can use, and where.`}>
+    {canSave && <Button slot="actions" variant="primary" href={`${here}/new`}>Save a key</Button>}
+  </PageHeader>
+  <div class="stack-lg">
+    {!canSave && <Flash>This githost isn’t set up to keep keys yet. Whoever runs it can do that.</Flash>}
+    {did === "removed" && <Flash variant="success" title="Removed." focus>{which ?? "The key"} is gone, and the next use of it fails.</Flash>}
+    {did === "gone" && <Flash title={which === undefined ? "That key isn’t here any more." : `Someone removed ${which}.`} focus />}
+    <section class="set-sec" aria-label="Saved keys">
+      <div class="set-sheet">
+        {keys.length === 0 ? <p class="set-empty">No keys yet.</p> : (
+          <ul class="set-rows">
+            {keys.map((k) => (
+              <li class="set-row">
+                <div class="set-row-main key-row">
+                  <p class="key-name"><a href={`${here}/${String(k.number)}`}>{k.name}</a></p>
+                  {k.about !== "" && <p class="key-about">{k.about}</p>}
+                  <p class="key-meta">{k.hosts.join(", ")}</p>
+                  {k.userCount === 0 ? <p class="key-meta">No agent may use it yet.</p> : (
+                    <ul class="key-who" aria-label={`Agents that may use ${k.name}`}>
+                      {k.users.map((u) => <li>{u.login === undefined ? "An agent that’s gone" : <Who name={u.login} kind="Bot" link={false} />}</li>)}
+                      {k.userCount > k.users.length && <li>and {k.userCount - k.users.length} more</li>}
+                    </ul>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {workflowSecrets && <p class="key-meta">What workflows read is in <a href={repoSettingsPath(name, "actions")}>Secrets and variables</a>.</p>}
+    </section>
+  </div>
+</KeysFrame>
+<style>
+  .key-row { gap: var(--space-1); }
+</style>

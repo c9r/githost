@@ -6,7 +6,7 @@
 import type * as Acts from "../acts/acts.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { gitIdentity } from "@githost/lib/git-identity";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, type RefusalCode } from "@githost/lib/http-error";
 import { hold, release } from "../commits/commits-ops.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import {
@@ -25,6 +25,7 @@ import { leafOf } from "../pushhooks/pushhooks-write.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { can } from "../repo/can.ts";
+import { overLimit } from "../repo/over-limit.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Objects from "./objects.ts";
 import { MAX_UNUSED_BYTES, MAX_UNUSED_OBJECTS } from "./objects.ts";
@@ -137,7 +138,7 @@ async function make(
     bytes: Math.max(MIN_RESERVE, bytes),
     use: "push",
   });
-  if (!held.ok) fail(403, "over-limit", held.message);
+  if (!held.ok) throw overLimit(held);
   let receive: PacksSql.Receive | undefined;
   try {
     for (let attempt = 0; attempt < TRIES; attempt++) {
@@ -279,15 +280,25 @@ async function point(
     if (old === oid) return { ref, oid, kind };
     if (old !== undefined && !req.force && forward !== true)
       invalid("Update is not a fast forward");
-    const error = await push(access, { ref, old: old ?? ZERO_OID, new: oid });
-    if (error === null) return { ref, oid, kind };
+    const refusal = await push(access, {
+      ref,
+      old: old ?? ZERO_OID,
+      new: oid,
+    });
+    if (refusal === null) return { ref, oid, kind };
+    const { error, code } = refusal;
     reason = error;
     // Only what a fresh look can change is tried again.
     if (
       !error.includes(PUSH_AGAIN) &&
       (RefsSql.select(sql, ref)?.oid ?? ZERO_OID) === (old ?? ZERO_OID)
     )
-      invalid(error);
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: error,
+        code,
+      });
   }
   return fail(409, "conflict", reason + "; try again");
 }
@@ -296,7 +307,7 @@ async function point(
 async function push(
   access: Repo.ContextAccess,
   command: { ref: string; old: Repo.Oid; new: Repo.Oid },
-): Promise<string | null> {
+): Promise<Refusal | null> {
   const { context } = access;
   const commands = [command];
   const opened = await openReceive(access, {
@@ -305,7 +316,8 @@ async function push(
     declared: EMPTY_PACK_BYTES,
     hooksOption: null,
   });
-  if ("refused" in opened) return fail(403, "over-limit", opened.message);
+  if ("overLimit" in opened) throw overLimit(opened.overLimit);
+  if ("refused" in opened) return fail(403, "forbidden", opened.message);
   if ("report" in opened) return refusalIn(opened.report);
   const s = opened.started;
   const answer = await context.ports.engine.receiveNothing(s.engine);
@@ -318,7 +330,6 @@ async function push(
       refused: s.refused,
       bypass: s.bypass,
       scopes: s.scopes,
-      hooksRule: s.hooksRule,
       admin: s.admin,
       choosesDefault: s.choosesDefault,
       countsAs: s.countsAs,
@@ -331,12 +342,22 @@ async function push(
   );
 }
 
+interface Refusal {
+  readonly error: string;
+  readonly code?: RefusalCode | undefined;
+}
+
 /** The one ref's refusal, with what its hooks said, or null. */
-function refusalIn(report: ReturnType<typeof applyReceive>): string | null {
+function refusalIn(report: ReturnType<typeof applyReceive>): Refusal | null {
   const [one] = report.refs;
   if (one === undefined || !("error" in one)) return null;
-  if (report.unpack !== "ok") return report.unpack;
-  return [one.error, ...(report.messages ?? [])].join("\n");
+  return {
+    error:
+      report.unpack === "ok"
+        ? [one.error, ...(report.messages ?? [])].join("\n")
+        : report.unpack,
+    code: one.code,
+  };
 }
 
 export { make, point };
