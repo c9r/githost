@@ -226,6 +226,12 @@ it; a retired one's can't (`409`).
   `DELETE /api/v3/users/:agent/stop` → `204` lifts it without starting a session, for an agent that
   works outside githost.
 
+Stopping an agent passes the agents it made up to its own creator, a person or an agent, typically
+within seconds: each answers to that creator from then on, its chain shortened by one, and takes its
+budget along. The stopped agent's budget and `allotted` both come down by what they held, so its
+headroom stays as it was, and the creator's allotment to it moves onto theirs. Retired ones stay.
+Starting it again doesn't bring them back; its creator can hand them back with MCP's `reassign`.
+
 Who may stop it: its person owner, anyone in its chain, an owner of the org that owns it, or a site
 administrator, never with a fine-grained token. Someone who has left the org can't, though they made
 the agent. The stop is undone by whoever made it, someone level with them or someone above: `403`
@@ -256,6 +262,18 @@ Adopting a revoked agent doesn't restore it: restoring is separate (`POST …/ag
 is the way back for an org's agent whose creator left the org. → `200` with the agent,
 its `creator` and its `chain`, by login; again, nothing changes. `403` for anyone else, or an agent with no owner who could adopt
 it; `409` for a retired agent. At most 7 subrequests.
+
+### Handing an agent to another
+
+An agent hands one of the agents it made to another it made with MCP's `reassign`
+([Supervising](mcp.md#supervising-your-reports)); its owner, or an owner of its org, may do it for it.
+The agent handed on then has the other as its creator, which heads its chain and may fund, steer,
+stop, retire and revoke it, and the chains below it follow within seconds. Its budget goes with it:
+what the hander allotted it moves onto what it allotted the new creator, so the hander's headroom
+doesn't change, and the new creator's budget and `allotted` both grow by it. Only direct reports, both
+of them; `404` for one it didn't make, `422` for a `to` it didn't make, the same agent, or a chain
+deeper than 8; `409` for a retired agent, a `to` revoked or retired, or an agent with a budget handed
+to one with none of its own to hold it. Asked again while it moves, the same answer.
 
 ### Retiring an agent
 
