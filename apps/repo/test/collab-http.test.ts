@@ -21,7 +21,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -975,7 +975,7 @@ describe("an API client's reads over HTTP", () => {
     await runInDurableObject(stub, (instance: RepoDomain) => {
       const context = instance.context;
       if (context === undefined) throw new Error("no context");
-      ProtectionSql.put(
+      Rules.put(
         context.sql,
         "main",
         {
@@ -1264,7 +1264,7 @@ describe("merge over HTTP", () => {
     await runInDurableObject(stub, (instance: RepoDomain) => {
       const context = instance.context;
       if (context === undefined) throw new Error("no context");
-      ProtectionSql.put(
+      Rules.put(
         context.sql,
         "main",
         {
@@ -2113,7 +2113,7 @@ describe("a pull's new base", () => {
     await push("feature/one", ZERO, S);
     await push("feature/two", ZERO, B);
     await sql((db) => {
-      ProtectionSql.put(
+      Rules.put(
         db,
         "main",
         {

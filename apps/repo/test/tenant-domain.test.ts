@@ -20,6 +20,7 @@ import * as QueueOps from "@githost/lib/queue-ops";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
@@ -1381,8 +1382,12 @@ describe("agents' grants", () => {
       version: 7,
       grant: narrower,
       stopped: null,
+      resumedAt: null,
+      retiredAt: null,
     });
   });
+
+  const ANY_NUMBER: unknown = expect.any(Number);
 
   it("keeps an agent's stop with its grant until it's started again; one it can't read refuses the agent", async () => {
     const t = tenantName("person");
@@ -1390,13 +1395,29 @@ describe("agents' grants", () => {
     const stream = { kind: "account" as const, id: A.agent };
     await deliver(t, stream, [grantEvent(3, A.agent, 7, null, stopped)]);
     const held = { accountId: A.agent, grant: null };
-    expect(await grants(t, A.agent)).toEqual({ ...held, version: 7, stopped });
-    await deliver(t, stream, [grantEvent(4, A.agent, 8, null)]);
     expect(await grants(t, A.agent)).toEqual({
+      ...held,
+      version: 7,
+      stopped,
+      resumedAt: null,
+      retiredAt: null,
+    });
+    const before = Date.now();
+    await deliver(t, stream, [grantEvent(4, A.agent, 8, null)]);
+    const again: unknown = await grants(t, A.agent);
+    expect(again).toEqual({
       ...held,
       version: 8,
       stopped: null,
+      resumedAt: ANY_NUMBER,
+      retiredAt: null,
     });
+    // When it began again, which stays as it is while the grant changes otherwise.
+    const resumedAt: unknown =
+      typeof again === "object" && again !== null
+        ? Reflect.get(again, "resumedAt")
+        : undefined;
+    expect(resumedAt).toBeGreaterThanOrEqual(before);
     const raw = (event: object): Promise<unknown> =>
       ok(t, "POST", "/replication/deliver", auth("replication"), {
         stream,
@@ -1410,6 +1431,8 @@ describe("agents' grants", () => {
       ...held,
       version: 9,
       stopped: null,
+      resumedAt,
+      retiredAt: null,
     });
     expect(
       await raw({
@@ -1427,6 +1450,55 @@ describe("agents' grants", () => {
         )
       ).status,
     ).toBe(404);
+  });
+
+  it("keeps when an agent was retired, unless it was cut off already", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "account" as const, id: A.agent };
+    const retired = (seq: number) => ({
+      type: "account/retired" as const,
+      seq,
+      at: 0,
+      accountId: A.agent,
+    });
+    const none = { ...AGENT_GRANT, repos: [] };
+    const before = Date.now();
+    // Its session runs on to save its work: stopped, then with a grant that allows nothing.
+    await deliver(t, stream, [
+      grantEvent(3, A.agent, 7, null),
+      retired(4),
+      grantEvent(5, A.agent, 8, null, { at: 5, by: "mona" }),
+      grantEvent(6, A.agent, 9, none),
+    ]);
+    const held: unknown = await grants(t, A.agent);
+    expect(held).toMatchObject({ version: 9, retiredAt: ANY_NUMBER });
+    expect(
+      typeof held === "object" && held !== null
+        ? Reflect.get(held, "retiredAt")
+        : undefined,
+    ).toBeGreaterThanOrEqual(before);
+    // Revoked after: what it was left to finish is cut off.
+    await deliver(t, stream, [
+      { type: "account/revoked", seq: 7, at: 0, accountId: A.agent },
+      grantEvent(8, A.agent, 10, none),
+    ]);
+    expect(await grants(t, A.agent)).toMatchObject({
+      version: 10,
+      retiredAt: null,
+    });
+  });
+
+  it("keeps a stopped agent's runs cut off when it's retired", async () => {
+    const t = tenantName("person");
+    await deliver(t, { kind: "account", id: A.agent }, [
+      grantEvent(3, A.agent, 7, null, { at: 5, by: "mona" }),
+      { type: "account/retired", seq: 4, at: 0, accountId: A.agent },
+      grantEvent(5, A.agent, 8, { ...AGENT_GRANT, repos: [] }),
+    ]);
+    expect(await grants(t, A.agent)).toMatchObject({
+      version: 8,
+      retiredAt: null,
+    });
   });
 
   it("holds an agent to its own grant on a repository it administers", async () => {
@@ -1550,6 +1622,9 @@ describe("agents' grants", () => {
       version: seq + 10,
       grant: AGENT_GRANT,
       stopped: null,
+      // It could do nothing until this one arrived.
+      resumedAt: ANY_NUMBER,
+      retiredAt: null,
     });
   });
 

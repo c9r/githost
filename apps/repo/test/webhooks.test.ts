@@ -17,6 +17,8 @@ import type {
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import { hubSignature } from "@githost/github-shapes/webhooks";
+import * as AuditSql from "@githost/lib/audit-sql";
+import { applyAspectMigrations } from "@githost/lib/migrate";
 import type { Principal, Sub } from "@githost/lib/claims";
 import * as RecordEvent from "../src/events/record.ts";
 import { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -622,6 +624,69 @@ describe("a hook's fields (G-500..G-507)", () => {
     expect((await as(stub, OWNER, "DELETE", path)).status).toBe(204);
     expect((await as(stub, OWNER, "GET", path)).status).toBe(404);
     expect((await as(stub, OWNER, "DELETE", path)).status).toBe(404);
+  });
+
+  it("writes who sent what where in the audit log, never a path or a secret", async () => {
+    const { stub } = await repository();
+    const id = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    const path = "/webhooks/" + String(id);
+    const url = "https://hooks.example.com/another-path";
+    await as(stub, OWNER, "PATCH", path, { url, secret: SECRET });
+    await as(stub, OWNER, "DELETE", path);
+    const entries = await inObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 10)
+          .map((r) => r.entry)
+          .filter((e) => e.what === "webhook"),
+    );
+    const made = {
+      webhookId: id,
+      host: "hooks.example.com",
+      events: ["push"],
+      active: true,
+      insecureSsl: false,
+      hasSecret: false,
+      version: "1",
+    };
+    const edited = { ...made, hasSecret: true, version: "2" };
+    expect(entries.map((e) => [e.what, e.by?.id, e.before, e.after])).toEqual([
+      ["webhook", OWNER, null, made],
+      ["webhook", OWNER, made, edited],
+      ["webhook", OWNER, edited, null],
+    ]);
+    const text = JSON.stringify(entries);
+    expect(text).not.toContain("path");
+    expect(text).not.toContain(SECRET);
+  });
+
+  it("says which hooks stood when the audit log began, by nobody", async () => {
+    const { stub } = await repository();
+    const id = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    const entries = await inObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const { storage } = state;
+        storage.sql.exec(
+          "DELETE FROM _migrations WHERE aspect = 'webhooks' AND version = 3",
+        );
+        applyAspectMigrations(storage, WebhooksSql.migrations);
+        applyAspectMigrations(storage, WebhooksSql.migrations);
+        // The repository's own making, then the hook's, then what stood.
+        return AuditSql.selectAfter(storage.sql, 0, 10)
+          .map((r) => r.entry)
+          .filter((e) => e.what === "webhook")
+          .slice(1);
+      },
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      by: null,
+      from: { act: null, why: "already-there" },
+      what: "webhook",
+      before: null,
+      after: { webhookId: id, host: "hooks.example.com" },
+    });
   });
 
   it("holds at most MAX_HOOKS hooks (G-508)", async () => {

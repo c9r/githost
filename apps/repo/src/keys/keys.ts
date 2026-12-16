@@ -194,6 +194,32 @@ interface UseBody {
   readonly uses: readonly Use[];
 }
 
+/** POST /use for a CI job, on the engine's `job-key` claim: whose uses these are, by the job's id. */
+interface JobUseBody extends UseBody {
+  readonly job: number;
+}
+
+/**
+ * PUT /jobs/:jobId, from Repo's ci/pump as it starts a trusted plan's job: the names of the secrets the
+ * job's workflow uses (null: all of them), the names among those that are the workflow's own secrets, and
+ * when the job must be over (its time limit).
+ */
+interface JobBody {
+  readonly names: readonly string[] | null;
+  readonly secrets: readonly string[];
+  readonly endsAt: number;
+}
+
+/**
+ * What a job may use, for its container's stand-ins: at most MAX_HELD keys. `shadowed`: names that are a
+ * saved key here and a workflow secret too, where the workflow secret is what the job gets, so its log can
+ * say so.
+ */
+interface JobAnswer {
+  readonly keys: readonly KeyHeld[];
+  readonly shadowed: readonly string[];
+}
+
 /**
  * May this agent's request carry this key now, and the key, sealed to the engine. Each is judged by
  * itself, whatever came of those asked with it. A refusal's `message` is for whoever reads the program's output.
@@ -266,6 +292,9 @@ export type {
   Use,
   UseAnswer,
   UseBody,
+  JobAnswer,
+  JobBody,
+  JobUseBody,
   UseVerdict,
   UserRef,
   UserVal,

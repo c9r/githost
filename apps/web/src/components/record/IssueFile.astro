@@ -34,6 +34,7 @@ import { blobPath, commitsPath, plural, repoIssuesPath } from "../../lib/format"
 import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
 import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation, type FileEvent } from "../../lib/record";
+import TitleText from "../TitleText.astro";
 
 interface Props {
   name: string;
@@ -153,7 +154,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
           {parent.state === "closed" && <span>· closed</span>}
         </p>
       )}
-      <PageHeader title={subject.title}>
+      <PageHeader title={subject.title} code>
         <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} />{contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}</Fragment>
         <Fragment slot="description">
           {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
@@ -186,7 +187,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
               {kids.map((k) => (
                 <li class:list={["kid", { closed: k.state === "closed" }]}>
                   <StateLabel kind="issue" state={k.state} label={k.column !== null ? titleOf(k.column) : undefined} size="sm" />
-                  <a href={childPath(k.id)}>{k.title}</a>
+                  <a href={childPath(k.id)}><TitleText text={k.title} /></a>
                   {/* Whose it is and when it's due, one piece that wraps whole. */}
                   {(k.assignees.length > 0 || (k.due !== null && k.state === "open")) && (
                     <span class="kid-m small muted">

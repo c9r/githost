@@ -689,10 +689,15 @@ export async function run(t: Helpers) {
           /^3000 of 30\d\d files listed$/.test(
             first.res.headers.get("x-githost-truncated") ?? "",
           ),
+          // The first page has nothing before it.
+          /rel="(prev|first)"/.test(first.res.headers.get("link") ?? ""),
         ],
-        [300, true, true, true, true],
+        [300, true, true, true, true, false],
         `commit past 300 files ${first.res.headers.get("link")} ${first.res.headers.get("x-githost-truncated")}`,
       );
+      // A commit with fewer files than a first answer holds has no pages: no Link.
+      const small = await get(`${V()}/commits/wide-change`);
+      eq(small.res.headers.get("link"), null, "a small commit has no Link");
       const p30 = await get(`${V()}/commits/${base}?per_page=100&page=30`);
       const p31 = await get(`${V()}/commits/${base}?per_page=100&page=31`);
       eq(
