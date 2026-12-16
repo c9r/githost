@@ -751,7 +751,7 @@ describe("POST /commits", () => {
                   {
                     module: "register.ts",
                     name: "any",
-                    event: "push",
+                    event: "pre-receive",
                     ref: null,
                     paths: ["**"],
                     content: false,
