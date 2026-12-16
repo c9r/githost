@@ -1,5 +1,5 @@
 // `timeline`: what the agents below the caller said (statuses), were told and told others
-// (messages, whole) and pushed, one list newest first (S(mcp, timeline)). A supervisor follows its
+// (messages, whole), pushed and had done to them (acts), one list newest first (S(mcp, timeline)). A supervisor follows its
 // work here: the agents it made and those below them, as `agents` shows them, or one agent's.
 //
 // Who reads is decided twice, by what already decides it: auth's tree answers only at or below the
@@ -38,7 +38,7 @@ const PAGE = 30;
 const DEPTH_MAX = 8;
 /** The agents one read covers (the home's Timeline.MAX_AGENTS). */
 const AGENTS_AT_ONCE = 100;
-const KINDS: readonly Timeline.Kind[] = ["message", "status", "push"];
+const KINDS: readonly Timeline.Kind[] = ["message", "status", "push", "act"];
 /** A login: bare, or an owned agent's `owner/name`. */
 const LOGIN =
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,98}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,98})?$/;
@@ -156,7 +156,7 @@ const timeline: Tool = {
   name: "timeline",
   title: "What your agents said and did",
   description:
-    "What the agents below you said they were on (statuses), were told and told others (messages, whole) and pushed, one list newest first: those you made and those below them, to `depth` (a person: all of yours, from the top). Read it to follow your agents' work, or to see why one did what it did. `agent` reads one agent's alone; `under` starts below another agent below you. `kinds` narrows it. `next` continues, as `before`. A tree of more than 100 agents is read 100 at a time, in `agents`' order: `more_agents` is the next 100's `agents_after`. Pushes to repositories you can't read are left out.",
+    "What the agents below you said they were on (statuses), were told and told others (messages, whole), pushed, and what was done to them (acts: made, its grant or goal set, stopped, funded, moved to another creator, each with `what`, `by`, `why`, `before` and `after`), one list newest first: those you made and those below them, to `depth` (a person: all of yours, from the top). Read it to follow your agents' work, or to see why one did what it did. `agent` reads one agent's alone; `under` starts below another agent below you. `kinds` narrows it. `next` continues, as `before`. A tree of more than 100 agents is read 100 at a time, in `agents`' order: `more_agents` is the next 100's `agents_after`. Pushes to repositories you can't read are left out.",
   inputSchema: object(
     {
       agent: {
@@ -177,7 +177,7 @@ const timeline: Tool = {
       kinds: {
         type: "array",
         items: { enum: [...KINDS] },
-        description: "Only these: message, status, push. Default: all.",
+        description: "Only these: message, status, push, act. Default: all.",
       },
       before: {
         type: "string",
@@ -256,7 +256,9 @@ const timeline: Tool = {
           ? [e.agentId, e.fromId, e.toId]
           : e.kind === "status" && e.status.removed !== null
             ? [e.agentId, e.status.removed.by]
-            : [e.agentId],
+            : e.kind === "act" && e.by !== null
+              ? [e.agentId, e.by.id]
+              : [e.agentId],
       ),
     );
     const events = page.events.flatMap((e): Record<string, unknown>[] => {
@@ -305,6 +307,28 @@ const timeline: Tool = {
             ? []
             : [{ ...base, repo, ref: e.ref, before: e.before, after: e.after }];
         }
+        case "act":
+          return [
+            {
+              ...base,
+              what: e.what,
+              by:
+                e.by === null
+                  ? null
+                  : {
+                      login: loginOf(named, e.by.id),
+                      type: e.by.kind === "agent" ? "Bot" : "User",
+                    },
+              ...(e.admin ? { admin: true } : {}),
+              why: e.why,
+              before: e.before,
+              after: e.after,
+              session: e.session,
+            },
+          ];
+        default:
+          // A kind newer than this tool: left out, not shown half-read.
+          return [];
       }
     });
     return toolResult(false, {
