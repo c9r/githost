@@ -6,7 +6,6 @@ import migration0001 from "../../../migrations/status/0001-status.sql";
 import migration0002 from "../../../migrations/status/0002-removed.sql";
 import migration0003 from "../../../migrations/status/0003-assuming.sql";
 import migration0004 from "../../../migrations/status/0004-answered.sql";
-import migration0005 from "../../../migrations/status/0005-settled.sql";
 import * as Guesses from "./guesses.ts";
 import type * as Status from "./status.ts";
 
@@ -15,7 +14,6 @@ const statusMigrations: readonly Migration[] = [
   { aspect: "status", version: 2, name: "removed", sql: migration0002 },
   { aspect: "status", version: 3, name: "assuming", sql: migration0003 },
   { aspect: "status", version: 4, name: "answered", sql: migration0004 },
-  { aspect: "status", version: 5, name: "settled", sql: migration0005 },
 ];
 
 type StatusRow = {
@@ -30,7 +28,6 @@ type StatusRow = {
   readonly issuePath: string | null;
   readonly assuming: string;
   readonly answered: string;
-  readonly settled: string;
   readonly removedBy: number | null;
   readonly removedAt: number | null;
   /** JSON of its session's newest moment (SESSION_NOW), or null. */
@@ -57,7 +54,7 @@ const AGENT_NOW =
 
 const COLUMNS =
   "seq AS id, at, agent_id AS agentId, session, text, issue_repo_id AS issueRepoId, issue_repo AS issueRepo, " +
-  "issue_number AS issueNumber, issue_path AS issuePath, assuming, answered, settled, removed_by AS removedBy, removed_at AS removedAt, " +
+  "issue_number AS issueNumber, issue_path AS issuePath, assuming, answered, removed_by AS removedBy, removed_at AS removedAt, " +
   SESSION_NOW +
   ", " +
   AGENT_NOW;
@@ -92,8 +89,6 @@ function fromRow(row: StatusRow): Status.Val {
       ? assuming.filter((a): a is string => typeof a === "string")
       : [],
     answered: Guesses.newestMarks(marksOf(row)),
-    // Written by settleStatus, from a body settle's parse checked.
-    settled: JSON.parse(row.settled) as Status.Settled[],
     // Written by SESSION_NOW from timeline_session's checked columns.
     sessionNow:
       row.sessionNow === null
@@ -236,8 +231,7 @@ function answeredElsewhere(
 }
 
 /**
- * The beliefs of `last` that `assuming` no longer says, and that nobody answered and the agent didn't
- * settle: what the agent is asked about, once, as it says the status that dropped them.
+ * The beliefs of `last` that `assuming` no longer says, and that nobody answered: what the agent is asked about, once, as it says the status that dropped them.
  */
 function droppedFrom(
   last: Status.Val,
@@ -245,8 +239,7 @@ function droppedFrom(
 ): Status.Dropped[] {
   return last.assuming.flatMap((belief, i) =>
     assuming.some((a) => Guesses.sameWords(a, belief)) ||
-    last.answered.some((m) => m.n === i + 1) ||
-    last.settled.some((m) => m.n === i + 1)
+    last.answered.some((m) => m.n === i + 1)
       ? []
       : [{ status: last.id, n: i + 1, belief }],
   );
@@ -299,52 +292,6 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Said {
   return { ...kept, dropped };
 }
 
-/**
- * Keep the agent's word on beliefs of its statuses, each replacing any it gave on that belief before:
- * the statuses changed, or the first that can't be settled (a status not the agent's, removed, or
- * without that belief), and then none is. The caller bounds them (MAX_ASSUMING).
- */
-function settleStatuses(
-  sql: SqlStorage,
-  agentId: number,
-  settles: readonly Status.Settle[],
-  at: number,
-): { readonly settled: Status.Val[] } | { readonly refused: Status.Settle } {
-  const ids = [...new Set(settles.map((s) => s.status))];
-  const found = new Map(
-    ids.flatMap((id) => {
-      const s = selectStatus(sql, id);
-      return s === undefined ? [] : [[id, s] as const];
-    }),
-  );
-  const refused = settles.find((s) => {
-    const status = found.get(s.status);
-    return (
-      status === undefined ||
-      status.agentId !== agentId ||
-      status.removed !== null ||
-      s.n > status.assuming.length
-    );
-  });
-  if (refused !== undefined) return { refused };
-  const settled = ids.flatMap((id) => {
-    const status = found.get(id);
-    if (status === undefined) return [];
-    const mine = settles.filter((s) => s.status === id);
-    const marks = [
-      ...status.settled.filter((m) => !mine.some((s) => s.n === m.n)),
-      ...mine.map((s) => ({ n: s.n, as: s.as, how: s.how, at })),
-    ].toSorted((a, b) => a.n - b.n);
-    sql.exec(
-      "UPDATE status SET settled = ? WHERE seq = ?",
-      JSON.stringify(marks),
-      id,
-    );
-    return [{ ...status, settled: marks }];
-  });
-  return { settled };
-}
-
 function selectStatus(sql: SqlStorage, id: number): Status.Val | undefined {
   const row = sql
     .exec<StatusRow>("SELECT " + COLUMNS + " FROM status WHERE seq = ?", id)
@@ -359,7 +306,7 @@ function removeStatus(
   removed: Status.Removed,
 ): void {
   sql.exec(
-    "UPDATE status SET text = '', assuming = '[]', answered = '[]', settled = '[]', removed_by = ?, removed_at = ? " +
+    "UPDATE status SET text = '', assuming = '[]', answered = '[]', removed_by = ?, removed_at = ? " +
       "WHERE seq = ? AND removed_at IS NULL",
     removed.by,
     removed.at,
@@ -466,12 +413,7 @@ function selectEarlier(
   return new Map(
     rows.map(fromRow).flatMap((e) => {
       const newest = latest.get(e.agentId);
-      // A belief the agent settled itself is moved on from whenever it did: it says so.
-      const open = {
-        assuming: e.assuming,
-        answered: [...e.answered, ...e.settled.map((m) => ({ n: m.n, at: 0 }))],
-      };
-      return newest !== undefined && Guesses.settledBy(open, newest.at)
+      return newest !== undefined && Guesses.settledBy(e, newest.at)
         ? []
         : [[e.agentId, e] as const];
     }),
@@ -490,5 +432,4 @@ export {
   selectEarlier,
   selectLatest,
   selectStatus as select,
-  settleStatuses as settle,
 };

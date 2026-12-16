@@ -36,35 +36,8 @@ interface StatusDef {
 }
 
 /**
- * How a belief the agent stopped saying turned out, in its own words: it found it so, found it
- * wrong, or the work moved where it no longer matters.
- */
-type StatusSettledAs = "confirmed" | "wrong" | "moot";
-const SETTLED_AS: readonly StatusSettledAs[] = ["confirmed", "wrong", "moot"];
-/** The most characters of how the agent knows. */
-const MAX_HOW = 300;
-
-/** The agent's own word on one of its beliefs it no longer says. */
-interface StatusSettled {
-  /** Its place among the status's `assuming`, from 1. */
-  readonly n: number;
-  readonly as: StatusSettledAs;
-  /** How it knows, in a sentence; null when it didn't say. */
-  readonly how: string | null;
-  readonly at: number;
-}
-
-/** What the agent settles: one belief of one of its statuses. */
-interface StatusSettle {
-  readonly status: number;
-  readonly n: number;
-  readonly as: StatusSettledAs;
-  readonly how: string | null;
-}
-
-/**
- * A belief the agent's last status on the same issue said and the new one doesn't, neither answered
- * nor settled: the agent is asked, once, how it turned out.
+ * A belief the agent's last status on the same issue said and the new one doesn't, nobody
+ * answered: the agent is asked, once, how it turned out, and says so in its next status.
  */
 interface StatusDropped {
   readonly status: number;
@@ -124,8 +97,6 @@ interface StatusAnsweredFrom {
  */
 interface StatusVal extends StatusDef {
   readonly answered: readonly StatusAnswered[];
-  /** The agent's own word on beliefs it stopped saying, one for each it settled, by place. */
-  readonly settled: readonly StatusSettled[];
   /** Unique at this Tenant, so a status is named by its agent (whose owner says which) and its id. */
   readonly id: number;
   readonly at: number;
@@ -326,9 +297,6 @@ export type {
   StatusIssue as Issue,
   StatusDef as Def,
   StatusRemoved as Removed,
-  StatusSettledAs as SettledAs,
-  StatusSettled as Settled,
-  StatusSettle as Settle,
   StatusDropped as Dropped,
   StatusSaid as Said,
   StatusRemovedFrom as RemovedFrom,
@@ -353,11 +321,9 @@ export {
   MAX_COUNTED,
   MAX_ASSUMING,
   MAX_BELIEF,
-  MAX_HOW,
   MAX_PAGE,
   MAX_SINCE,
   MAX_TEXT,
-  SETTLED_AS,
   formatIssue,
   parseIssue,
 };

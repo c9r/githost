@@ -829,19 +829,6 @@ async function sayTenantStatus(
   ).json<Status.Said>();
 }
 
-/** `POST /statuses/settled` (the agent that said them), at its home: how beliefs of its turned out. */
-async function settleTenantStatuses(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-  settle: readonly Status.Settle[],
-): Promise<readonly Status.Val[]> {
-  return (
-    await (
-      await callTenant(access, ref, "POST", "/statuses/settled", { settle })
-    ).json<{ statuses: Status.Val[] }>()
-  ).statuses;
-}
-
 /** `GET /statuses/:id` (as `GET /statuses`): one, by its id at this Tenant. */
 async function getTenantStatus(
   access: Tenant.DomainAccess,
@@ -1544,7 +1531,6 @@ export {
   tenantAgentTimeline as agentTimeline,
   tenantAgentActivity as agentActivity,
   sayTenantStatus as sayStatus,
-  settleTenantStatuses as settleStatuses,
   getTenantStatus as status,
   listTenantStatuses as statuses,
   removeTenantStatus as removeStatus,

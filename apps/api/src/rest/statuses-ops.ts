@@ -1,7 +1,6 @@
 // What agents say they're on, over REST (docs/api/statuses.md):
 //
 //   POST /api/v3/user/statuses                   {text, issue?, assuming?}: the agent calling says it
-//   POST /api/v3/user/statuses/settled           {settle: [{status, n, as, how?}]}: how beliefs it dropped turned out
 //   GET  /api/v3/users/:agent/statuses           what one agent said, newest first
 //   GET  /api/v3/users/:login/statuses/agents    what the agents under an account said, newest first
 //   GET  /api/v3/users/:login/statuses/latest    those agents, whoever spoke last first, each with the newest thing it said
@@ -130,12 +129,6 @@ function statusOut(
           },
     assuming: s.assuming,
     answered: answeredOut(s.answered),
-    settled: s.settled.map((m) => ({
-      n: m.n,
-      as: m.as,
-      how: m.how,
-      at: iso(m.at),
-    })),
     ...removedOut(s.removed, login),
     session_now: sessionNowOut(s.sessionNow),
     agent_now:
@@ -228,46 +221,6 @@ async function postStatus(call: RestCall): Promise<Response> {
     },
     201,
   );
-}
-
-/** One of `settle`'s entries; the Tenant checks the rest (how long `how` is, whose the status is). */
-function settleOf(v: unknown): TenantClient.Status.Settle {
-  const wrong = () =>
-    fail(
-      422,
-      "settle is a list of {status, n, as: confirmed | wrong | moot, how}",
-    );
-  if (typeof v !== "object" || v === null) throw wrong();
-  const status: unknown = Reflect.get(v, "status");
-  const n: unknown = Reflect.get(v, "n");
-  const how: unknown = Reflect.get(v, "how");
-  const as = Status.SETTLED_AS.find((x) => x === Reflect.get(v, "as"));
-  if (
-    typeof status !== "number" ||
-    typeof n !== "number" ||
-    as === undefined ||
-    (how !== undefined && how !== null && typeof how !== "string")
-  )
-    throw wrong();
-  return { status, n, as, how: typeof how === "string" ? how : null };
-}
-
-/** @route POST /api/v3/user/statuses/settled */
-async function settleStatuses(call: RestCall): Promise<Response> {
-  const { settle } = await bodyOf(call.request);
-  if (!Array.isArray(settle))
-    throw fail(422, "settle is a list of {status, n, as, how}");
-  const settles = settle.map(settleOf);
-  const caller = await signedIn(call, true);
-  const { principal } = caller;
-  if (principal.kind !== "agent" || principal.owner === null)
-    throw fail(404, "Not Found");
-  const changed = await TenantClient.settleStatuses(
-    tenant(call, caller),
-    { tenantId: principal.owner },
-    settles,
-  );
-  return json(changed.map((s) => statusOut(s, principal.login, String)));
 }
 
 /** An account by login: an agent with its owner, or a person or organization. 404 for none. */
@@ -522,7 +475,6 @@ export {
   tenant,
   deleteRepoStatus,
   deleteStatus,
-  settleStatuses,
   getAgentsStatuses,
   getLatestStatuses,
   getRepoStatuses,

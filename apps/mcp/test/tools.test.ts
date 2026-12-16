@@ -186,13 +186,6 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       number: 9,
       why: "It ships on Friday.",
     },
-    correct_assumption: {
-      repo: "mona/kiosk",
-      agent: "mona/scout",
-      status: 4,
-      belief: 1,
-      said: "Two servers run it.",
-    },
     reply_to_decision: {
       repo: "mona/kiosk",
       path: "decisions/ship.md",
@@ -787,8 +780,6 @@ const SCOUT_STATUS = {
   answered: [],
   removed: null,
 };
-const ANSWER_PATH =
-  "decisions/one-server-runs-it-i-haven-t-checked-scout-4-1.md";
 
 function repoAnswer(s: Sent): Answer {
   if (s.path === "/statuses/101/4" && s.method === "GET")
@@ -1255,7 +1246,6 @@ const SAID = {
       byId: 101,
     },
   ],
-  settled: [],
   removed: null,
   sessionNow: null,
   agentNow: null,
@@ -1673,58 +1663,33 @@ describe("each tool", () => {
     expect(w.repoCalls()).toHaveLength(1);
   });
 
-  it("status asks once about a belief it dropped, and settles one in the same call", async () => {
+  it("status asks once about a belief it dropped, to be answered in the next status", async () => {
     const dropped = [{ status: 3, n: 2, belief: "Nobody calls it." }];
     const w = fakeWorld({
       reads: answerFor,
       tenant: (s) =>
         s.method === "POST" && s.path === "/statuses"
           ? { status: 201, body: { ...SAID, issue: null, dropped } }
-          : s.path === "/statuses/settled"
-            ? { status: 200, body: { statuses: [SAID] } }
-            : tenantAnswer(s),
+          : tenantAnswer(s),
       repo: repoAnswer,
     });
     const agent = w.accounts.agent.token;
     const r = await callTool(w, agent, "status", {
       text: "Moving the carriers",
-      settle: [{ status: 2, n: 1, as: "wrong", how: "It runs on two." }],
     });
     expect(at(r.body, "result", "structuredContent")).toMatchObject({
       id: 4,
-      settled: [{ status: 2, n: 1 }],
       dropped,
     });
-    // Found wrong is a correction the agent made itself: it's asked to tell whoever rested on it.
-    expect(String(at(r.body, "result", "structuredContent", "tell"))).toContain(
-      "Find whose work rests on what you assumed",
-    );
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant?',
+      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? Say so in your next status',
     );
-    expect(
-      w
-        .repoCalls()
-        .filter((s) => s.path === "/statuses/settled")
-        .map((s) => s.body),
-    ).toEqual([
-      {
-        settle: [{ status: 2, n: 1, as: "wrong", how: "It runs on two." }],
-      },
-    ]);
-    // Settling alone says nothing new; a wrong one is refused before anything is sent.
-    const alone = await callTool(w, agent, "status", {
+    // There's nothing to settle with: an argument the tool doesn't take is refused.
+    const bad = await callTool(w, agent, "status", {
+      text: "Moving the carriers",
       settle: [{ status: 3, n: 2, as: "moot" }],
     });
-    expect(at(alone.body, "result", "structuredContent")).toEqual({
-      settled: [{ status: 3, n: 2 }],
-    });
-    const before = w.repoCalls().length;
-    const bad = await callTool(w, agent, "status", {
-      settle: [{ status: 3, n: 2, as: "maybe" }],
-    });
     expect(at(bad.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls()).toHaveLength(before);
   });
 
   it("status says it at the agent's home, its issue's repository as the agent reads it", async () => {
@@ -5474,99 +5439,6 @@ describe("the decision tools", () => {
     expect(at(r.body, "result", "structuredContent", "recorded")).toBe(true);
     expect(reads).toBe(3);
   }, 15_000);
-
-  it("correct_assumption keeps the sentence as the caller's answer file, and reads it back from the record", async () => {
-    const BLOB = "e".repeat(40);
-    const w = fakeWorld({
-      repo: (q) => {
-        if (q.path === "/statuses/101/4")
-          return { status: 200, body: SCOUT_STATUS };
-        if (q.path.startsWith("/answers/beliefs"))
-          return { status: 200, body: [] };
-        if (q.path === "/commits")
-          return {
-            status: 201,
-            body: {
-              commit: "f".repeat(40),
-              tree: "a".repeat(40),
-              old: HEAD,
-              blobs: { [ANSWER_PATH]: BLOB },
-            },
-          };
-        if (q.path.startsWith("/record/file?path=decisions")) {
-          const c = decisionConversation(ANSWER_PATH) as { file: object };
-          return {
-            status: 200,
-            body: {
-              ...c,
-              file: { ...c.file, oid: BLOB },
-              after: { told: [], replies: [] },
-            },
-          };
-        }
-        return repoAnswer(q);
-      },
-      reads: answerFor,
-    });
-    const r = await callTool(w, w.accounts.person.token, "correct_assumption", {
-      repo: "mona/kiosk",
-      agent: "mona/scout",
-      status: 4,
-      belief: 1,
-      said: "Two servers run it, one in each region.",
-    });
-    expect(at(r.body, "result", "isError")).not.toBe(true);
-    expect(at(r.body, "result", "structuredContent", "path")).toBe(ANSWER_PATH);
-    expect(at(r.body, "result", "structuredContent", "recorded")).toBe(true);
-    expect(at(r.body, "result", "structuredContent", "page")).toMatch(
-      /\/mona\/kiosk\/decisions\/one-server-runs-it-i-haven-t-checked-scout-4-1\.md$/,
-    );
-    const commit = sent(w).find((c) => c.path === "/commits");
-    const edit = arrayAt(at(commit?.body, "edits"))[0];
-    expect(at(edit, "base")).toBe(null);
-    expect(String(at(edit, "content"))).toBe(
-      "---\nassumed_by: mona/scout\nstatus: 4.1\nfor: mona\ndecided: Two servers run it, one in each region.\n---\n# One server runs it; I haven't checked.\n\nmona/scout was assuming this on 2026-12-03.\n",
-    );
-  }, 15_000);
-
-  it("correct_assumption refuses a belief answered already, one past the list, and a status not kept here, before writing", async () => {
-    let answered = false;
-    const w = fakeWorld({
-      repo: (q) => {
-        if (q.path === "/statuses/101/4")
-          return { status: 200, body: SCOUT_STATUS };
-        if (q.path === "/statuses/101/5")
-          return {
-            status: 404,
-            body: { type: "not-found", message: "no status" },
-          };
-        if (q.path.startsWith("/answers/beliefs"))
-          return { status: 200, body: answered ? [{ path: ANSWER_PATH }] : [] };
-        return repoAnswer(q);
-      },
-      reads: answerFor,
-    });
-    const call = (args: object) =>
-      callTool(w, w.accounts.person.token, "correct_assumption", {
-        repo: "mona/kiosk",
-        agent: "mona/scout",
-        said: "Two servers.",
-        ...args,
-      });
-    const past = await call({ status: 4, belief: 2 });
-    expect(at(past.body, "result", "structuredContent", "status")).toBe(404);
-    const elsewhere = await call({ status: 5, belief: 1 });
-    expect(at(elsewhere.body, "result", "structuredContent", "status")).toBe(
-      404,
-    );
-    answered = true;
-    const again = await call({ status: 4, belief: 1 });
-    expect(at(again.body, "result", "structuredContent", "status")).toBe(409);
-    expect(at(again.body, "result", "structuredContent", "path")).toBe(
-      ANSWER_PATH,
-    );
-    expect(sent(w).filter((c) => c.path === "/commits")).toEqual([]);
-  });
 
   it("decide refuses whom the file doesn't ask, and an answer that isn't an option, before writing", async () => {
     const w = fakeWorld({ repo: repoAnswer, reads: answerFor });

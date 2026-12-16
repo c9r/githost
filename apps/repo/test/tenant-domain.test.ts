@@ -6151,7 +6151,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await earlier()).toBe("On a file");
   });
 
-  it("asks once about each belief a status drops, and keeps the agent's word on it", async () => {
+  it("asks once about each belief a status drops", async () => {
     const home = tenantName("person");
     const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 9 };
     const say = async (
@@ -6181,70 +6181,14 @@ describe("the feed and reviews, as a reader sees them", () => {
     ]);
     expect((await say(issue)).dropped).toEqual([]);
 
-    const settle = (who: Caller, ...settle: unknown[]) =>
-      call(home, "POST", "/statuses/settled", who, { settle });
-    expect(
-      (await settle(as("agent"), { status: first.id, n: 2, as: "maybe" }))
-        .status,
-    ).toBe(422);
-    // One that can't be settled refuses them all.
+    // It's answered in the agent's next status: there's no other place to settle it.
     expect(
       (
-        await settle(
-          as("agent"),
-          { status: first.id, n: 1, as: "confirmed" },
-          { status: first.id, n: 3, as: "wrong" },
-        )
+        await call(home, "POST", "/statuses/settled", as("agent"), {
+          settle: [{ status: first.id, n: 2, as: "wrong" }],
+        })
       ).status,
     ).toBe(404);
-    expect(
-      (await settle(as("person"), { status: first.id, n: 2, as: "wrong" }))
-        .status,
-    ).toBe(404);
-    const settled: unknown = await ok(
-      home,
-      "POST",
-      "/statuses/settled",
-      as("agent"),
-      {
-        settle: [
-          {
-            status: first.id,
-            n: 2,
-            as: "wrong",
-            how: "  The cron calls it hourly. ",
-          },
-        ],
-      },
-    );
-    expect(settled).toMatchObject({
-      statuses: [
-        {
-          id: first.id,
-          settled: [{ n: 2, as: "wrong", how: "The cron calls it hourly." }],
-        },
-      ],
-    });
-    // A second word replaces the first.
-    await ok(home, "POST", "/statuses/settled", as("agent"), {
-      settle: [{ status: first.id, n: 2, as: "moot" }],
-    });
-    const read: unknown = await ok(
-      home,
-      "GET",
-      "/statuses/" + String(first.id),
-      as("person"),
-    );
-    const marks: unknown = Reflect.get(Object(read), "settled");
-    expect(marks).toMatchObject([{ n: 2, as: "moot", how: null }]);
-    expect(Array.isArray(marks) ? marks.length : 0).toBe(1);
-
-    // A settled belief isn't asked about.
-    const third = await say(issue, "A", "B");
-    await ok(home, "POST", "/statuses/settled", as("agent"), {
-      settle: [{ status: third.id, n: 2, as: "confirmed" }],
-    });
-    expect((await say(issue, "A")).dropped).toEqual([]);
   });
 
   it("marks a guess someone answered, on the words said again too, until the agent has moved on", async () => {
