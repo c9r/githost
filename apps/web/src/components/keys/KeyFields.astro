@@ -38,7 +38,7 @@ const sentAs =
   <span class="hint" id="key-hosts-hint">{held ? "One on a line. " : ""}githost adds the key on the way there. Programs and agents can use it, and none of them has it.</span>
 </div>
 <details class="key-more" open={problems.header !== undefined}>
-  <summary>Sent as {sentAs}. Change</summary>
+  <summary><span class="key-shut">Sent as {sentAs}. Change</span><span class="key-open">How it’s sent</span></summary>
   <fieldset class="key-choice key-how">
     <legend class="sr-only">How does the service take the key?</legend>
     {held && held.headers.length > 1 && <label class="key-opt"><input type="radio" name="how" value="held" checked={typed.how === "held"} /><span><b>As it is now</b><span>{held.headers.map(headerText).join(" or ")}</span></span></label>}
