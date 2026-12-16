@@ -30,7 +30,14 @@ import {
   repoAndMentions,
   writeNames,
 } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import {
+  cursorOf,
+  keyOf,
+  limitOf,
+  spanOf,
+  type Page,
+  type PageQuery,
+} from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -241,13 +248,14 @@ export async function listComments(
   number: number,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const page = await IssuesClient.listComments(collab(deps), repo.id, number, {
     cursor,
     limit,
+    skip,
   });
   const s = await shaping(deps, repo, page.items.flatMap(commentIds));
   return {
@@ -379,7 +387,7 @@ export async function listIssues(
   name: string,
   q: IssueListQuery,
 ): Promise<Page<ReturnType<typeof issueShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const state = among("state", q.state, LIST_STATES) ?? "open";
   const sort = among("sort", q.sort, SORTS);
@@ -406,6 +414,7 @@ export async function listIssues(
   const list = await IssuesClient.list(collab(deps), repo.id, {
     cursor,
     limit,
+    skip,
     state,
     labels:
       q.labels === null
@@ -445,13 +454,14 @@ export async function listRepoComments(
   name: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const page = await IssuesClient.listRepoComments(collab(deps), repo.id, {
     cursor,
     limit,
+    skip,
   });
   const s = await shaping(deps, repo, page.items.flatMap(commentIds));
   return {
@@ -537,7 +547,7 @@ export async function listReactions(
   content: string | null,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reactionShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const only = among<Reaction>("content", content, REACTIONS);
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
@@ -546,17 +556,18 @@ export async function listReactions(
     repo.id,
     subject,
     subjectId,
-    limit,
+    { cursor: keyOf(q, "reactions"), limit, skip, content: only },
   );
-  const items = page.items.filter(
-    (r) => only === undefined || r.content === only,
-  );
+  const items = page.items;
   const s = await shaping(
     deps,
     repo,
     items.map((r) => r.account),
   );
-  return { items: items.map((r) => reactionShape(s, r)), next: null };
+  return {
+    items: items.map((r) => reactionShape(s, r)),
+    next: page.next === null ? null : cursorOf("reactions", page.next),
+  };
 }
 
 /**
@@ -823,13 +834,14 @@ export async function listEvents(
   number: number,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof eventShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const page = await IssuesClient.listEvents(collab(deps), repo.id, number, {
     cursor,
     limit,
+    skip,
   });
   const s = await shaping(deps, repo, page.items.flatMap(eventIds));
   return {
@@ -881,13 +893,14 @@ export async function listLabels(
   name: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof labelShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "name");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const page = await IssuesClient.listLabels(collab(deps), repo.id, {
     cursor,
     limit,
+    skip,
   });
   const s = labelShaping(deps, repo);
   return {
@@ -954,7 +967,7 @@ export async function listMilestones(
   state: string | null,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof milestoneShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const which = among("state", state, LIST_STATES) ?? "open";
   const repo = await repoByName(deps.directory, owner, name);
@@ -962,6 +975,7 @@ export async function listMilestones(
   const page = await IssuesClient.listMilestones(collab(deps), repo.id, which, {
     cursor,
     limit,
+    skip,
   });
   const s = await shaping(
     deps,

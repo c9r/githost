@@ -2,6 +2,7 @@
 // merge handlers). can() once at the route; CiOps or CiSql does the rest over the aspect's rows.
 import { requireDispatchFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, writerOrJob } from "../issues/issues-http.ts";
@@ -952,6 +953,7 @@ async function routeCi(
         latest,
         Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
       // The newest per name are the suite's own count; every check run, its count up to the cap.
       const page: Ci.SuiteChecks = {
@@ -995,6 +997,7 @@ async function routeCi(
         id,
         Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
       const page: Ci.CheckAnnotations = {
         ...pageOf(items, limit, (a) => String(a.annotationId)),
@@ -1041,7 +1044,14 @@ async function routeCi(
           total: CiSql.countChecksAt(sql, oid),
         });
       }
-      const items = CiSql.selectChecksAt(sql, repoId, oid, cursor ?? "", limit);
+      const items = CiSql.selectChecksAt(
+        sql,
+        repoId,
+        oid,
+        cursor ?? "",
+        limit,
+        skipParam(url),
+      );
       // The commit's count with the page, as GitHub's `total_count` answers it.
       return json({
         ...pageOf(items, limit, (c) => c.name),
@@ -1076,6 +1086,7 @@ async function routeCi(
         oid,
         Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
       return json(pageOf(items, limit, (s) => String(s.statusId)));
     }
@@ -1106,6 +1117,7 @@ async function routeCi(
         repoId,
         Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
       const page: Ci.WorkflowsPage = {
         ...pageOf(items, limit, (w) => String(w.workflowId)),
@@ -1138,6 +1150,7 @@ async function routeCi(
           filter,
           runCursor(url),
           Parse.queryLimit(url, MAX_PAGE),
+          skipParam(url),
         ),
         total: CiRunsSql.runTotal(sql, filter),
       };
@@ -1169,6 +1182,7 @@ async function routeCi(
         attempt,
         Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
       const page: Ci.JobsPage = {
         ...pageOf(items, limit, (j) => String(j.checkId)),

@@ -27,6 +27,12 @@ import type * as Repo from "./repo.ts";
 import type * as Runner from "./runner-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 
+/** git's pack of no objects: `PACK`, version 2, a count of 0, and the SHA-1 of those 12 bytes. */
+const EMPTY_PACK = Uint8Array.from(
+  atob("UEFDSwAAAAIAAAAAAp0IgjvYqOq1EK1qx1yCPP0+0x4="),
+  (c) => c.charCodeAt(0),
+);
+
 /** The constraint a rename to a name its owner already has meets (classify's naming). */
 const REPOS_OWNER_NAME = "repos.owner_id, repos.name_lc";
 
@@ -210,7 +216,8 @@ function directoryPort(env: Env): Directory.Port {
         DirectoryRead.reads(env.directory),
         [
           DirectoryRead.accountsByLoginsQuery(logins),
-          DirectoryRead.agentsByLoginsQuery(agents),
+          // A file that names a retired agent tells who stands in for it: its Inbox passes it on.
+          DirectoryRead.agentsByLoginsQuery(agents, "retired-too"),
           DirectoryRead.accountsByIdsQuery([ownerId]),
         ],
       );
@@ -378,6 +385,13 @@ function enginePort(env: Env): Engine.Port {
         { ...(await collectAccess(env, repo)), keys: [...keys] },
       );
       return deleted;
+    },
+    async receiveNothing(head) {
+      return engineDomain.receivePack(
+        { EngineDomain: env.EngineDomain },
+        head,
+        new Response(EMPTY_PACK).body,
+      );
     },
     async putPack(granted, key, pack) {
       await engineService.put(

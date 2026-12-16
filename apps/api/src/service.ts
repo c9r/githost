@@ -27,6 +27,7 @@ import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
 import * as ReviewsOps from "./rest/reviews-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
+import * as GitObjectsOps from "./rest/git-objects-ops.ts";
 import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
@@ -47,6 +48,7 @@ import * as OrgV3Ops from "./rest/org-v3-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
+import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
@@ -483,6 +485,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (s.length === 3 || s.length === 4)
   )
     return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
+  // The Claude key its agents run on in githost's containers (claude-key-ops.ts).
+  if (a === "user" && b === "claude-key" && s.length === 2)
+    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "user" });
+  if (a === "orgs" && b !== undefined && c === "claude-key" && s.length === 3)
+    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "org", login: b });
   // An account's sessions (sessions-ops.ts), tokens (tokens-ops.ts) and retirement, an agent's
   // `owner/name` one segment (%2F) or two.
   const under = underUser(s);
@@ -920,41 +927,42 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CodeOps.getProvenance(call, b, c, ref),
       );
     }
-    // Tags: the list, the git refs under refs/tags/ three ways, and a tag object (tags.ts).
     if (tail.length === 1 && tail[0] === "tags")
       return await get(() => CodeOps.listTags(call, b, c));
-    if (
-      tail.length >= 3 &&
-      tail[0] === "git" &&
-      (tail[1] === "refs" ||
-        tail[1] === "matching-refs" ||
-        (tail[1] === "ref" && tail.length >= 4)) &&
-      tail[2] === "tags" &&
-      routing.request.method === "GET"
-    ) {
-      const mode =
-        tail[1] === "refs" ? "refs" : tail[1] === "ref" ? "ref" : "matching";
-      return await CodeOps.getGitTagRefs(
-        call,
-        b,
-        c,
-        mode,
-        tail.slice(3).join("/"),
-      );
-    }
-    if (
-      tail.length === 3 &&
-      tail[0] === "git" &&
-      tail[1] === "tags" &&
-      tail[2] !== undefined
-    ) {
-      const sha = tail[2];
-      return await get(() => CodeOps.getGitTag(call, b, c, sha));
-    }
-    // GitHub's git refs: a delete (gh pr merge --delete-branch); the ref is the rest of the path.
-    if (tail.length >= 3 && tail[0] === "git" && tail[1] === "refs") {
-      if (routing.request.method !== "DELETE") return notAllowed();
-      return await ReposOps.deleteGitRef(call, b, c, tail.slice(2).join("/"));
+    // GitHub's git database: refs read three ways, created, moved and deleted, and objects made from
+    // their parts. A ref is the rest of the path.
+    if (tail.length >= 2 && tail[0] === "git") {
+      const m = routing.request.method;
+      const what = tail[1];
+      const rest = tail.slice(2).join("/");
+      if (tail.length === 2 && m === "POST" && GitObjectsOps.isWhat(what))
+        return await GitObjectsOps.postGit(call, b, c, what);
+      if (
+        (what === "refs" && m === "GET") ||
+        ((what === "ref" || what === "matching-refs") && tail.length >= 3)
+      )
+        return await get(() =>
+          CodeOps.getGitRefs(
+            call,
+            b,
+            c,
+            what === "matching-refs" ? "matching" : what,
+            rest,
+          ),
+        );
+      if (what === "refs" && tail.length >= 3) {
+        if (m === "PATCH")
+          return await GitObjectsOps.patchRef(call, b, c, rest);
+        if (m === "DELETE")
+          return await ReposOps.deleteGitRef(call, b, c, rest);
+        return notAllowed();
+      }
+      if (tail.length === 3 && what === "tags")
+        return await get(() => CodeOps.getGitTag(call, b, c, rest));
+      if (tail.length === 3 && what === "commits")
+        return await get(() => GitObjectsOps.getGitCommit(call, b, c, rest));
+      if (tail.length === 2 && (what === "refs" || GitObjectsOps.isWhat(what)))
+        return notAllowed();
     }
     if (tail.length === 1 && tail[0] === "archived-refs") {
       if (routing.request.method === "DELETE")

@@ -1,8 +1,8 @@
 // A message to another account over REST (docs/api/mcp.md, "Messages"; the gateway's
-// POST /users/:login/messages): your words to someone under the same root, delivered whole to their
-// Inbox as a line with reason `message`.
+// POST /users/:login/messages): your words to one of your own or to someone you share a repository with,
+// delivered whole to their Inbox as a line with reason `message`.
 //
-//   POST /api/v3/users/:login/messages {text} → 201 {id, from, to, at}
+//   POST /api/v3/users/:login/messages {text} → 201 {id, from, to, at, retired?}
 //
 // The recipient by login from the directory (a person's, or an agent's `owner/name`), then the
 // Inbox's POST /messages at the recipient on the caller's seal, as the web's notification page sends
@@ -55,7 +55,7 @@ async function postMessage(call: RestCall, login: string): Promise<Response> {
     });
   const directory = reads(call.env.directory);
   const to = login.includes("/")
-    ? [...(await agentsByLogins(directory, [login])).values()][0]
+    ? [...(await agentsByLogins(directory, [login], "retired-too")).values()][0]
     : await accountByLogin(directory, login).then((a) =>
         a === undefined || a.type === "Organization" ? undefined : a,
       );
@@ -67,11 +67,13 @@ async function postMessage(call: RestCall, login: string): Promise<Response> {
     { accountId: to.id },
     { text, repoId: null },
   );
+  // A retired agent's goes to who stands in for it, and the sender hears who.
   return json(
     {
       id: sent.messageId,
       from: caller.principal.login,
-      to: to.login,
+      to: sent.to?.login ?? to.login,
+      ...(sent.to === undefined ? {} : { retired: to.login }),
       at: new Date(caller.now).toISOString(),
     },
     201,

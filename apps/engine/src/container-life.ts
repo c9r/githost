@@ -1,0 +1,308 @@
+// An agent's container through its life (container-domain.ts is the Durable Object around this): started
+// when its agent has work, kept up while there's any, ended when there's none, and its end told to
+// githost however it came. Apart from the object so a test can hold the container, the clock and
+// githost in its hands.
+//
+// Who knows what: the agent's RunnerQueue (repo) knows whether there's work and asks for the
+// container until it's taken (boot-actor.ts). githostd, inside, knows when nothing is running: it saves
+// the agent's home folder and exits. This knows only that the container runs, so:
+// - a boot asked for while it runs changes nothing;
+// - every CHECK_MS it asks githost whether the runner still has work, which also keeps the object, and
+//   so the container, from being taken for idle. One with none for IDLE_CHECKS is asked to stop
+//   (SIGTERM, on which githostd saves), and one still there STOP_CHECKS later is ended. That's for a
+//   githostd that's stuck: a container is billed by the second whatever it does.
+// - one that has run for `maxMs` is stopped the same way, working or not, so that nothing stuck spends
+//   for ever. Its session is asleep then, and a message wakes it.
+// - when it's gone, githost is told its runner runs nothing, so a session that was running there is
+//   asleep, and a wake starts it again. Told by the alarm if telling fails, or if this object wasn't in
+//   memory to see it go.
+//
+// Interleaving: boot and the end can overlap (a container exits while another is asked for). The
+// record's `start` numbers each container, and an end tells githost only while the record is still its
+// own; boot tells an end it finds untold before it starts the next, so a late telling never puts the
+// next one's session to sleep.
+import * as AgentGithost from "./agent-githost.ts";
+
+/** How often a running container's work is checked. */
+const CHECK_MS = 60_000;
+/** Checks finding no work before it's asked to stop: more than githostd needs to see it itself. */
+const IDLE_CHECKS = 5;
+/** Checks after that before it's ended: time to save a large folder. */
+const STOP_CHECKS = 5;
+/** When telling githost of an end failed, the next try. */
+const TELL_AGAIN_MS = 30_000;
+/** The container outlives this object's absence from memory this long: several checks. */
+const INACTIVE_MS = 10 * 60_000;
+const SIGTERM = 15;
+
+/** What's kept between starts: whose it is, and the container up or last up. */
+interface LifeRecord {
+  readonly of: AgentGithost.Of;
+  /** The number of this start. */
+  readonly start: number;
+  /** A container was started and githost hasn't been told it ended. */
+  readonly up: boolean;
+  /** When it was started, ms. */
+  readonly at: number;
+  /** Checks in a row that found no work. */
+  readonly idle: number;
+  /** Checks since it was asked to stop; null when it hasn't been. */
+  readonly stopping: number | null;
+  /** How the last one failed; null when it exited as it should. */
+  readonly failed: string | null;
+}
+
+/** What it needs of the Durable Object and the platform. */
+interface LifePorts {
+  readonly container: {
+    readonly running: boolean;
+    signal(signo: number): void;
+    destroy(): Promise<void>;
+    monitor(): Promise<void>;
+    setInactivityTimeout(ms: number): Promise<void>;
+  };
+  /** Start it for `of` (container-start.ts), returning once the platform has taken the start. */
+  readonly start: (
+    of: AgentGithost.Of,
+    claude: "key" | "token",
+  ) => Promise<void>;
+  /** It's gone: the next start starts another (StartOnce.forget). */
+  readonly forget: () => void;
+  readonly read: () => LifeRecord | undefined;
+  readonly write: (record: LifeRecord) => void;
+  readonly alarmAt: (ms: number | null) => Promise<void>;
+  readonly now: () => number;
+  /** The longest one container runs, ms. */
+  readonly maxMs: number;
+  readonly githost: AgentGithost.Githost;
+}
+
+/** How a boot went: up, with how the one before it failed; or not, and whether asking again may help. */
+type LifeBooted =
+  | { readonly kind: "up"; readonly failed: string | null }
+  | { readonly kind: "refused" | "retry"; readonly message: string };
+
+const textOf = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).slice(0, 200);
+
+class ContainerLife {
+  readonly #ports: LifePorts;
+  #booting: Promise<LifeBooted> | null = null;
+  #telling: Promise<boolean> | null = null;
+
+  constructor(ports: LifePorts) {
+    this.#ports = ports;
+  }
+
+  /** This object came back to memory with its container running: watch it again. */
+  async resume(): Promise<void> {
+    const record = this.#ports.read();
+    if (record === undefined || !this.#ports.container.running) return;
+    this.#watch(record.start);
+    // A restarted object starts without one; the interception stays in place (Cloudflare's docs).
+    await this.#ports.container.setInactivityTimeout(INACTIVE_MS);
+  }
+
+  /** Have the container up for `of`. One boot at a time: asks meanwhile share its answer. */
+  boot(of: AgentGithost.Of): Promise<LifeBooted> {
+    this.#booting ??= this.#boot(of).finally(() => {
+      this.#booting = null;
+    });
+    return this.#booting;
+  }
+
+  async #boot(of: AgentGithost.Of): Promise<LifeBooted> {
+    const ports = this.#ports;
+    const before = ports.read();
+    if (ports.container.running && before?.up === true)
+      return { kind: "up", failed: before.failed };
+    if (before?.up === true && !(await this.#tellEnd(before)))
+      return {
+        kind: "retry",
+        message: "githost didn't hear that the last container ended",
+      };
+    let spend: AgentGithost.Spend;
+    try {
+      spend = await AgentGithost.spendOf(ports.githost, of);
+    } catch (error) {
+      console.error("container boot: may it spend", of.agentId, error);
+      return {
+        kind: "retry",
+        message: "githost couldn't check this agent's Claude key",
+      };
+    }
+    // Nothing it does would work, so it isn't started, and the person is told why.
+    if (!spend.may) return { kind: "refused", message: spend.message };
+    const failed = before?.failed ?? null;
+    const record = {
+      of,
+      start: (before?.start ?? 0) + 1,
+      up: true,
+      at: ports.now(),
+      idle: 0,
+      stopping: null,
+      failed,
+    };
+    // Written before the start: an object that dies between them finds it, and tells an end that
+    // changes nothing, where one not written would leave a container nobody checks.
+    ports.write(record);
+    await ports.alarmAt(ports.now() + CHECK_MS);
+    try {
+      await ports.start(of, spend.kind);
+      await ports.container.setInactivityTimeout(INACTIVE_MS);
+    } catch (error) {
+      ports.forget();
+      const why = "the container couldn't start (" + textOf(error) + ")";
+      ports.write({ ...record, up: ports.container.running, failed: why });
+      return { kind: "retry", message: why };
+    }
+    this.#watch(record.start);
+    return { kind: "up", failed };
+  }
+
+  #watch(start: number): void {
+    const ended = (failed: string | null): void => {
+      void this.#ended(start, failed).catch((error: unknown) => {
+        // The alarm tells it: the record still says it's up.
+        console.error("container end", start, error);
+      });
+    };
+    this.#ports.container.monitor().then(
+      () => {
+        ended(null);
+      },
+      (error: unknown) => {
+        ended("its container stopped (" + textOf(error) + ")");
+      },
+    );
+  }
+
+  /** Container `start` is gone, and how. */
+  async #ended(start: number, failed: string | null): Promise<void> {
+    const record = this.#ports.read();
+    if (record === undefined || record.start !== start || !record.up) return;
+    const last = { ...record, failed };
+    this.#ports.write(last);
+    await this.#tellEnd(last);
+  }
+
+  /**
+   * Tell githost the container is gone; false when it didn't hear, and the alarm tries again. Shared
+   * while one is under way, so that none is still on its way when the next container starts.
+   */
+  #tellEnd(record: LifeRecord): Promise<boolean> {
+    this.#telling ??= this.#tell(record).finally(() => {
+      this.#telling = null;
+    });
+    return this.#telling;
+  }
+
+  async #tell(record: LifeRecord): Promise<boolean> {
+    const ports = this.#ports;
+    ports.forget();
+    let heard = false;
+    try {
+      const response = await AgentGithost.callAs(
+        ports.githost,
+        record.of,
+        "POST",
+        "/api/runner/report",
+        { sessions: [], folders: [] },
+      );
+      await response.body?.cancel();
+      // 401: the owner or the runner is gone, and there's nobody to tell.
+      heard = response.ok || response.status === 401;
+    } catch (error) {
+      console.error("container end: telling githost", record.of.agentId, error);
+    }
+    const now = ports.read();
+    if (now === undefined || now.start !== record.start) return heard;
+    if (heard) ports.write({ ...now, up: false });
+    await ports.alarmAt(heard ? null : ports.now() + TELL_AGAIN_MS);
+    return heard;
+  }
+
+  /** The alarm: the container gone unseen is told, and one that runs is checked. */
+  async check(): Promise<void> {
+    const ports = this.#ports;
+    const record = ports.read();
+    if (record === undefined || !record.up || this.#booting !== null) {
+      if (this.#booting !== null) await ports.alarmAt(ports.now() + CHECK_MS);
+      return;
+    }
+    // Read afresh each time: it can end while this awaits.
+    const running = (): boolean => ports.container.running;
+    if (!running()) {
+      await this.#tellEnd(record);
+      return;
+    }
+    const busy = await this.#hasWork(record.of);
+    const now = ports.read();
+    if (now === undefined || now.start !== record.start || !now.up) return;
+    const idle = busy ? 0 : now.idle + 1;
+    const over = ports.now() - now.at >= ports.maxMs;
+    // Once asked to stop it isn't asked again, nor let off: githostd is on its way out.
+    const ask = now.stopping === null && (over || idle >= IDLE_CHECKS);
+    const stopping = ask ? 0 : now.stopping === null ? null : now.stopping + 1;
+    ports.write({ ...now, idle, stopping });
+    await ports.alarmAt(ports.now() + CHECK_MS);
+    if (!running()) return;
+    if (ask) {
+      console.log(
+        JSON.stringify({
+          event: "container-stop",
+          agent: now.of.agentId,
+          why: over ? "ran-its-longest" : "idle",
+        }),
+      );
+      ports.container.signal(SIGTERM);
+    } else if (stopping !== null && stopping >= STOP_CHECKS)
+      await ports.container.destroy();
+  }
+
+  /**
+   * Whether the runner has a job open or a session up. A githost that doesn't answer counts as work:
+   * nothing is stopped on a guess. A runner that's refused has none.
+   */
+  async #hasWork(of: AgentGithost.Of): Promise<boolean> {
+    try {
+      const response = await AgentGithost.callAs(
+        this.#ports.githost,
+        of,
+        "GET",
+        "/api/runner",
+      );
+      if (response.status === 401) {
+        await response.body?.cancel();
+        return false;
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        return true;
+      }
+      const view: unknown = await response.json();
+      const jobs: unknown = Reflect.get(Object(view), "open_jobs");
+      const sessions: unknown = Reflect.get(Object(view), "sessions");
+      return (
+        jobs !== 0 ||
+        !Array.isArray(sessions) ||
+        sessions.some(
+          (s: unknown) => Reflect.get(Object(s), "state") !== "asleep",
+        )
+      );
+    } catch (error) {
+      console.error("container check", of.agentId, error);
+      return true;
+    }
+  }
+}
+
+export type { LifeBooted as Booted, LifePorts as Ports, LifeRecord as Record };
+export {
+  CHECK_MS,
+  ContainerLife,
+  IDLE_CHECKS,
+  INACTIVE_MS,
+  STOP_CHECKS,
+  TELL_AGAIN_MS,
+};
