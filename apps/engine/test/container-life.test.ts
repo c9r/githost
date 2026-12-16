@@ -177,6 +177,22 @@ void describe("an agent's container", () => {
     assert.equal((await w.life.boot(OF)).kind, "retry");
   });
 
+  void it("gives up starting for an account githost refuses three times in a row, and not for one", async () => {
+    const w = new World();
+    w.closed = true;
+    for (let i = 1; i < Life.REFUSED_CALLS; i++)
+      assert.equal((await w.life.boot(OF)).kind, "retry");
+    w.closed = false;
+    assert.equal((await w.life.boot(OF)).kind, "up");
+    w.exit();
+    await settle();
+    w.closed = true;
+    for (let i = 1; i < Life.REFUSED_CALLS; i++)
+      assert.equal((await w.life.boot(OF)).kind, "retry");
+    assert.match(JSON.stringify(await w.life.boot(OF)), /"refused".*closed/);
+    assert.equal(w.starts, 1);
+  });
+
   void it("says why it couldn't start, and starts when asked again", async () => {
     const w = new World();
     w.refusal = "no instance is free";
