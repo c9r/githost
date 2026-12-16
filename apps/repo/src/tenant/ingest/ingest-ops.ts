@@ -251,7 +251,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             moment,
             why,
             until: moment === "waiting" && isInt(v.until) ? v.until : null,
-            detail: isStr(v.detail) ? v.detail : null,
+            detail: isStr(v.detail) && v.detail.trim() !== "" ? v.detail : null,
           }
         : null;
     }
