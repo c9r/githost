@@ -316,6 +316,8 @@ export type FileConversation = {
     created: string | null;
     updated: string;
     comments: number;
+    /** Its number in the repository's one sequence, as a numbered issue's; null before the index gives it one. */
+    number: number | null;
     path: string | null;
     project: string | null;
     branch: string | null;

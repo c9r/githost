@@ -14,7 +14,7 @@ import { failureOf } from "../failure.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
-import { NOBODY } from "@githost/repo/issues";
+import { NOBODY, TIMELINE_SLICE } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Said from "@githost/repo/said";
@@ -334,7 +334,8 @@ const issue: Tool = {
       }),
     );
     const t = page.timeline;
-    const items = t.middle !== null ? t.middle.items : [...t.head, ...t.tail];
+    const items =
+      from === undefined ? [...t.head, ...t.tail] : sliceFrom(t, from);
     const said =
       from === undefined ? await saidOf(ctx, repoId, page.issue) : [];
     const named = await namedByIds(ctx.directory, [
@@ -368,7 +369,7 @@ const issue: Tool = {
         INBOX_PURPOSE,
       );
     const gap =
-      t.middle === null && t.tailFrom > t.head.length
+      from === undefined && t.tailFrom > t.head.length
         ? { omitted: { from: t.head.length, to: t.tailFrom } }
         : {};
     return toolResult(false, {
@@ -394,13 +395,38 @@ const issue: Tool = {
           }),
       timeline: {
         total: t.total,
-        from: t.middle?.from ?? 0,
+        from: from ?? 0,
         items: items.map((i) => itemView(i, named)),
         ...gap,
       },
     });
   },
 };
+
+/**
+ * The timeline's items from `from`, as many as a slice holds. The window numbers its head from 0, its
+ * slice from the slice's `from` and its tail from `tailFrom`; a slice lies only between the head and
+ * the tail, so an offset inside either end (any offset into a timeline short enough to fit whole) is
+ * answered from that end.
+ */
+function sliceFrom(
+  t: Issues.TimelineWindow,
+  from: number,
+): Issues.TimelineItem[] {
+  const numbered: [number, Issues.TimelineItem][] = [
+    ...t.head.map((i, n): [number, Issues.TimelineItem] => [n, i]),
+    ...(t.middle?.items ?? []).map((i, n): [number, Issues.TimelineItem] => [
+      (t.middle?.from ?? 0) + n,
+      i,
+    ]),
+    ...t.tail.map((i, n): [number, Issues.TimelineItem] => [t.tailFrom + n, i]),
+  ];
+  // The parts never overlap; by position, in case a cut part's numbering ever did.
+  const byPosition = new Map<number, Issues.TimelineItem>();
+  for (const [n, i] of numbered)
+    if (n >= from && n < from + TIMELINE_SLICE) byPosition.set(n, i);
+  return [...byPosition.entries()].sort(([a], [b]) => a - b).map(([, i]) => i);
+}
 
 const openIssue: Tool = {
   name: "open_issue",
