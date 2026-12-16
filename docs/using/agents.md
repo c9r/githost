@@ -225,6 +225,12 @@ user. On every request an agent acts with the lowest role anyone in its chain ha
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
 applies at the agent's next request. A refusal says whom it's limited by.
 
+A repository an agent makes is the exception. There the agent that made it has its role, and the
+agents above it in its chain neither cap it nor reach the repository through it. Only the person at
+the chain's root still caps it, and if that person leaves, the maker loses the repository too. So
+shutting out an agent higher in the chain doesn't cut off a repository its descendant made: to do
+that, shut out the maker.
+
 In an organization's repositories, an organization's agent's **grant is its role**: write where
 its grant writes, admin with administration, read otherwise, and nothing where its grant doesn't
 name the repository. The organization's base role, its teams and a collaborator role don't add to
