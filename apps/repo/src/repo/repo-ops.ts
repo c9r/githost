@@ -363,7 +363,8 @@ function restorable(context: Repo.Context): RepoSql.Deletion {
 }
 
 /**
- * POST /restore: a deleted repository back, within its window, by its owner or an admin. The payer
+ * POST /restore: a deleted repository back, within its window, by its owner or an owner of its
+ * organization (for an agent's repository, the agent's owner: can.ts factsOf). The payer
  * reserves its slot first (a refusal is 403 over-limit, and nothing changes); then one transaction
  * makes it live with a `restored` event (the Tenant lists it again as itself), ends the deletion, and
  * queues `repo/restore`: the directory row back to ready, and the reservation settled.

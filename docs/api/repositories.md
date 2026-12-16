@@ -38,8 +38,8 @@ storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's
 | Route | Who, and what it does |
 |---|---|
 | `GET /api/v3/user/deleted-repos`, `GET /api/v3/orgs/:org/deleted-repos` | You; an organization's owners. Newest deletion first: `{id, name, full_name, created_at, deleted_at, restorable_until}`. Not a fine-grained token |
-| `POST /api/v3/deleted-repos/:id/restore` | Repository administrators. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
-| `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization, **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
+| `POST /api/v3/deleted-repos/:id/restore` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner). A collaborator, even an administrator, can't, as on GitHub. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
+| `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner), **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
 
 Settings › Repositories restores them. No page deletes one for good yet.
 
