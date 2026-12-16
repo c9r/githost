@@ -40,8 +40,10 @@ interface Props {
   required?: RequiredCheck[];
   /** The viewer may change it (its author, or triage): a draft offers "Ready for review". */
   canDraft?: boolean;
+  /** The commit approvals are of, where only issues and comments came after it, and how many (the gate's). */
+  code?: { readonly oid: string; readonly since: number } | null;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, code = null } = Astro.props;
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -211,7 +213,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
               it is): the row names who asked, and the rule's need is a sentence of its own. */}
           <span class="mb-row-t">{changes.length ? <>{changes.length === 1 ? "Review from" : "Reviews from"} {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}</> : approved.length > 0 && reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
           <span class="mb-row-d">
-            {approved.length > 0 && <span class="mb-line">{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</span>}
+            {approved.length > 0 && <span class="mb-line">{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} {code ? <>at <Oid oid={code.oid} href={commitPath(repo, code.oid)} />. Only {code.since === 1 ? "one issue update" : `${String(code.since)} issue updates`} since, no code.</> : "at the current head."}</span>}
             {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{reviewBlock.length ? <>; <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> needs one</> : ""}.</>}
             {needMore && <span class="mb-line">{needMore.hint}.</span>}
           </span>

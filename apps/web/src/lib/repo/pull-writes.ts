@@ -3,6 +3,7 @@
 // client, and decisions on the decisions client. Each write is one call with the viewer's seal
 // (onRepo); naming someone (a decision handed on, a review's @mentions) adds one directory read for
 // their ids, and submitting a pending review one more for its drafts, which tell no one until then.
+import { leftOutNotice } from "@githost/rest/bodies";
 import { mentionsOf, noOne } from "./collab-writes";
 import { HttpError } from "@githost/lib/http-error";
 import * as DecisionsClient from "@githost/repo/decisions-client";
@@ -123,10 +124,8 @@ export function repoPullWrites(
       const pending = await onRepo(s, "repo pending review", (a) =>
         PullsClient.pendingReview(a, repoId, number),
       );
-      const told = await mentionsOf(s, full, [
-        r.body,
-        ...pending.comments.map((c) => c.body),
-      ]);
+      const said = [r.body, ...pending.comments.map((c) => c.body)];
+      const told = await mentionsOf(s, full, said);
       const out = await onRepo(s, "repo review submit", (a) =>
         PullsClient.submitPending(a, repoId, number, {
           event: r.event,
@@ -134,7 +133,7 @@ export function repoPullWrites(
           ...told,
         }),
       );
-      return { id: out.reviewId };
+      return { id: out.reviewId, leftOut: leftOutNotice(said, full) };
     },
     addPending: async (draft, c) => {
       if (draft > 0) {
