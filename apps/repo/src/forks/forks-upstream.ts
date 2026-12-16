@@ -45,6 +45,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 import * as ForksOps from "./forks-ops.ts";
 import * as ForksSql from "./forks-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 const HEADS = "refs/heads/";
 
@@ -146,19 +147,23 @@ async function mergeUpstream(
   const theirPacks = upstream.packs ?? [];
   const fresh = carry ? [] : theirPacks.filter((p) => !listed.has(p.key));
   if (fresh.length > 0) {
-    await context.ports.forks.borrow(
-      networkId,
-      context.entity.repoId,
-      fresh.map((p) => p.key),
-    );
+    const { repoId } = context.entity;
+    const keys = fresh.map((p) => p.key);
+    // Held from before the borrow until they're listed, so a deleted head's release, which gives
+    // back the same borrow, sees them needed (forks-adopt.ts).
     context.storage.transactionSync(() =>
-      ForksOps.addPacks(context.sql, theirPacks, now),
+      ForksSql.hold(context.sql, repoId, keys),
     );
+    await context.ports.forks.borrow(networkId, repoId, keys);
+    context.storage.transactionSync(() => {
+      ForksOps.addPacks(context.sql, theirPacks, now);
+      ForksSql.letGo(context.sql, repoId, keys);
+    });
   }
 
-  // A path-limited writer, or the hooks rule on the default branch: the change's paths, checked as
-  // a push's would be (the parent's packs are listed here, or borrowed for the grant).
-  if (allowed.paths.needed(ref)) {
+  // A path-limited writer: the change's paths, checked as a push's would be (the parent's packs are
+  // listed here, or borrowed for the grant).
+  if (allowed.paths.limited) {
     const dry = await context.ports.engine.code<
       CodeActions["mergeability"]["answer"]
     >(await grantWith(context, null, "code", borrowed), "mergeability", {
@@ -175,7 +180,6 @@ async function mergeUpstream(
       });
     const changed = dry.value.paths;
     const ok = allowed.paths.check(
-      ref,
       changed?.paths ?? [],
       changed !== undefined && !changed.truncated,
     );
@@ -210,9 +214,8 @@ async function mergeUpstream(
     },
   );
 
-  // Judged as a push of the sync would be, when it moves the branch: the caller's role and
-  // .githost/ grant; paths unknown here, so the engine reads the change (its pack, stored and not
-  // listed yet). Path grants were checked above when they apply, so adminOnly is null.
+  // Judged as a push of the sync would be, when it moves the branch: the caller's role;
+  // paths unknown here, so the engine reads the change (its pack, stored and not listed yet).
   let verdict: Verdict | null = null;
   if (
     r.ok &&
@@ -224,8 +227,6 @@ async function mergeUpstream(
       old: ours,
       new: r.value.oid,
       admin: allowed.role === "admin",
-      hooksGranted: allowed.paths.hooksGranted,
-      adminOnly: null,
       paths: null,
       pack: receive.key,
     });
@@ -269,12 +270,7 @@ async function hold(context: Repo.Context): Promise<UpstreamReceive> {
     bytes: 0,
     use: "push",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   const now = Date.now();
   const id = crypto.randomUUID();
   const key =

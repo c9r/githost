@@ -103,6 +103,15 @@ async function createToken(
   return response.json<Credential.TokenCreated>();
 }
 
+/** `POST /tokens` from auth itself (`S(auth, issue)`): a new agent's first token, for its creator. */
+async function issueToken(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.IssueBody,
+): Promise<Credential.TokenCreated> {
+  return await createToken(access, ref, body);
+}
+
 /**
  * `POST /tokens/full`: a person's full-access token, its text shown once. `access.token` is their web
  * session's own text, not a seal: auth checks it's a session they signed in to themselves.
@@ -131,6 +140,70 @@ async function revokeTokensMadeBy(
   await Client.callAccount(access, ref, "POST", "/tokens/made-by", {
     json: { memberId },
   });
+}
+
+/** `POST /tokens/ending`: tell the person an agent answers to that its tokens end (auth `tree`). */
+async function tellEnding(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.EndingBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tokens/ending", {
+    json: body,
+  });
+}
+
+/** `DELETE /tokens/ending/:id`: the person forgets an agent whose tokens end at another time (auth `tree`). */
+async function forgetEnding(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  agentId: number,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "DELETE",
+    "/tokens/ending/" + String(agentId),
+    null,
+  );
+}
+
+/** `PUT /tokens/ending`: carry on these agents of the person's list, the queue does each; signed in. */
+async function carryListed(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.CarryBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "PUT", "/tokens/ending", {
+    json: body,
+  });
+}
+
+/** `GET /tokens/ending`: the person's agents whose tokens end within a week, or have ended. */
+async function listEnding(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Credential.EndingList> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/tokens/ending",
+    null,
+  );
+  return response.json<Credential.EndingList>();
+}
+
+/** `PUT /tokens/end`: at an agent, its tokens go on until `expiresAt`; its owner, signed in. */
+async function carryOn(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.EndBody,
+): Promise<Credential.EndBody> {
+  const response = await Client.callAccount(access, ref, "PUT", "/tokens/end", {
+    json: body,
+  });
+  return response.json<Credential.EndBody>();
 }
 
 /** `GET /tokens/:tokenId/agents`: the agents a token made, issued a token for or changed the grant of, a page by id. */
@@ -254,9 +327,15 @@ export {
   listTokens,
   listTokenAgents,
   addTokenAgent,
+  tellEnding,
+  forgetEnding,
+  carryListed,
+  listEnding,
+  carryOn,
   listTokenRunners,
   addTokenRunner,
   createToken,
+  issueToken,
   createFullToken,
   revokeToken,
   revokeTokensMadeBy,

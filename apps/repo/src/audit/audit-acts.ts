@@ -46,7 +46,7 @@ const byCaller = <T>(
   access: Repo.ContextAccess,
   params: AuditActsParams,
   change: () => T,
-): T => run(access.context, Audit.actorOf(access.claims), params, change);
+): T => run(access.context, Audit.actorOfClaims(access.claims), params, change);
 
 /** Run `change` in a transaction, by nobody: what it followed from is in `params`. */
 const byNobody = <T>(

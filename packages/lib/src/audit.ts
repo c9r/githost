@@ -6,7 +6,7 @@
 // objects. An entry is JSON text and is never changed. It holds ids, and what the access is, with
 // its limits as they were given (branches, folders, a key's hosts). A name goes in audit_names, and
 // free text (what something is for) and secrets go nowhere.
-import type { Claims } from "./claims.ts";
+import type { Claims, OpenedClaims } from "./claims.ts";
 
 /** Who acted, as their seal has it. `account`: known by id alone (a service acting for someone). */
 interface AuditBy {
@@ -200,8 +200,12 @@ interface AuditActor {
 
 const NOBODY: AuditActor = { by: null, through: null, login: null };
 
+/** Who `opened` says is acting: actorOfClaims for its claims. */
+const actorOf = (opened: OpenedClaims | undefined): AuditActor =>
+  actorOfClaims(opened?.claims);
+
 /** Who `outer` says is acting: a principal's seal, one nested in a service's claim, or a bare id. */
-function actorOf(outer: Claims | undefined): AuditActor {
+function actorOfClaims(outer: Claims | undefined): AuditActor {
   if (outer?.kind === "service" && outer.acting.kind === "for")
     return {
       ...NOBODY,
@@ -229,7 +233,7 @@ function actorOf(outer: Claims | undefined): AuditActor {
 
 /** A new act by whoever `outer` says is acting, for work that begins in another object. */
 function causeOf(outer: Claims | undefined, admin = false): AuditCause {
-  const { by, through } = actorOf(outer);
+  const { by, through } = actorOfClaims(outer);
   return { act: crypto.randomUUID(), by, admin, through };
 }
 
@@ -252,4 +256,4 @@ export type {
   AuditCopiesBody as CopiesBody,
   AuditNamedAccount as NamedAccount,
 };
-export { NOBODY, actorOf, causeOf, parseCause };
+export { NOBODY, actorOf, actorOfClaims, causeOf, parseCause };

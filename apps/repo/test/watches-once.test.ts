@@ -9,6 +9,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import type * as Events from "../src/events/events.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as Watches from "../src/watches/watches.ts";
 import * as WatchesOnceArm from "../src/watches/watches-once-arm.ts";
@@ -149,9 +150,31 @@ describe("a watch on one thing", () => {
         T0,
         T0,
       );
-      expect(wait(access, `commit/${SHA}`)).toMatchObject({
+      // Asked of a comment's commit after it: its builds are the code's.
+      const said = "b".repeat(40);
+      ProvenanceSql.recordCommits(
+        sql,
+        [said],
+        {
+          act: actOf(OTHER),
+          reason: "push",
+          session: null,
+          as: "issue",
+          standsFor: { oid: SHA, since: 1 },
+        },
+        1,
+        T0,
+      );
+      expect(wait(access, `commit/${said}`)).toMatchObject({
         waitsFor: expect.stringContaining("hasn't worked out yet") as unknown,
+        watch: { once: { thing: `commit/${SHA}` } },
       });
+      WatchesOnceArm.dispatchMoved(sql, {
+        sha: said,
+        ref: "refs/heads/main",
+        event: "workflow_dispatch",
+      });
+      expect(asks(access)).toBe(1);
       CiDispatchSql.markEnded(sql, { dispatchId: "d1" }, "refused", "none");
       WatchesOnceOps.doneStep(access, `commit/${SHA}`, T0 + 5);
       expect(told(access)).toMatchObject([
@@ -189,6 +212,8 @@ describe("a watch on one thing", () => {
           headBranch: "main",
           actor: { accountId: OTHER, ownerId: null },
           triggeringActor: { accountId: OTHER, ownerId: null },
+          act: Acts.NOBODY,
+          noSecrets: null,
           status: "in_progress",
           pulls: [],
         },

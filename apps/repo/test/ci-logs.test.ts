@@ -90,6 +90,7 @@ function runOf(
       triggeringActor: person,
       status: "in_progress",
       pulls: [],
+      standing: "writer",
     },
     now,
   );

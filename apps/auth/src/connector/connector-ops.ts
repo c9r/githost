@@ -371,8 +371,8 @@ async function exchange(
 
 /**
  * mcp's canonical URL, with no trailing slash: the one resource githost grants, and the one a
- * connector token is checked against. MCP_ORIGIN is mcp's host in an instance, the setting mcp's own
- * protected-resource metadata names it from (config/worker-config.ts).
+ * connector token is checked against. MCP_ORIGIN is the instance's own host, where mcp takes /mcp,
+ * the setting mcp's own protected-resource metadata names it from (config/worker-config.ts).
  */
 function mcpResource(env: { readonly MCP_ORIGIN: string }): string {
   return env.MCP_ORIGIN.trim().replace(/\/+$/, "") + "/mcp";

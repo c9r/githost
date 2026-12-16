@@ -19,13 +19,18 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { R2UploadedPart } from "@cloudflare/workers-types";
 import * as AuditActs from "../audit/audit-acts.ts";
+import * as CiSql from "../ci/ci-sql.ts";
 import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
+import * as MergeOps from "../merge/merge-ops.ts";
+import * as MergeSql from "../merge/merge-sql.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import { MIGRATIONS } from "../repo/repo-domain.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as ExportActor from "./export-actor.ts";
 import * as ExportOps from "./export-ops.ts";
 import {
@@ -38,6 +43,7 @@ import {
 } from "./export.ts";
 import { GHOST_ID, remapRow, type Remap } from "./restore-remap.ts";
 import * as RestoreSql from "./restore-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A part of a restored object sent in parts, as imports take theirs. */
 const PART = 64 << 20;
@@ -288,12 +294,7 @@ async function commit(
           bytes,
           use: "push",
         });
-  if (held !== undefined && !held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (held !== undefined && !held.ok) throw overLimit(held);
   const now = Date.now();
   // Its protection rules come with it, as the restorer's (the audit log).
   const params = { now, from: { act: null, why: "restored" } } as const;
@@ -309,6 +310,7 @@ async function commit(
       storageKey(repo.repoId),
       MIGRATIONS,
     );
+    rebuildDerived(access, now);
     const dangling = RestoreSql.selectDangling(context.sql);
     if (dangling !== undefined)
       return invalid(
@@ -347,6 +349,20 @@ async function commit(
   });
   await abortOpen(context, committed.open);
   return { rows: committed.rows };
+}
+
+/**
+ * What an export leaves out as derived and no trigger keeps (export-tables.ts), built again by the
+ * aspect each belongs to, in the commit's transaction. The open pulls are paged into merge/compute,
+ * since whether one can merge isn't exported either.
+ */
+function rebuildDerived(access: Repo.ContextAccess, now: number): void {
+  const { sql } = access.context;
+  CiSql.rebuildLatest(sql);
+  PullsSql.rebuildVerdicts(sql);
+  WatchesSql.rebuildGlobs(sql);
+  for (const base of MergeSql.rebuildOpen(sql))
+    MergeOps.baseMoved(access, base, now);
 }
 
 /**

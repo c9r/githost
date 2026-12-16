@@ -324,6 +324,28 @@ describe("the acceptance interface's agents", () => {
     expect(field(second.body, "accountId")).toBe(id + 1);
   });
 
+  it("are made at their holder only, whoever auth's claim is for", async () => {
+    await makeWorld(acceptanceAgent);
+    expect((await construct("person")).status).toBe(201);
+    const refused = await stubOf("person").fetch(
+      "https://auth/acceptance/agents",
+      {
+        method: "POST",
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await serviceSeal("auth", "acceptance", {
+              for: ACCOUNTS.person,
+            })),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "planted" }),
+      },
+    );
+    await refused.body?.cancel();
+    expect(refused.status).toBe(403);
+  });
+
   it("refuses anyone but api's acceptance claim", async () => {
     await makeWorld(acceptanceAgent);
     const asWeb = await send({

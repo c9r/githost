@@ -11,6 +11,7 @@ import {
 import { services } from "./lib/services/request";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
+import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
 import { imageProxy } from "./lib/image-proxy/serve";
@@ -43,7 +44,8 @@ const SIGN_IN_PAGES = [
   "/join/claim",
   "/join/link",
 ];
-const PUBLIC = new Set(["/404", "/429", "/500", ...SIGN_IN_PAGES]);
+// /pricing is the same for everyone and asks nobody who's there: its header is the docs' server island.
+const PUBLIC = new Set(["/404", "/429", "/500", "/pricing", ...SIGN_IN_PAGES]);
 // Public pages that still ask who's there: signed in, the sign-in pages say so (and the claim is
 // made signed in), and a 404 keeps its header. Not /429 or /500: asking could fail the same way.
 const ASKS_WHO = new Set(["/404", ...SIGN_IN_PAGES]);
@@ -146,6 +148,19 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       keep: (p) => waitUntil(p),
     });
     res.headers.set("x-githost-web-subrequests", String(budget.used));
+    return res;
+  }
+  // A form's outcome shows in the banner only when githost's own redirect put it there
+  // (lib/flash.ts): a link that writes its own `done=` or `failed=` opens the page without it.
+  if (
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD") &&
+    !(await stamped(ctx.url, ctx.cookies.get(FLASH_COOKIE)?.value))
+  ) {
+    const res = new Response(null, {
+      status: 303,
+      headers: { location: without(ctx.url), "cache-control": "no-store" },
+    });
+    res.headers.set("x-githost-web-subrequests", "0");
     return res;
   }
   const session =
@@ -480,6 +495,12 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.isPrerendered || rendering ? rendered : await signImages(rendered);
   const set = download ? null : bookmarks.cookie(ctx.url.protocol === "https:");
   if (set !== null) res.headers.append("set-cookie", set);
+  // A redirect carrying a form's outcome stamps it, so the page after may show it (lib/flash.ts).
+  const flashed =
+    res.status >= 300 && res.status < 400
+      ? await cookieFor(res.headers.get("location"), ctx.url, https)
+      : null;
+  if (flashed !== null) res.headers.append("set-cookie", flashed);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");

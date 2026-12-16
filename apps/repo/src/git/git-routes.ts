@@ -4,13 +4,15 @@
 // - `POST /git/refs` (RefsRequest → RefsResult | Refused): S(git, fetch) for upload-pack, S(git,
 //   push) for receive-pack, whose advertisement needs write. ≤ 1 subrequest (can()'s reach).
 // - `POST /git/fetch` (FetchHead → FetchPlan): S(git, fetch) and read; the plan and its pack grant
-//   (git-fetch.ts). ≤ 1 subrequest (can()'s reach).
+//   (git-fetch.ts). ≤ 1 subrequest (can()'s reach, or for a fork pull's own run, which needs none,
+//   the head's loan of its packs: ci-checkout.ts).
 // - `POST /git/receive/start` (ReceiveStart → ReceiveStarted) and `POST /git/receive/commit`
 //   (ReceiveCommit → {report}): S(git, push), a push's two halves (git-receive.ts). Start ≤ 2 (the
 //   reach, the reservation); commit 0 (its settle goes by queue).
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
+import { borrowedByRun } from "../ci/ci-checkout.ts";
 import type { Env } from "../cloudflare.ts";
 import type {
   FetchHead,
@@ -111,7 +113,21 @@ async function fetchPlan(
     if (refusal === undefined) throw error;
     return refusal;
   }
-  return await planFetch(access.context, head, subjectOf(access).accountId);
+  let borrowed: readonly string[];
+  try {
+    borrowed = await borrowedByRun(access, head.wants);
+  } catch (error) {
+    // The head lends nothing now (its author can't read it any longer): git says why.
+    if (error instanceof HttpError && error.status === 422)
+      return { error: error.message };
+    throw error;
+  }
+  return await planFetch(
+    access.context,
+    head,
+    subjectOf(access).accountId,
+    borrowed,
+  );
 }
 
 /** The advertisement: the refs a client sees, HEAD, and what repo adds to git's capabilities. */

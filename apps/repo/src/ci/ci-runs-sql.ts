@@ -5,8 +5,13 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { capPerms, type JobPerms } from "@githost/lib/claims";
+import { pastCounting } from "@githost/lib/page-skip";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as Events from "../events/events.ts";
 import type * as Ci from "./ci.ts";
+import * as RecordSql from "../record/record-sql.ts";
+import * as CiAsks from "./ci-asks.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -30,18 +35,21 @@ type WorkflowRow = {
   readonly workflowId: number;
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: Ci.WorkflowState;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly asks: string;
 };
 
 const WORKFLOW_COLUMNS =
-  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt";
+  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt, asks";
 
-const fromWorkflowRow = (repoId: number, r: WorkflowRow): Ci.WorkflowVal => ({
-  repoId,
-  ...r,
-});
+/** A workflow as read; `filed` is whether the repository keeps its issues as files (RecordSql.hasRecord). */
+const fromWorkflowRow = (
+  repoId: number,
+  filed: boolean,
+  { asks, ...r }: WorkflowRow,
+): Ci.WorkflowVal => ({ repoId, ...r, ...CiAsks.unstarted(asks, filed) });
 
 /** What a workflow is when a run first comes from it: its file and its `name:`. */
 interface WorkflowInsert {
@@ -69,7 +77,7 @@ function registerWorkflow(
       now,
     )
     .one();
-  return fromWorkflowRow(repoId, row);
+  return fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
 }
 
 function selectWorkflow(
@@ -83,7 +91,69 @@ function selectWorkflow(
       workflowId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromWorkflowRow(repoId, row);
+  return row === undefined
+    ? undefined
+    : fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
+}
+
+function workflowAt(
+  sql: SqlStorage,
+  repoId: number,
+  path: string,
+): Ci.WorkflowVal | undefined {
+  const row = sql
+    .exec<WorkflowRow>(
+      "SELECT " + WORKFLOW_COLUMNS + " FROM ci_workflows WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
+}
+
+/** The paths of the workflows that are off. */
+function disabledPaths(sql: SqlStorage): ReadonlySet<string> {
+  return new Set(
+    sql
+      .exec<{ path: string }>(
+        "SELECT path FROM ci_workflows WHERE state != 'active'",
+      )
+      .toArray()
+      .map((r) => r.path),
+  );
+}
+
+/** Forget what every workflow asks for: the default branch's are about to be read again. */
+function clearAsks(sql: SqlStorage): void {
+  sql.exec("UPDATE ci_workflows SET asks = '[]' WHERE asks != '[]'");
+}
+
+function setAsks(
+  sql: SqlStorage,
+  path: string,
+  asks: readonly CiAsks.Ask[],
+): void {
+  sql.exec(
+    "UPDATE ci_workflows SET asks = ? WHERE path = ?",
+    CiAsks.stored(asks),
+    path,
+  );
+}
+
+function setWorkflowState(
+  sql: SqlStorage,
+  path: string,
+  state: Ci.WorkflowState,
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_workflows SET state = ?, updated_at = ? WHERE path = ? AND state != ?",
+    state,
+    now,
+    path,
+    state,
+  );
 }
 
 /** Workflows by id after `after`, at most `limit`. */
@@ -92,17 +162,20 @@ function selectWorkflows(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.WorkflowVal[] {
+  const filed = RecordSql.hasRecord(sql);
   return sql
     .exec<WorkflowRow>(
       "SELECT " +
         WORKFLOW_COLUMNS +
-        " FROM ci_workflows WHERE workflow_id > ? ORDER BY workflow_id LIMIT ?",
+        " FROM ci_workflows WHERE workflow_id > ? ORDER BY workflow_id LIMIT ? OFFSET ?",
       after,
       limit,
+      skip,
     )
     .toArray()
-    .map((r) => fromWorkflowRow(repoId, r));
+    .map((r) => fromWorkflowRow(repoId, filed, r));
 }
 
 /** The most workflows a repository's count walks. */
@@ -219,6 +292,20 @@ interface RunInsert {
   readonly triggeringActor: Repo.Actor;
   readonly status: Ci.Status;
   readonly pulls: readonly number[];
+  /** Its dispatch's. */
+  readonly standing: Events.Standing;
+}
+
+/** Whose act run `runId` is, for register.ts's hooks. */
+function selectStanding(sql: SqlStorage, runId: number): Events.Standing {
+  return (
+    sql
+      .exec<{ standing: Events.Standing }>(
+        "SELECT standing FROM ci_runs WHERE run_id = ?",
+        runId,
+      )
+      .toArray()[0]?.standing ?? "stranger"
+  );
 }
 
 /** A run, its suite, and its number: the workflow's next. */
@@ -244,8 +331,8 @@ function insertRun(
     .exec<{ runId: number }>(
       "INSERT INTO ci_runs (workflow_id, run_number, title, event, head_oid, head_branch, actor_id, " +
         "actor_owner_id, triggering_actor_id, triggering_actor_owner_id, status, suite_id, pulls, created_at, " +
-        "updated_at, started_at) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
-        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13) " +
+        "updated_at, started_at, standing) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
+        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14) " +
         "RETURNING run_id AS runId",
       run.workflowId,
       run.title,
@@ -260,6 +347,7 @@ function insertRun(
       suiteId,
       JSON.stringify(run.pulls),
       now,
+      run.standing,
     )
     .one();
   sql.exec(
@@ -270,6 +358,25 @@ function insertRun(
   const made = selectRun(sql, repoId, runId);
   if (made === undefined) throw new Error("run missing after insert");
   return made;
+}
+
+/**
+ * The people a run acts for: its actor (who pushed, dispatched, or last set its schedule) and
+ * whoever set it off or ran it again. What its jobs write counts as theirs where a required review
+ * asks for someone else (merge-gate.ts). [] for a run not here.
+ */
+function selectPeople(sql: SqlStorage, runId: number): Repo.AccountId[] {
+  const row = sql
+    .exec<{ actorId: number | null; triggeringActorId: number | null }>(
+      "SELECT actor_id AS actorId, triggering_actor_id AS triggeringActorId FROM ci_runs WHERE run_id = ?",
+      runId,
+    )
+    .toArray()[0];
+  if (row === undefined) return [];
+  const ids = [row.actorId, row.triggeringActorId].filter(
+    (id): id is number => id !== null,
+  );
+  return [...new Set(ids)];
 }
 
 function selectRun(
@@ -361,7 +468,9 @@ function runKeys(f: RunFilter): RunKey[] {
  * Runs newest first, before run `before` (a page's cursor), at most `limit`. The first filter walks
  * its index; any others filter a window of at most RUN_WINDOW of its entries. When a window ends
  * before the page fills, the page is short and its `next` continues after the window, so a page never
- * reads more than RUN_WINDOW rows however few of them match.
+ * reads more than RUN_WINDOW rows however few of them match. A page asked by its number (`skip`
+ * runs passed over) counts through the first page's window, so the two agree, and is refused where
+ * that ends before the page fills: GitHub too answers a filtered list's first 1,000 runs only.
  */
 function selectRuns(
   sql: SqlStorage,
@@ -369,20 +478,25 @@ function selectRuns(
   f: RunFilter,
   before: number | null,
   limit: number,
+  skip = 0,
 ): Repo.Page<Ci.RunVal> {
   const [lead, ...rest] = runKeys(f);
   const below = before ?? Number.MAX_SAFE_INTEGER;
-  const window = rest.length === 0 ? limit : RUN_WINDOW;
+  const filtered = rest.length > 0;
+  const window = filtered ? RUN_WINDOW : limit;
+  const leadSkip = filtered ? 0 : skip;
   const leadSql =
     lead === undefined
-      ? "SELECT run_id FROM ci_runs WHERE run_id < ? ORDER BY run_id DESC LIMIT ?"
+      ? "SELECT run_id FROM ci_runs WHERE run_id < ? ORDER BY run_id DESC LIMIT ? OFFSET ?"
       : "SELECT run_id FROM ci_runs INDEXED BY " +
         lead.index +
         " WHERE " +
         lead.column +
-        " = ? AND run_id < ? ORDER BY run_id DESC LIMIT ?";
+        " = ? AND run_id < ? ORDER BY run_id DESC LIMIT ? OFFSET ?";
   const leadArgs: (string | number)[] =
-    lead === undefined ? [below, window] : [lead.value, below, window];
+    lead === undefined
+      ? [below, window, leadSkip]
+      : [lead.value, below, window, leadSkip];
   const restSql = rest.map((k) => " AND r." + k.column + " = ?").join("");
   const rows = sql
     .exec<RunRow>(
@@ -393,10 +507,11 @@ function selectRuns(
         ") x JOIN ci_runs r ON r.run_id = x.run_id JOIN ci_workflows w ON w.workflow_id = r.workflow_id" +
         " WHERE 1 = 1" +
         restSql +
-        " ORDER BY r.run_id DESC LIMIT ?",
+        " ORDER BY r.run_id DESC LIMIT ? OFFSET ?",
       ...leadArgs,
       ...rest.map((k) => k.value),
       limit,
+      filtered ? skip : 0,
     )
     .toArray();
   // A placeholder whose dispatch no runner has taken yet says so (one read for the page).
@@ -412,13 +527,14 @@ function selectRuns(
   const last = items.at(-1);
   if (items.length === limit && last !== undefined)
     return { items, next: String(last.runId) };
-  if (rest.length === 0) return { items, next: null };
+  if (!filtered) return { items, next: null };
   const walked = sql
     .exec<{ n: number; low: number | null }>(
       "SELECT COUNT(*) AS n, MIN(run_id) AS low FROM (" + leadSql + ")",
       ...leadArgs,
     )
     .one();
+  if (skip > 0 && walked.n === window) throw pastCounting();
   return {
     items,
     next:
@@ -476,6 +592,7 @@ function selectJobs(
   attempt: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = CiSql.retentionMs(sql);
   return sql
@@ -484,11 +601,12 @@ function selectJobs(
         CiSql.CHECK_COLUMNS +
         " FROM ci_checks c" +
         CiSql.CHECK_RUN_JOIN +
-        " WHERE c.run_id = ? AND c.attempt = ? AND c.check_id > ? ORDER BY c.check_id LIMIT ?",
+        " WHERE c.run_id = ? AND c.attempt = ? AND c.check_id > ? ORDER BY c.check_id LIMIT ? OFFSET ?",
       runId,
       attempt,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => CiSql.fromCheckRow(repoId, r, retention));
@@ -561,7 +679,7 @@ function updateJob(
   sql.exec(
     "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
     CiSql.checkRank(u.status, u.conclusion),
-    before.headOid,
+    ProvenanceSql.codeOf(sql, before.headOid),
     before.name,
     before.checkId,
   );
@@ -669,6 +787,8 @@ function startAttempt(
   sql.exec(
     "UPDATE ci_runs SET attempt = ?, status = 'queued', conclusion = NULL, cancel_requested = 0, " +
       "triggering_actor_id = ?, triggering_actor_owner_id = ?, version = version + 1, updated_at = ?, " +
+      // Asking for it again makes a hook's build someone's own; a stranger's code stays a stranger's.
+      "standing = CASE standing WHEN 'mod' THEN 'writer' ELSE standing END, " +
       "started_at = ? WHERE run_id = ?",
     attempt,
     by.accountId,
@@ -727,12 +847,19 @@ function setApproved(
 }
 
 export {
+  clearAsks,
+  setAsks,
+  selectPeople,
+  selectStanding,
   setApproved,
   RUN_WINDOW,
   setJobLog,
   MAX_JOBS_PAGE,
   registerWorkflow,
   selectWorkflow,
+  workflowAt,
+  disabledPaths,
+  setWorkflowState,
   countWorkflows,
   selectWorkflows,
   insertRun,

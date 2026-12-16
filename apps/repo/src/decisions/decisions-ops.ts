@@ -25,6 +25,8 @@ import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
+import type * as Notify from "../notify/notify.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
@@ -363,6 +365,8 @@ function act(
   id: number,
   input: Decisions.ActInput,
   now: number,
+  /** The members of the teams the note mentions (NotifyTeams.expand). */
+  teamMentions?: Notify.TeamMentions,
 ): Decisions.Read {
   const note = input.note?.trim() ?? "";
   if (note.length > Decisions.NOTE_CHARS)
@@ -471,7 +475,10 @@ function act(
           outcome === "approved" ? res.counts : null,
           now,
         );
-        decided(access, acting, mustSelect(access, d.id), res, now);
+        decided(access, acting, mustSelect(access, d.id), res, now, {
+          mentions: input.mentions,
+          teamMentions,
+        });
         const after = mustSelect(access, d.id);
         said(
           access,
@@ -498,6 +505,18 @@ function mustSelect(access: Repo.ContextAccess, id: number): Decisions.Val {
   );
 }
 
+/** Whether `action` on decision `id` submits a review, whose body is the act's note. */
+function reviews(
+  access: Repo.ContextAccess,
+  id: number,
+  action: Decisions.Act,
+): boolean {
+  return (
+    (action === "approve" || action === "feedback") &&
+    DecisionsSql.select(access.context.sql, id)?.kind === "review"
+  );
+}
+
 /**
  * What a decision's outcome does to the thing decided. A review: the review itself, as the
  * decider, marked with who handed it on (an approval that doesn't count is a comment; feedback is
@@ -510,6 +529,11 @@ function decided(
   d: Decisions.Val,
   res: Extract<Decisions.DecideResult, { ok: true }>,
   now: number,
+  /** Whom its note mentions: the review carries the note, so it tells them. */
+  named: {
+    readonly mentions: readonly Repo.AccountId[] | undefined;
+    readonly teamMentions: Notify.TeamMentions | undefined;
+  },
 ): void {
   const { sql } = access.context;
   if (d.kind === "merge" && d.state === "approved" && res.counts) {
@@ -544,9 +568,10 @@ function decided(
     access,
     acting,
     d.subject,
-    { event, body: d.note ?? res.reason ?? "" },
+    { event, body: d.note ?? res.reason ?? "", mentions: named.mentions },
     now,
     d.chain.map((h) => h.from),
+    named.teamMentions,
   );
   MergeOps.reconsider(access, d.subject, now);
 }
@@ -709,7 +734,9 @@ function autoMergeHolds(access: Repo.ContextAccess, number: number): boolean {
     d === undefined ||
     d.state !== "approved" ||
     d.decidedBy === null ||
-    d.head !== head
+    d.head === null ||
+    head === undefined ||
+    !ProvenanceSql.sameCode(sql, d.head, head)
   )
     return false;
   return DecisionsRules.canDecide(
@@ -991,6 +1018,7 @@ function permissionOf(
 }
 
 export {
+  reviews,
   permissionOf,
   deciderOf,
   read,

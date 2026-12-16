@@ -17,6 +17,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
@@ -91,6 +92,8 @@ async function withRepo<T>(
         ...StoredSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
+        // Every event is offered to the default branch's workflows (ci-default-ops.ts recorded).
+        ...CiSql.migrations,
         // The ref-write door reads the push-hooks registration (pushhooks-actor.ts refMoved).
         ...PushHooksSql.migrations,
       ]);
@@ -135,6 +138,7 @@ async function withRepo<T>(
               }),
             teamIds: () => Promise.reject(new Error("unused")),
             expandTeams: () => Promise.reject(new Error("unused")),
+            owns: async () => false,
             deliver: async (to, body) => {
               sent.push({ kind: "tenant", to, body });
               return script.answer(body);

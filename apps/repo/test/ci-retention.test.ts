@@ -159,6 +159,8 @@ function runWithLogs(
       triggeringActor: person,
       status: "in_progress",
       pulls: [],
+      act: Acts.NOBODY,
+      noSecrets: null,
     },
     at,
   );

@@ -17,6 +17,7 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import type * as Refs from "../src/refs/refs.ts";
@@ -141,6 +142,7 @@ function move(
   old: string,
   next: string,
   ownerId: number | null = null,
+  hook?: string,
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
@@ -151,6 +153,7 @@ function move(
         reason: "push",
         session: null,
         chain: [],
+        hook,
         countsAs: null,
       },
       T0,
@@ -243,6 +246,78 @@ describe("closes #n", () => {
     expect(out.states).toEqual(["closed", "closed", "open", "open"]);
     expect(out.closedBy).toBe(PERSON);
     expect(out.left).toBe(0);
+  });
+
+  it("is heard by an `issues` hook as the pusher's, and a hook's own commit closes nothing", async () => {
+    const out = await withCollab(async (plain) => {
+      const one = issue(plain, "One");
+      const two = issue(plain, "Two");
+      const access = withLog(
+        plain,
+        [
+          commitOf(C, "Comment on: closes #" + String(two)),
+          commitOf(B, "Closes #" + String(one)),
+        ],
+        [],
+      );
+      const { sql } = access.context;
+      PushHooksSql.writeRegistration(
+        sql,
+        {
+          ref: "refs/heads/main",
+          registration: {
+            tree: "f".repeat(40),
+            bundle: "e".repeat(40),
+            hooks: [
+              {
+                module: "register.ts",
+                name: "say",
+                event: "issues.closed",
+                ref: null,
+                paths: null,
+                content: false,
+                partial: false,
+                catches: false,
+                from: null,
+              },
+            ],
+            builtins: { "keep-comments": null },
+          },
+          code: "export default () => {};",
+        },
+        {
+          act: actOf(PERSON, null, { login: "octo" }),
+          ref: "refs/heads/main",
+          old: ZERO,
+          new: A,
+          pull: null,
+        },
+        T0,
+      );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, B);
+      await drain(access);
+      move(access, PERSON, "refs/heads/main", B, C, null, { hook: "say" });
+      await drain(access);
+      return {
+        states: [one, two].map((n) => IssuesSql.selectRow(sql, n)?.state),
+        heard: sql
+          .exec<{ event: string; act: number; actor: number }>(
+            "SELECT e.type AS event, q.payload ->> '$.act' AS act, e.actor_id AS actor " +
+              "FROM actor_queue q JOIN repo_events e ON e.seq = q.payload ->> '$.seq' " +
+              "WHERE q.type = 'pushhooks/event'",
+          )
+          .toArray()
+          .map(({ act, ...e }) => ({
+            ...e,
+            standing: Acts.standingOf(ActsSql.select(sql, act), false),
+          })),
+      };
+    });
+    expect(out.states).toEqual(["closed", "open"]);
+    expect(out.heard).toEqual([
+      { event: "issues.closed", standing: "writer", actor: PERSON },
+    ]);
   });
 
   it("widens a waiting range for the same pusher, and keeps another pusher's apart", async () => {
