@@ -158,6 +158,8 @@ interface StatusSessionNow {
   readonly why: Ingest.SessionWhy | null;
   /** When it carries on by itself: a waiting session's. */
   readonly until: number | null;
+  /** The runner's or Claude Code's own words, as a failure's or a lost runner's; null for none. */
+  readonly detail: string | null;
   readonly at: number;
 }
 

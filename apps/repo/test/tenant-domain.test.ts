@@ -5955,6 +5955,27 @@ describe("the feed and reviews, as a reader sees them", () => {
       moment: "resumed",
       why: null,
     });
+    // A failed turn leaves it asleep: the owner's list of agents says so, with Claude Code's words.
+    await deliver(home, agentStream, [
+      moment(n(7), 10, "s-new", "failed", "turn", {
+        detail: "API Error: 529 overloaded",
+      }),
+    ]);
+    const listed = (await ok(home, "GET", "/feed/agents", as("person"))) as {
+      agents: { agentId: number; now: unknown }[];
+    };
+    expect(listed.agents.find((a) => a.agentId === A.agent)?.now).toEqual({
+      session: "s-new",
+      moment: "failed",
+      why: "turn",
+      until: null,
+      detail: "API Error: 529 overloaded",
+      at: now - 10 * 60_000,
+    });
+    expect(byText(await list()).get("Landing the fix")).toMatchObject({
+      moment: "failed",
+      detail: "API Error: 529 overloaded",
+    });
     // The timeline lists the moments with what was said, newest first.
     const page = (await ok(
       home,
@@ -5967,13 +5988,14 @@ describe("the feed and reviews, as a reader sees them", () => {
         e.kind === "session" ? [e.session, e.moment] : [],
       ),
     ).toEqual([
+      ["s-new", "failed"],
       ["s-new", "resumed"],
       ["s-new", "waiting"],
       ["s-new", "started"],
       ["s-old", "ended"],
       ["s-old", "started"],
     ]);
-    expect(page.events[3]).toMatchObject({
+    expect(page.events[4]).toMatchObject({
       why: "runner-lost",
       detail: "githost couldn't run it: every container is in use",
       until: null,
@@ -5983,11 +6005,11 @@ describe("the feed and reviews, as a reader sees them", () => {
       await ok(home, "POST", "/replication/deliver", auth("replication"), {
         stream: agentStream,
         events: [
-          { ...moment(n(7), 1, "s-new", "waiting", "limit"), until: null },
-          { ...moment(n(8), 1, "s-new", "ended", "stopped"), why: "bored" },
+          { ...moment(n(8), 1, "s-new", "waiting", "limit"), until: null },
+          { ...moment(n(9), 1, "s-new", "ended", "stopped"), why: "bored" },
         ],
       }),
-    ).toEqual({ acked: n(8), refused: [n(7), n(8)] });
+    ).toEqual({ acked: n(9), refused: [n(8), n(9)] });
   });
 
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {
@@ -8618,6 +8640,7 @@ describe("the feed and reviews, as a reader sees them", () => {
           repos: 0,
           shared: [],
           sharedMore: false,
+          now: null,
         },
       ],
     });
@@ -8664,6 +8687,7 @@ describe("the feed and reviews, as a reader sees them", () => {
             { repoId: REPOS.personRepo, name: "mona/kiosk", role: "writer" },
           ],
           sharedMore: false,
+          now: null,
         },
       ],
     });

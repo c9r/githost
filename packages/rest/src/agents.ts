@@ -66,6 +66,19 @@ export function agentShape(
           repos_count: stats.repos,
           pushed_at: iso(stats.lastPushAt),
           last_active_at: iso(stats.lastAt),
+          // Where its newest session stands: at work, waiting until a time, failed with the runner's
+          // or Claude Code's words, or ended and why. Null when none is known.
+          session_now:
+            stats.now === null
+              ? null
+              : {
+                  session: stats.now.session,
+                  moment: stats.now.moment,
+                  why: stats.now.why,
+                  until: stats.now.until === null ? null : iso(stats.now.until),
+                  detail: stats.now.detail,
+                  at: iso(stats.now.at),
+                },
         }),
   };
 }

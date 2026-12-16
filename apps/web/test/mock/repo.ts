@@ -4550,6 +4550,7 @@ const TENANTS: Record<
             repos: 2,
             shared: [{ repoId: 10, name: "ada/notes", role: "writer" }],
             sharedMore: true,
+            now: null,
           },
         ],
       });

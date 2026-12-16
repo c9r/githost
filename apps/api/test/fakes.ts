@@ -1851,6 +1851,15 @@ async function fakeTenant(
             lastPushAt: Date.UTC(2026, 11, 2),
             repos: 2,
             shared: [],
+            // Asleep after a failed turn, with Claude Code's words.
+            now: {
+              session: "s-1",
+              moment: "failed",
+              why: "turn",
+              until: null,
+              detail: "API Error: 529 overloaded",
+              at: Date.UTC(2026, 11, 3),
+            },
           })),
       },
     };

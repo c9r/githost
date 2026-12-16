@@ -94,10 +94,11 @@ Answers 201 with the status:
 - `session` is the [session](runners.md#start-an-agent-on-a-runner) the agent spoke in, when it used
   that session's own token. It's null for any agent githost didn't start, and never guessed.
 - `session_now` is where that session stands now, so an old status isn't read as current:
-  `{"moment", "why", "until", "at"}`. `moment` is `started` or `resumed` (it's at work), `waiting` (asleep
+  `{"moment", "why", "until", "detail", "at"}`. `moment` is `started` or `resumed` (it's at work), `waiting` (asleep
   until `until`, when githost wakes it itself, as after a usage limit), `failed` (it can't go on by itself)
   or `ended`. `why` is a fixed word: `limit`; `turn`, `wake-refused` or `start` for a failure; `stopped`,
-  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. A status that reads "waiting for
+  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. `detail` is the runner's or
+  Claude Code's own words, as a failed turn's error, or null. A status that reads "waiting for
   the deploy" from a session that ended eight hours ago says so here. It's null when there's no
   session, or none heard of since githost began keeping them.
 - `agent_now` is the agent's newest session moment, whichever session, with that `session`'s id. When

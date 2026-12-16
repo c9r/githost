@@ -153,6 +153,7 @@ function sessionNowOut(now: TenantClient.Status.SessionNow | null) {
         moment: now.moment,
         why: now.why,
         until: now.until === null ? null : iso(now.until),
+        detail: now.detail,
         at: iso(now.at),
       };
 }

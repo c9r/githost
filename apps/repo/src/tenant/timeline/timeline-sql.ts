@@ -5,6 +5,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/timeline/0001-messages.sql";
 import migration0002 from "../../../migrations/timeline/0002-sessions.sql";
 import type * as Ingest from "../ingest/ingest.ts";
+import type * as Status from "../status/status.ts";
 import type * as Timeline from "./timeline.ts";
 
 const timelineMigrations: readonly Migration[] = [
@@ -138,6 +139,34 @@ function insertSession(sql: SqlStorage, e: Ingest.AccountSessionEvent): void {
   );
 }
 
+/**
+ * An agent's newest session moment, whichever session: one seek of timeline_session_at. Null when
+ * none is known.
+ */
+function selectAgentNow(
+  sql: SqlStorage,
+  accountId: number,
+): Status.AgentNow | null {
+  const row = sql
+    .exec<SessionRow>(
+      "SELECT seq, at, account_id AS accountId, session, moment, why, until, detail " +
+        "FROM timeline_session INDEXED BY timeline_session_at WHERE account_id = ? " +
+        "ORDER BY at DESC, seq DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? null
+    : {
+        session: row.session,
+        moment: row.moment,
+        why: row.why,
+        until: row.until,
+        detail: row.detail,
+        at: row.at,
+      };
+}
+
 /** The session moments of `accountIds` (the caller bounds them), older than `before` by (at, seq), newest first. */
 function selectSessions(
   sql: SqlStorage,
@@ -174,6 +203,7 @@ export type { ActRow, MessageRow, SessionRow };
 export {
   insertMessage,
   insertSession,
+  selectAgentNow,
   selectSessions,
   selectActsOf,
   selectMessages,

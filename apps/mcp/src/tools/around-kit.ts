@@ -219,6 +219,7 @@ function sessionNowView(
         moment: now.moment,
         why: now.why,
         ...(now.until === null ? {} : { until: iso(now.until) }),
+        ...(now.detail === null ? {} : { detail: now.detail }),
         at: iso(now.at),
       };
 }
