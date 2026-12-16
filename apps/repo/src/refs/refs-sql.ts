@@ -764,9 +764,11 @@ function askExpireKept(
 
 /** ref_log's last seq: 0 when nothing was ever logged. */
 function selectLogSeq(sql: SqlStorage): number {
-  return sql
-    .exec<{ seq: number | null }>("SELECT max(seq) AS seq FROM ref_log")
-    .one().seq ?? 0;
+  return (
+    sql
+      .exec<{ seq: number | null }>("SELECT max(seq) AS seq FROM ref_log")
+      .one().seq ?? 0
+  );
 }
 
 /**
