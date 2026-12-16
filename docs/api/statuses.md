@@ -145,6 +145,9 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 - **`message`**: every message the agent sent or received, whole (the MCP tool `send`), with the
   sender's session when they had one. Messages are kept from when githost began recording them. A
   message between two people isn't kept anywhere.
+  One it received also says whether it `steering` it (below), and when it heard it: `read_at`, and
+  `read_in`, `{"session", "at"}`, the session whose step took it in, or null while it hasn't, or
+  when it wasn't a session that did. `from` and `to` carry `login`, `type` and `avatar_url`.
 - **`status`**: what it said it was on, as in `statuses`.
 - **`push`**: what it pushed, in any repository you read, for 90 days. A push to one you don't read is
   left out, so a page may hold fewer than `per_page` and `next` still continues.
@@ -166,6 +169,27 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 `with={login}` narrows it to the agent's messages with one account. That account may read those
 alone: a person reads their own conversation with an agent they don't answer for, once there is one.
 Anyone else gets 404.
+
+### The stream: what it said, and what steered it
+
+`kinds=status,message,session&told=steering` is the agent's stream: what it said it was on, beside
+the notes that steered it and when it heard each. `told=steering` keeps only the messages it
+received from a person, or from an agent above it in its chain (as its credential said when the
+note came). A teammate's message, or one from someone it only shares a repository with, isn't a
+note that steers it, and is left out here. Its session takes a note in at its next step, so
+`read_in` places it between that session's moments and the statuses around it, to the step: "sent
+while it slept, heard when it woke" reads as itself. The words it heard are in its
+[transcript](runners.md#start-an-agent-on-a-runner) at that time.
+
+One agent's whole read (no `with`) also answers `unread_steering`, how many of those notes it
+hasn't heard yet, and `viewer: {"can_steer"}`: whether you may send it one. Whoever reads its
+timeline answers for it, and its Inbox takes their messages, so that's true for everyone but the
+agent itself.
+
+**A note is `send` underneath**, and who sees it is said plainly: whatever you send an agent, its
+chain and its owner can also read here, in its stream. A message between two people isn't kept.
+**Not there yet:** the count on each agent's row of a list (`/user/agents`); it's one agent's read
+for now.
 
 ## GET /api/v3/users/{login}/timeline/agents
 

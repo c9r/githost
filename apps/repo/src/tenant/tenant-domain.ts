@@ -1544,6 +1544,9 @@ class TenantDomain extends DurableObject<Env> {
     );
     if (known.length !== kinds.length)
       return contract("kinds are " + Timeline.KINDS.join(", "));
+    const told = url.searchParams.get("told");
+    if (told !== null && told !== "steering")
+      return contract("told is steering, or not given");
     return json(
       TimelineOps.list(
         access,
@@ -1558,6 +1561,7 @@ class TenantDomain extends DurableObject<Env> {
                   : { kind: "all" },
           with: id("with"),
           kinds: known,
+          steering: told === "steering",
           before: url.searchParams.get("before"),
           limit: limitParam(url, Timeline.MAX_PAGE),
         },

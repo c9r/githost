@@ -771,6 +771,7 @@ async function tenantAgentTimeline(
           agentIds: "agentIds" in q ? q.agentIds.join(",") : null,
           with: q.with,
           kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
+          told: q.steering ? "steering" : null,
           before: q.before,
           limit: q.limit,
         }),

@@ -1988,6 +1988,8 @@ async function fakeTenant(
             toKind: "agent",
             text: "Move the carriers first.",
             session: null,
+            steering: true,
+            heard: { at: at + 3, session: "s-1" },
           },
           {
             id: "p501.9",
@@ -2027,6 +2029,9 @@ async function fakeTenant(
         ],
         next: null,
         retainedSince: 0,
+        // One agent's whole read counts its unheard notes (timeline-ops.ts).
+        unheard:
+          s.path.includes("accountId=") && !s.path.includes("with=") ? 1 : null,
       },
     };
   }
