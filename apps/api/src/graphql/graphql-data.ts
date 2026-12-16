@@ -765,10 +765,13 @@ class GraphqlData {
     number: number,
     review: PullsClient.WireReview,
   ): Promise<Named<Pulls.ReviewVal>> {
-    const mentionsIn = await this.mentioned(r, [
-      review.body,
-      ...(review.comments ?? []).map((c) => c.body),
-    ]);
+    // Without an event it's pending: it tells nobody yet, and the Repo refuses its mentions.
+    const mentionsIn = await this.mentioned(
+      r,
+      review.event === undefined
+        ? []
+        : [review.body, ...(review.comments ?? []).map((c) => c.body)],
+    );
     const v = await failing(
       PullsClient.submitReview(this.deps.collab, r.dir.id, number, {
         ...review,

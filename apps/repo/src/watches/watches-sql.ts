@@ -114,9 +114,11 @@ function countGlobs(sql: SqlStorage): number {
     .n;
 }
 
-/** Write `w` as `ref`'s watch with its glob index, replacing what was there. */
-function putWatch(sql: SqlStorage, w: Watches.Val): Watches.Val {
-  deleteGlobs(sql, w);
+/** Index the globs of `w`, a watch on paths (none, for one on a thing). */
+function putGlobs(
+  sql: SqlStorage,
+  w: Pick<Watches.Val, "accountId" | "watchId" | "ref" | "paths">,
+): void {
   const indexRef = w.ref ?? "";
   for (const glob of w.paths)
     sql
@@ -130,6 +132,31 @@ function putWatch(sql: SqlStorage, w: Watches.Val): Watches.Val {
         glob,
       )
       .toArray();
+}
+
+/**
+ * The glob index, built again from the watches a restore brought, so they fire: an export leaves
+ * watch_globs out as derived. Into an empty table.
+ */
+function rebuildGlobs(sql: SqlStorage): void {
+  for (const r of sql
+    .exec<{
+      accountId: number;
+      watchId: string;
+      ref: string;
+      paths: string;
+    }>(
+      "SELECT account_id AS accountId, watch_id AS watchId, ref, paths FROM watches",
+    )
+    .toArray())
+    putGlobs(sql, { ...r, paths: strings(r.paths) });
+}
+
+/** Write `w` as `ref`'s watch with its glob index, replacing what was there. */
+function putWatch(sql: SqlStorage, w: Watches.Val): Watches.Val {
+  deleteGlobs(sql, w);
+  const indexRef = w.ref ?? "";
+  putGlobs(sql, w);
   return watchOf(
     sql
       .exec<WatchRow>(
@@ -479,6 +506,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 
 export type { PendingRow, PendingInsert, GlobRow };
 export {
+  rebuildGlobs,
   watchesMigrations as migrations,
   VERSIONS_TABLE,
   selectWatch as select,

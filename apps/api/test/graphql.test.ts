@@ -975,6 +975,37 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
     ).toHaveLength(1);
   });
 
+  it("sends whom a body mentions, people as ids and the owner's teams by slug", async () => {
+    const w = world();
+    const said = "@mona and @acceptance/core, look";
+    const r = await gql(
+      w,
+      "mutation($i:CreateIssueInput!){ createIssue(input:$i){ issue{ number } } }",
+      {
+        i: {
+          repositoryId: nodeId("Repository", PIN),
+          title: "meta",
+          body: said,
+        },
+      },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    const c = await gql(
+      w,
+      "mutation($i:AddCommentInput!){ addComment(input:$i){ clientMutationId } }",
+      { i: { subjectId: ISSUE_ID, body: said } },
+    );
+    expect(answerOf(c).errors).toEqual([]);
+    bounded(c);
+    const told = { body: said, mentions: [101], mentionedTeams: ["core"] };
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.method === "POST")
+        .map((s) => s.body),
+    ).toMatchObject([told, told]);
+  });
+
   it("creates an issue with its assignees, labels and milestone in the one POST", async () => {
     const w = world();
     const r = await gql(

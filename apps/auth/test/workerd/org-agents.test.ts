@@ -8,7 +8,11 @@ import {
 } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
+import type { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as EndingOps from "../../src/credential/ending-ops.ts";
+import * as EndingSql from "../../src/credential/ending-sql.ts";
+import * as NoticeSql from "../../src/notice/notice-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import {
   ACCOUNTS,
@@ -617,6 +621,275 @@ describe("a token with an end", () => {
       "/sessions",
     );
     expect(field(opened.body, "expiresAt")).toBe(at);
+  });
+});
+
+describe("the warning before agents' tokens run out", () => {
+  const DAY = 24 * 60 * 60_000;
+
+  const inAccount = async <T>(
+    id: number,
+    use: (context: Account.Context) => T | Promise<T>,
+  ): Promise<T> =>
+    await runInDurableObject(stubOfId(id), async (instance: AccountDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no account");
+      return await use(context);
+    });
+
+  /** The agent wakes at `now`, as its queue would wake it. */
+  const wake = async (id: number, now: number): Promise<void> => {
+    await inAccount(id, async (context) => {
+      const held = EndingSql.selectWake(context.sql, id);
+      await EndingOps.wake(context, held?.generation ?? 0, now);
+    });
+  };
+
+  const wakeDue = async (id: number): Promise<number | undefined> =>
+    await inAccount(id, ({ sql }) => EndingSql.selectWake(sql, id)?.dueAt);
+
+  /** The person's notices once the group's is written. */
+  const told = async (
+    at: number,
+    warning: "week" | "day",
+  ): Promise<readonly string[]> =>
+    await inAccount(ACCOUNTS.person, (context) => {
+      const before = NoticeSql.selectNotices(context.sql, null, 50).length;
+      EndingOps.tell(context, at, warning, Date.now());
+      const after = NoticeSql.selectNotices(context.sql, null, 50);
+      return after.slice(0, after.length - before).map((n) => n.title);
+    });
+
+  it("comes a week before and the day before, once for all whose tokens end together", async () => {
+    const at = Date.now() + 8 * DAY;
+    const { seal } = await makeToken("person", { expires: { kind: "at", at } });
+    const a = await makeAgent(seal, "one", {
+      ...GRANT,
+      scopes: { ...GRANT.scopes, agents: "write" },
+    });
+    const b = await makeAgent(seal, "two");
+    const kid = await makeAgent(await sealFor(a.id, a.token), "kid");
+    const ids = [a.id, b.id, kid.id];
+    for (const id of ids) {
+      expect(await wakeDue(id)).toBe(at - 7 * DAY);
+      // Told twice, it's counted once.
+      await wake(id, at - 7 * DAY);
+    }
+    const [week, ...more] = await told(at, "week");
+    expect(more).toEqual([]);
+    expect(week).toMatch(
+      /^The tokens of 3 agents end on \w+ \d+, \d{4}\. They pause then, with their work where it is\.$/,
+    );
+    expect(await told(at, "week")).toEqual([]);
+    for (const id of ids) {
+      expect(await wakeDue(id)).toBe(at - DAY);
+      await wake(id, at - DAY);
+    }
+    expect(await told(at, "day")).toHaveLength(1);
+  });
+
+  it("counts no agent with a token that lasts longer, and none that's revoked", async () => {
+    const at = Date.now() + 8 * DAY;
+    const { seal } = await makeToken("person", { expires: { kind: "at", at } });
+    const stays = await makeAgent(seal, "stays");
+    const carried = await makeAgent(seal, "carried");
+    const gone = await makeAgent(seal, "gone");
+    const session = await signedIn("person");
+    expect(
+      (await call(carried.id, session, "POST", "/tokens/replace")).status,
+    ).toBe(201);
+    expect((await call(gone.id, session, "POST", "/revoke")).status).toBe(200);
+    for (const { id } of [stays, carried, gone]) await wake(id, at - 7 * DAY);
+    expect(await told(at, "week")).toEqual([
+      expect.stringMatching(/^The token of \S+\/stays ends on /),
+    ]);
+  });
+
+  it("says nothing of an agent whose token never ends", async () => {
+    const { id } = await makeAgent(await signedIn("person"), "endless");
+    expect(await wakeDue(id)).toBeUndefined();
+  });
+});
+
+describe("carrying an agent on", () => {
+  const DAY = 24 * 60 * 60_000;
+  const carry = (id: number, seal: string, expiresAt: number) =>
+    call(id, seal, "PUT", "/tokens/end", { expiresAt });
+  /** Its tokens ran out: their end is put in the past, as time would. */
+  const runOut = async (id: number, at: number): Promise<void> => {
+    await runInDurableObject(stubOfId(id), (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE Token SET expiresAt = ? WHERE expiresAt IS NOT NULL",
+        at,
+      );
+    });
+  };
+
+  it("brings back the token it has once it ran out, for its owner signed in", async () => {
+    const { seal } = await makeToken("person", {
+      expires: { kind: "at", at: Date.now() + 30 * DAY },
+    });
+    const { id, token } = await makeAgent(seal, "worker");
+    await runOut(id, Date.now() - DAY);
+    expect(await live(id, token)).toBe(false);
+    const until = Date.now() + 90 * DAY;
+    const done = await carry(id, await signedIn("person"), until);
+    expect(done).toMatchObject({ status: 200, body: { expiresAt: until } });
+    expect(await live(id, token)).toBe(true);
+  });
+
+  /** The person's list, as their page reads it. */
+  const listed = async (): Promise<unknown> =>
+    field(
+      (
+        await call(
+          ACCOUNTS.person,
+          await signedIn("person"),
+          "GET",
+          "/tokens/ending",
+        )
+      ).body,
+      "agents",
+    );
+  /** The agent wakes at `now`, and tells its person what its tokens' end calls for. */
+  const wakes = async (id: number, now: number): Promise<void> => {
+    await runInDurableObject(
+      stubOfId(id),
+      async (instance: AccountDomain): Promise<void> => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no account");
+        const held = EndingSql.selectWake(context.sql, id);
+        await EndingOps.wake(context, held?.generation ?? 0, now);
+      },
+    );
+  };
+  const press = async (by: string, agents: readonly number[], until: number) =>
+    (
+      await call(ACCOUNTS.person, by, "PUT", "/tokens/ending", {
+        agents,
+        expiresAt: until,
+      })
+    ).status;
+
+  it("takes one press for the whole list, past one that can't answer, and no token's", async () => {
+    const at = Date.now() + 2 * DAY;
+    const { seal } = await makeToken("person", { expires: { kind: "at", at } });
+    const ids: number[] = [];
+    for (const name of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])
+      ids.push((await makeAgent(seal, name)).id);
+    for (const id of ids) await wakes(id, Date.now());
+    expect(await listed()).toHaveLength(ids.length);
+    const session = await signedIn("person");
+    // Revoked since: nothing to carry on, so it leaves the list.
+    const gone = ids.at(-1) ?? 0;
+    expect((await call(gone, session, "POST", "/revoke")).status).toBe(200);
+    // The first can't answer for now: its tokens' table is out of reach. It's asked again later, after
+    // the rest, which take more than one step.
+    const broken = ids[0] ?? 0;
+    const rename = async (from: string, to: string): Promise<void> => {
+      await runInDurableObject(stubOfId(broken), (_instance, state) => {
+        state.storage.sql.exec("ALTER TABLE " + from + " RENAME TO " + to);
+      });
+    };
+    const { token } = await fullToken();
+    const full = await sealFor(ACCOUNTS.person, token);
+    await rename("Token", "TokenAway");
+    expect(await press(full, ids, at + 90 * DAY)).toBe(403);
+    expect(await press(session, ids, at + 90 * DAY)).toBe(202);
+    for (let i = 0; i < 4; i++)
+      await runDurableObjectAlarm(stubOfId(ACCOUNTS.person));
+    expect(await listed()).toMatchObject([
+      { agentId: broken, until: at + 90 * DAY, refused: null },
+    ]);
+    await rename("TokenAway", "Token");
+    await runInDurableObject(
+      stubOfId(ACCOUNTS.person),
+      async (instance: AccountDomain): Promise<void> => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no account");
+        await EndingOps.carryStep(context, 0);
+      },
+    );
+    expect(await listed()).toEqual([]);
+  });
+
+  it("forgets an agent that's given a token that lasts longer", async () => {
+    const at = Date.now() + 2 * DAY;
+    const { seal } = await makeToken("person", { expires: { kind: "at", at } });
+    const { id } = await makeAgent(seal, "worker");
+    await wakes(id, Date.now());
+    expect(await listed()).toMatchObject([{ agentId: id, madeWith: null }]);
+    const session = await signedIn("person");
+    expect((await call(id, session, "POST", "/tokens/replace")).status).toBe(
+      201,
+    );
+    await wakes(id, Date.now());
+    expect(await listed()).toEqual([]);
+  });
+
+  it("marks what a token revoked since made, and what those agents made, and puts it first", async () => {
+    const at = Date.now() + 2 * DAY;
+    const ends = { expires: { kind: "at", at } };
+    const kept = await makeToken("person", ends);
+    const stolen = await makeToken("person", ends);
+    const mine = await makeAgent(kept.seal, "a-mine");
+    const theirs = await makeAgent(stolen.seal, "theirs", {
+      ...GRANT,
+      scopes: { ...GRANT.scopes, agents: "write" },
+    });
+    const child = await makeAgent(
+      await sealFor(theirs.id, theirs.token),
+      "theirs-too",
+    );
+    for (const { id } of [mine, theirs, child]) await wakes(id, Date.now());
+    const revoked = await call(
+      ACCOUNTS.person,
+      await signedIn("person"),
+      "DELETE",
+      "/tokens/" + stolen.tokenId,
+    );
+    expect(revoked.status).toBe(204);
+    expect(await listed()).toMatchObject([
+      // Among the marked, by login.
+      { agentId: child.id, madeWith: "revoked" },
+      { agentId: theirs.id, madeWith: "revoked" },
+      { agentId: mine.id, madeWith: null },
+    ]);
+  });
+
+  it("is refused to every token, a session one opened, the agent and a stranger", async () => {
+    const full = await fullToken();
+    const limited = await makeToken("person", {
+      expires: { kind: "at", at: Date.now() + 30 * DAY },
+    });
+    const { id, token } = await makeAgent(limited.seal, "worker");
+    const opened = await call(ACCOUNTS.person, full.token, "POST", "/sessions");
+    expect(opened.status).toBe(201);
+    for (const seal of [
+      limited.seal,
+      await sealFor(ACCOUNTS.person, full.token),
+      await sealFor(ACCOUNTS.person, text(opened.body, "session")),
+      await sealFor(id, token),
+      await signedIn("stranger"),
+    ])
+      expect((await carry(id, seal, Date.now() + 90 * DAY)).status).toBe(403);
+  });
+
+  it("never brings back a token that was replaced or revoked, and goes no further than a year", async () => {
+    const { seal } = await makeToken("person", {
+      expires: { kind: "at", at: Date.now() + 30 * DAY },
+    });
+    const { id, token: first } = await makeAgent(seal, "worker");
+    const replaced = await call(id, seal, "POST", "/tokens/replace");
+    const token = text(replaced.body, "token", "token");
+    await runOut(id, Date.now() - DAY);
+    const session = await signedIn("person");
+    expect((await carry(id, session, Date.now() + 400 * DAY)).status).toBe(422);
+    expect((await carry(id, session, Date.now() + 90 * DAY)).status).toBe(200);
+    expect(await live(id, token)).toBe(true);
+    expect(await live(id, first)).toBe(false);
+    expect((await call(id, session, "POST", "/revoke")).status).toBe(200);
+    expect((await carry(id, session, Date.now() + 99 * DAY)).status).toBe(409);
   });
 });
 

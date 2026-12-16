@@ -301,6 +301,8 @@ interface ReviewCreate {
    * them hear it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
    */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
+  /** The owner's teams it mentions, as slugs: the route expands them (NotifyTeams). */
+  readonly mentionedTeams?: readonly string[] | undefined;
   readonly reach?: Issues.ReachChoices | undefined;
 }
 
@@ -331,6 +333,8 @@ interface ReviewCommentCreate {
    * it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
    */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
+  /** The owner's teams it mentions, as slugs: the route expands them (NotifyTeams). */
+  readonly mentionedTeams?: readonly string[] | undefined;
   readonly reach?: Issues.ReachChoices | undefined;
 }
 

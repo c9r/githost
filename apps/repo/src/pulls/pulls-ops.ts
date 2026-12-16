@@ -29,6 +29,7 @@ import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { recorded } from "../repo/acting.ts";
 import { matchesAny } from "../repo/patterns.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
@@ -303,7 +304,7 @@ interface PullOpen {
   readonly create: Pulls.Create;
   readonly mentions: readonly Repo.AccountId[];
   /** The members of the teams the body mentions (NotifyTeams.expand). */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /**
@@ -409,7 +410,7 @@ function insertOpened(
   acting: Issues.Acting,
   pull: PullOpened,
   mentions: readonly Repo.AccountId[],
-  teamMentions: readonly Repo.AccountId[] | undefined,
+  teamMentions: Notify.TeamMentions | undefined,
   now: number,
 ): number {
   const { context } = access;
@@ -530,6 +531,8 @@ interface PullEdit {
   readonly number: number;
   readonly patch: Pulls.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /**
@@ -666,6 +669,7 @@ function editPull(
         number: edit.number,
         patch: { title: patch.title, body: patch.body, state: patch.state },
         mentions: edit.mentions,
+        teamMentions: edit.teamMentions,
       },
       now,
     );
@@ -1208,6 +1212,8 @@ function writeComments(
   now: number,
   /** Whom this review tells (reviewTell): each account once. */
   tell: ReviewTell = reviewTell(comments),
+  /** The members of the teams a lone comment mentions; a review's are its own to tell. */
+  teamMentions?: Notify.TeamMentions,
 ): void {
   const { sql } = access.context;
   comments.forEach((c, i) => {
@@ -1281,6 +1287,7 @@ function writeComments(
       },
       now,
       mentions,
+      teamMentions,
     );
   });
 }
@@ -1299,6 +1306,11 @@ function settleReview(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    /**
+     * The members of the teams it mentions, in its summary or its comments: told by the review, in
+     * one event, since each hears of the thread once either way.
+     */
+    readonly teamMentions?: Notify.TeamMentions | undefined;
     /** Whom its review tells, its comments' told already (reviewTell). */
     readonly tell?: ReviewTell;
   },
@@ -1359,6 +1371,7 @@ function settleReview(
     },
     now,
     mentions,
+    asked.teamMentions,
   );
   touch(access, row.number, now);
   refreshWaiting(access, row.number);
@@ -1377,6 +1390,8 @@ function submitReview(
   clock: number,
   /** Given through a decision: the accounts that handed it on (the decisions aspect). */
   delegatedBy: readonly Repo.AccountId[] = [],
+  /** The members of the teams it mentions anywhere (NotifyTeams.expand). */
+  teamMentions?: Notify.TeamMentions,
 ): Pulls.ReviewVal {
   const comments = create.comments ?? [];
   if (comments.length > Pulls.MAX_REVIEW_COMMENTS)
@@ -1490,6 +1505,7 @@ function submitReview(
         mentions: create.mentions ?? [],
         reach: create.reach ?? new Map(),
         tell,
+        teamMentions,
       },
       now,
       delegatedBy,
@@ -1666,6 +1682,7 @@ function submitPending(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    readonly teamMentions?: Notify.TeamMentions | undefined;
   } = { mentions: [], reach: new Map() },
 ): Pulls.ReviewVal {
   const { context } = access;
@@ -1862,6 +1879,8 @@ function commentOnLine(
   number: number,
   comment: Pulls.ReviewCommentCreate,
   clock: number,
+  /** The members of the teams it mentions (NotifyTeams.expand). */
+  teamMentions?: Notify.TeamMentions,
 ): Pulls.ReviewCommentVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -1888,6 +1907,8 @@ function commentOnLine(
       [comment],
       [commentId],
       now,
+      undefined,
+      teamMentions,
     );
     touch(access, number, now);
     refreshWaiting(access, number);
