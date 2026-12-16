@@ -49,5 +49,5 @@ A push adds about 2 KB, a comment about 0.5 KB more than its text, and a CI run 
 8 KB. Site administrators are notified at each 2 GB a repository's database passes.
 At 10 GB, nothing more can be written to the repository.
 
-**Nothing moves old CI results out of that database yet.** Each check run and job, with its steps and
-output, is kept forever.
+**Nothing moves old events or CI results out of that database yet.** The repository's log of events,
+and each check run and job with its steps and output, are kept forever.
