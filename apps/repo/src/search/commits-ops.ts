@@ -51,7 +51,12 @@ function mark(sql: SqlStorage, at: number): void {
   const due = PacksSql.selectWork(sql, COMMITS);
   if (due !== undefined && due <= at) return;
   PacksSql.setWork(sql, COMMITS, at);
-  QueueSql.enqueue<CommitsMessage>(
+  stepAt(sql, at);
+}
+
+/** Have a packs/commits run by `at`: one brought forward that ran too early comes back by this. */
+function stepAt(sql: SqlStorage, at: number): void {
+  QueueSql.ensure<CommitsMessage>(
     sql,
     { type: "packs/commits" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
@@ -97,8 +102,11 @@ async function walk(context: Repo.Context): Promise<void> {
   const now = Date.now();
   const plan = context.storage.transactionSync(() => {
     const due = PacksSql.selectWork(sql, COMMITS);
-    if (due === undefined || due > now || context.entity.state !== "live")
+    if (due === undefined || context.entity.state !== "live") return undefined;
+    if (due > now) {
+      stepAt(sql, due);
       return undefined;
+    }
     PacksSql.clearWork(sql, COMMITS);
     return {
       plan: planOf(sql, headTip(sql, context.entity.defaultBranch)),

@@ -393,9 +393,6 @@ const forkWrite = (act: Acts.Def): Refs.Write => ({
   act,
   reason: "fork",
   session: null,
-  chain: [],
-  // A new fork has no pull requests for it to have pushed.
-  countsAs: null,
 });
 
 /**

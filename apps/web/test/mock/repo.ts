@@ -2037,6 +2037,7 @@ const update = (
   chain: by === BUILDER ? [ADA] : [],
   at,
   kept,
+  replaced: kept,
 });
 
 /** How many of atlas's updates came before its newest six: past the ref log page's 50. */
@@ -3690,6 +3691,19 @@ export class RepoDomain {
           422,
         );
       return json({ ref: b.ref ?? kept.ref, oid: kept.old });
+    }
+    // One removed for good, by its seq and whole name, as repo checks both.
+    const removed = /^\/refs\/kept\/(\d+)$/.exec(url.pathname);
+    if (request.method === "DELETE" && removed !== null) {
+      const name = url.searchParams.get("name");
+      return atlasLog().some(
+        (u) =>
+          u.kept &&
+          u.seq === Number(removed[1]) &&
+          name?.endsWith(`-${removed[1]}`) === true,
+      )
+        ? json({ removed: 1 }, 202)
+        : json({ type: "not-found", message: "not kept" }, 404);
     }
     // Its kept tips (refs-client listKept, listDeleted): ada deleted old-idea two days ago, and
     // its tip is kept; with `ref`, that ref's kept tips. Newest first, one page.
