@@ -483,7 +483,13 @@ function applyEvent(
     case "account/deleted":
       DirectorySql.removeAccount(sql, e.accountId);
       // The audit log keeps the id, and no longer says whose it was.
-      AuditSql.removeNames(sql, "account", e.accountId);
+      AuditSql.removeNames(
+        sql,
+        "account",
+        e.accountId,
+        "account-deleted",
+        Date.now(),
+      );
       MadeOps.gone(context, e.accountId);
       return true;
     case "account/plan":

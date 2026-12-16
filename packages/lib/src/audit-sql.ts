@@ -95,14 +95,18 @@ function noteAuditName(
   );
 }
 
-/** Remove every name `id` had: its account was deleted. Its entries stay. */
+/** Remove every name `id` had, leaving when and why. Its entries stay. */
 function removeAuditNames(
   sql: SqlStorage,
   kind: Audit.Named,
   id: number | string,
+  why: "account-deleted",
+  now: number,
 ): void {
   sql.exec(
-    "DELETE FROM audit_names WHERE kind = ? AND id = ?",
+    "UPDATE audit_names SET name = NULL, gone_at = ?, gone_why = ? WHERE kind = ? AND id = ? AND name IS NOT NULL",
+    now,
+    why,
     kind,
     String(id),
   );
@@ -179,7 +183,7 @@ function insertAuditCopy(
   );
 }
 
-/** What `id` was called at `at`; its first known name for a time before that. */
+/** What `id` was called at `at`; its first known name for a time before that. Null: not known, or removed. */
 function selectAuditName(
   sql: SqlStorage,
   kind: Audit.Named,
@@ -188,7 +192,7 @@ function selectAuditName(
 ): string | null {
   return (
     sql
-      .exec<{ readonly name: string }>(
+      .exec<{ readonly name: string | null }>(
         "SELECT name FROM audit_names WHERE kind = ? AND id = ? ORDER BY since <= ? DESC, " +
           "CASE WHEN since <= ? THEN -since ELSE since END, rowid DESC LIMIT 1",
         kind,

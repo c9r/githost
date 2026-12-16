@@ -61,7 +61,12 @@ CREATE TABLE audit_names (
   id TEXT NOT NULL,
   since INTEGER NOT NULL,
   until INTEGER,
-  name TEXT NOT NULL
+  -- Null once it was removed, with when and why, so a name somebody blanked doesn't pass for a
+  -- deleted account. An id whose names were removed takes no new one.
+  name TEXT,
+  gone_at INTEGER,
+  gone_why TEXT,
+  CHECK ((name IS NULL) = (gone_at IS NOT NULL AND gone_why IS NOT NULL))
 );
 CREATE INDEX audit_names_id ON audit_names (kind, id, since);
 -- Insert here to say what an id is called now. The same name again changes nothing.

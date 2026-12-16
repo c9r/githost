@@ -8322,6 +8322,25 @@ describe("the record of who was given access", () => {
     ]);
     expect(await name(A.orgAgent, before)).toBeNull();
     expect(await log(t())).toEqual(entries);
+    // Both names left a mark, and a login heard late doesn't bring one back.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        AuditSql.noteName(sql, "account", A.orgAgent, "octo-two", Date.now());
+        expect(
+          sql
+            .exec(
+              "SELECT name, gone_why FROM audit_names WHERE kind = 'account' AND id = ?",
+              String(A.orgAgent),
+            )
+            .toArray(),
+        ).toEqual([
+          { name: null, gone_why: "account-deleted" },
+          { name: null, gone_why: "account-deleted" },
+        ]);
+      },
+    );
   });
 
   it("sends copies to the Tenant each was written for, once, and waits for them", async () => {
