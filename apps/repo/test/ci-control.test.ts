@@ -58,6 +58,7 @@ const ownerAnswer: CanAnswer = {
   pushes: true,
   withheld: [],
   bypass: null,
+  skipped: [],
   act: actOf(OWNER, null, { role: "admin" }),
   on: () => null,
   refs: [],
