@@ -22,6 +22,7 @@ const rings = {
   mcp: keys.service.mcp ?? "",
   git: keys.service.git ?? "",
   repo: keys.service.repo ?? "",
+  engine: keys.service.engine ?? "",
 };
 
 /** The directory's schema, applied to the test D1 by the world (replay.ts). */
@@ -35,7 +36,12 @@ const signinMigrations = await readD1Migrations("migrations/d1-signin");
 export default defineConfig({
   test: {
     include: ["test/workerd/**/*.test.ts"],
-    provide: { rings, directoryMigrations, signinMigrations },
+    provide: {
+      rings,
+      claudeKeys: keys.shared["CLAUDE_KEYS"] ?? "",
+      directoryMigrations,
+      signinMigrations,
+    },
   },
   plugins: [
     cloudflareTest({
@@ -85,6 +91,8 @@ export default defineConfig({
           AUTH_SEAL_KEYS: keys.shared["AUTH_SEAL_KEYS"] ?? "",
           PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
           SERVICE_PUBLIC_KEYS: keys.servicePublic,
+          CLAUDE_PUBLIC_KEYS: keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "",
+          CLAUDE_TOKEN_ACCOUNT: "",
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",
           MCP_ORIGIN: "http://127.0.0.1:8787",
           // GitHub is the one provider on, as the service fixtures list it.

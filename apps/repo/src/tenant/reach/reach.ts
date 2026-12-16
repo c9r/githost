@@ -434,6 +434,8 @@ interface PageQuery {
   readonly after: number;
   /** 1–100. */
   readonly limit: number;
+  /** Items to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/members`: a page after an account id; with `role`, only owners or only members. */
@@ -471,6 +473,8 @@ interface PeopleQuery {
   readonly after: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** People to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/users`: the Users list, a page at a time by login. */

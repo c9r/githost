@@ -1008,29 +1008,55 @@ async function filterOf(
 }
 
 /**
+ * The place of the last of the `skip` items a numbered page passes over in the merged list, or the
+ * list's last when it's shorter; null when it's empty. Two reads of at most `skip` places each.
+ */
+function placeAfter(
+  sql: SqlStorage,
+  by: readonly RecordSql.ClosedBy[],
+  q: Issues.Query,
+  filter: RecordSql.NumberedFilter,
+  skip: number,
+): { readonly key: number; readonly number: number } | null {
+  const sign = filter.descending ? -1 : 1;
+  const places = [
+    ...IssuesSql.listPlaces(sql, q, skip),
+    ...RecordSql.selectNumberedPlaces(sql, by, { ...filter, limit: skip }),
+  ].sort(
+    (a, b) => sign * (a.key === b.key ? a.number - b.number : a.key - b.key),
+  );
+  return places[Math.min(skip, places.length) - 1] ?? null;
+}
+
+/**
  * `GET /issues?files=true`: the issues and the numbered issue files as one list, one order and one
  * cursor (both number from one sequence). Only for a caller who may read the repository's contents;
  * another's list is the issues alone. ≤ 4 subrequests past the list's own can().
  */
 async function list(
   access: Repo.ContextAccess,
-  q: Issues.Query,
+  asked: Issues.Query,
   limit: number,
+  skip = 0,
 ): Promise<Issues.List<Issues.Val>> {
   const { context } = access;
   const { sql, entity } = context;
   const reads =
     (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
     true;
-  const filter = reads ? await filterOf(context, q, limit + 1) : null;
+  const first = reads ? await filterOf(context, asked, limit + 1) : null;
   // Read together, with no await between, so one page is one moment of both.
+  if (first === null)
+    return IssuesSql.list(sql, entity.repoId, asked, limit, skip);
+  const by = closedBy(sql, RecordSql.selectIssueProjects(sql));
+  const after = skip === 0 ? null : placeAfter(sql, by, asked, first, skip);
+  const q =
+    after === null
+      ? asked
+      : { ...asked, cursor: IssuesSql.encodeCursor(after) };
+  const filter = after === null ? first : { ...first, after };
   const issues = IssuesSql.list(sql, entity.repoId, q, limit);
-  if (filter === null) return issues;
-  const files = RecordSql.selectNumberedPage(
-    sql,
-    closedBy(sql, RecordSql.selectIssueProjects(sql)),
-    filter,
-  );
+  const files = RecordSql.selectNumberedPage(sql, by, filter);
   const keyOf = (i: Issues.Val): number =>
     filter.sort === "created"
       ? i.number

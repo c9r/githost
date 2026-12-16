@@ -35,6 +35,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import { FRONTS } from "@githost/lib/route-table";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
@@ -616,6 +617,7 @@ class InboxDomain extends DurableObject<Env> {
           place: placeParam(url),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
+          skip: skipParam(url),
         };
         const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
           sql,
@@ -808,7 +810,7 @@ class InboxDomain extends DurableObject<Env> {
             ? null
             : (WatchesSql.cursorOf(raw) ??
               contract("cursor is not one this list gave"));
-        const watches = WatchesSql.list(sql, after, limit);
+        const watches = WatchesSql.list(sql, after, limit, skipParam(url));
         const last = watches.at(-1);
         const answer: Inbox.WatchesAnswer = {
           // A narrowed token lists only its repositories' watches; a page may come out short.
@@ -886,7 +888,7 @@ class InboxDomain extends DurableObject<Env> {
     const now = context.ports.now();
     switch (key) {
       case "GET /mutes": {
-        const offset = offsetCursor(url);
+        const offset = offsetCursor(url) + skipParam(url);
         const limit = limitParam(url, PAGE);
         const mutes = context.storage.transactionSync(() =>
           MutesSql.list(context.sql, offset, limit, now),

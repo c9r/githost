@@ -333,7 +333,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:724",
     check:
       'Ref name validity per ref (crates/wire); a bad one is refused alone as "funny refname".',
-    system: "apps/repo/src/refs/refs.ts:288",
+    system: "apps/repo/src/refs/refs.ts:297",
     anchor: "utf8.encode(name).length >= MAX_REF_BYTES",
     status: "same",
     how: '[G-git-27] Same since refname-bytes-1: repo\'s isRefName refuses a name of 1024 UTF-8 bytes or more, as crates/wire did, and a bad ref is refused alone as "funny refname" (git-receive.ts), the rest of the push applying.',
@@ -583,7 +583,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:295",
+    system: "apps/repo/src/refs/refs-sql.ts:299",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -1249,7 +1249,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1416",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1429",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -1739,7 +1739,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:378",
     check:
       "tag_name: string ≤250, non-empty, refs/tags/<tag> a valid ref name.",
-    system: "apps/repo/src/releases/releases-ops.ts:309",
+    system: "apps/repo/src/releases/releases-ops.ts:316",
     anchor: "tag: 250,",
     status: "same",
     how: "[G-release-6] Fixed in 1c9263a4d (release-parity-2): boundText refuses tag_name past 250 characters on create and update (:331, :368), before validTag.",
@@ -1750,7 +1750,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:8135",
     check: "A tag holds at most one release.",
-    system: "apps/repo/src/releases/releases-ops.ts:316",
+    system: "apps/repo/src/releases/releases-ops.ts:323",
     anchor: "function boundText(fields: Releases.Patch): void {",
     status: "same",
     how: "[G-release-7] ",
@@ -1762,7 +1762,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:385",
     check:
       "target_commitish ≤250 chars and must be a branch, tag, full ref or existing commit when the tag is to be created.",
-    system: "apps/repo/src/releases/releases-ops.ts:310",
+    system: "apps/repo/src/releases/releases-ops.ts:317",
     anchor: "target: 250,",
     status: "different",
     how: "[G-release-8] Length same since 1c9263a4d (release-parity-2): boundText refuses target_commitish past 250 on create and every update, the tag existing or not. Stricter in part: only a branch or a branch's tip is taken (targetTip), so an older commit sha or a tag name gets 422 where main created the tag there.",
@@ -1774,7 +1774,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:387",
     check:
       "Release name ≤1000 chars, body ≤125,000 chars; request bodies over 100 MB refused 413.",
-    system: "apps/repo/src/releases/releases-ops.ts:312",
+    system: "apps/repo/src/releases/releases-ops.ts:319",
     anchor: "body: 125_000,",
     status: "same",
     how: "[G-release-9] Fixed in 1c9263a4d (release-parity-2): name ≤1,000 and body ≤125,000 characters, 422, on create and update. A body over 100 MB is still refused (422 by these bounds), but buffered first: api's missing 100 MB request cap is G-325 (G-rest-50)'s row.",
@@ -1797,7 +1797,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:143",
     check:
       "Drafts (and their assets) only to writers: list, by id, by tag, assets list, asset JSON, asset download.",
-    system: "apps/repo/src/releases/releases-ops.ts:255",
+    system: "apps/repo/src/releases/releases-ops.ts:262",
     anchor: "const drafts = await readerMayWrite(access);",
     status: "same",
     how: "[G-release-11] SYSTEM also hides `uploading` assets from non-writers (432, 651).",
@@ -1843,7 +1843,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:500",
     check:
       'Asset name: characters outside [A-Za-z0-9._+@~-] become ".", all-dots refused, ≤255.',
-    system: "apps/repo/src/releases/releases-ops.ts:457",
+    system: "apps/repo/src/releases/releases-ops.ts:464",
     anchor: "-gone.bytes,",
     status: "different",
     how: "[G-release-15] As strong for what the rule guards: names keep `\"`, spaces and unicode (1..255, no / \\ or control characters), but Content-Disposition is escaped at output (releases-service.ts attachment()) and R2 keys use ids, so there's no header injection or traversal. `name=..` is accepted, though its browser_download_url is collapsed by clients, so it can't be downloaded by that link.",
@@ -1854,7 +1854,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/routes.ts:30",
     check: "Asset label ≤1000 chars.",
-    system: "apps/repo/src/releases/releases-ops.ts:473",
+    system: "apps/repo/src/releases/releases-ops.ts:480",
     anchor: "async function listAssets(",
     status: "different",
     how: "[G-release-16] Stricter: a label is at most 255 characters, so a 300-character label gets 422 where main took up to 1000.",
@@ -1865,7 +1865,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/store.ts:43",
     check: "At most 1000 assets per release.",
-    system: "apps/repo/src/releases/releases-ops.ts:605",
+    system: "apps/repo/src/releases/releases-ops.ts:612",
     anchor: "const actor = authorOf(",
     status: "same",
     how: "[G-release-17] ",
@@ -1877,7 +1877,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:311",
     check:
       "Asset name unique per release; an unfinished (starter) asset of the same name is taken over at once, its upload aborted.",
-    system: "apps/repo/src/releases/releases-ops.ts:631",
+    system: "apps/repo/src/releases/releases-ops.ts:638",
     anchor:
       'if (same.state !== "uploading" || same.updatedAt + STALE_UPLOAD_MS > now)',
     status: "different",
@@ -1890,7 +1890,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8271",
     check:
       "Owner's storage plan: room reserved before any byte is stored, 403 when over.",
-    system: "apps/repo/src/releases/releases-ops.ts:569",
+    system: "apps/repo/src/releases/releases-ops.ts:576",
     anchor: "ReleasesActor.enqueueDelete(",
     status: "same",
     how: "[G-release-19] PF2 fixed in bcca4cf72 (guards-1): an asset reserves its bytes at the owner's Tenant before anything is stored (403 past the plan), settled on completion and released on delete.",
@@ -1987,8 +1987,7 @@ const RELEASES: readonly Row[] = [
     check:
       "Tags surface: GET tags, git/refs/tags[/…], git/matching-refs/tags, git/ref/tags/…, git/tags/:sha (contents:read; sha must be 40-hex)",
     system: "packages/rest/src/tags.ts:63",
-    anchor:
-      "const page = await listRefs(deps.collab, repo.id, { prefix, after, limit });",
+    anchor: "const page = await listRefs(deps.collab, repo.id, {",
     status: "same",
     how: "[G-release-27] api serves GET tags, and git/refs[/…], git/matching-refs/… and git/ref/… for any ref, tags among them, and git/tags/:sha (rest/tags.ts). The refs come from the Repo's GET /refs on the caller's seal, which wants contents:read (refs-domain.ts; others not found); a tag object from the code read on the caller's code claim, which the Repo authorizes alike; git/tags/:sha is 404 unless 40 hex, before any call.",
     owner: "plat-mainfix",
@@ -2023,7 +2022,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:746",
     check:
       "Renaming an asset re-applies the name rule and per-release uniqueness.",
-    system: "apps/repo/src/releases/releases-ops.ts:486",
+    system: "apps/repo/src/releases/releases-ops.ts:493",
     anchor:
       'const asset = ReleasesSql.selectAsset(sql, assetId) ?? notFound("Asset");',
     status: "same",
@@ -2036,7 +2035,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:491",
     check:
       "Deleting a release deletes its asset bytes (one batched R2 delete) and aborts its open uploads; deleting an asset reports storage.",
-    system: "apps/repo/src/releases/releases-ops.ts:354",
+    system: "apps/repo/src/releases/releases-ops.ts:361",
     anchor: "invalid(ALREADY_EXISTS);",
     status: "same",
     how: "[G-release-31] ",
@@ -2268,7 +2267,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/api.ts:729",
     check:
       'POST statuses: sha 40-hex, state enum, context ≤255 default "default".',
-    system: "packages/rest/src/ci.ts:464",
+    system: "packages/rest/src/ci.ts:470",
     anchor: 'const state = oneOf(b, "state", STATES);',
     status: "same",
     how: "[G-ci-20] ",
@@ -2302,7 +2301,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:785",
     check: "commit-states: ≤100 shas, each 40-hex.",
-    system: "apps/repo/src/ci/ci-http.ts:237",
+    system: "apps/repo/src/ci/ci-http.ts:241",
     anchor: "function parseOids(url: URL): Repo.Oid[] {",
     status: "same",
     how: "[G-ci-23] ",
@@ -2324,7 +2323,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/ci/api.ts:832",
     check: "Run jobs/attempt read: attempt id validated.",
-    system: "apps/repo/src/ci/ci-http.ts:1162",
+    system: "apps/repo/src/ci/ci-http.ts:1175",
     anchor: "const attempt =",
     status: "same",
     how: "[G-ci-25] ",
@@ -2370,7 +2369,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/ci/api.ts:395",
     check: "Live log parts: `after` validated, ≤6 parts per read.",
-    system: "packages/rest/src/ci.ts:440",
+    system: "packages/rest/src/ci.ts:446",
     anchor: 'throw invalid("after must be a part number");',
     status: "same",
     how: "[G-ci-29] api's GET …/actions/jobs/:id/logs/live (rest getJobLogsLive) refuses an `after` that isn't a part number (422), and the Repo's liveLog reads at most LIVE_PAGE (6) parts from it, in one engine /logs/parts call that takes at most 6 keys (apps/engine logs.ts).",
@@ -2406,7 +2405,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1880",
     check:
       "Re-run: actions:write; run must be completed (403); not while awaiting approval (403); failed-only needs a failed job.",
-    system: "apps/repo/src/ci/ci-http.ts:1197",
+    system: "apps/repo/src/ci/ci-http.ts:1211",
     anchor: 'const answer = await can(access, "actions:write");',
     status: "same",
     how: "[G-ci-32] Status codes differ (409/422 vs 403); stricter.",
@@ -2430,7 +2429,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1395",
     check:
       "Approve: actions:write; run must await approval (403); author's side can't approve.",
-    system: "apps/repo/src/ci/ci-http.ts:1226",
+    system: "apps/repo/src/ci/ci-http.ts:1240",
     anchor: "if (answer.paths.limited)",
     status: "same",
     how: "[G-ci-34] And someone whose writes are limited to some paths can't approve (403), as main let them.",
@@ -2441,7 +2440,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1937",
     check: "Cancel: actions:write; 409 for completed.",
-    system: "apps/repo/src/ci/ci-http.ts:1197",
+    system: "apps/repo/src/ci/ci-http.ts:1211",
     anchor: 'await can(access, "actions:write");',
     status: "same",
     how: "[G-ci-35] ",
@@ -2453,7 +2452,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1111",
     check:
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
-    system: "apps/repo/src/ci/ci-http.ts:314",
+    system: "apps/repo/src/ci/ci-http.ts:318",
     anchor: "author.version,",
     status: "same",
     how: "[G-ci-36] Same since ci-attempts-1 (9eb24747b in f8f82df5c): the fork author's write is asked as the act that opened the pull records them, whose agent chain caps the role as a seal's would, and as their grant stands now.",
@@ -2582,7 +2581,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:3555",
     check: "Dispatch token dead once its runs completed + 15 min grace.",
-    system: "apps/repo/src/ci/ci-http.ts:339",
+    system: "apps/repo/src/ci/ci-http.ts:343",
     anchor:
       "if (endedAt !== null && endedAt < now - CiDispatchSql.DISPATCH_GRACE_MS)",
     status: "same",
@@ -2732,7 +2731,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/auth/src/runner/runner-ops.ts:334",
+    system: "apps/auth/src/runner/runner-ops.ts:348",
     anchor: "): Promise<Runner.Verified> {",
     status: "different",
     how: "[G-ci-60] The check is the system's (auth's verifyRunner takes only kind `n`, this version, this account), and the runner protocol isn't served yet (api's routeRunner answers 404 except the CI log route), so nothing a bad credential could reach is open. Fails closed; no agent session can run until it's wired.",
@@ -2744,7 +2743,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4098",
     check:
       "verifyRunner: hash matches a runner row that isn't revoked; owner isn't a Bot and isn't revoked.",
-    system: "apps/auth/src/runner/runner-ops.ts:343",
+    system: "apps/auth/src/runner/runner-ops.ts:357",
     anchor: "throw badCredentials();",
     status: "same",
     how: "[G-ci-61] SYSTEM also refuses a retired owner (293).",
@@ -2756,8 +2755,8 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:62",
     check:
       "a runner credential that fails to verify counts against the caller's IP limit (limitIp); 429 past it.",
-    system: "apps/api/src/runner/runner-protocol.ts:94",
-    anchor: "if (!(await chargeVerify(call.env.AnonLimiter, ip)))",
+    system: "apps/api/src/runner/runner-protocol.ts:120",
+    anchor: "return (await chargeVerify(call.env.AnonLimiter, ip))",
     status: "same",
     how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on AnonLimiter; past it, 429.",
     owner: "plat-mainfix",
@@ -2768,7 +2767,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:192",
     check:
       'only a person registers, lists or changes runners; an agent gets 403 "only people own agents".',
-    system: "apps/auth/src/runner/runner-ops.ts:125",
+    system: "apps/auth/src/runner/runner-ops.ts:131",
     anchor:
       'if (entity.type === "Bot") throw forbidden("An agent holds no runners");',
     status: "same",
@@ -2781,7 +2780,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:246",
     check:
       "org runners: a member reads, an owner changes; a site admin bypasses both.",
-    system: "apps/auth/src/runner/runner-ops.ts:149",
+    system: "apps/auth/src/runner/runner-ops.ts:155",
     anchor: 'const among = role === "owner" ? which.owners : which.members;',
     status: "different",
     how: "[G-ci-64] Stricter: no site-administrator bypass, so a site admin's GET or DELETE on an org's runner gets 403 where main allowed it.",
@@ -2792,7 +2791,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:4046",
     check: "addRunner refuses a Bot or revoked owner.",
-    system: "apps/auth/src/runner/runner-ops.ts:155",
+    system: "apps/auth/src/runner/runner-ops.ts:161",
     anchor:
       "function requireLiveOwner(context: Account.Context): Account.Val {",
     status: "same",
@@ -2815,7 +2814,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:59",
     check: "capacity is an integer 1..64 (MAX_CAPACITY), default 4.",
-    system: "apps/auth/src/runner/runner-ops.ts:50",
+    system: "apps/auth/src/runner/runner-ops.ts:57",
     anchor: "function isCapacity(value: unknown): value is number {",
     status: "same",
     how: "[G-ci-67] ",
@@ -2826,7 +2825,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:75",
     check: "name 1..100 characters, no control characters.",
-    system: "apps/auth/src/runner/runner-ops.ts:62",
+    system: "apps/auth/src/runner/runner-ops.ts:69",
     anchor: "function parseCreateBody(body: unknown): Runner.CreateBody {",
     status: "same",
     how: "[G-ci-68] SYSTEM also refuses DEL.",
@@ -2837,8 +2836,8 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:84",
     check: "kind must be one of RUNNER_KINDS (`local`)",
-    system: "apps/auth/src/runner/runner-ops.ts:74",
-    anchor: "if (!Runner.isKind(kind))",
+    system: "apps/auth/src/runner/runner-ops.ts:81",
+    anchor: 'if (kind !== "local")',
     status: "same",
     how: "[G-ci-69] ",
     owner: "plat-md",
@@ -2908,7 +2907,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:389",
     check:
       "session id must be new; one live session per agent; MAX_LIVE_SESSIONS (200)",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:59",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:64",
     anchor: "if (SessionsSql.selectSession(sql, spec.session) !== undefined)",
     status: "same",
     how: "[G-ci-75] ",
@@ -2942,7 +2941,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:359",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:417",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2954,7 +2953,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:318",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:375",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2967,7 +2966,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:302",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:359",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -2979,7 +2978,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:238",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:248",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2991,7 +2990,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:291",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:301",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3014,7 +3013,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:260",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:270",
     anchor: 'function parseState(body: Json): "running" | "asleep" {',
     status: "same",
     how: "[G-ci-84] ",
@@ -3026,7 +3025,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1486",
+    system: "apps/auth/src/session/session-ops.ts:1501",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3216,7 +3215,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:31",
     check:
       'the charge unit is each job\'s run time rounded up to a whole minute (at least 1), excluding carried jobs and the "(runner)" job.',
-    system: "apps/repo/src/ci/ci-runs-sql.ts:598",
+    system: "apps/repo/src/ci/ci-runs-sql.ts:612",
     anchor: "SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000))",
     status: "same",
     how: "[G-ci-101] Same since ci-attempts-1 (a2d5a83ad in f8f82df5c): each job's run time rounded up to a whole minute (at least 1) on its own, jobs carried from an earlier attempt (started before it) and the fork-approval stand-in excluded.",
@@ -3955,10 +3954,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:777",
     check:
       "Paging: page and per_page must be positive integers (422), per_page capped at 100.",
-    system: "apps/api/src/rest/rest-http.ts:49",
-    anchor: 'if (page !== null && page !== "1")',
+    system: "apps/api/src/rest/rest-http.ts:71",
+    anchor: '? { limit, page: wholeNumber(p, "page") }',
     status: "different",
-    how: "[G-rest-52] Stricter: per_page as main (0 → 422, 500 → 100), but pages are keyset only, so any page other than 1 gets 422; breaks paginators that build `?page=2` URLs.",
+    how: "[G-rest-52] per_page as main (0 → 422, 500 → 100). `?page=2` works, counted to 10,000 items deep (less on some lists); past that, and on the few lists that cannot count, 422 says to follow Link, where main counted on.",
     owner: "plat-fetch",
   },
   {
@@ -4073,7 +4072,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1537",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1542",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4085,7 +4084,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1534",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1539",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4579,7 +4578,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:694",
     check:
       "Legacy GET /api/repos/:name/refs: contents:read; at most REF_LIST=100 branches and 100 tags; viewerCanPush per ref via can(contents:write, ref)",
-    system: "apps/repo/src/refs/refs-domain.ts:412",
+    system: "apps/repo/src/refs/refs-domain.ts:417",
     anchor: 'await allows(access, "contents:read");',
     status: "different",
     how: "[G-rest-105] Repo's GET /refs (web's ref picker) asks contents:read and pages at most 100 refs at a time (400 past it) rather than cutting at 100 branches and 100 tags. viewerCanPush isn't answered: it isn't GitHub's, and every push is judged by can(contents:write, ref) when made. GitHub's GET /branches and /tags are their own rows. The legacy route itself is 404.",
@@ -4591,7 +4590,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:719",
     check:
       "Legacy GET /api/repos/:name/log: contents:read; `ref` must be a full `refs/` name (422); limit <= 1000; integer params 400.",
-    system: "apps/repo/src/refs/refs-domain.ts:159",
+    system: "apps/repo/src/refs/refs-domain.ts:163",
     anchor: 'else await allows(access, "contents:read");',
     status: "different",
     how: "[G-rest-106] Main's legacy log is the ref log; its REST form is GET /repos/:owner/:repo/activity on Repo's GET /log: contents:read, limit 1 to 1000 with 400 for a non-integer, per_page at most 100 (422). A short `ref` is qualified to refs/heads/<name> as GitHub does rather than refused 422; it stays within the repository. The legacy route itself is 404.",
@@ -4616,7 +4615,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1596",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1601",
     anchor:
       'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
     status: "different",
@@ -4925,7 +4924,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:312",
     check:
       "GET /repos/:o/:r/branches needs contents:read; per_page 1..100, clamped.",
-    system: "apps/repo/src/refs/refs-domain.ts:411",
+    system: "apps/repo/src/refs/refs-domain.ts:416",
     anchor: 'if (segment === "branches" && isPathEnd(rest)) {',
     status: "same",
     how: "[G-rest-134] api's GET branches (rest listBranchesOf) reaches the Repo's GET /refs/branches, which checks contents:read before it reads a branch; per_page above 100 is clamped to 100 by api (apps/api/src/rest/ci-ops.ts branchPageOf), page numbers kept as main's, with a Link next.",
@@ -5018,7 +5017,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:174",
     check:
       "archived-refs paging: per_page clamped to ≤100; page must be a positive integer, else 422; ?deleted=1 `before` must be a safe integer > 0, else 422.",
-    system: "packages/rest/src/page.ts:70",
+    system: "packages/rest/src/page.ts:82",
     anchor: "export function limitOf(q: PageQuery): number {",
     status: "different",
     how: "[G-rest-142] Stricter: per_page past 100 gets 422 instead of a clamp, and paging is by opaque cursor, so a main-style `?before=<name>` link is ignored. Compatibility only.",
@@ -5273,8 +5272,7 @@ const REST: readonly Row[] = [
     check:
       "Tag reads /tags, git/refs/tags[/*], git/matching-refs/tags[/*], git/ref/tags/*, git/tags/:sha require contents:read.",
     system: "packages/rest/src/tags.ts:63",
-    anchor:
-      "const page = await listRefs(deps.collab, repo.id, { prefix, after, limit });",
+    anchor: "const page = await listRefs(deps.collab, repo.id, {",
     status: "same",
     how: "[G-rest-164] Each tag read goes to the Repo on the caller's seal (GET /refs) or code claim (gitTag), and the Repo answers only a caller with contents:read; a private repository's tags are 404 to others.",
     owner: "plat-mainfix",
@@ -5586,9 +5584,9 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:141",
     check: "Tag lists/refs paging per_page clamped 1..100.",
     system: "packages/rest/src/tags.ts:61",
-    anchor: "const limit = limitOf(q);",
+    anchor: "const { limit, skip } = spanOf(q);",
     status: "same",
-    how: "[G-rest-191] per_page past 100 is 100 (rest-http.ts pageQueryOf, as GitHub), and the Repo reads at most that many refs a page. Pages go by cursor (Link next), the system's REST convention, rather than page numbers.",
+    how: "[G-rest-191] per_page past 100 is 100 (rest-http.ts pageQueryOf, as GitHub), and the Repo reads at most that many refs a page. Link next goes by cursor; a page number counts to 10,000 refs.",
     owner: "plat-mainfix",
   },
   {
@@ -5596,7 +5594,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:261",
     check: "git/tags/:sha must be 40 hex, else 404.",
-    system: "packages/rest/src/tags.ts:218",
+    system: "packages/rest/src/tags.ts:223",
     anchor: "if (!HEX40.test(sha)) throw notFound();",
     status: "same",
     how: "[G-rest-192] 404 unless 40 hex, before any call; the Repo's gitTag checks again (code-ops.ts), and an object that isn't a tag is 404 too.",
@@ -5701,7 +5699,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1012",
+    system: "apps/api/src/service.ts:1019",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",

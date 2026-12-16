@@ -2,7 +2,11 @@
 // each one DO subrequest. `GET /channel` is a WebSocket upgrade, held by waitForDelivery. The caller
 // passes the seal for the route (its purpose there, `aud: ["i<id>"]`), or the owner's.
 
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   fetchDomain,
   formatAuthorization,
@@ -107,6 +111,7 @@ async function listInboxThreads(
           place: q.place ?? null,
           cursor: q.cursor,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Inbox.ThreadsAnswer>();
@@ -292,7 +297,7 @@ async function listInboxWatches(
       access,
       ref,
       "GET",
-      "/watches" + query({ cursor: q.cursor, limit: q.limit }),
+      "/watches" + query({ cursor: q.cursor, limit: q.limit, skip: skipOf(q) }),
     )
   ).json<Inbox.WatchesAnswer>();
 }
@@ -383,7 +388,7 @@ async function listInboxMutes(
       access,
       ref,
       "GET",
-      "/mutes" + query({ cursor: q.cursor, limit: q.limit }),
+      "/mutes" + query({ cursor: q.cursor, limit: q.limit, skip: skipOf(q) }),
     )
   ).json<Inbox.MutesAnswer>();
 }
