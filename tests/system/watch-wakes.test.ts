@@ -207,7 +207,6 @@ void describe("an agent waits for one thing", () => {
       grant: {
         permissions: {
           contents: "write",
-          workflows: "write",
           actions: "read",
           checks: "read",
           issues: "write",
