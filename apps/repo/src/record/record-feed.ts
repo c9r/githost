@@ -3,10 +3,10 @@
 // waits on, so Home lists the decisions asked of you across repositories in one read.
 //
 // - Who it waits on: the accounts its `for:` names (a bare name is the owner's agent first, then
-//   the login, as @mentions resolve), as main's feed does. One that names nobody feeds no one: the
-//   repository's owner is an organization's account as often as a person's, and would collect every
-//   unnamed decision of a busy repository; the record page's own list still shows them to whoever
-//   administers it. The asker isn't fed when feedback comes back: that reaches them as a notification.
+//   the login, as @mentions resolve), as main's feed does. One that names nobody waits on the
+//   repository's owner, as its project page says, when that's a person (or an agent). An
+//   organization's isn't fed: it's no one's Home, and its admins aren't asked one by one; the
+//   record page's own list still shows them to whoever administers it. The asker isn't fed when feedback comes back: that reaches them as a notification.
 // - A record pass marks the decision paths its diff touched (a rebuild or a lost index marks every
 //   one), in its transaction, and arms record/feed. Local SQL, no subrequest.
 // - record/feed: one step reads at most FEED_PATHS marked paths, resolves their names in one
@@ -189,9 +189,12 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
   );
   const page: string[] = [];
   const names = new Set<string>();
+  // A decision that names nobody waits on the owner: whether that's an organization is read too.
+  let unnamed = false;
   for (const path of marks) {
     const r = read.get(path);
     const asked = r === undefined ? [] : namesOf(frontOf(r.front));
+    if (r !== undefined && asked.length === 0) unnamed = true;
     const more = asked.filter((n) => !names.has(n));
     if (page.length > 0 && names.size + more.length > FOR_NAMES) break;
     for (const n of more) names.add(n);
@@ -199,7 +202,7 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
   }
   let people: RecordPeople.People;
   try {
-    people = await RecordPeople.people(context, [], [...names]);
+    people = await RecordPeople.people(context, [], [...names], unnamed);
   } catch (e) {
     // The directory failed: the marks stay, and the step tries again in a minute rather than
     // waiting for a pass that marks another decision (a quiet repository may have none).
@@ -247,10 +250,16 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
       if (r !== undefined) {
         const front = frontOf(r.front);
         card = cardOf(r, front);
-        const ids = namesOf(front).flatMap((n) => {
-          const a = people.account(n);
-          return a === null ? [] : [a];
-        });
+        const asked = namesOf(front);
+        const ids =
+          asked.length === 0
+            ? people.owner !== null && !people.owner.organization
+              ? [context.entity.ownerId]
+              : []
+            : asked.flatMap((n) => {
+                const a = people.account(n);
+                return a === null ? [] : [a];
+              });
         const json = JSON.stringify(card);
         for (const id of ids) want.set(id, json);
       }

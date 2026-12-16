@@ -174,6 +174,9 @@ export const CEILINGS: Record<string, number> = {
   // The public front page: one instance read. Signed out it's served at / (counted there); signed in,
   // /-/front adds the shell's 2.
   "-/front.astro": 3,
+  // Pricing: public, one instance read (its name, whether joining is open, its plans). Its header
+  // is the docs' island, counted on its own.
+  "pricing.astro": 1,
   // The docs: public, the same for everyone, and no API call at all. The pages are prerendered
   // (static assets: no Worker invocation, so no header; see PRERENDERED); search runs in the Worker
   // over an index bundled with it, and an address with no page gets the docs 404.
