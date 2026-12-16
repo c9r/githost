@@ -2,6 +2,7 @@
 // runners, what they used, and what they said. A session's job queue is its runner's RunnerQueue,
 // in repo; its record is here, at the agent.
 
+import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
@@ -162,6 +163,11 @@ interface SessionStartBody {
   readonly fresh: boolean;
   /** Resume the last stopped session's conversation, if it can. */
   readonly resume: boolean;
+  /**
+   * In githost's own container: its size from this start on (lib's agent-size.ts). Left out, it keeps
+   * the size it has, the smallest for a new one. Refused for a start on a computer.
+   */
+  readonly size?: AgentSize | undefined;
 }
 
 /** PUT /session/goal. */
