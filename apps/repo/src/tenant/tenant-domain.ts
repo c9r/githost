@@ -667,7 +667,7 @@ class TenantDomain extends DurableObject<Env> {
         return json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
         if (request.method === "GET") return json(AuditRead.list(access, url));
-        AuditCopies.keep(context, await readObject(request), Date.now());
+        AuditCopies.keep(access, await readObject(request), Date.now());
         return noContent();
       case "directory":
         return this.directory(access, key, url, params, request);

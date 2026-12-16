@@ -105,10 +105,11 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "audit",
     method: "POST",
     path: "/audit/copies",
-    accepts: [service(["repo"], "audit")],
+    // repo's objects (a repository, its keys) and auth's Accounts (audit/audit-actor.ts there).
+    accepts: [service(["repo", "auth"], "audit")],
     subrequests: 0,
     summary:
-      "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing.",
+      "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing. auth sends an Account's own, and its origin must be that account's (`a<id>`, the id it acts for).",
   },
   {
     aspect: "audit",
