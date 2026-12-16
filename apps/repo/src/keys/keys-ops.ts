@@ -97,6 +97,8 @@ function settled(
       },
       () => {
         KeysSql.deleteUsers(sql);
+        // A job started under the last owner was given what that owner chose.
+        KeysSql.deleteJobs(sql);
       },
     );
   KeysSql.putOwner(sql, owner, Keys.keysName(context.ref));
@@ -644,8 +646,99 @@ async function use(
   };
 }
 
+/** A key as a container's stand-in for it needs it: never its value. */
+const heldOf = (context: Keys.Context, key: Keys.Val): Keys.Held => ({
+  key: idOf(context, key.number),
+  name: key.name,
+  shape: key.shape,
+  hosts: key.place.hosts,
+});
+
+/**
+ * PUT /jobs/:jobId, as Repo's ci/pump starts a job of a trusted plan: the saved keys its workflow names,
+ * less those a workflow secret of the same name already gives it, which win and are answered as
+ * `shadowed`. Written whether or not any is named, so a repeat is the same. Not an entry in the audit log:
+ * it follows from who may push the workflow, which is recorded there, and the run records the job.
+ */
+function startJob(
+  access: Keys.ContextAccess,
+  jobId: number,
+  body: Keys.JobBody,
+  now: number,
+): Keys.JobAnswer {
+  const { context } = access;
+  const { sql } = context;
+  const secrets = new Set(body.secrets);
+  const named = (name: string): boolean =>
+    body.names === null || body.names.includes(name);
+  const saved = KeysSql.selectKeys(sql).filter((key) => named(key.name));
+  const keys = saved
+    .filter((key) => !secrets.has(key.name))
+    .slice(0, Keys.MAX_HELD);
+  context.storage.transactionSync(() => {
+    KeysSql.putJob(
+      sql,
+      jobId,
+      body.endsAt,
+      keys.map((key) => key.number),
+      now,
+    );
+  });
+  return {
+    keys: keys.map((key) => heldOf(context, key)),
+    shadowed: saved
+      .filter((key) => secrets.has(key.name))
+      .map((key) => key.name),
+  };
+}
+
+/** DELETE /jobs/:jobId: the job is over or stopped, and its next use fails. */
+function endJob(access: Keys.ContextAccess, jobId: number): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    KeysSql.deleteJob(context.sql, jobId);
+  });
+}
+
+/**
+ * POST /use for a CI job's container: each use alone, judged by the job's row as it is now (still there,
+ * not past its end, naming the key) and by where the key may go. No Tenant is asked: Repo decided the job
+ * may have them when it started it.
+ */
+function jobUse(
+  access: Keys.ContextAccess,
+  { job, uses }: Keys.JobUseBody,
+  now: number,
+): Keys.UseAnswer {
+  const { context } = access;
+  const { sql } = context;
+  const mine = KeysSql.selectJobKeys(sql, job, now);
+  const none = refused("this job may not use this key, or has ended");
+  return {
+    answers: uses.map((asked) => {
+      const id = KeyPlace.parseKeyId(asked.key);
+      if (
+        id === undefined ||
+        id.scope !== Keys.keysName(context.ref) ||
+        !mine.has(id.number)
+      )
+        return none;
+      const key = KeysSql.selectKey(sql, { number: id.number });
+      if (key === undefined) return none;
+      const { hosts, headers } = key.place;
+      const verdict = KeyPlace.judge(key.place, asked);
+      return verdict.may
+        ? { may: true, box: key.box, where: { hosts, headers } }
+        : refused(misplaced(key, asked, verdict.why));
+    }),
+  };
+}
+
 export {
   change,
+  endJob,
+  jobUse,
+  startJob,
   give,
   givenTo,
   held,

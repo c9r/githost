@@ -1,0 +1,21 @@
+---
+/**
+ * A title whose `inline code` reads as code, as GitHub draws issue and pull request titles: one
+ * inline span, so a flex row (a list row's link) keeps its spaces; a title with none is its text alone.
+ * Nothing else in it is Markdown.
+ *
+ * @example <a href={…}><TitleText text={card.title} /></a>
+ */
+import { codeSpans } from "../lib/code-spans.ts";
+
+interface Props {
+  text: string;
+}
+const { text } = Astro.props;
+const parts = codeSpans(text);
+---
+{parts.some((p) => p.code) ? <span class="title-text">{parts.map((p) => (p.code ? <code>{p.text}</code> : p.text))}</span> : text}
+<style>
+  /* Code in a title: the body's inline code, scaled to the title around it. */
+  .title-text > code { font-size: 0.9em; padding: 0.1em 0.3em; border-radius: var(--radius-control, 6px); background: var(--bg-neutral-muted, var(--bg-subtle)); overflow-wrap: anywhere; }
+</style>
