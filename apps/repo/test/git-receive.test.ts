@@ -389,6 +389,7 @@ function fakeEngine(
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         importPack: unused,
@@ -402,6 +403,7 @@ function fakeEngine(
       },
       service: { concat: unused },
       reader: {
+        follow: async () => "unknown" as const,
         uploadPack: () => Promise.reject(new Error("not a reader call")),
       },
     },
@@ -3972,6 +3974,47 @@ describe("a stopped agent's push", () => {
     });
   });
 
+  it("is an administrator's to force or delete, and the audit log names it ended_work", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    await push(
+      await pushClaim(stopped),
+      r.name,
+      [{ ref: SAVED, old: ZERO_OID, new: A }],
+      engine,
+    );
+    r.tenant.role = "admin";
+    expect(
+      await push(
+        await pushClaim(helper),
+        r.name,
+        [{ ref: SAVED, old: A, new: B }],
+        engine,
+      ),
+    ).toMatchObject({ report: { refs: [{ ref: SAVED, ok: true }] } });
+    expect(
+      await push(
+        await pushClaim(helper),
+        r.name,
+        [{ ref: SAVED, old: B, new: ZERO_OID }],
+        engine,
+      ),
+    ).toMatchObject({ report: { refs: [{ ref: SAVED, ok: true }] } });
+    expect(
+      await sql(r.repoId, (q) => RefsSql.select(q, SAVED)),
+    ).toBeUndefined();
+    const skipped = await sql(r.repoId, (q) =>
+      q
+        .exec<{ skipped: string }>(
+          "SELECT json_extract(entry, '$.after.skipped') AS skipped FROM audit_log " +
+            "WHERE json_extract(entry, '$.what') = 'bypass' ORDER BY seq",
+        )
+        .toArray()
+        .map((e): unknown => JSON.parse(e.skipped)),
+    );
+    expect(skipped).toEqual([["ended_work"], ["ended_work"]]);
+  });
+
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
@@ -4125,6 +4168,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         receivePack: unused,
@@ -4135,6 +4179,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
       },
       service: { concat: unused },
       reader: {
+        follow: async () => "unknown" as const,
         uploadPack: () => Promise.reject(new Error("not a reader call")),
       },
     },
