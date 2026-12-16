@@ -666,8 +666,7 @@ function startMaking(
     if (entity.revokedAt !== null || entity.retiredAt !== null)
       throw forbidden("A revoked or retired agent makes no agents");
     const own = held.grant;
-    if (own !== null && own.expiresAt !== null && own.expiresAt <= now)
-      throw forbidden("This agent's grant has ended, so it makes no agents");
+    AgentsOps.requireAgentsWrite(entity.login, own, now);
     const excess = own === null ? [] : excessOf(own, body.grant);
     if (excess.length > 0)
       throw invalid("the grant exceeds this agent's own: " + excess.join(", "));

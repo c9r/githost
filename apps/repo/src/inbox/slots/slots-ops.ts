@@ -678,6 +678,11 @@ function changeFor(
       return { kind: "asked", on: to === "1" };
     case "feedback":
       return { kind: "feedback" };
+    case "answered":
+      // Taken back, or answered again on the page: the reopening says so.
+      return to === "" ? undefined : { kind: "answered", to };
+    case "through":
+      return to === "" ? undefined : { kind: "through", app: to };
     case "head":
       return { kind: "head", from, to };
     case "range":
@@ -755,6 +760,10 @@ function say(c: Inbox.Change): string {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "feedback";
+    case "answered":
+      return "recorded as your answer: " + c.to;
+    case "through":
+      return "through " + c.app;
     case "head":
       return "new commits " + short(c.from) + ".." + short(c.to);
     case "range":

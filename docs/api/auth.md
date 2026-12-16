@@ -203,7 +203,7 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   …}, "repositories": "all" | ["owner/name", …], "organization"?: {"login", "permissions": {"agents": "write"}}, "refs"?: [pattern], "paths"?: [path],
   "expires_at"?: ISO | null}` →
   `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
-  `pull_requests`, `checks`, `actions`, `secrets`, `repository_hooks`, `administration`, `metadata`.
+  `pull_requests`, `checks`, `actions`, `secrets`, `variables`, `repository_hooks`, `administration`, `metadata`.
   `"expires_at": null` is never. Left out, a user's expires in 90 days and an agent's never does; a
   time is at most a year away. An agent's token made with another token ends when that one does at the
   latest: left out, it ends then, and asking for longer is `422` with the date. `organization` lets a person's token manage the agents of an
@@ -238,7 +238,9 @@ organization, and nothing else that manages an account:
 
 - `POST /api/v3/orgs/:org/agents`, with a `grant` that fits inside the token: no wider permission,
   no other repository, ref or path. `422` otherwise, naming what's wider. The token's end isn't part
-  of this: the agents it makes go on after it.
+  of this: the agents it makes go on after it. The grant may include `"agents": "write"`, so the agent
+  can make agents too ([Agents that make agents](accounts.md#agents-that-make-agents)): the token has
+  that for the organization.
 - `PUT /api/v3/repos/:owner/:repo/collaborators/:agent`, up to maintain, on a repository it names. It
   needs `metadata: read`. A person, another owner's agent and anyone who is an admin there are `403`.
 - `POST /api/v3/agents/:org/:name/token` → `201` with one new `"token"`, shown once. Every token the

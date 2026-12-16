@@ -1468,6 +1468,7 @@ const ownerAnswer: CanAnswer = {
     login: null,
     kind: "user",
     chain: [],
+    app: null,
   },
   pushes: true,
   withheld: [],
@@ -3592,6 +3593,27 @@ describe("artifacts", () => {
       "ci/r" + String(w.repoId) + "/summaries/" + String(r.build),
     );
     expect(await stored?.text()).toBe("# done\n");
+    // Read back by whoever reads the repository's Actions: the job says it has one, and how long.
+    const job = await w.stub.fetch("https://repo/ci/jobs/" + String(r.build), {
+      headers: { authorization: "Bearer " + (await ownerToken()) },
+    });
+    expect(await job.json()).toMatchObject({ summaryBytes: 7 });
+    const read = await service(
+      w,
+      "GET",
+      "/jobs/" + String(r.build) + "/summary",
+      await ownerToken(),
+    );
+    expect(read.status, await read.clone().text()).toBe(200);
+    expect(read.headers.get("content-type")).toContain("text/markdown");
+    expect(await read.text()).toBe("# done\n");
+    const none = await service(
+      w,
+      "GET",
+      "/jobs/999999/summary",
+      await ownerToken(),
+    );
+    expect(none.status).toBe(404);
   });
 });
 
@@ -3686,6 +3708,38 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
     expect(w.sent).toHaveLength(2);
     expect(w.engineCalls).toEqual([["workflows", { commit: A }]]);
     expect(await allRuns(w)).toHaveLength(3);
+  });
+
+  it("lists every workflow a push to the default branch holds, one that only runs by hand too; another branch's adds none", async () => {
+    const w = await world();
+    w.files = [
+      { path: ".github/workflows/ci.yml", content: "on: push" },
+      {
+        path: ".github/workflows/deploy.yml",
+        content: "name: Deploy\non: workflow_dispatch",
+      },
+    ];
+    const listed = () =>
+      runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ path: string; name: string }>(
+            "SELECT path, name FROM ci_workflows ORDER BY path",
+          )
+          .toArray(),
+      );
+    await pushed(w, "refs/heads/topic", ZERO, A);
+    await step(w);
+    expect((await listed()).map((x) => x.path)).toEqual([
+      ".github/workflows/ci.yml",
+    ]);
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    expect(await listed()).toEqual([
+      { path: ".github/workflows/ci.yml", name: ".github/workflows/ci.yml" },
+      { path: ".github/workflows/deploy.yml", name: "Deploy" },
+    ]);
+    // Listed, not run.
+    expect(await allRuns(w)).toHaveLength(2);
   });
 
   it("becomes the run the runner registers, keeps its number, and the runner's settled list drops the rest", async () => {

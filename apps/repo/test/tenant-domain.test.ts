@@ -7397,6 +7397,12 @@ describe("roles given on agents: write", () => {
     expect(await give(seal, A.orgAgent, "admin")).toBe(403);
   });
 
+  it("reach an agent that may make agents: the token has that for its organization", async () => {
+    await granted({ ...LIMITS, scopes: { ...LIMITS.scopes, agents: "write" } });
+    const seal = await managing("person");
+    expect(await give(seal, A.orgAgent, "write")).toBeLessThan(300);
+  });
+
   it("reach an agent that goes on after the token ends", async () => {
     const seal = await managing("person", { expiresAt: Date.now() + 60_000 });
     await granted({ ...LIMITS, expiresAt: null });

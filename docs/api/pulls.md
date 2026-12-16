@@ -112,7 +112,7 @@ action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest",
 the actor is left out).
 
 **Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
-the repository is the organization's and the writer is its member. It counts in an issue's or a pull
+the repository is the organization's and the writer is its member (so a CI job's own token tells none). It counts in an issue's or a pull
 request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
 submitted. An edited body tells only the teams it adds, and an edited comment tells no one. Everyone
 on a team is told: the first 100 people with the write, the rest within moments.
@@ -121,7 +121,8 @@ on a team is told: the first 100 people with the write, the rest within moments.
 as `@owner/name`. A review and its line comments share one limit of 10 teams. A text naming more is
 still posted, and the answer says who wasn't told: REST in `x-githost-not-told` (the first 50 of
 their logins, comma-separated), MCP and the web in words. GraphQL doesn't say. A review also tells at
-most 50 people by name in all, and no answer says who was past that yet.
+most 50 people by name in all, and no answer says who was past that yet. Submitting a pending review
+reports its summary's names, and not its line comments'.
 
 ### Issues
 
@@ -401,10 +402,6 @@ its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/v3/repos/:owner/:repo/pulls/:number/auto-merge`
 
-**Not in the API yet** (404). Turn it on or off on the pull request's page, or with MCP's
-`merge_pull_request` (`when: auto`) and `cancel_merge`. What follows is what the route will take;
-the merging itself works this way today.
-
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
 PUT `{"merge_method"?: "merge"|"squash"|"rebase", "commit_title"?, "commit_message"?}` (whoever
 may merge into the base) → `200 pull`, whose `auto_merge` is GitHub's `{"enabled_by": user,
@@ -521,9 +518,6 @@ null.
 
 #### `GET|POST /api/v3/repos/:owner/:repo/pulls/:number/reviews`, `GET|PUT …/reviews/:id`
 
-Reading reviews and submitting one work. **Not in the API yet** (404): editing one with `PUT`. Do it on
-the pull request's page.
-
 `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?, "commit_id"?, "comments"?: [{"path",
 "line", "side"?, "start_line"?, "start_side"?, "body"}]}` → review: `{"id", "user", "body",
 "state": "APPROVED"|"CHANGES_REQUESTED"|"COMMENTED"|"DISMISSED", "commit_id",
@@ -539,9 +533,6 @@ judged for its body and for each line comment's text, handed to notify with each
 kept on each, and read back as `reach` on the review and on each comment.
 
 #### Pending reviews
-
-**Not in the API yet:** adding to a pending review, submitting it or discarding it (404). Do it on
-the pull request's page, or submit the whole review in one call (above).
 
 GitHub's draft review: a reviewer gathers line comments as they read, revises them, and sends
 them with a verdict as one review, with one notification. Only its author ever sees a pending
@@ -568,8 +559,6 @@ they're sent.
   whether it counts. `DELETE …/reviews/:id` discards it (`422` for a submitted review).
 
 #### `PUT /api/v3/repos/:owner/:repo/pulls/:number/reviews/:id/dismissals`
-
-**Not in the API yet** (404). Dismiss a review on the pull request's page.
 
 `{"message", "event"?: "DISMISS"}` (write access) → the review, now `DISMISSED`; the state falls back to the
 latest remaining verdict, or `open`.
@@ -598,9 +587,6 @@ agent to look now (see "Reaching an agent from a comment").
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
 
-`GET …/threads/:id` reads one thread. **Not in the API yet** (404): the list, and `…/resolution`. Resolve
-a thread on the pull request's page, or with MCP's `comment` (`in_reply_to` and `resolve`).
-
 Conversations: a line comment that replies to nothing starts a review thread, and its replies
 join it. GitHub resolves threads only through GraphQL (`resolveReviewThread`); here it's REST in
 the same shape: a thread is `{"id" (its first comment's), "node_id", "path", "line",
@@ -617,8 +603,6 @@ with the actor, `thread_id` and `path`.
 
 #### `POST /api/v3/repos/:owner/:repo/pulls/:number/suggestions` (githost)
 
-**Not in the API yet** (404). Apply suggestions on the pull request's page.
-
 `{"comments": [review comment id], "commit_message"?}` (1 to 50) → `201 {"sha", "applied":
 [id], "revision"}`. Applies each comment's ` ```suggestion ` block (its lines replace the
 comment's `start_line`..`line` on the RIGHT side; an empty block deletes them) as **one commit**
@@ -632,9 +616,6 @@ LEFT side; 409 if the commented lines changed since (the suggestion is outdated)
 moved meanwhile. GitHub applies suggestions only in its UI; this is the API for it.
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/comments` and `GET|PATCH|DELETE /api/v3/repos/:owner/:repo/pulls/comments/:id`
-
-Reading works. **Not in the API yet** (404): editing and deleting one, and its reactions. Do it on the
-pull request's page.
 
 Every review comment in the repository; one; edit or delete (its author, or triage).
 Reactions: `…/pulls/comments/:id/reactions` as for issue comments.

@@ -72,12 +72,12 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "createIssue",
     3,
-    "whom the text mentions (Directory), Repo POST /issues, names",
+    "the directory's accounts its text @mentions, Repo POST /issues, names",
   ),
   S(
     "addComment",
     3,
-    "whom the text mentions (Directory), Repo POST /issues/:n/comments, names",
+    "the directory's accounts its text @mentions, Repo POST /issues/:n/comments, names",
   ),
   S("closeIssue", 2, "Repo PATCH /issues/:n, names"),
   S("reopenIssue", 2, "Repo PATCH /issues/:n, names"),
@@ -85,12 +85,12 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "updateIssue",
     3,
-    "whom the text mentions (Directory), Repo PATCH /issues/:n, names",
+    "the directory's accounts its text @mentions, Repo PATCH /issues/:n, names",
   ),
   S(
     "updateIssueComment",
     3,
-    "whom the text mentions (Directory), Repo PATCH /issues/comments/:id, names",
+    "the directory's accounts its text @mentions, Repo PATCH /issues/comments/:id, names",
   ),
   S("deleteIssueComment", 1, "Repo DELETE /issues/comments/:id"),
   S("addLabelsToLabelable", 2, "Repo POST /issues/:n/labels, names"),
@@ -107,7 +107,7 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "updatePullRequest",
     5,
-    "whom a new body mentions (Directory), Repo GET /pulls/:n (baseRefName, checked unchanged), PATCH /issues/:n (title, body, labels, assignees, milestone), PATCH /pulls/:n (state, maintainerCanModify), names",
+    "Repo GET /pulls/:n (baseRefName, checked unchanged), the directory's accounts a new body @mentions, PATCH /issues/:n (title, body, labels, assignees, milestone), PATCH /pulls/:n (state, maintainerCanModify), names",
   ),
   // union: false replaces the requested set: read it, withdraw what goes, request what's new.
   S(
@@ -129,7 +129,7 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "addPullRequestReview",
     3,
-    "whom the text mentions (Directory), Repo POST /pulls/:n/reviews, names",
+    "the directory's accounts its text @mentions, Repo POST /pulls/:n/reviews, names",
   ),
   S("mergePullRequest", 1, "Repo PUT /pulls/:n/merge"),
   S("enablePullRequestAutoMerge", 1, "Repo PUT /pulls/:n/auto-merge"),

@@ -1740,6 +1740,14 @@ function editReview(
   const text = IssuesOps.checkBody(body);
   const { context } = access;
   return context.storage.transactionSync(() => {
+    // The caller's own pending one: a draft, so nothing is kept or told.
+    if (
+      PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
+        ?.reviewId === reviewId
+    ) {
+      PullsSql.updatePendingBody(context.sql, reviewId, text, now);
+      return pendingVal(access, acting, number, reviewId);
+    }
     const r =
       PullsSql.selectReviewRow(context.sql, number, reviewId) ??
       notFound("review " + String(reviewId) + " not found");
@@ -1917,7 +1925,46 @@ function unreactOnLine(
   );
 }
 
-/** PATCH /pulls/comments/:id: the author or triage; the prior body is kept. */
+/** The caller's own draft comment with this id, or undefined: a pending review is its author's. */
+function draft(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  commentId: number,
+): Pulls.ReviewCommentVal | undefined {
+  const { context } = access;
+  return acting === null
+    ? undefined
+    : PullsSql.selectDrafts(context.sql, context.entity.repoId, acting, {
+        commentId,
+      })[0];
+}
+
+/**
+ * The line comments of the caller's own pending review with this id, or undefined when it isn't
+ * one: GET /pulls/:n/reviews/:id/comments reads a submitted review's otherwise.
+ */
+function draftsOf(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  reviewId: number,
+): readonly Pulls.ReviewCommentVal[] | undefined {
+  const { context } = access;
+  if (
+    acting === null ||
+    PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
+      ?.reviewId !== reviewId
+  )
+    return undefined;
+  return PullsSql.selectDrafts(context.sql, context.entity.repoId, acting, {
+    reviewId,
+  });
+}
+
+/**
+ * PATCH /pulls/comments/:id: the author or triage; the prior body is kept. The caller's own draft
+ * takes its new body as changePendingComment writes it.
+ */
 function editLineComment(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
@@ -1929,6 +1976,18 @@ function editLineComment(
   if (text.trim() === "") invalid("body cannot be blank");
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const mine = draft(access, acting, commentId);
+    if (mine !== undefined) {
+      changePendingComment(
+        access,
+        acting,
+        mine.pull,
+        commentId,
+        { body: text, mentions: [], reach: new Map() },
+        now,
+      );
+      return draft(access, acting, commentId) ?? mine;
+    }
     const row = mustReviewComment(access, commentId);
     if (
       row.authorId !== acting.actor.accountId &&
@@ -1971,7 +2030,10 @@ function editLineComment(
   });
 }
 
-/** DELETE /pulls/comments/:id: the author or triage. A tombstone, restorable for the window. */
+/**
+ * DELETE /pulls/comments/:id: the author or triage. A tombstone, restorable for the window; the
+ * caller's own draft is removed.
+ */
 function deleteLineComment(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
@@ -1980,6 +2042,11 @@ function deleteLineComment(
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
+    const mine = draft(access, acting, commentId);
+    if (mine !== undefined) {
+      changePendingComment(access, acting, mine.pull, commentId, null, now);
+      return;
+    }
     const row = mustReviewComment(access, commentId);
     if (
       row.authorId !== acting.actor.accountId &&
@@ -2707,6 +2774,8 @@ export type {
   WaitingFacts,
 };
 export {
+  draft,
+  draftsOf,
   readPullPage,
   readIssuePage,
   mayReadHistory,
