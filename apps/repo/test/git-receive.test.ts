@@ -58,6 +58,7 @@ import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import * as GitSql from "../src/git/git-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
@@ -78,6 +79,7 @@ import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
 const TREE = "d".repeat(40);
 
 const OWNER_ID = 11;
@@ -107,6 +109,8 @@ interface Tenant {
   overLimit: boolean;
   role: Role | null;
   paths: readonly string[];
+  /** The branches the caller is held to; none, any. */
+  refs: readonly string[];
   /** The caller's own grant names `.githost/` (the Tenant's `hooks`). */
   hooks: boolean;
   /** Whom a required review counts the caller as (the Tenant's `countsAs`). */
@@ -128,6 +132,7 @@ async function repository(
     overLimit: false,
     role: "write",
     paths: [],
+    refs: [],
     hooks: false,
     countsAs: null,
   };
@@ -145,7 +150,16 @@ async function repository(
           role: tenant.role,
           inside: tenant.role !== null,
           epoch: 1,
-          refs: [],
+          refs:
+            tenant.refs.length === 0
+              ? []
+              : [
+                  {
+                    accountId: OTHER_ID,
+                    login: "other",
+                    patterns: tenant.refs,
+                  },
+                ],
           paths:
             tenant.paths.length === 0
               ? []
@@ -1959,6 +1973,55 @@ describe("RepoService POST /git/receive", () => {
       engine,
     );
     expect(await kept()).toEqual({ author: lead, pushers: [lead, null] });
+  });
+
+  it("keeps another's auto-merge when the pusher may land on the base, and turns it off when their branches leave it out", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add the thing",
+        })),
+      }),
+    );
+    const claim = await pushClaim(OTHER);
+    /** Push `head` to the proposal, and whether its auto-merge is still on. */
+    const keeps = async (head: string) => {
+      const answer = await push(
+        claim,
+        r.name,
+        [{ ref: "refs/for/main", old: ZERO_OID, new: head }],
+        engine,
+      );
+      expect(answer).toMatchObject({
+        report: { refs: [{ ref: "refs/for/main", ok: true }] },
+      });
+      return sql(r.repoId, (s) => ({
+        head: PullsSql.selectRow(s, 1)?.headOid,
+        on: MergeSql.selectAutoMerge(s, 1) !== null,
+      }));
+    };
+    await keeps(B);
+    await sql(r.repoId, (s) => {
+      MergeSql.putAutoMerge(
+        s,
+        1,
+        {
+          enabledBy: { accountId: OWNER_ID, ownerId: null },
+          method: "merge",
+          commitTitle: null,
+          commitMessage: null,
+        },
+        null,
+        Date.now(),
+      );
+    });
+    expect(await keeps(C)).toEqual({ head: C, on: true });
+    r.tenant.refs = ["refs/heads/agent/*"];
+    expect(await keeps(D)).toEqual({ head: D, on: false });
   });
 
   it("opens a pull request from a push to refs/for/<branch>, titled by the commit, and updates it on the next", async () => {

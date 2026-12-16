@@ -337,7 +337,8 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     scopes: scopes(body.scopes),
     hooksRule: strings(body.hooksRule, "hooksRule"),
     admin: bool(body.admin, "admin"),
-    countsAs: Reach.countsAsOf(body.countsAs),
+    act:
+      Acts.parseWhole(body.act) ?? contract("act must be start's, as it came"),
     outcome: outcome(body.outcome),
     hooks: parseVerdict(body.hooks),
     // Absent from an older RepoService: no session named.

@@ -419,6 +419,7 @@ async function commitFiles(
           session: null,
           chain: answer.subject.chain,
           countsAs: answer.countsAs,
+          refs: answer.refs,
           login,
           ...(req.hook === undefined ? {} : { hook: req.hook }),
         };

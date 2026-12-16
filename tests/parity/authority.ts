@@ -5576,7 +5576,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2673",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2678",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -5939,7 +5939,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/automerge.ts:94",
       check:
         "Enabling auto-merge refuses a merged, closed or draft pull (422).",
-      system: "apps/repo/src/merge/merge-ops.ts:466",
+      system: "apps/repo/src/merge/merge-ops.ts:476",
       anchor: 'invalid("this pull request is closed");',
       status: "different",
       how: "Merged/closed are refused the same; a draft is accepted, but the gate's unskippable draft blocker (merge-gate.ts:142) keeps it from merging while it is a draft, so the same end holds.",
@@ -6001,11 +6001,11 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:958",
       check:
         "A push to a pull's head by someone who can't merge into its base turns its auto-merge off (GitHub's rule).",
-      system: "apps/repo/src/merge/merge-ops.ts:321",
+      system: "apps/repo/src/merge/merge-ops.ts:329",
       anchor:
-        "if (auto !== null && by?.actor.accountId !== auto.enabledBy.accountId)",
+        "PullsOps.mayJudge(by, PullsOps.mustPull(access, move.number).base.ref)",
       status: "different",
-      how: "Stronger: any push by someone other than the enabler turns auto-merge off, which includes every pusher who can't merge.",
+      how: "Stronger: the enabler's own push and a writer's who may land on the base keep it. Any other turns it off, including a writer held to other branches, and anyone but the enabler pushing from a fork, whose role here isn't read.",
       owner: "collab-port",
     },
     {
@@ -6168,7 +6168,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:592",
       check:
         "A queue group's build is judged by push hooks as the enqueuer, never as admin, and a .githost/ change through the queue is refused (adminOnly).",
-      system: "apps/repo/src/merge/merge-path.ts:646",
+      system: "apps/repo/src/merge/merge-path.ts:650",
       anchor: "async function queueGroup(",
       status: "same",
       how: "queueGroup judges the base moving to the group with the push hooks (PushHooksWrite.judgeWrite) as the enqueuer, admin false and hooksGranted false, so a .githost/ change is refused with adminOnly's line; a refusal removes the entry (BRANCH_PROTECTIONS).",

@@ -401,6 +401,7 @@ async function commit(
     hooksRule: hooksRuled(paths, allowed),
     admin: role === "admin",
     countsAs: null,
+    refs: null,
     outcome: req.outcome,
     // An import brings history into a repository before it has hooks: nothing judges it.
     hooks: null,

@@ -93,8 +93,8 @@ type ReceiveStarted =
         readonly hooksRule: readonly string[];
         /** The writer is an admin: past a rule that doesn't enforce admins, it may force-push. */
         readonly admin: boolean;
-        /** Whom a required review counts the writer as (can()'s); null, itself. */
-        readonly countsAs: Reach.CountsAs | null;
+        /** The push, as can() answered its writer: what the commit records. */
+        readonly act: Acts.Def;
         /** What RepoService judges the push's updates by (pushhooks.ts). */
         readonly hooks: PushHooks.Start;
       };
@@ -159,8 +159,8 @@ interface ReceiveCommit {
   readonly hooksRule: readonly string[];
   /** The writer is an admin (start's `admin`). */
   readonly admin: boolean;
-  /** Start's `countsAs`: a proposal's author, and a pushed head's, keep it. */
-  readonly countsAs: Reach.CountsAs | null;
+  /** Start's `act`. */
+  readonly act: Acts.Def;
   readonly outcome: ReceiveOutcome;
   /** The push hooks' verdict, RepoService's; null: nothing judged (an import, or no answer). */
   readonly hooks: PushHooks.Verdict | null;
