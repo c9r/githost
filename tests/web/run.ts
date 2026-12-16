@@ -3620,6 +3620,24 @@ jobs:
         after.html.includes("No branches deleted in the last 90 days"),
         "nothing left deleted",
       );
+
+      // Remove a commit: asking only starts a look, so the repository is left as it was.
+      const removals = "/acceptance/keep/log/removals";
+      const form = await b.get(removals);
+      expect(
+        form.status === 200 && form.html.includes("First, change the secret"),
+        `the removal form: ${form.status}`,
+      );
+      await audit(removals, form.html);
+      const asked = await b.post(removals, { commit: tip.sha });
+      expect(
+        asked.status === 303 &&
+          (asked.location ?? "").startsWith(`${removals}/`),
+        `asking a removal: ${asked.status} ${asked.location}`,
+      );
+      const removal = await b.get(asked.location!);
+      expect(removal.status === 200, `the removal: ${removal.status}`);
+      await audit(asked.location!, removal.html);
     },
   );
 
