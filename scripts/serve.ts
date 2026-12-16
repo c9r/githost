@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { fetch as miniflareFetch, type Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
 import {
   all,
   buildGatewayAll,
@@ -34,7 +34,7 @@ import {
   staleBinary,
   stopBuilds,
 } from "./build.ts";
-import { ghLocalWorker, type Outbound, startWorkers } from "./workers.ts";
+import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 import { env } from "./env.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 import { OLD_GATEWAY } from "./old-gateway.ts";
@@ -397,33 +397,6 @@ try {
 } catch (e) {
   log(`failed: ${(e as Error).message}`);
   await shutdown(1);
-}
-
-/**
- * A test run's webhook receivers (tests/api/hookserver.ts), only when the run asks for them
- * (GITHOST_TEST_RECEIVERS=1, set by tests/api/run.ts): a fetch to `r<port>.receiver.test` goes to
- * 127.0.0.1:<port>, and every other fetch goes out as asked. The gateway sees a public name, so its
- * SSRF guard stays on and no setting turns it off (hooks/target.ts). `.test` is reserved (RFC
- * 2606): nothing real answers there. Otherwise undefined: the network, as in production.
- */
-function testReceivers(): Outbound | undefined {
-  if (process.env.GITHOST_TEST_RECEIVERS !== "1") return undefined;
-  return async (request) => {
-    const url = new URL(request.url);
-    const m = /^r(\d{1,5})\.receiver\.test$/.exec(url.hostname);
-    if (m?.[1] === undefined) return miniflareFetch(request);
-    url.protocol = "http:";
-    url.hostname = "127.0.0.1";
-    url.port = m[1];
-    // The delivery as sent, to the receiver; redirects not followed, as the gateway asks.
-    return miniflareFetch(url, {
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      redirect: "manual",
-      ...(request.body === null ? {} : { duplex: "half" }),
-    });
-  };
 }
 
 /** The gateway's text bindings: serve's vars and this run's secrets. */

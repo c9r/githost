@@ -66,12 +66,21 @@ function excessOf(current: GrantLimits, next: GrantLimits): string[] {
 }
 
 /**
- * What `grant` allows beyond the token that gives it or manages its agent, the end aside: a token's
- * end is its own, and the agent goes on after it. What ends with the token is what it could be used
- * for, and the tokens it gave (auth's credential-ops.ts, endGivenBy).
+ * What `grant` allows beyond what a person's token that gives it, or manages its agent, may give:
+ * - a token that manages an organization's agents gives `agents: "write"`, which it holds as that
+ *   organization (`agentsOrg`), not as a permission;
+ * - its end is its own, and the agent goes on after it. What ends with the token is what it could be
+ *   used for, and the tokens it gave (auth's credential-ops.ts, endGivenBy).
  */
-function excessOfToken(token: GrantLimits, grant: GrantLimits): string[] {
-  return excessOf({ ...token, expiresAt: null }, grant);
+function excessOfToken(
+  token: GrantLimits & { readonly agentsOrg: number | null },
+  grant: GrantLimits,
+): string[] {
+  const scopes =
+    token.agentsOrg === null
+      ? token.scopes
+      : { ...token.scopes, agents: "write" as const };
+  return excessOf({ ...token, scopes, expiresAt: null }, grant);
 }
 
 export type { GrantLimits as Limits };
