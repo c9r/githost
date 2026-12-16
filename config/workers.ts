@@ -164,7 +164,9 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "engine",
     dir: "apps/engine",
-    defines: ["EngineDomain", "JobDomain", "ContainerDomain"],
+    // RunnerDomain is retired: defined for one release more, while a repo from before jobs-apart
+    // still binds it, and then declared deleted (runner-domain.ts).
+    defines: ["EngineDomain", "JobDomain", "ContainerDomain", "RunnerDomain"],
     binds: [],
   },
 ];

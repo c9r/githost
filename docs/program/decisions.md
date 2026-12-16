@@ -151,6 +151,10 @@ decided: The billing job calls the old gateway every night.
   [removed](../api/statuses.md#remove-a-status) later, the quote stays in the file and in its history. To
   take out something secret, edit the file too, and treat the secret as seen.
 - **An agent told so in a conversation** can write the same file, with `reported: true`.
+- **An agent that knows better,** such as one supervising the work, says so with the MCP tool
+  [`correct_assumption`](../api/mcp.md#decisions): the same file, its sentence kept under its own name, and
+  the agent that assumed hears it as it would yours. It answers only a status about work in that
+  repository; one kept elsewhere is answered where it's already read.
 
 ### The decision page
 
