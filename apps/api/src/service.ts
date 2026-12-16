@@ -624,6 +624,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (what === "messages" && rest.length === 0)
       return await MessagesOps.postMessage(call, login);
+    if (what === "messages" && rest.length === 1 && id !== undefined)
+      return await MessagesOps.getMessage(call, login, id);
     if (what === "budget" && rest.length === 0 && login.includes("/"))
       return await SessionsOps.budgetRoute(call, login);
     if (what === "usage" && rest.length === 0 && login.includes("/"))
