@@ -83,7 +83,10 @@ export const FEATURES: readonly Section[] = [
       ],
       ["See what each agent did, and who it did it for", "using/agents"],
       ["Keep plans and status as files beside the code", "program"],
-      ["Find what concerns you, across every repository, in one inbox", "using/notifications"],
+      [
+        "Find what concerns you, across every repository, in one inbox",
+        "using/notifications",
+      ],
       ["Get a notification on your phone", "using/notifications"],
     ],
   ),
