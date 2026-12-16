@@ -377,8 +377,7 @@ export function register(on) {
   it was due; `sender` is whoever landed `register.ts`, as whom it acts (see "Who it acts as"),
   and whose standing `start` needs.
 - **It runs only while whoever landed `register.ts` can push here.** Nobody acted, so nobody's act
-  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the
-  file again.
+  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the file again.
 - **It runs at most once each time it's due,** a little after `due_at`. A run githost missed (the
   repository's object was busy, or githost was down) isn't caught up: the hook runs once, and next at
   its next due time.

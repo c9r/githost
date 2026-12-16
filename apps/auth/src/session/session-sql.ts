@@ -105,6 +105,64 @@ function selectOpen(
   return row === undefined ? undefined : Session.fromRow(row);
 }
 
+/** The agent's newest session, of those kept, whatever its state. */
+function selectNewest(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/**
+ * The session an agent's calls through githost's own door are: its newest whose calls it counts. One
+ * that has ended still takes what its last calls cost.
+ */
+function selectLastMetered(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? AND s.metered = 1 ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/**
+ * What a session was doing at `at`, by its own clock: nothing changes when something newer said
+ * otherwise, and since when moves only when the activity does. Whether it did.
+ */
+function setActivity(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  said: { readonly state: Session.Activity; readonly at: number },
+  now: number,
+): boolean {
+  const [moved] = sql
+    .exec<{ moved: number }>(
+      "UPDATE Session SET activitySince = CASE WHEN activity IS ?1 THEN activitySince ELSE ?2 END, " +
+        "activity = ?1, activityAt = ?3 " +
+        "WHERE accountId = ?4 AND id = ?5 AND (activityAt IS NULL OR activityAt <= ?3) RETURNING activitySince = ?2 AS moved",
+      said.state,
+      now,
+      said.at,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+  return moved?.moved === 1;
+}
+
 /** When the agent's last session ended, of those kept; null when none has. */
 function selectLastEnded(sql: SqlStorage, accountId: number): number | null {
   return sql
@@ -829,6 +887,7 @@ export {
   deleteUnstarted,
   revertSession as revert,
   selectLastEnded,
+  selectNewest,
   selectListed,
   selectLive,
   selectOpen,

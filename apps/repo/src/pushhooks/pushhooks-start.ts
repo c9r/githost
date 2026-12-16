@@ -241,7 +241,9 @@ function planStart(
 }
 
 /** Where a start goes: the port's, else the queue auth consumes. */
-function sender(context: Repo.Context): Repo.StartsPort {
+function sender(context: Repo.Context): {
+  readonly send: Repo.StartsPort["send"];
+} {
   return (
     context.ports.starts ?? {
       async send(message) {

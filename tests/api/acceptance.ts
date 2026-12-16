@@ -12,9 +12,9 @@ interface Acct {
 }
 
 export async function acceptanceChecks(h: Helpers) {
-  const { BASE, TOKEN, call, check, eq, git, sh, tmp, R } = h;
+  const { BASE, TOKEN, ACCEPTANCE_TOKEN, call, check, eq, git, sh, tmp, R } = h;
   const expect: Helpers["expect"] = h.expect;
-  const admin = `Bearer ${TOKEN}`;
+  const admin = `Bearer ${ACCEPTANCE_TOKEN}`;
   const n = (s: string) => `acc-${s}-${R}`;
   let writer: Acct, reader: Acct, outsider: Acct, repoUrl: string;
   const repo = n("pin");
@@ -72,6 +72,7 @@ export async function acceptanceChecks(h: Helpers) {
         `Bearer ${writer.token}`,
         `Basic ${btoa(`${writer.name}:${writer.token}`)}`,
         "Bearer wrong",
+        `Bearer ${TOKEN}`, // the site administrator's token opens nothing here
       ]) {
         const u = await call("POST", "/acceptance/agents", {
           auth,
@@ -94,7 +95,8 @@ export async function acceptanceChecks(h: Helpers) {
         body: { name: repo, writers: [writer.name], readers: [reader.name] },
       });
       eq(r.status, 201, "create");
-      eq(r.json, { url: `${BASE}/${repo}.git` }, "body");
+      // The system serves a repository at /<owner>/<name>.git only (parity G-6), so the URL names the org.
+      eq(r.json, { url: `${BASE}/acceptance/${repo}.git` }, "body");
       repoUrl = r.json.url;
       const dup = await call("POST", "/acceptance/repos", {
         auth: admin,
@@ -121,7 +123,12 @@ export async function acceptanceChecks(h: Helpers) {
         [400, { error: "writers and readers must be lists of names" }],
         "lists",
       );
-      for (const auth of [null, `Bearer ${writer.token}`, "Bearer wrong"]) {
+      for (const auth of [
+        null,
+        `Bearer ${writer.token}`,
+        "Bearer wrong",
+        `Bearer ${TOKEN}`,
+      ]) {
         const u = await call("POST", "/acceptance/repos", {
           auth,
           body: { name: n("y") },
@@ -203,6 +210,7 @@ export async function acceptanceChecks(h: Helpers) {
         null,
         `Bearer ${writer.token}`,
         `Basic ${btoa(`${writer.name}:${writer.token}`)}`,
+        `Bearer ${TOKEN}`,
       ]) {
         const u = await call("GET", `/acceptance/repos/${repo}/log`, { auth });
         eq(
