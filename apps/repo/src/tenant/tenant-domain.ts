@@ -26,6 +26,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { MAX_MERGED_SKIP, skipParam } from "@githost/lib/page-skip";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
@@ -741,6 +742,7 @@ class TenantDomain extends DurableObject<Env> {
               direction,
               cursor: url.searchParams.get("cursor"),
               limit: limitParam(url, MAX_LIST_REPOS),
+              skip: skipParam(url),
             },
             now,
           ),
@@ -869,6 +871,7 @@ class TenantDomain extends DurableObject<Env> {
               intParam(url, "after", 0),
               limit,
               asked,
+              skipParam(url),
             );
         const last = rows.at(-1);
         const more = rows.length === limit && last !== undefined;
@@ -988,6 +991,7 @@ class TenantDomain extends DurableObject<Env> {
           context.sql,
           intParam(url, "after", 0),
           limit,
+          skipParam(url),
         );
         const last = teams.at(-1);
         const answer: TeamsAnswer = {
@@ -1041,6 +1045,7 @@ class TenantDomain extends DurableObject<Env> {
           teamId,
           intParam(url, "after", 0),
           limit,
+          skipParam(url),
         );
         const last = ids.at(-1);
         return json({
@@ -1118,6 +1123,7 @@ class TenantDomain extends DurableObject<Env> {
           team.teamId,
           intParam(url, "after", 0),
           limit,
+          skipParam(url),
         );
         const last = repos.at(-1);
         const answer: TeamReposAnswer = {
@@ -1141,6 +1147,7 @@ class TenantDomain extends DurableObject<Env> {
           repoId,
           intParam(url, "after", 0),
           limit,
+          skipParam(url),
         );
         const last = teams.at(-1);
         const answer: RepoTeamsAnswer = {
@@ -1239,6 +1246,7 @@ class TenantDomain extends DurableObject<Env> {
           affiliation: oneOf(url, "affiliation", ["all", "direct", "outside"]),
           after: url.searchParams.get("after"),
           limit: limitParam(url, PAGE),
+          skip: skipParam(url),
         });
         return json(answer);
       }
@@ -1395,7 +1403,12 @@ class TenantDomain extends DurableObject<Env> {
             {
               kind,
               cursor: cursorParam(url),
-              limit: limitParam(url, PAGE_LIMIT),
+              limit: limitParam(
+                url,
+                kind === "repos" || kind === "recent" || kind === "pushed"
+                  ? PAGE_LIMIT + MAX_MERGED_SKIP
+                  : PAGE_LIMIT,
+              ),
               filter: reviews ? filter : null,
               state: reviews ? state : null,
               after: kind === "events" ? optionalSeq(url, "after") : null,

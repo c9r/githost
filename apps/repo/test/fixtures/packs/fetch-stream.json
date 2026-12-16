@@ -7,31 +7,22 @@
         "name": "widgets"
       },
       "protocol": 2,
-      "wants": [
-        "2222222222222222222222222222222222222222"
-      ],
-      "haves": [
-        "1111111111111111111111111111111111111111"
-      ],
+      "wants": ["2222222222222222222222222222222222222222"],
+      "haves": ["1111111111111111111111111111111111111111"],
       "shallow": [],
       "deepen": null,
       "deepenSince": null,
       "deepenNot": [],
       "filter": null,
       "done": true,
-      "caps": [
-        "ofs-delta",
-        "include-tag"
-      ]
+      "caps": ["ofs-delta", "include-tag"]
     },
     "body": "the client's upload-pack request"
   },
   "response": [
     {
       "stream": {
-        "acks": [
-          "1111111111111111111111111111111111111111"
-        ],
+        "acks": ["1111111111111111111111111111111111111111"],
         "ready": true,
         "shallowInfo": {
           "shallow": [],

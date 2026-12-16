@@ -9,6 +9,7 @@ import { RATELIMIT_FIXTURES as RatelimitF } from "../fixtures/ratelimit.ts";
 import { SERVICE_FIXTURES as ServiceF } from "../fixtures/service.ts";
 import { AGENTS_FIXTURES as AgentsF } from "../fixtures/agents.ts";
 import { RUNNER_FIXTURES as RunnerF } from "../fixtures/runner.ts";
+import { CLAUDE_FIXTURES as ClaudeF } from "../fixtures/claude.ts";
 import { SESSION_FIXTURES as SessionF } from "../fixtures/session.ts";
 
 interface Case {
@@ -666,6 +667,11 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
     f: RunnerF.verifyPersonal,
     call: (sent) => CALLS["POST /runner/verify"](RunnerF.verifyPersonal, sent),
   },
+  verifyNoContainer: {
+    f: RunnerF.verifyNoContainer,
+    call: (sent) =>
+      CALLS["POST /runner/container"](RunnerF.verifyNoContainer, sent),
+  },
   pick: {
     f: RunnerF.pick,
     call: (sent) => CALLS["POST /runners/pick"](RunnerF.pick, sent),
@@ -677,6 +683,29 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
   pickNotOwned: {
     f: RunnerF.pickNotOwned,
     call: (sent) => CALLS["POST /runners/pick"](RunnerF.pickNotOwned, sent),
+  },
+};
+
+const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
+  give: {
+    f: ClaudeF.give,
+    call: (sent) => CALLS["PUT /claude-key"](ClaudeF.give, sent),
+  },
+  giveElsewhere: {
+    f: ClaudeF.giveElsewhere,
+    call: (sent) => CALLS["PUT /claude-key"](ClaudeF.giveElsewhere, sent),
+  },
+  none: {
+    f: ClaudeF.none,
+    call: (sent) => CALLS["GET /claude-key"](ClaudeF.none, sent),
+  },
+  remove: {
+    f: ClaudeF.remove,
+    call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
+  },
+  spend: {
+    f: ClaudeF.spend,
+    call: (sent) => CALLS["POST /claude/spend"](ClaudeF.spend, sent),
   },
 };
 
@@ -792,6 +821,7 @@ const CASES: readonly Case[] = [
   ...Object.values(SERVICE_CASES),
   ...Object.values(AGENTS_CASES),
   ...Object.values(RUNNER_CASES),
+  ...Object.values(CLAUDE_CASES),
   ...Object.values(SESSION_CASES),
 ];
 

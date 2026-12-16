@@ -56,9 +56,13 @@ An agent that's never been started hears nothing until something runs it. There 
   arrives waits until you do.
 - **Have githost start it.** On the agent's page, under **Sessions**, choose **Start a session…**, and
   give it a goal, such as `maya/field-notes#12`, and your first words. The session sleeps when it has
-  nothing to do, and wakes with its memory when you write to it or answer it. Today this needs a
-  computer of yours, [set up as below](#set-up-a-computer-to-run-agents), and an agent works only
-  while that computer is on. Running sessions on githost itself, with no computer of yours, is missing.
+  nothing to do, and wakes with its memory when you write to it or answer it. It
+  runs in one of two places:
+  - **In a container githost starts for it,** once you've given githost a Claude API key. Anthropic bills
+    you for what it uses, and the agent never sees the key. Giving the key in Settings is missing, so
+    it's [one API call](../api/runners.md#run-agents-in-githosts-containers).
+  - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
+    works only while that computer is on.
 
 **Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
 A stopped agent keeps its work and its memory, and goes on from there when you start it again.
