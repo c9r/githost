@@ -47,31 +47,52 @@ const WORKFLOW_PATHS: readonly string[] = [
 ];
 
 /**
+ * A repository's own settings in a file: `.githost/config` switches on and off the built-in rules
+ * that judge pushes, so it's policy, as a ruleset is on GitHub. Changing it takes
+ * `administration: write` on a token or an agent's grant.
+ */
+const CONFIG_PATH = ".githost/config";
+
+/**
  * A job's limit: as GitHub's GITHUB_TOKEN, it can't create or change a workflow, whatever its
  * `permissions`, so a run can't leave behind a workflow that outlives it. Nor, ours, the hooks that
- * judge pushes, on any branch.
+ * judge pushes, on any branch, nor the config that switches the built-in rules: a job's token
+ * never carries `administration`, as GitHub's can't edit a ruleset.
  */
 const JOB_SCOPE: PathScope = {
   source: "a workflow's GITHUB_TOKEN",
-  paths: WORKFLOW_PATHS,
+  paths: [...WORKFLOW_PATHS, CONFIG_PATH],
   except: true,
 };
 
-/** The limit on a token or an agent grant without `workflows: write` (`source` names which). */
-function workflowsScope(
+/** The permissions a narrowed credential needs to change some paths, and those paths. */
+type HeldBy = "workflows" | "administration";
+const HELD_PATHS: Readonly<Record<HeldBy, readonly string[]>> = {
+  workflows: WORKFLOW_PATHS,
+  administration: [CONFIG_PATH],
+};
+
+/**
+ * The limit on a token (`by` "token") or an agent's grant ("grant") without `permission: write`:
+ * it may change everything but that permission's paths. `source` names whose limit it is.
+ */
+function heldScope(
+  permission: HeldBy,
   source: string,
-  hint: string,
-  code: PathNeeds["code"],
+  by: "token" | "grant",
 ): PathScope {
   return {
     source,
-    paths: WORKFLOW_PATHS,
+    paths: HELD_PATHS[permission],
     except: true,
     needs: {
-      accepted: "workflows=write",
-      permission: "workflows: write",
-      hint,
-      code,
+      accepted: permission + "=write",
+      permission: permission + ": write",
+      hint:
+        by === "token"
+          ? `create a token with ${permission}: write`
+          : `the agent's creator can give its grant ${permission}: write`,
+      code: by === "token" ? "token_limit" : "agent_grant",
     },
   };
 }
@@ -136,18 +157,29 @@ function pathsAllowed(
           ...needsOf(sc),
         };
   if (!complete) {
-    // Unread paths may be any: the first limit that a permission would lift says what would.
-    const lifted = scopes.find((sc) => sc.needs !== undefined);
+    // Unread paths may be any: the limits a permission would lift say what would.
+    const lifted = scopes.filter((sc) => sc.needs !== undefined);
+    const lead = lifted[0];
+    const hints = [...new Set(lifted.map((sc) => sc.needs?.hint ?? ""))].join(
+      "; ",
+    );
     return {
       ok: false,
       status: 403,
       reason:
-        lifted?.needs !== undefined && scopes.every((sc) => sc.except === true)
-          ? `this change is larger than githost checks at once, so it can't tell whether it changes ${lifted.paths.join(" or ")}, which ${lifted.source} may not (${lifted.needs.hint}, or make it smaller)`
+        lead !== undefined && scopes.every((sc) => sc.except === true)
+          ? `this change is larger than githost checks at once, so it can't tell whether it changes ${[...new Set(lifted.flatMap((sc) => sc.paths))].join(" or ")}, which ${lead.source} may not (${hints}, or make it smaller)`
           : `this change is larger than githost checks against ${first.source} at once; make it smaller`,
       path: null,
       source: first.source,
-      ...(lifted === undefined ? {} : needsOf(lifted)),
+      ...(lead === undefined
+        ? {}
+        : {
+            ...needsOf(lead),
+            accepted: [
+              ...new Set(lifted.map((sc) => sc.needs?.accepted ?? "")),
+            ].join(","),
+          }),
     };
   }
   return { ok: true };
@@ -180,13 +212,14 @@ function pathGate(scopes: readonly PathScope[]): PathGate {
   };
 }
 
-export type { PathNeeds, PathScope, PathRefusal, PathAnswer, PathGate };
+export type { HeldBy, PathNeeds, PathScope, PathRefusal, PathAnswer, PathGate };
 export {
+  CONFIG_PATH,
   HOOKS_PATH,
   JOB_SCOPE,
   WORKFLOW_PATHS,
   engineScopes,
   pathsAllowed,
+  heldScope,
   pathGate,
-  workflowsScope,
 };

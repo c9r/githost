@@ -1,6 +1,7 @@
 // Request bodies into the RunnerQueue contract's types, checked without casts: a body that doesn't
 // fit is a 400 `contract`, and a report past its caps a 413. The runner's own wire (specs, results,
 // reports) is checked field by field, since crates/runner and githost's callers both send it.
+import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import {
   contract,
@@ -194,7 +195,14 @@ function containerOf(v: unknown): ContainerDef | undefined {
     return contract("container.ownerType must be User or Organization");
   if (!isText(v.name) || v.name.trim() === "")
     return contract("container.name must be a string");
-  return { runnerId: v.runnerId, ownerType: v.ownerType, name: v.name };
+  if (v.size !== undefined && !isAgentSize(v.size))
+    return contract("container.size must be one of " + agentSizesSaid());
+  return {
+    runnerId: v.runnerId,
+    ownerType: v.ownerType,
+    name: v.name,
+    ...(v.size === undefined ? {} : { size: v.size }),
+  };
 }
 
 function parseEnqueue(body: Json): EnqueueBody {

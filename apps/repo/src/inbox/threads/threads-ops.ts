@@ -277,6 +277,8 @@ function message(
       accountId: sender.id,
       kind: sender.kind === "agent" ? "Bot" : "User",
       ownerId: sender.owner,
+      // Who answers for the sender may ask whether it was read (SlotsOps.messageState).
+      ...(sender.kind === "agent" ? { above: [...sender.chain] } : {}),
     },
     retiredMentionId: meantFor,
     watch: null,

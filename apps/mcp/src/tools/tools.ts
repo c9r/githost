@@ -8,6 +8,7 @@ import {
   ackDelivery,
   notifications,
   readNotification,
+  receipts,
   send,
   takeDelivery,
   watches,
@@ -74,6 +75,7 @@ import {
   viewMarkSeen,
 } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
+import { correctAssumption } from "./assumption-tool.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
@@ -105,6 +107,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   recordReportedDecision,
   tellAboutDecision,
   replyToDecision,
+  correctAssumption,
   pullRequest,
   pullFiles,
   openPullRequest,
@@ -120,6 +123,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   takeDelivery,
   ackDelivery,
   send,
+  receipts,
   session,
   whoami,
   reportUsage,
