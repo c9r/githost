@@ -404,6 +404,22 @@ async function main(system: System): Promise<void> {
         "club",
         "an administrator",
       );
+      // An administrator who's also in the organization still reads who set its plan: an export does.
+      const house = await fetch(`${system.base}/api/orgs`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${system.admin.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ login: "house" }),
+      });
+      eq(house.status, 201, `the administrator's own: ${await house.text()}`);
+      await ok(system.admin, "PUT", "/admin/accounts/house/plan", {
+        plan: "paid",
+        reason: "ours",
+      });
+      const set = obj((await adminPlan("house")).assignment);
+      eq([set.plan, set.reason], ["paid", "ours"], "its assignment");
     },
   );
 

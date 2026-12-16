@@ -465,32 +465,23 @@ async function requireSignedInOwner(access: Repo.ContextAccess): Promise<void> {
 
 /**
  * POST /purge: a deleted repository gone before its window ends, by its owner signed in
- * (requireSignedInOwner) or a site admin (api's `purge` seal; api decides who). Recorded as
- * `repo.purged`, who and when on the job row. 202: the purge's parts drain from the queue. A repeat
- * while purging is 202 too. 404 for someone with no reach here, before anything else is said.
+ * (requireSignedInOwner). Recorded as `repo.purged`, who and when on the job row. 202: the purge's
+ * parts drain from the queue. A repeat while purging is 202 too. 404 for someone with no reach here,
+ * before anything else is said; 409 for one that's live, a restore meanwhile included.
  */
 async function purgeRepo(
   access: Repo.ContextAccess,
-  siteAdmin: boolean,
   now: number,
 ): Promise<void> {
   const { context } = access;
-  let by: Repo.Actor | null = null;
-  if (!siteAdmin) {
-    const { subject } = await can(access, "members:admin", { deleted: true });
-    await requireSignedInOwner(access);
-    by = actorOf(subject);
-  } else {
-    const c = Can.decidingClaims(access.claims);
-    by =
-      c?.kind === "service" && c.acting.kind === "for"
-        ? { accountId: c.acting.id, ownerId: null }
-        : null;
-  }
-  if (context.entity.state === "live")
-    conflict("the repository isn't deleted: delete it first");
+  const { subject } = await can(access, "members:admin", { deleted: true });
+  await requireSignedInOwner(access);
   context.storage.transactionSync(() => {
-    beginPurge(context, by, now);
+    if (
+      !beginPurge(context, actorOf(subject), now) &&
+      RepoSql.select(context.sql)?.state === "live"
+    )
+      conflict("the repository isn't deleted: delete it first");
   });
 }
 

@@ -32,6 +32,8 @@ storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's
 | `POST /api/v3/deleted-repos/:id/restore` | Repository administrators. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
 | `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization, **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
 
+Settings › Repositories restores them. No page deletes one for good yet.
+
 They go by `id`, from the list, because a deleted repository answers to no name. After it's deleted for
 good, its storage stops counting and its name is free within moments.
 

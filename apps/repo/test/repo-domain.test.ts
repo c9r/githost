@@ -911,7 +911,7 @@ describe("Repo shell", () => {
   });
 
   it("purges by its owner, or at the window's end, freeing the name and wiping the object", async () => {
-    for (const how of ["admin", "window", "site"] as const) {
+    for (const how of ["admin", "window"] as const) {
       const f = fakes();
       const { stub, repoId } = await repo("private", f);
       storePacks(f, repoId);
@@ -926,15 +926,6 @@ describe("Repo shell", () => {
       if (how === "admin") {
         expect((await purge(await as(OTHER))).status).toBe(404);
         expect((await purge(await as(OWNER))).status).toBe(202);
-      } else if (how === "site") {
-        const seal = await testSeal({
-          iss: "api",
-          key: TEST_KEYS.apiPrivate,
-          sub: { kind: "service", purpose: "purge", for: 1 },
-        });
-        expect((await purge({ Authorization: "Bearer " + seal })).status).toBe(
-          202,
-        );
       } else
         await runInDurableObject(
           stub,

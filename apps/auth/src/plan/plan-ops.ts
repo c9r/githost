@@ -236,14 +236,16 @@ async function assignPlan(
 
 /**
  * May the caller read this payer's plan? Itself, a member when it's an organization (its Tenant
- * says, 1), auth's own call from one of its agents' Accounts, or a site administrator (1).
- * Answers whether the caller is an administrator, for the operator's fields.
+ * says, 1), auth's own call from one of its agents' Accounts, or a site administrator (1). Answers
+ * whether the caller is an administrator, for the operator's fields: asked first, since one who is
+ * also a member gets those fields too (an export reads who set the plan, and why, from them).
  */
 async function requireReader(access: Account.ContextAccess): Promise<boolean> {
   const { context } = access;
   const { entity } = context;
   if (AccountOps.isSelf(access)) return entity.siteAdmin;
   if (agentOf(access) !== undefined) return false;
+  if (await AccountOps.isSiteAdmin(access)) return true;
   const principal = AccountOps.principalOf(access);
   if (
     entity.type === "Organization" &&
@@ -264,7 +266,6 @@ async function requireReader(access: Account.ContextAccess): Promise<boolean> {
     );
     if (which.members.includes(principal.id)) return false;
   }
-  if (await AccountOps.isSiteAdmin(access)) return true;
   throw new HttpError({
     status: 403,
     type: "forbidden",

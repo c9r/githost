@@ -217,6 +217,17 @@ describe("usage against the plan", () => {
     expect(
       (await call(stubOf("org"), "stranger", "GET", "/plan/usage")).status,
     ).toBe(403);
+    // A site administrator who's also a member gets the operator's fields, as one who isn't does.
+    await onTenant(ACCOUNTS.org, "members", [ACCOUNTS.admin]);
+    await call(stubOf("org"), "admin", "PUT", "/plan", {
+      plan: "team",
+      source: "admin",
+      reason: "ours",
+    });
+    const admin = await call(stubOf("org"), "admin", "GET", "/plan/usage");
+    expect(field(field(admin.body, "assignment"), "reason")).toBe("ours");
+    const member = await call(stubOf("org"), "person", "GET", "/plan/usage");
+    expect(field(member.body, "assignment")).toBeNull();
   });
 });
 
