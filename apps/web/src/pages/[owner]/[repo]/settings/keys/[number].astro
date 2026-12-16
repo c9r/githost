@@ -114,7 +114,7 @@ if (posted !== undefined) {
 
 const focus = firstProblem(problems);
 const { where, users } = key;
-const hosts = where.hosts.join(", ");
+const hosts = new Intl.ListFormat("en", { type: "conjunction" }).format(where.hosts);
 const didOf = q.get("did");
 const gaveTo = users.find((u) => String(u.agentId) === q.get("agent"));
 const shown = (u: KeyUser) => u.login ?? "an agent that’s gone";
@@ -144,7 +144,7 @@ const now = Date.now();
   <div class="stack-lg">
     {!signedIn && <Flash>You’re signed in with a token. Letting an agent use a key, or changing one, takes signing in yourself.</Flash>}
     {did !== undefined && <Flash variant="success" title={did.title} focus>{did.text}</Flash>}
-    {stale && <Flash variant="attention" focus>{key.changed.byViewer ? "You" : (key.changed.by ?? "Someone")} changed this key while you had it open. Nothing of yours was saved. This is how it is now.</Flash>}
+    {stale && <Flash variant="attention" focus>{key.changed.byViewer ? "You changed this key somewhere else while you had it open here." : `${key.changed.by ?? "Someone"} changed this key while you had it open.`} Nothing of yours was saved. This is how it is now.</Flash>}
 
     {open === "about" && (
       <form method="post" action={here} class="set-sheet key-form" id="about">
