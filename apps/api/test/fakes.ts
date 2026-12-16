@@ -66,6 +66,12 @@ import type * as Commits from "@githost/repo/commits";
 import type * as RecordPage from "@githost/repo/record";
 import type * as Said from "@githost/repo/said";
 import type * as Webhooks from "@githost/repo/webhooks";
+import { REACTIONS } from "@githost/repo/issues";
+import type * as Issues from "@githost/repo/issues";
+import type * as Merge from "@githost/repo/merge";
+import type * as MergeQueue from "@githost/repo/merge-queue";
+import type * as Pulls from "@githost/repo/pulls";
+import type * as PullsClient from "@githost/repo/pulls-client";
 import type {
   Feed,
   Places,
@@ -2774,7 +2780,14 @@ async function fakeRepo(
     };
   }
   if (s.method === "GET" && s.path === "/issues/7")
-    return { status: 200, body: { number: 7, title: "Write the plan" } };
+    return {
+      status: 200,
+      body: {
+        ...COLLAB_FIXTURES.aPersonOpensAnIssue.answer,
+        number: 7,
+        title: "Write the plan",
+      } satisfies Issues.Val,
+    };
   if (
     s.method === "GET" &&
     (s.path === "/record" || s.path.startsWith("/record?"))
@@ -3645,13 +3658,22 @@ function fakePulls(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0] ?? "";
   const person = { accountId: 101, ownerId: null };
   if (s.method === "GET" && /^\/commits\/[0-9a-f]{40}\/pulls$/.test(path))
-    return { status: 200, body: { items: [pull] } };
+    return {
+      status: 200,
+      body: { items: [pull] } satisfies Awaited<
+        ReturnType<typeof PullsClient.commitPulls>
+      >,
+    };
   if (s.method === "GET" && path === "/pulls")
     return {
       status: 200,
-      body: { items: [pull], next: null, counts: { open: 1, closed: 0 } },
+      body: {
+        items: [{ ...pull, queue: null, checks: null }],
+        next: null,
+        counts: { open: 1, closed: 0 },
+      } satisfies Issues.List<Pulls.Listed>,
     };
-  if (/^\/pulls\/\d+$/.test(path))
+  if (s.method === "GET" && /^\/pulls\/\d+$/.test(path))
     return {
       status: 200,
       body: {
@@ -3660,24 +3682,38 @@ function fakePulls(s: Sent): Answer | undefined {
         queue: null,
         queueEntry: null,
         queueRequired: false,
-      },
+      } satisfies Pulls.Val,
     };
+  // A pull edited: the pull as stored.
+  if (/^\/pulls\/\d+$/.test(path))
+    return { status: 200, body: pull satisfies Pulls.Stored };
   // The merge box: an unprotected base, nothing in the way.
   if (s.method === "GET" && /^\/pulls\/\d+\/merge$/.test(path))
     return {
       status: 200,
       body: {
-        gate: { mergeableState: "clean", blockers: [], bypassed: [] },
+        ...COLLAB_FIXTURES.anyoneReadsTheMergeBox.answer,
+        gate: {
+          ...COLLAB_FIXTURES.anyoneReadsTheMergeBox.answer.gate,
+          mergeableState: "clean",
+          blockers: [],
+          bypassed: [],
+        },
         allowed: ["merge", "squash", "rebase"],
         autoMerge: null,
         canMerge: true,
         canAutoMerge: true,
-      },
+      } satisfies Merge.MergeBox,
     };
   if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))
     return {
       status: 200,
-      body: { ok: true, oid: "f".repeat(40), method: "squash", merged: true },
+      body: {
+        ok: true,
+        oid: "f".repeat(40),
+        method: "squash",
+        merged: true,
+      } satisfies Merge.Done,
     };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))
     return {
@@ -3685,14 +3721,17 @@ function fakePulls(s: Sent): Answer | undefined {
       body: {
         items: [{ ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person }],
         next: null,
-      },
+      } satisfies Repo.Page<Pulls.ReviewVal>,
     };
   if (s.method === "POST" && /^\/pulls\/\d+\/reviews$/.test(path))
     return {
       status: 201,
-      body: { ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person },
+      body: {
+        ...COLLAB_FIXTURES.theOwnerApproves.answer,
+        author: person,
+      } satisfies Pulls.ReviewVal,
     };
-  const line = {
+  const line: Pulls.ReviewCommentVal = {
     repoId: 501,
     commentId: 7,
     pull: 5,
@@ -3718,17 +3757,29 @@ function fakePulls(s: Sent): Answer | undefined {
   };
   if (/^\/pulls\/\d+\/comments$/.test(path))
     return s.method === "GET"
-      ? { status: 200, body: { items: [line], next: null } }
-      : { status: 201, body: { ...line, commentId: 8 } };
+      ? {
+          status: 200,
+          body: {
+            items: [line],
+            next: null,
+          } satisfies Repo.Page<Pulls.ReviewCommentVal>,
+        }
+      : {
+          status: 201,
+          body: { ...line, commentId: 8 } satisfies Pulls.ReviewCommentVal,
+        };
   // A review by id (3 is the owner's), its comments, the repository's comments, one comment (7),
   // and a thread (7, line 7 its only comment); any other id is the Repo's 404.
-  const review = { ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person };
+  const review: Pulls.ReviewVal = {
+    ...COLLAB_FIXTURES.theOwnerApproves.answer,
+    author: person,
+  };
   const missing = {
     status: 404,
     body: { type: "not-found", message: "not found" },
   };
   // The caller's own pending review, 4, with draft 7.
-  const pending = {
+  const pending: Pulls.ReviewVal = {
     ...review,
     reviewId: 4,
     state: "PENDING",
@@ -3736,12 +3787,22 @@ function fakePulls(s: Sent): Answer | undefined {
     submittedAt: null,
   };
   // The draft names a team, which shares the review's one limit of teams with its summary.
-  const drafts = {
+  const drafts: Pulls.PendingReviewVal = {
     review: pending,
-    comments: [{ ...line, reviewId: 4, body: "Why? @acceptance/drafted" }],
+    comments: [
+      {
+        commentId: 7,
+        path: "a",
+        body: "Why? @acceptance/drafted",
+        line: 1,
+        side: "RIGHT",
+        diffHunk: "",
+        commitOid: "e".repeat(40),
+      },
+    ],
   };
   const ok = (body: unknown): Answer => ({ status: 200, body });
-  const thread = {
+  const thread: Pulls.ReviewThreadVal = {
     threadId: 7,
     pull: 5,
     path: "a",
@@ -3756,63 +3817,91 @@ function fakePulls(s: Sent): Answer | undefined {
   if (/^\/pulls\/\d+\/reviews\/pending\/comments$/.test(path))
     return { status: 201, body: drafts };
   if (/^\/pulls\/\d+\/reviews\/pending\/events$/.test(path))
-    return ok({ ...review, reviewId: 4, body: field(s.body, "body") ?? "" });
+    return ok({
+      ...review,
+      reviewId: 4,
+      body: textOf(field(s.body, "body")),
+    } satisfies Pulls.ReviewVal);
   if (/^\/pulls\/\d+\/reviews\/3\/dismissals$/.test(path))
-    return ok({ ...review, reviewId: 3, state: "DISMISSED" });
+    return ok({
+      ...review,
+      reviewId: 3,
+      state: "DISMISSED",
+    } satisfies Pulls.ReviewVal);
   if (/^\/pulls\/\d+\/reviews\/\d+$/.test(path)) {
     if (path.endsWith("/reviews/4")) return ok(pending);
     if (!path.endsWith("/reviews/3")) return missing;
     return ok({
       ...review,
       reviewId: 3,
-      ...(s.method === "PUT" ? { body: field(s.body, "body") } : {}),
-    });
+      body: s.method === "PUT" ? textOf(field(s.body, "body")) : review.body,
+    } satisfies Pulls.ReviewVal);
   }
   if (/^\/pulls\/\d+\/suggestions$/.test(path))
     return {
       status: 201,
       body: {
         sha: "f".repeat(40),
-        applied: field(s.body, "comments"),
+        applied: numbersOf(field(s.body, "comments")),
         revision: 2,
-      },
+      } satisfies Awaited<ReturnType<typeof PullsClient.applySuggestions>>,
     };
   if (/^\/pulls\/\d+\/auto-merge$/.test(path))
     return s.method === "PUT"
-      ? ok({ ...Object(s.body), by: person, at: 0 })
+      ? ok(autoMergeOf(s.body, person) satisfies Pulls.AutoMerge)
       : { status: 204, body: null };
-  const reaction = {
+  const reaction: Issues.ReactionVal = {
     subject: "review-comment",
     subjectId: 7,
     account: 101,
-    content: field(s.body, "content") ?? "heart",
+    content: reactionOf(field(s.body, "content")),
     at: 1_700_000_000_000,
   };
   if (path === "/pulls/comments/7/reactions")
     return s.method === "GET"
-      ? ok({ items: ofContent(s.path, [reaction]), next: null })
+      ? ok({
+          items: ofContent(s.path, [reaction]),
+          next: null,
+        } satisfies Repo.Page<Issues.ReactionVal>)
       : { status: 201, body: reaction };
   if (/^\/pulls\/comments\/7\/(reactions\/[^/]+|resolution)$/.test(path))
     return { status: 204, body: null };
   if (s.method === "PATCH" && path === "/pulls/comments/7")
-    return ok({ ...line, body: field(s.body, "body") });
+    return ok({
+      ...line,
+      body: textOf(field(s.body, "body")),
+    } satisfies Pulls.ReviewCommentVal);
   if (s.method === "DELETE" && path === "/pulls/comments/7")
     return { status: 204, body: null };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+\/comments$/.test(path))
     return {
       status: 200,
-      body: { items: [{ ...line, reviewId: 3 }], next: "7" },
+      body: {
+        items: [{ ...line, reviewId: 3 }],
+        next: "7",
+      } satisfies Repo.Page<Pulls.ReviewCommentVal>,
     };
   if (s.method === "GET" && path === "/pulls/comments")
-    return { status: 200, body: { items: [line], next: null } };
+    return {
+      status: 200,
+      body: {
+        items: [line],
+        next: null,
+      } satisfies Repo.Page<Pulls.ReviewCommentVal>,
+    };
   if (s.method === "GET" && /^\/pulls\/comments\/\d+$/.test(path))
     return path === "/pulls/comments/7" ? { status: 200, body: line } : missing;
   if (s.method === "GET" && /^\/pulls\/\d+\/threads$/.test(path))
-    return ok({ items: [thread], next: null });
+    return ok({
+      items: [thread],
+      next: null,
+    } satisfies Repo.Page<Pulls.ReviewThreadVal>);
   if (s.method === "GET" && /^\/pulls\/\d+\/threads\/\d+$/.test(path))
     return path.endsWith("/threads/7") ? ok(thread) : missing;
-  const entry = {
+  const entry: MergeQueue.EntryVal = {
     number: 5,
+    title: pull.issue.title,
+    author: pull.issue.author,
     base: "refs/heads/main",
     position: 1,
     state: "QUEUED",
@@ -3830,9 +3919,36 @@ function fakePulls(s: Sent): Answer | undefined {
   if (s.method === "GET" && path === "/merge-queue")
     return {
       status: 200,
-      body: { base: "refs/heads/main", configuration: null, entries: [entry] },
+      body: {
+        base: "refs/heads/main",
+        configuration: null,
+        entries: [entry],
+      } satisfies MergeQueue.QueueVal,
     };
   return undefined;
+}
+
+/** A reaction's content as asked, or a heart for anything else. */
+function reactionOf(v: unknown): Issues.Reaction {
+  return REACTIONS.find((r) => r === v) ?? "heart";
+}
+
+/** A body's list of numbers (suggestions' comment ids), the numbers among it. */
+function numbersOf(v: unknown): number[] {
+  return Array.isArray(v) ? v.filter((e) => typeof e === "number") : [];
+}
+
+/** PUT /pulls/:n/auto-merge's answer to `asked`: enabled by `by`, its method and message as asked. */
+function autoMergeOf(asked: unknown, by: Repo.Actor): Pulls.AutoMerge {
+  const method = field(asked, "method");
+  const title = field(asked, "commitTitle");
+  const message = field(asked, "commitMessage");
+  return {
+    enabledBy: by,
+    method: method === "squash" || method === "rebase" ? method : "merge",
+    commitTitle: typeof title === "string" ? title : null,
+    commitMessage: typeof message === "string" ? message : null,
+  };
 }
 
 /** The Repo's own filter: the reactions of `?content=`, or all of them. */
@@ -3848,27 +3964,37 @@ function ofContent<T extends { readonly content: unknown }>(
 
 /** A Repo's issues, comments, reactions, labels and milestones, as the collab fixtures answer. */
 function fakeIssues(s: Sent): Answer | undefined {
-  const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
-  const body = (s.body ?? {}) as Record<string, unknown>;
+  const issue: Issues.Val = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
+  const state = field(s.body, "state");
   if (s.method === "POST" && s.path === "/issues")
-    return { status: 201, body: issue };
+    return {
+      status: 201,
+      body: {
+        ...issue,
+        kept: "no-files",
+        refused: null,
+      } satisfies Issues.Opened,
+    };
   if (/^\/issues\/\d+$/.test(s.path))
     return {
       status: 200,
-      body:
-        s.method === "GET"
-          ? issue
-          : { ...issue, state: body["state"] ?? issue.state },
+      body: {
+        ...issue,
+        state: state === "open" || state === "closed" ? state : issue.state,
+      } satisfies Issues.Val,
     };
   if (s.method === "GET" && /^\/issues\/\d+\/comments(\?|$)/.test(s.path))
     return {
       status: 200,
-      body: { items: [COLLAB_FIXTURES.anAgentComments.answer], next: null },
+      body: {
+        items: [COLLAB_FIXTURES.anAgentComments.answer],
+        next: null,
+      } satisfies Repo.Page<Issues.CommentVal>,
     };
   if (s.method === "POST" && /^\/issues\/\d+\/comments$/.test(s.path))
     return { status: 201, body: COLLAB_FIXTURES.anAgentComments.answer };
-  const comment = COLLAB_FIXTURES.anAgentComments.answer;
-  const label = {
+  const comment: Issues.CommentVal = COLLAB_FIXTURES.anAgentComments.answer;
+  const label: Issues.LabelVal = {
     repoId: 501,
     labelId: 9,
     name: "bug",
@@ -3876,7 +4002,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     description: null,
     isDefault: true,
   };
-  const milestone = {
+  const milestone: Issues.MilestoneVal = {
     repoId: 501,
     number: 1,
     title: "v1",
@@ -3890,7 +4016,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     updatedAt: 0,
     closedAt: null,
   };
-  const event = {
+  const event: Issues.EventVal = {
     eventId: 4,
     issue: 1,
     actor: { accountId: 101, ownerId: null },
@@ -3905,32 +4031,45 @@ function fakeIssues(s: Sent): Answer | undefined {
         items: [issue],
         next: null,
         counts: { open: 1, closed: 0 },
-      },
+      } satisfies Issues.List<Issues.Val>,
     };
   if (s.method === "GET" && /^\/issues\/comments(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [comment], next: "1" } };
+    return {
+      status: 200,
+      body: {
+        items: [comment],
+        next: "1",
+      } satisfies Repo.Page<Issues.CommentVal>,
+    };
   if (/^\/issues\/comments\/\d+$/.test(s.path))
     return s.method === "DELETE"
       ? { status: 204, body: null }
       : {
           status: 200,
-          body:
-            s.method === "PATCH" ? { ...comment, body: body["body"] } : comment,
+          body: {
+            ...comment,
+            body:
+              s.method === "PATCH"
+                ? textOf(field(s.body, "body"))
+                : comment.body,
+          } satisfies Issues.CommentVal,
         };
+  // An issue's or a comment's reactions: a heart and a rocket, by mona.
+  const subject = s.path.includes("/comments/") ? "issue-comment" : "issue";
   if (s.method === "GET" && /\/reactions(\?|$)/.test(s.path))
     return {
       status: 200,
       body: {
         items: ofContent(s.path, [
           {
-            subject: "issue",
+            subject,
             subjectId: 1,
             account: 101,
             content: "heart",
             at: 1_700_000_000_000,
           },
           {
-            subject: "issue",
+            subject,
             subjectId: 1,
             account: 101,
             content: "rocket",
@@ -3938,29 +4077,41 @@ function fakeIssues(s: Sent): Answer | undefined {
           },
         ]),
         next: null,
-      },
+      } satisfies Repo.Page<Issues.ReactionVal>,
     };
   if (s.method === "DELETE" && /\/reactions\/[^/]+$/.test(s.path))
     return { status: 204, body: null };
   if (/^\/issues\/\d+\/labels(\/[^/]+)?$/.test(s.path))
-    return { status: 200, body: { ...issue, labels: [label] } };
+    return {
+      status: 200,
+      body: { ...issue, labels: [label] } satisfies Issues.Val,
+    };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
   if (s.method === "GET" && /^\/issues\/\d+\/sub_issues(\?|$)/.test(s.path))
     return {
       status: 200,
-      body: { items: [{ ...issue, number: 2, parent: 1 }], next: null },
+      body: {
+        items: [{ ...issue, number: 2, parent: 1 }],
+        next: null,
+      } satisfies Repo.Page<Issues.Val>,
     };
   if (
     /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
   )
     return {
       status: 200,
-      body: { ...issue, subIssues: { total: 1, completed: 0 } },
+      body: {
+        ...issue,
+        subIssues: { total: 1, completed: 0 },
+      } satisfies Issues.Val,
     };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [event], next: null } };
+    return {
+      status: 200,
+      body: { items: [event], next: null } satisfies Repo.Page<Issues.EventVal>,
+    };
   if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))
     return {
       status: 200,
@@ -3969,7 +4120,7 @@ function fakeIssues(s: Sent): Answer | undefined {
           { kind: "comment", comment },
           { kind: "event", event },
           // Mentioned by a pull request here, then by an issue in another repository.
-          ...[501, 900].map((repoId, i) => ({
+          ...[501, 900].map((repoId, i): Issues.TimelineItem => ({
             kind: "event",
             event: {
               ...event,
@@ -4005,10 +4156,23 @@ function fakeIssues(s: Sent): Answer | undefined {
           },
         ],
         next: null,
-      },
+      } satisfies Repo.Page<Issues.TimelineItem>,
     };
+  // A picker's labels and milestones (?q=) answer with their total; a list's, a page.
+  const picking = new URLSearchParams(s.path.split("?")[1] ?? "").has("q");
   if (s.method === "GET" && /^\/labels(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [label], next: "bug" } };
+    return {
+      status: 200,
+      body: picking
+        ? ({
+            items: [label],
+            total: 1,
+          } satisfies Issues.Picker<Issues.LabelVal>)
+        : ({
+            items: [label],
+            next: "bug",
+          } satisfies Repo.Page<Issues.LabelVal>),
+    };
   if (s.method === "GET" && s.path.startsWith("/labels/"))
     return s.path === "/labels/bug"
       ? { status: 200, body: label }
@@ -4016,24 +4180,39 @@ function fakeIssues(s: Sent): Answer | undefined {
   if (s.method === "DELETE" && s.path.startsWith("/labels/"))
     return { status: 204, body: null };
   if (s.method === "GET" && /^\/milestones(\?|$)/.test(s.path))
-    return { status: 200, body: { items: [milestone], next: null } };
+    return {
+      status: 200,
+      body: picking
+        ? ({
+            items: [milestone],
+            total: 1,
+          } satisfies Issues.Picker<Issues.MilestoneVal>)
+        : ({
+            items: [milestone],
+            next: null,
+          } satisfies Repo.Page<Issues.MilestoneVal>),
+    };
   if (/^\/milestones\/\d+$/.test(s.path))
     return s.method === "DELETE"
       ? { status: 204, body: null }
       : {
           status: 200,
-          body: { ...milestone, state: body["state"] ?? milestone.state },
+          body: {
+            ...milestone,
+            state:
+              state === "open" || state === "closed" ? state : milestone.state,
+          } satisfies Issues.MilestoneVal,
         };
   if (s.method === "POST" && s.path.endsWith("/reactions"))
     return {
       status: 201,
       body: {
-        subject: s.path.includes("/comments/") ? "issue-comment" : "issue",
+        subject,
         subjectId: 1,
         account: 101,
-        content: body["content"],
+        content: reactionOf(field(s.body, "content")),
         at: 1_700_000_000_000,
-      },
+      } satisfies Issues.ReactionVal,
     };
   if (s.method === "PUT" && s.path.startsWith("/labels/"))
     return {
@@ -4045,7 +4224,7 @@ function fakeIssues(s: Sent): Answer | undefined {
         color: "ededed",
         description: null,
         isDefault: false,
-      },
+      } satisfies Issues.LabelVal,
     };
   if (s.method === "POST" && s.path === "/milestones")
     return {
@@ -4053,7 +4232,7 @@ function fakeIssues(s: Sent): Answer | undefined {
       body: {
         repoId: 501,
         number: 1,
-        title: body["title"],
+        title: textOf(field(s.body, "title")),
         description: null,
         dueOn: null,
         state: "open",
@@ -4063,7 +4242,7 @@ function fakeIssues(s: Sent): Answer | undefined {
         createdAt: 0,
         updatedAt: 0,
         closedAt: null,
-      },
+      } satisfies Issues.MilestoneVal,
     };
   return undefined;
 }
