@@ -62,6 +62,7 @@ import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
@@ -385,15 +386,14 @@ async function openReceive(
       );
       return listed;
     });
-  let opened: ReturnType<typeof recorded>;
+  let packs: PacksSql.Val[];
   try {
-    opened = recorded();
+    packs = recorded();
   } catch (error) {
     // Never owned: ended here.
     await upload?.abort().catch(() => undefined);
     throw error;
   }
-  const { packs, removed } = opened;
   const keys = packs.map((p) => p.key);
   const live = new Set(keys);
   const scope: GrantScope = {
@@ -443,7 +443,6 @@ async function openReceive(
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: engineScopes(paths.scopes),
-        removed,
       },
       refused,
       bypass,
@@ -484,7 +483,8 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, overLimitWords(more));
+  if (!more.ok)
+    return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
@@ -495,6 +495,7 @@ async function commitReceive(
   return report;
 }
 
+  req: ReceiveCommit,
 /**
  * A receive's commit, its caller's claim already checked: git's push (commitReceive), api's import
  * (imports-ops.ts), which checks and stores its pack as a push does, or a ref pointed at an object

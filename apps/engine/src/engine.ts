@@ -1538,7 +1538,6 @@ export interface MirrorKey {
   hosts: string[];
 }
 
-  digest: string;
 /** A code search index segment in R2 (search.rs SegRef): `search/<repo>/<name>.seg`. */
 export interface SearchSegment {
   key: string;

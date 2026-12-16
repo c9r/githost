@@ -1011,7 +1011,7 @@ describe("RepoService POST /git/receive", () => {
   });
 
   it("takes a push as a CI job's own seal while its job runs, by its permissions, and not once a re-run replaces it", async () => {
-    const r = await repository("private");
+    const r = await repository("public");
     // The engine's answer for each branch: `plants` adds a workflow.
     const { engine, calls } = fakeEngine((h) =>
       stored(h, {
