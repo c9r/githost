@@ -21,6 +21,7 @@ import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as PullsSuggest from "../src/pulls/pulls-suggest.ts";
 import * as RecordActor from "../src/record/record-actor.ts";
 import * as RecordHttp from "../src/record/record-http.ts";
+import * as RecordNumbers from "../src/record/record-numbers.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -200,6 +201,7 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
               refs: [],
               paths: [],
               countsAs: null,
+              cappedBy: null,
               grantVersion: q.accountId === AGENT ? 3 : null,
               grant: null,
               teams: [],
@@ -497,6 +499,21 @@ describe("record: writes", () => {
         stale,
         edited,
         tip: RefsSql.select(access.context.sql, "refs/heads/main")?.oid,
+        // Closed by a write: who closed it, and when, as an issue's own close says.
+        closed: await (async () => {
+          const row = RecordNumbers.numberedRow(access.context.sql, one.path);
+          const [v] =
+            row === undefined
+              ? []
+              : await RecordNumbers.issuesOf(access.context, [row]);
+          return v === undefined
+            ? null
+            : {
+                state: v.state,
+                at: v.closedAt !== null,
+                by: typeof v.closedBy?.accountId === "number",
+              };
+        })(),
         calls: [...fake.calls],
         listed: listed.items
           .map((f) => ({ path: f.path, state: f.state, number: f.number }))
@@ -529,6 +546,11 @@ describe("record: writes", () => {
       { path: out.two.path, state: "todo", number: out.two.number },
       { path: out.one.path, state: "closed", number: out.one.number },
     ]);
+    expect(out.closed).toEqual({
+      state: "closed",
+      at: true,
+      by: true,
+    });
     expect(out.comments).toEqual([out.said.path]);
     // Each written path is noted as having had no row: the next pass's diff sees them as new.
     expect(out.noted).toEqual(
@@ -3049,6 +3071,8 @@ describe("record: issue files by number", () => {
       const plainly = await open({ title: "First" });
       expect(plainly.status).toBe(201);
       expect(at(plainly.json, "file")).toBeUndefined();
+      // It says which kind it made and why.
+      expect(at(plainly.json, "kept")).toBe("no-files");
       const filed = await RecordWrites.openIssue(
         access,
         owner(),
@@ -3104,6 +3128,7 @@ describe("record: issue files by number", () => {
             path: "issues/wrap-the-header.md",
             assignees: ["octo/helper"],
           },
+          kept: "file",
         },
       });
       expect(
@@ -3371,6 +3396,9 @@ describe("record: issue files by number", () => {
           who,
         );
         expect(opened.status).toBe(201);
+        // Not a file, and it says why: the branch takes nothing.
+        expect(at(opened.json, "kept")).toBe("refused");
+        expect(String(at(opened.json, "refused"))).toMatch(/lock/i);
         expect(at(opened.json, "file")).toBeUndefined();
       }
       expect(

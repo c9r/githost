@@ -852,6 +852,7 @@ function selectNumberedIssues(
 type NumberedRow = {
   readonly number: number;
   readonly path: string;
+  readonly project: string;
   readonly branch: string | null;
   readonly title: string;
   readonly front: string;
@@ -861,6 +862,7 @@ type NumberedRow = {
   readonly added_at: number | null;
   readonly added_by: string | null;
   readonly changed_at: number | null;
+  readonly changed_by: string | null;
   /** 1 when its state is its own project's schema's closed value. */
   readonly is_closed: number;
   readonly comment_count: number;
@@ -896,15 +898,16 @@ const NUMBERED_COMMENTS =
   "(SELECT COUNT(*) FROM record_files c WHERE c.issue = f.path AND c.kind = 'comment')";
 const NUMBERED_ACTIVE =
   "MAX(COALESCE(f.changed_at, f.added_at, 0), COALESCE((SELECT MAX(c.added_at) FROM record_files c WHERE c.issue = f.path AND c.kind = 'comment'), 0))";
+// Its schema's closed value, or GitHub's own `closed`, as the board's alias puts it in that column.
 const NUMBERED_CLOSED =
-  "(COALESCE(json_extract(f.front, s.state_path), '') = s.closed)";
+  "(COALESCE(json_extract(f.front, s.state_path), '') = s.closed OR lower(COALESCE(json_extract(f.front, s.state_path), '')) = 'closed')";
 /** Its argument: every ClosedBy, as JSON. */
 const NUMBERED_FROM =
   " FROM (SELECT json_extract(value, '$.project') AS project, json_extract(value, '$.path') AS state_path, json_extract(value, '$.closed') AS closed FROM json_each(?)) s" +
   " JOIN record_files f ON f.kind = 'issue' AND f.project = s.project" +
   " JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path";
 const NUMBERED =
-  "SELECT n.number, f.path, f.branch, f.title, f.front, f.body, f.body_truncated, f.oid, f.added_at, f.added_by, f.changed_at, " +
+  "SELECT n.number, f.path, f.project, f.branch, f.title, f.front, f.body, f.body_truncated, f.oid, f.added_at, f.added_by, f.changed_at, f.changed_by, " +
   NUMBERED_CLOSED +
   " AS is_closed, " +
   NUMBERED_COMMENTS +

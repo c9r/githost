@@ -150,6 +150,8 @@ async function principalSeal(
   connector = false,
   // The agent's session the seal is bound to (a runner-held `a` token's), or none.
   session: string | null = null,
+  // When and by whom the agent was stopped, as verify states it of a stopped agent's seal.
+  stopped: { readonly at: number; readonly by: string } | null = null,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -183,6 +185,7 @@ async function principalSeal(
               expiresAt: null,
             },
     session,
+    ...(stopped === null ? {} : { stopped }),
   };
   const key = await importSigningKey(inject("rings").principal, {
     iss: "auth",
@@ -394,8 +397,8 @@ async function seedDirectory(): Promise<void> {
   await applyD1Migrations(env.signin, inject("signinMigrations"));
   // The pool keeps D1 across tests: each world starts with signin empty.
   await env.signin.batch(
-    ["identities", "settings", "invites", "admins"].map((table) =>
-      env.signin.prepare("DELETE FROM " + table + " RETURNING 1"),
+    ["identities", "settings", "invites", "admins", "device_grants"].map(
+      (table) => env.signin.prepare("DELETE FROM " + table + " RETURNING 1"),
     ),
   );
   await applyD1Migrations(env.directory, inject("directoryMigrations"));

@@ -95,10 +95,10 @@ async function openIssue(
   access: CollabAccess,
   repoId: number,
   create: Issues.Create & Mentions,
-): Promise<Issues.Val> {
+): Promise<Issues.Opened> {
   return (
     await callRepo(access, repoId, "POST", "/issues", create)
-  ).json<Issues.Val>();
+  ).json<Issues.Opened>();
 }
 
 /** `GET /issues/:n`. */
