@@ -8462,10 +8462,10 @@ describe("the record of who was given access", () => {
       (_: TenantDomain, state: DurableObjectState) => {
         const { storage } = state;
         const { sql } = storage;
-        const write = (home: number): void => {
+        const write = (...homes: number[]): void => {
           AuditSql.act(
             storage,
-            { actor: Audit.NOBODY, now: 1, home, act: "a1" },
+            { actor: Audit.NOBODY, now: 1, homes, act: "a1" },
             () => {
               AuditSql.entry(sql, {
                 what: "key-use",
@@ -8477,12 +8477,13 @@ describe("the record of who was given access", () => {
             },
           );
         };
-        // A transfer between them: each keeps the owner it was written under.
+        // Each keeps the owner it was written under, and a transfer's own goes to both.
         write(11);
-        write(12);
-        const [copy, ...rest] = AuditSql.selectOut(sql, 10);
-        if (copy === undefined) throw new Error("no copy");
-        expect([copy.home, rest]).toEqual([11, []]);
+        write(11, 12);
+        const [copy, transfer] = AuditSql.selectOut(sql, 10);
+        if (copy === undefined || transfer === undefined)
+          throw new Error("no copy");
+        expect([copy.home, transfer.home]).toEqual([11, 11]);
         expect(JSON.parse(copy.entry)).toMatchObject({
           act: "a1",
           on: { kind: "key", id: "r7/k1" },
@@ -8492,7 +8493,7 @@ describe("the record of who was given access", () => {
         expect(
           sql.exec("SELECT 1 FROM audit_log WHERE origin = 'k7'").toArray(),
         ).toHaveLength(1);
-        AuditSql.ackOut(sql, 11, copy.seq);
+        AuditSql.ackOut(sql, 11, transfer.seq);
         expect(AuditSql.drained(sql)).toBe(false);
         expect(AuditSql.selectOut(sql, 10).map((c) => c.home)).toEqual([12]);
         AuditSql.ackOut(sql, 12, Number.MAX_SAFE_INTEGER);

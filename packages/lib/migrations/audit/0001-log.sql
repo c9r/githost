@@ -25,15 +25,16 @@ END;
 CREATE TABLE audit_act (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   head TEXT NOT NULL,
-  -- The Tenant a copy of each entry goes to; null in an object that's never purged.
-  home INTEGER
+  -- The Tenants a copy of each entry goes to, a JSON list; none in an object that's never purged.
+  homes TEXT NOT NULL DEFAULT '[]'
 );
 
 -- The copies still to send: for an object whose purge takes its log with it. Each keeps the Tenant it
--- was written for, so a transfer's earlier entries go to the old owner.
+-- was written for, so a transfer's earlier entries go to the old owner, and its own to both.
 CREATE TABLE audit_out (
-  seq INTEGER PRIMARY KEY,
-  home INTEGER NOT NULL
+  seq INTEGER NOT NULL,
+  home INTEGER NOT NULL,
+  PRIMARY KEY (seq, home)
 );
 
 -- Insert here to write an entry. A table that is the access itself does, from its triggers.
@@ -52,7 +53,7 @@ CREATE TRIGGER audit_entry_ii INSTEAD OF INSERT ON audit_entry BEGIN
       '$.after', json(new.after))
     FROM audit_act WHERE id = 1));
   INSERT INTO audit_out (seq, home)
-    SELECT (SELECT MAX(seq) FROM audit_log), home FROM audit_act WHERE home IS NOT NULL;
+    SELECT (SELECT MAX(seq) FROM audit_log), h.value FROM audit_act a, json_each(a.homes) h;
 END;
 
 -- What each id was called, and when: beside the entries, so a name can go without touching one.

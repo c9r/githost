@@ -22,10 +22,11 @@ interface AuditActParams {
   /** The act this is part of, when it came from another object. Undefined: a new one. */
   readonly act?: string | undefined;
   /**
-   * The Tenant a copy of each entry goes to, as it is now: in an object that can be purged. The
-   * object sends what's in `selectOut`, and its purge waits for `drained`.
+   * The Tenants a copy of each entry goes to, in an object that can be purged: the owner's as it is
+   * now, and for a transfer both. The object sends what's in `selectOut`, and its purge waits for
+   * `drained`.
    */
-  readonly home?: number | undefined;
+  readonly homes?: readonly number[] | undefined;
 }
 
 /**
@@ -52,9 +53,9 @@ function actAudited<T>(
       from: params.from ?? null,
     };
     sql.exec(
-      "INSERT INTO audit_act (id, head, home) VALUES (1, ?, ?)",
+      "INSERT INTO audit_act (id, head, homes) VALUES (1, ?, ?)",
       JSON.stringify(head),
-      params.home ?? null,
+      JSON.stringify([...new Set(params.homes ?? [])]),
     );
     if (by !== null && login !== null)
       noteAuditName(sql, "account", by.id, login, params.now);
@@ -153,7 +154,7 @@ function selectAuditOut(sql: SqlStorage, limit: number): AuditCopy[] {
       readonly entry: string;
     }>(
       "SELECT o.seq, o.home, l.entry FROM audit_out o JOIN audit_log l ON l.seq = o.seq " +
-        "WHERE o.home = (SELECT home FROM audit_out ORDER BY seq LIMIT 1) ORDER BY o.seq LIMIT ?",
+        "WHERE o.home = (SELECT home FROM audit_out ORDER BY seq, home LIMIT 1) ORDER BY o.seq LIMIT ?",
       limit,
     )
     .toArray();
