@@ -438,9 +438,6 @@ or narrow its grant.
   githost last said, and waits if githost never said.
 - **Handed on, up to what's left.** An agent hands on at most what's left of the budget it spends from.
   More is refused (422), with the most it can hand on now.
-- **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
-  is refused with a 422 that says so, whoever asks, and says how much it handed on. A goal or role set
-  meanwhile is kept, and the agent hears it once it's funded.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain
   or a site administrator; an agent funds the agents it made, out of its headroom. One that had spent
   its budget is told
