@@ -1370,7 +1370,10 @@ void describe("server rendering", () => {
       held,
       /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/,
     );
-    assert.match(held, /someone who can write to it approves them/);
+    assert.match(
+      held,
+      /Someone who can write the whole repository approves it\./,
+    );
     assert.match(held, /<dt[^>]*>Queued<\/dt>/);
     assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
     assert.match(held, /No jobs until it's approved\./);
