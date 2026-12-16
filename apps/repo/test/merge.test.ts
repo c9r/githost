@@ -515,6 +515,15 @@ describe("merge: the gate", () => {
       "required_check_source",
     ]);
     expect(reported.mergeableState).toBe("blocked");
+    // Its hint names the context and whoever reported it, when that's known.
+    const named = evaluate({
+      ...base,
+      protection: rule,
+      checks: [
+        { context: "ci/test", state: "reported", reportedBy: "mallory" },
+      ],
+    });
+    expect(named.blockers[0]?.hint).toContain("ci/test (reported by mallory)");
     const ran = evaluate({
       ...base,
       protection: rule,
