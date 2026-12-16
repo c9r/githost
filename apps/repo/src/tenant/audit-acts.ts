@@ -47,7 +47,8 @@ function following<T>(
       admin: cause?.admin,
       act: cause?.act,
       now,
-      from: { act: cause?.act ?? null, why },
+      // What it's part of has the same act id, so there's no other act to name.
+      from: { act: null, why },
     },
     change,
   );

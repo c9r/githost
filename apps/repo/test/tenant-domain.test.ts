@@ -8498,6 +8498,7 @@ describe("the record of who was given access", () => {
         "DELETE",
         "/directory/repos/" + String(REPOS.orgRepo),
         repoSvc("unlist"),
+        { cause: null },
       ),
     );
     expect(gone.length).toBeGreaterThan(0);
