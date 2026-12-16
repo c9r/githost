@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claimFirstAdminSession, signInByLink } from "../tests/signin/claim.ts";
+import { seedRunners } from "./seed-runners.ts";
 const BASE = process.env.BASE!,
   // Absolute: git runs with it as its working directory, and clones into paths under it.
   WORK = resolve(process.argv[2]!);
@@ -1632,6 +1633,9 @@ orbit(
       "status: STATUS.md\nplan: PLAN.md\nissues: issues/\ndecisions: decisions/\nbranch: project/{name}\n",
     "AGENTS.md":
       "# Working in orbit\n\nRead the plan, then the status, then your issues. Claim an issue by adding yourself to its assignees, in a commit of your own. Work on your project's branch (project/<name>); main is merged from them by pull request.\n\nAsk a person for a decision with a file in your project's decisions/, not in a message.\n",
+    // What an agent started in the role "builder" is told (docs/api/runners.md "Roles").
+    "roles/builder.md":
+      "# Builder\n\nYou build what your goal issue asks, on a branch of your own (`agents/<you>/<topic>`), and say on the issue what you changed and what's left. Push small commits; a reviewer reads them.\n",
     "PLAN.md":
       '---\ntitle: Reverse geocoding GA\nowner: ines\n---\n\n# Reverse geocoding, generally available by the 20th\n\nThe maps product answers "what\'s here?" for any point: the nearest named place, its distance, and the street when there is one. Customers have asked for it since the summer, and routing needs it for pickups.\n\n## Order\n\n1. **Geocoding:** radius search, the antimeridian, a warm tile cache.\n2. **Billing:** reverse lookups on the invoice, per thousand.\n3. **Launch:** the note, the price, the date.\n\n## Out of scope\n\nAddresses inside buildings, and anything offline.\n',
     "STATUS.md":
@@ -2006,6 +2010,26 @@ orbit(
 );
 // (seed-demo.ts waits here for orbit's record summary and warms the Overview as ines, through the
 // gateway's /api/repos/orbit/record and /api/session; web's own reads take their place at the switch.)
+// The agents at work: their computers, sessions and budgets.
+const runners = await seedRunners({
+  base: BASE,
+  person: ines.token,
+  builder,
+  scout,
+  planner,
+  code: `${ORG}/atlas`,
+  issue: i1.number,
+  program: `${ORG}/orbit`,
+  tiles: `${geo}/issues/warm-tiles.md`,
+  now: T0,
+  push: (branch, message, files) => {
+    git(A, "remote", "set-url", "origin", url("atlas", builder));
+    git(A, "fetch", "-q", "origin", "main");
+    git(A, "checkout", "-q", "-B", branch, "origin/main");
+    commit(A, builder, message, files, ago(86));
+    git(A, "push", "-q", "origin", branch);
+  },
+});
 writeFileSync(
   join(WORK, "seed.json"),
   JSON.stringify(
@@ -2032,6 +2056,7 @@ writeFileSync(
         plan: plan2.number,
       },
       merged: { oid: merged.sha, method: "rebase" },
+      runners,
     },
     null,
     2,
