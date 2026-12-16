@@ -1099,6 +1099,7 @@ describe("the merged reads", () => {
       ["runs.completed", {}],
       ["statuses.created", {}],
       ["decisions.decided", {}],
+      ["answers.told", { path: "decisions/ship.md" }],
     ] as const;
     await deliver(
       A.org,
@@ -1141,6 +1142,9 @@ describe("the merged reads", () => {
     ]);
     expect(issues.events.some((e) => e.payload["isPull"] === true)).toBe(false);
     expect(issues.withheld).not.toContain("issues");
+    // An answer names a decision file, so it asks for what the file does, as the push does.
+    const files = await eventsOf(await claimOf({ contents: "read" }), inRepo);
+    expect(inOrg(files).toSorted()).toEqual(["answers.told", "refs.pushed"]);
     const pulls = await eventsOf(
       await claimOf({ pull_requests: "write" }),
       inRepo,
