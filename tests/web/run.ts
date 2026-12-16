@@ -7079,6 +7079,25 @@ try {
         saved.status === 303 && saved.location!.includes("done="),
         `policy: ${saved.status} ${saved.location}`,
       );
+      const link = await b.post("/settings/instance/sign-in", {
+        action: "link",
+        login: "ada",
+        hours: "1",
+      });
+      expect(
+        link.status === 200 && /\/signin\/link\?code=/.test(link.html),
+        `a sign-in link: ${link.status} ${link.location ?? ""}`,
+      );
+      const lv = await audit("a sign-in link, shown", link.html);
+      expect(lv.length === 0, lv.join("\n    "));
+      const unlink = await b.post("/settings/instance/sign-in", {
+        action: "unlink",
+        login: "ada",
+      });
+      expect(
+        (unlink.location ?? "").includes("done="),
+        `revoking it: ${unlink.status} ${unlink.location ?? ""}`,
+      );
       const policy = await api<{ join: string; verifiedEmail: boolean }>(
         "GET",
         "/api/admin/signin",
@@ -7095,14 +7114,13 @@ try {
       // the claim page offers none; its worst case is the same calls).
       const anon = browser();
       for (const [path, status] of [
-        ["/signin/claim", 200],
-        ["/signin/link?for=ada", 200],
-        ["/signin/username?provider=github&login=ada", 200],
-        ["/signin/refused?reason=domain&provider=github&as=a%40b.example", 403],
+        ["/join/claim", 200],
+        ["/join/link?for=ada", 200],
+        ["/join/refused?reason=domain&provider=github&as=a%40b.example", 403],
       ] as [string, number][]) {
         const r = await anon.get(path);
         expect(
-          r.status === status || (path === "/signin/claim" && r.status === 410),
+          r.status === status || (path === "/join/claim" && r.status === 410),
           `${path}: ${r.status}`,
         );
         const v = await audit(path, r.html);
@@ -9089,6 +9107,34 @@ try {
       await b.post("/seen", { at: "1" });
       await b.get("/settings/agents");
       await b.get("/-/front");
+      // The routes a page's links, forms and islands ask for, which no page visit does.
+      const atlas = "/acceptance/atlas";
+      const asked = async (path: string, status: number): Promise<void> => {
+        const got = (await b.get(path)).status;
+        expect(got === status, `${path}: ${got}, not ${status}`);
+      };
+      await asked(`${atlas}/archive/main.zip`, 200);
+      await asked(`${atlas}/compare/main...main`, 301);
+      await asked(`${atlas}/raw?path=README.md`, 200);
+      await asked(`${atlas}/similar?similar=retry`, 200);
+      await asked(`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200);
+      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
+      await asked(`${atlas}/actions/runs/${ci.done.runId}/logs`, 200);
+      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/live`, 200);
+      // Neither was made by the seeded job: refused after the same calls.
+      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/summary`, 404);
+      await asked(`${atlas}/actions/runs/${ci.done.runId}/artifacts/1`, 404);
+      await asked("/organizations/new", 200);
+      await asked("/settings/repositories", 200);
+      await asked("/orgs/guild/settings/repositories", 200);
+      await asked("/join", 303);
+      // Their tails aren't ones these reads gave: refused, which costs the most.
+      await asked("/-/read/events?after=none&wait=0", 410);
+      await asked("/-/read/activity/ada?after=&wait=0", 410);
+      const sid = "agent=ada%2Fada-runs&session=none";
+      await asked(`/-/read/session?${sid}`, 404);
+      await asked(`/-/read/transcript?${sid}&from=0`, 404);
+      await browser().get("/-/profile/ada");
       const b2 = browser();
       await b2.post("/signin", { name: "ada", token: ada.token });
       await b2.post("/signin/out", { next: "/signin" });

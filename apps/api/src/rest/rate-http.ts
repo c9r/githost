@@ -17,9 +17,10 @@ const DOCS_PRIMARY =
 const DOCS_SECONDARY =
   "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits";
 
-/** Who was charged: an account (by id, for GitHub's message) or an address. */
+/** Who was charged: an account (by id, for GitHub's message), a CI job by its token, or an address. */
 type Charged =
   | { readonly kind: "account"; readonly id: number | undefined }
+  | { readonly kind: "job" }
   | { readonly kind: "anonymous" };
 
 interface Charge {
@@ -95,7 +96,7 @@ function rateHeaders(charge: Charge): Record<string, string> {
   const resource = rate.resource === "web" ? "core" : rate.resource;
   const b = rate[resource];
   const out: Record<string, string> = { "X-RateLimit-Limit": String(b.limit) };
-  if (who.kind === "account" || rate.refused !== null) {
+  if (who.kind !== "anonymous" || rate.refused !== null) {
     out["X-RateLimit-Remaining"] = String(
       rate.refused === "primary" ? 0 : b.remaining,
     );
@@ -118,8 +119,10 @@ class RateRefused extends Error {
         ? "You have exceeded a secondary rate limit. Please wait a few minutes before you try again. If you reach out to GitHub Support for help, please include the request ID."
         : who.kind === "anonymous"
           ? "API rate limit exceeded for your IP address. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)"
-          : "API rate limit exceeded for user ID " +
-            String(who.id ?? 0) +
+          : "API rate limit exceeded for " +
+            (who.kind === "job"
+              ? "this job's GITHUB_TOKEN"
+              : "user ID " + String(who.id ?? 0)) +
             ". If you reach out to GitHub Support for help, please include the request ID.",
     );
     this.name = "RateRefused";

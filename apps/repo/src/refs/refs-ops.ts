@@ -14,6 +14,7 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -125,6 +126,18 @@ function applyRefs(
     write,
     now,
     atomic,
+  );
+  // A merge queue group's own ref goes when the group is dropped, and its commit with it: only the
+  // landing on its base reaches it for good.
+  PacksSql.reachStray(
+    access.context.sql,
+    commands.flatMap((c, i) =>
+      results[i]?.ok === true &&
+      c.new !== ZERO_OID &&
+      !c.name.startsWith(QUEUE_REFS)
+        ? [c.new]
+        : [],
+    ),
   );
   if (first) chooseDefault(access, results, write, now);
   // The repository's row at the payer's Tenant follows every write that moved a ref: pushed_at
@@ -424,6 +437,7 @@ async function restoreKept(
       session,
       chain: subject.chain,
       countsAs: answer.countsAs,
+      refs: answer.refs,
       login: subject.login,
       accepted: true,
     };
@@ -629,6 +643,7 @@ async function deleteRef(
       session,
       chain: subject.chain,
       countsAs: answer.countsAs,
+      refs: answer.refs,
       login: subject.login,
     };
     const [result] = applyRefs(
