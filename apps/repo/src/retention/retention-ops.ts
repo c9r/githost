@@ -3,7 +3,7 @@
 //
 // Cloudflare holds an object's SQLite to 10 GB, and a repository that reaches it can't be written to.
 // What the docs keep forever (docs/selfhost/retention.md) stays; the rest goes by age here, a page of a fixed size
-// in each step, however much a day wrote. A step that got through some is followed by the next at
+// in each step, however much a day wrote. A step that deleted something is followed by the next at
 // once, and one that found nothing looks again in a day, until nothing is left to expire.
 //
 // Site administrators hear the warning, in their notifications, at each WARN_EVERY the database
@@ -11,20 +11,13 @@
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as CiSql from "../ci/ci-sql.ts";
-import * as EventsSql from "../events/events-sql.ts";
 import * as Notify from "../notify/notify.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RetentionSql from "./retention-sql.ts";
 
 const DAY_MS = 24 * 3600_000;
-/**
- * The event log keeps what's recorded elsewhere this long: as long as a webhook's deliveries, which
- * can be sent again from it (WebhooksSql.DELIVERY_KEEP_MS). What only it records, it keeps for good
- * (EventsSql.RECORDED_ELSEWHERE).
- */
-const EVENTS_KEEP_MS = 30 * DAY_MS;
-/** The most rows of each table one step reads or deletes. */
+/** The most rows of each table one step deletes. */
 const PRUNE_PAGE = 1000;
 /** Warn at each of these the database passes. */
 const WARN_EVERY = 2 * 1024 ** 3;
@@ -43,7 +36,7 @@ function arm(context: Arming, at: number): void {
   );
 }
 
-/** Something was written that expires: a step within a day, unless one is queued. In the write's transaction. */
+/** Something was written: a step within a day, unless one is queued. In the write's transaction. */
 function written(context: Arming, now: number): void {
   if (RetentionSql.selectDue(context.sql) === null) arm(context, now + DAY_MS);
 }
@@ -53,13 +46,9 @@ async function step(context: Repo.Context, now: number): Promise<void> {
   const { sql } = context;
   context.storage.transactionSync(() => {
     RetentionSql.setDue(sql, null);
-    const from = RetentionSql.selectEventsRead(sql);
-    const read = EventsSql.prune(sql, from, now - EVENTS_KEEP_MS, PRUNE_PAGE);
-    if (read !== null) RetentionSql.setEventsRead(sql, read);
     const annotations = CiSql.pruneAnnotations(sql, now, PRUNE_PAGE);
-    if (read !== null || annotations > 0) arm(context, now);
-    else if (EventsSql.anyToPrune(sql, from) || CiSql.anyAnnotations(sql))
-      arm(context, now + DAY_MS);
+    if (annotations > 0) arm(context, now);
+    else if (CiSql.anyAnnotations(sql)) arm(context, now + DAY_MS);
   });
   await warn(context, now, WARN_EVERY);
 }
@@ -134,4 +123,4 @@ async function warn(
   });
 }
 
-export { DAY_MS, EVENTS_KEEP_MS, PRUNE_PAGE, WARN_EVERY, step, warn, written };
+export { DAY_MS, PRUNE_PAGE, WARN_EVERY, step, warn, written };

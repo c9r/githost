@@ -34,7 +34,6 @@ What githost keeps, for how long, and what happens to what you delete. One rule 
 | Activity: what happened across your repositories | 90 days. What it describes stays in the repository. |
 | Closed and merged pull requests in lists across repositories | 90 days after their last change. The repository's own list always shows them. |
 | Webhook deliveries | 30 days, and at most the last 500 for each webhook. |
-| A repository's own log of events, which webhook deliveries are sent again from | 30 days for what the repository also records elsewhere: pushes, CI, and new issues, pull requests, comments and reviews. The rest stays, such as who changed a protection rule, a webhook or a label. |
 | Notifications | 152 days after their last update, read or not. |
 | Revoked and expired tokens, in the list of your tokens | 90 days after they ended. They stop working when they end. |
 
