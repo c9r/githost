@@ -4432,14 +4432,15 @@ const TENANTS: Record<
     // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
     // nobody here can name, and a CI run (only asked while it's stopped).
     // ada's conversation with builder-1, at its home (back-status's timeline): newest first, a
-    // page of two, then the first; a cursor it doesn't know is 400. Anyone else's: none.
+    // page of two, then the first; a cursor it doesn't know is 400. Anyone else's conversation
+    // hasn't started, which its home answers 404 to someone who doesn't answer for the agent.
     if (method === "GET" && url.pathname === "/timeline") {
       const before = url.searchParams.get("before");
       if (
         url.searchParams.get("accountId") !== String(BUILDER) ||
         url.searchParams.get("with") !== "101"
       )
-        return json({ events: [], next: null });
+        return json({ type: "not_found", message: "Not Found" }, 404);
       const at = Date.UTC(2026, 11, 16, 9, 0, 0);
       const line = (id: string, mins: number, mine: boolean, text: string) => ({
         id,

@@ -694,6 +694,12 @@ void describe("server rendering", () => {
     const stale = await get("/agents/ada/builder-1/talk?before=zz");
     assert.equal(stale.status, 200);
     assert.match(await stale.text(), /Is the index still slow to load\?/);
+    // A conversation not yet started (its home answers 404): an empty page with the box.
+    const fresh = await get("/agents/acceptance/scout/talk");
+    assert.equal(fresh.status, 200);
+    const freshPage = await fresh.text();
+    assert.match(freshPage, /Nothing said between you and scout yet\./);
+    assert.match(freshPage, /<textarea/);
     // Sending: back at the newest, at the last message; an empty one is refused on the page.
     const post = (text: string) =>
       fetch(`${base}/agents/ada/builder-1/talk`, {

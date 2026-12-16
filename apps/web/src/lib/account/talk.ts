@@ -65,9 +65,14 @@ export async function talkRead(
         },
       );
     });
+  // Its home answers 404 to someone who has never exchanged a message with the agent (supervisors
+  // read it all): for the page that's the start of a conversation, an empty one, and the box
+  // decides whether they may send (the Inbox does). The agent itself was found above.
+  const none = { events: [], next: null };
   const answer = await ask(before).catch((e: unknown) => {
     if (before !== null && e instanceof HttpError && e.status === 400)
       return ask(null);
+    if (e instanceof HttpError && e.status === 404) return none;
     throw e;
   });
   return {
