@@ -17,7 +17,11 @@ import {
   claimIdp,
   signInByLink,
 } from "../signin/claim.ts";
-import { countSubrequests, describeCount } from "./subrequests.ts";
+import {
+  countSubrequests,
+  describeCount,
+  type Invocation,
+} from "./subrequests.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const CODE = randomBytes(32).toString("base64url");
@@ -103,21 +107,32 @@ void describe("each route's worst request stays within its bound", () => {
     }
   }
 
-  /** The calls the Repo made for its one `method path` since `from`. */
+  /**
+   * The calls the Repo made for its one `method path` since `from`. workerd hands its spans to
+   * Miniflare's collector after the response, so the invocation can reach the trace a moment after
+   * the caller has its answer (on a 1-vCPU CI machine, long enough to miss): wait up to 10 s for it.
+   */
   async function callsOf(
     method: string,
     path: RegExp,
     from: number,
   ): Promise<number> {
-    const { invocations } = await countSubrequests(base);
-    const made = invocations.filter(
-      (i) =>
-        i.worker === "githost-repo" &&
-        i.name === method &&
-        i.start >= from &&
-        i.url !== null &&
-        path.test(new URL(i.url).pathname),
-    );
+    const deadline = Date.now() + 10_000;
+    let made: Invocation[] = [];
+    for (;;) {
+      const { invocations } = await countSubrequests(base);
+      made = invocations.filter(
+        (i) =>
+          i.worker === "githost-repo" &&
+          i.name === method &&
+          i.start >= from &&
+          i.end !== null &&
+          i.url !== null &&
+          path.test(new URL(i.url).pathname),
+      );
+      if (made.length > 0 || Date.now() > deadline) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
     strictEqual(made.length, 1, JSON.stringify(made));
     return made[0]?.subrequests ?? 0;
   }

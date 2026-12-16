@@ -2326,6 +2326,19 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "POST",
+    route: "/api/admin/repos/:repo/reclaim",
+    name: "a site administrator not yet verified makes reclaim's scan due",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/repos/pin/reclaim", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
     method: "GET",
     route: "/api/admin/repos/:repo/check",
     name: "a site administrator starting a check",
@@ -4243,6 +4256,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/export/accounts": 5,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "GET /api/admin/repos/:repo/reclaim": 6,
+      "POST /api/admin/repos/:repo/reclaim": 6,
       "GET /api/admin/repos/:repo/check": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
       "PUT /api/admin/orgs/:org/members/:login":
