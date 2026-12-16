@@ -226,6 +226,7 @@ const mod = {
     hook: "triage",
     lander: { id: ACCOUNTS.person, kind: "user", login: "mona" },
     authors: [],
+    approvers: [],
     goal: 7,
     message: "Look at #7.",
     cause: {
