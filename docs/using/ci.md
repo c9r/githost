@@ -677,7 +677,8 @@ within 6 hours fails, saying why.
   Branch protection requires check names or status contexts.
 - **Re-run** makes a new attempt. Re-running failed jobs runs them and the jobs that need them;
   the rest keep their results and logs. **Re-run this job**, on a job's page, does the same for
-  that one job.
+  that one job. As on GitHub, a run can be re-run for 30 days after it was made, and not while its
+  workflow is disabled.
 - **Cancel** ends at once the jobs that haven't started. One that's running has 5 minutes for its
   `always()` steps, as on GitHub, and then its container is stopped.
 - **Concurrency groups** ([above](#concurrency)) are kept by the repository. A run or a job that waits

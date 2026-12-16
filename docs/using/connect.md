@@ -60,6 +60,7 @@ cancel it.
 
   So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
   app answers from the repository, with links to the pages on githost.
+
 - **What it does is yours, and says how it came.** A decision it makes is your commit, in the log
   and in provenance, and githost labels the commit as made through the app (below). Nothing the app
   writes can change that label.

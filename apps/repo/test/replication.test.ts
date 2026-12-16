@@ -126,6 +126,8 @@ async function withRepo<T>(
             places: () => Promise.reject(new Error("no places here")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
+            removeStatus: () => Promise.resolve(),
+            markAnswered: () => Promise.resolve(),
             audit: () => Promise.resolve(),
             unlist: () => Promise.reject(new Error("unused")),
             usage: () =>
@@ -719,6 +721,42 @@ describe("replication: delivery", () => {
     });
     expect(out.result).toBe("done");
     expect(out.drained).toBe(true);
+  });
+});
+
+describe("replication: the feed", () => {
+  it("leaves out whom an event tells and what each hears, which are notify's", async () => {
+    const out = await withRepo((access) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      RecordEvent.event(
+        access.context,
+        {
+          type: "answers.told",
+          actor: { accountId: OWNER, ownerId: null },
+          subject: { kind: "file", id: "decisions/ship.md" },
+          payload: {
+            path: "decisions/ship.md",
+            title: "Ship?",
+            number: null,
+            tell: [{ accountId: AGENT, reason: "answer", reach: "send" }],
+            own: { [String(AGENT)]: { why: "It reads acme/secret#12." } },
+          },
+        },
+        T0 + 1,
+        byOf(access.context.sql),
+      );
+      return ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        parseEvent,
+      ).findLast((e) => isObject(e) && e.type === "feed/event");
+    });
+    expect(out).toMatchObject({
+      kind: "answers.told",
+      payload: { path: "decisions/ship.md", title: "Ship?", number: null },
+    });
+    expect(JSON.stringify(out)).not.toMatch(/tell|own|secret/);
   });
 });
 

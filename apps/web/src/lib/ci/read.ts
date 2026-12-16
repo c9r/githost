@@ -18,6 +18,7 @@ import type * as Ci from "@githost/repo/ci";
 import { HttpError } from "@githost/lib/http-error";
 import { dispatchInputsOf, type DispatchInput } from "@githost/repo/ci-inputs";
 import * as CiClient from "@githost/repo/ci-client";
+import { rerunClosed } from "@githost/repo/ci-rerun";
 import { downloadJobSummary } from "@githost/repo/ci-service-client";
 import type {
   CheckAnnotation,
@@ -72,6 +73,15 @@ export function workflowOf(w: Ci.WorkflowVal): CiWorkflow {
   };
 }
 
+/** Why nobody can re-run `r` now (the Repo would refuse it), in the page's words; null when it can be. */
+function rerunClosedOf(r: Ci.RunVal): string | null {
+  const closed = rerunClosed(r, Date.now());
+  if (closed === null) return null;
+  return closed.why === "workflow"
+    ? "Its workflow is disabled: enable it to re-run this run."
+    : "Runs can be re-run for 30 days, and this one is older.";
+}
+
 /** repo's run as the pages draw it. */
 export function runOf(r: Ci.RunVal, who: People): CiRun {
   const approver =
@@ -98,6 +108,8 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
     cancel_requested: r.cancelRequested,
     approved_by: approver === null ? null : { login: approver.login },
     approved_at: r.approved === null ? null : iso(r.approved.at),
+    no_secrets: r.noSecrets,
+    rerun_closed: rerunClosedOf(r),
     // A finished run's re-run, not yet with a runner: queued, or refused (over CI minutes).
     rerun_waiting:
       r.dispatch !== null &&
@@ -465,6 +477,21 @@ export async function commitChecks(
   oid: string,
   after: string | undefined,
 ): Promise<CommitChecks> {
+  const read = await readChecks(s, repoId, oid, after);
+  return read.drawn(await people(s, read.people));
+}
+
+/** The same, for a page that names its checks' people beside its own: one call fewer, and no names yet. */
+export async function readChecks(
+  s: Services,
+  repoId: number,
+  oid: string,
+  after: string | undefined,
+): Promise<{
+  /** Whom the checks name. */
+  readonly people: readonly number[];
+  readonly drawn: (who: People) => CommitChecks;
+}> {
   const checks = (cursor: string | undefined) =>
     onRepo(s, "repo ci checks", (a) =>
       CiClient.listChecks(a, repoId, oid, {
@@ -483,18 +510,11 @@ export async function commitChecks(
   const next = first.next === null ? null : (slice ?? first).next;
   const cut =
     first.next !== null || combined.totalCount > combined.statuses.length;
-  const [who, states] = await Promise.all([
-    people(s, [
-      ...first.items.map((c) => c.creator.accountId),
-      ...chunk.map((c) => c.creator.accountId),
-      ...combined.statuses.map((st) => st.creator.accountId),
-    ]),
-    cut
-      ? onRepo(s, "repo ci states", (a) =>
-          CiClient.commitStates(a, repoId, [oid]),
-        )
-      : null,
-  ]);
+  const states = cut
+    ? await onRepo(s, "repo ci states", (a) =>
+        CiClient.commitStates(a, repoId, [oid]),
+      )
+    : null;
   const rollup = states?.[0] === undefined ? null : commitStateOf(states[0]);
   // The roll-up counts statuses too: the check runs are the rest.
   const hidden =
@@ -502,17 +522,24 @@ export async function commitChecks(
       ? null
       : rollup.total - combined.totalCount - first.items.length - chunk.length;
   return {
-    head: first.items.map((c) => checkRunOf(c, who)),
-    chunk: chunk.map((c) => checkRunOf(c, who)),
-    more:
-      next === null
-        ? null
-        : {
-            n: hidden === null ? null : exactly(Math.max(0, hidden)),
-            after: next,
-          },
-    statuses: combined.statuses.map((st) => statusOf(st, who)),
-    rollup,
+    people: [
+      ...first.items.map((c) => c.creator.accountId),
+      ...chunk.map((c) => c.creator.accountId),
+      ...combined.statuses.map((st) => st.creator.accountId),
+    ],
+    drawn: (who) => ({
+      head: first.items.map((c) => checkRunOf(c, who)),
+      chunk: chunk.map((c) => checkRunOf(c, who)),
+      more:
+        next === null
+          ? null
+          : {
+              n: hidden === null ? null : exactly(Math.max(0, hidden)),
+              after: next,
+            },
+      statuses: combined.statuses.map((st) => statusOf(st, who)),
+      rollup,
+    }),
   };
 }
 

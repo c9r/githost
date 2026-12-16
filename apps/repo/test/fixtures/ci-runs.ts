@@ -38,6 +38,7 @@ const run: Ci.RunVal = {
   workflowId: 1,
   workflowPath: ci.path,
   workflowName: ci.name,
+  workflowState: "active",
   runNumber: 1,
   attempt: 1,
   title: "Wrap the header",

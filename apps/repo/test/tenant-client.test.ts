@@ -290,14 +290,14 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.theLastOwnerCantBeRemoved,
     call: (a) => TenantClient.deleteMember(a, org, ACCOUNTS.person),
   },
-  anAgentCantBeAMember: {
-    f: F.anAgentCantBeAMember,
+  anAgentCantOwnAnOrg: {
+    f: F.anAgentCantOwnAnOrg,
     call: (a) =>
       TenantClient.putMember(
         a,
         org,
         ACCOUNTS.orgAgent,
-        F.anAgentCantBeAMember.body,
+        F.anAgentCantOwnAnOrg.body,
       ),
   },
   aStrangerCantAddMembers: {

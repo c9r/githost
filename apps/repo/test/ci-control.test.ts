@@ -85,10 +85,15 @@ const jobsOf = async (w: World) =>
   );
 
 /** Ask for a re-run of run `runId`: what it answers, or its error's status. */
-const rerun = (w: World, runId: number, ask: CiControlOps.RerunAsk) =>
+const rerun = (
+  w: World,
+  runId: number,
+  ask: CiControlOps.RerunAsk,
+  now = Date.now(),
+) =>
   withAccess(w, (a) => {
     try {
-      return CiControlOps.rerun(a, ownerAnswer, runId, ask, Date.now());
+      return CiControlOps.rerun(a, ownerAnswer, runId, ask, now);
     } catch (e) {
       if (e instanceof HttpError) return e.status;
       throw e;
@@ -250,6 +255,37 @@ describe("run control", () => {
     // Done, so it can be run again.
     expect(await rerun(w, runId, { kind: "all" })).toMatchObject({
       attempt: 3,
+    });
+  });
+
+  it("re-runs nothing 30 days after the run was made, or while its workflow is off, as GitHub", async () => {
+    const w = await world();
+    w.files = [THREE];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    for (const key of ["build", "lint", "test"]) {
+      await ends(w, (await jobsNow(w))[key]?.id ?? 0);
+      await drive(w);
+    }
+    const jobs = await jobsNow(w);
+    const later = Date.now() + 31 * 24 * 60 * 60 * 1000;
+    expect(await rerun(w, runId, { kind: "all" }, later)).toBe(403);
+    const turn = (state: string) =>
+      withAccess(w, (a) =>
+        a.context.sql.exec(
+          "UPDATE ci_workflows SET state = ? WHERE workflow_id = (SELECT workflow_id FROM ci_runs WHERE run_id = ?)",
+          state,
+          runId,
+        ),
+      );
+    await turn("disabled_manually");
+    expect(
+      await rerun(w, runId, { kind: "job", jobId: jobs["test"]?.id ?? 0 }),
+    ).toBe(422);
+    await turn("active");
+    expect(await rerun(w, runId, { kind: "all" })).toMatchObject({
+      attempt: 2,
     });
   });
 

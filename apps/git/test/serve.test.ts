@@ -21,6 +21,7 @@ import {
   MALFORMED,
   gitRoute,
   type GitDeps,
+  loggedCaller,
   MAX_PUSH_BODY,
   MAX_REPLAY,
   PUSH_TOO_LARGE,
@@ -314,6 +315,33 @@ describe("who's asked for credentials", () => {
     );
     expect(res2.status).toBe(403);
     expect(await res2.text()).toBe("forbidden: read-only access\n");
+  });
+
+  it("names who made a request for its log line, from the seal auth gave, never the credential", async () => {
+    const sub = { kind: "agent", id: 1025, login: "mona/scout", owner: 101 };
+    const payload = btoa(JSON.stringify({ sub }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    const { deps } = world({
+      verify: () => ({ seal: "h." + payload + ".s", exp: Date.now() + 60_000 }),
+    });
+    const req = new Request(URL_REFS, {
+      headers: { authorization: basic("u", "ghp_x") },
+    });
+    await serveGit(req, deps, "r");
+    expect(loggedCaller(req)).toEqual({
+      caller: "agent",
+      id: 1025,
+      login: "mona/scout",
+      owner: 101,
+    });
+    const anonymous = new Request(URL_REFS);
+    await serveGit(anonymous, deps, "r");
+    expect(loggedCaller(anonymous)).toMatchObject({
+      caller: "anonymous",
+      login: null,
+    });
   });
 
   it("serves the advertisement on the seal auth gave", async () => {

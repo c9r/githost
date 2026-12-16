@@ -248,6 +248,8 @@ async function decideCounted(
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
           }),
+          removeStatus: () => Promise.resolve(),
+          markAnswered: () => Promise.resolve(),
           audit: () => Promise.resolve(),
           unlist: async () => {},
         },
@@ -792,7 +794,11 @@ describe("can: branch protection", () => {
     ).toMatchObject({ ok: true, bypass: null });
   });
 
-  it("lets an admin through when admins aren't enforced, and a named account, reporting the bypass", async () => {
+  it("lets an admin through when admins aren't enforced, and a named account, reporting the bypass and what it skips", async () => {
+    const skipped: (readonly string[])[] = [];
+    const tell = (a: Answer) => {
+      skipped.push(a.skipped);
+    };
     const loose: Protection.Rule = { ...MIGRATED, enforceAdmins: false };
     expect(
       await decide({
@@ -802,6 +808,7 @@ describe("can: branch protection", () => {
         reach: admin,
         patterns: ["main"],
         rules: [loose],
+        tell,
       }),
     ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
     const named: Protection.Rule = { ...MIGRATED, bypass: [PERSON] };
@@ -813,6 +820,7 @@ describe("can: branch protection", () => {
         reach: writer,
         patterns: ["main"],
         rules: [named],
+        tell,
       }),
     ).toEqual({ ok: true, role: "write", bypass: "refs/heads/main" });
     // A force push past the rule is the admin's alone, as on GitHub: the named bypass covers pull
@@ -836,8 +844,29 @@ describe("can: branch protection", () => {
         reach: admin,
         patterns: ["main"],
         rules: [loose],
+        tell,
       }),
     ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
+    // A rule without a pull request requirement: an admin's force push past it is named too
+    // (rev-authority).
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: force,
+        reach: admin,
+        patterns: ["main"],
+        rules: [{ ...loose, reviews: null }],
+        tell,
+      }),
+    ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
+    // Written to the audit log with the move (audit-bypass.ts).
+    expect(skipped).toEqual([
+      ["pull_request"],
+      ["pull_request"],
+      ["pull_request", "non_fast_forward"],
+      ["non_fast_forward"],
+    ]);
   });
 
   it("lets a member of an allowed team through, and no other team", async () => {
@@ -1167,6 +1196,8 @@ describe("can: path grants", () => {
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],
             }),
+            removeStatus: () => Promise.resolve(),
+            markAnswered: () => Promise.resolve(),
             audit: () => Promise.resolve(),
             unlist: async () => {},
           },

@@ -208,9 +208,10 @@ The head moved after you read it, or the `sha` you sent isn't the head. Read the
 ### `Base branch was modified. Try the merge again.` (409)
 The base moved while merging. Try again.
 
-### `you can't approve or request changes on this pull request: the author can't approve its own change`
-Nobody approves their own work, and an agent's approval doesn't count on a change its own chain
-wrote. Ask someone else. [Review](pull-requests.md#review-approve-request-changes-or-ask)
+### `you can't approve or request changes on your own pull request`
+Nobody approves their own pull request. Ask someone else. An agent acting for you may approve, but
+its approval doesn't count toward a required one, and the merge panel says so.
+[Review](pull-requests.md#review-approve-request-changes-or-ask)
 
 ## Committing through the API or MCP
 

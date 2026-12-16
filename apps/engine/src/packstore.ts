@@ -49,6 +49,7 @@ export const packOfIndex = (key: string): string | undefined =>
 export const validRootsKey = (key: string) =>
   /^[^/]+\/[A-Za-z0-9-]+\.roots$/.test(key);
 
+
 /** One root in a roots object: 40 hex digits and "\n". */
 export const ROOT_LINE = 41;
 

@@ -145,7 +145,16 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   if (who.kind === "refused") throw badCredentials(who.message);
   if (who.kind === "limited") throw limited(who.retryAfter);
   if (who.kind === "over")
-    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+    refuseRate(
+      request,
+      {
+        kind: "account",
+        id: who.principal?.id,
+        login: who.principal?.login,
+        owner: who.principal?.owner,
+      },
+      who.rate,
+    );
   recordCredential(request, who.caller.principal);
   refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
@@ -153,7 +162,12 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   if (who.caller.rate !== null)
     recordRate(
       request,
-      { kind: "account", id: who.caller.principal.id },
+      {
+        kind: "account",
+        id: who.caller.principal.id,
+        login: who.caller.principal.login,
+        owner: who.caller.principal.owner,
+      },
       who.caller.rate,
     );
   return {
@@ -217,6 +231,9 @@ function refuseFineGrainedWrite(
   // A deleted repository is one still, by its id: its Repo decides, as for a live one.
   if (/^\/api\/v3\/(repos|repositories|deleted-repos)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  // An agent saying what it's on changes no account: a fine-grained token is what most agents hold.
+  if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
+    return;
   if (path === "/api/graphql") return;
   if (
     token.agentsOrg !== null &&

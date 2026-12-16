@@ -187,6 +187,7 @@ type RunRow = {
   readonly workflowId: number;
   readonly workflowPath: string;
   readonly workflowName: string;
+  readonly workflowState: Ci.WorkflowState;
   readonly runNumber: number;
   readonly attempt: number;
   readonly title: string | null;
@@ -214,7 +215,7 @@ type RunRow = {
 
 const RUN_COLUMNS =
   "r.run_id AS runId, r.workflow_id AS workflowId, w.path AS workflowPath, w.name AS workflowName, " +
-  "r.run_number AS runNumber, r.attempt AS attempt, r.title AS title, r.event AS event, " +
+  "w.state AS workflowState, r.run_number AS runNumber, r.attempt AS attempt, r.title AS title, r.event AS event, " +
   "r.head_oid AS headOid, r.head_branch AS headBranch, r.actor_id AS actorId, " +
   "r.actor_owner_id AS actorOwnerId, r.triggering_actor_id AS triggeringActorId, " +
   "r.triggering_actor_owner_id AS triggeringActorOwnerId, r.status AS status, " +
@@ -241,6 +242,7 @@ function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
     workflowId: r.workflowId,
     workflowPath: r.workflowPath,
     workflowName: r.workflowName,
+    workflowState: r.workflowState,
     runNumber: r.runNumber,
     attempt: r.attempt,
     title: r.title,

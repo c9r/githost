@@ -241,6 +241,7 @@ const run: Ci.RunVal = {
   workflowId: 1,
   workflowPath: ".githost/workflows/ci.yml",
   workflowName: "CI",
+  workflowState: "active",
   runNumber: 12,
   attempt: 1,
   title: "Wrap the header",

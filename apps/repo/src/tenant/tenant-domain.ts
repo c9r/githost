@@ -85,6 +85,10 @@ import { normalizePattern, validPattern } from "../repo/patterns.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
+import * as StatusAroundOps from "./status/status-around-ops.ts";
+import * as StatusOps from "./status/status-ops.ts";
+import * as StatusSql from "./status/status-sql.ts";
+import * as Status from "./status/status.ts";
 import * as TenantAuth from "./tenant-auth.ts";
 import {
   contract,
@@ -134,6 +138,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ViewsSql.migrations,
   ...FactsSql.migrations,
   ...PlacesSql.migrations,
+  ...StatusSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -656,9 +661,11 @@ class TenantDomain extends DurableObject<Env> {
       case "feed":
         return this.feed(access, key, url);
       case "stops":
-        return json(StopsOps.left(access, param(params, "accountId")));
+        return json(await StopsOps.left(access, param(params, "accountId")));
       case "views":
         return this.views(access, key, params, request);
+      case "status":
+        return this.status(access, key, url, params, request);
       case "reviews":
         return json(
           ReviewsOps.list(
@@ -699,7 +706,7 @@ class TenantDomain extends DurableObject<Env> {
     if (opened === undefined || context === undefined || c === undefined)
       return null;
     if (c.owner === null) return null;
-    const home = await TenantAuth.homeGrant(context, c.id, c.owner, null);
+    const home = await TenantAuth.homeGrant(context, c.id, c.owner);
     checkGrantVersion(opened.claims, home.version);
     return home.grant;
   }
@@ -897,20 +904,11 @@ class TenantDomain extends DurableObject<Env> {
               homeId === null || homeId === ""
                 ? null
                 : requiredIntParam(url, "homeId"),
-            writes: url.searchParams.get("writes") === "1",
           }),
         );
       }
       case "GET /reach/grants/:accountId":
-        return json(
-          ReachOps.grantOf(
-            context,
-            param(params, "accountId"),
-            url.searchParams.has("writes")
-              ? requiredIntParam(url, "writes")
-              : null,
-          ),
-        );
+        return json(ReachOps.grantOf(context, param(params, "accountId")));
       case "GET /reach/key-standing":
         return json(await ReachKeysOps.keyStanding(context, keyQueryOf(url)));
       case "GET /reach/key-grant": {
@@ -996,7 +994,7 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
-        const put = ReachOps.putMember(
+        const put = await ReachOps.putMember(
           access,
           param(params, "accountId"),
           body.role,
@@ -1010,7 +1008,7 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
-        const put = ReachOps.restoreMember(
+        const put = await ReachOps.restoreMember(
           access,
           param(params, "accountId"),
           body.role,
@@ -1491,6 +1489,90 @@ class TenantDomain extends DurableObject<Env> {
       }
       default:
         return notYet();
+    }
+  }
+
+  /** What the agents homed here say they're on. */
+  async status(
+    access: Tenant.ContextAccess,
+    key: string,
+    url: URL,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    const idParam = (name: string): number | null =>
+      url.searchParams.has(name) ? requiredIntParam(url, name) : null;
+    switch (key) {
+      case "POST /statuses": {
+        const def = StatusOps.parseBody(await readObject(request));
+        return json(StatusOps.say(access, def, Date.now()), 201);
+      }
+      case "GET /statuses": {
+        const agentId = idParam("accountId");
+        const creatorId = idParam("creatorId");
+        if (agentId !== null && creatorId !== null)
+          return contract("accountId or creatorId, not both");
+        const of: Status.Of =
+          agentId !== null
+            ? { kind: "agent", accountId: agentId }
+            : creatorId !== null
+              ? { kind: "creator", accountId: creatorId }
+              : { kind: "all" };
+        return json(
+          StatusOps.list(access, {
+            of,
+            before: idParam("before"),
+            limit: limitParam(url, Status.MAX_PAGE),
+          }),
+        );
+      }
+      case "GET /statuses/:id":
+        return json(StatusOps.get(access, param(params, "id")));
+      case "DELETE /statuses/:id": {
+        const id = param(params, "id");
+        if (access.opened?.iss === "repo")
+          StatusOps.removeFrom(access.context, id, {
+            repoId: requiredIntParam(url, "repoId"),
+            by: requiredIntParam(url, "by"),
+            at: requiredIntParam(url, "at"),
+          });
+        else await StatusOps.remove(access, id, Date.now());
+        return noContent();
+      }
+      case "GET /statuses/around":
+        return json(StatusAroundOps.around(access));
+      case "GET /statuses/beside":
+        return json(
+          StatusAroundOps.beside(
+            access,
+            idParam("before"),
+            limitParam(url, Status.MAX_PAGE),
+          ),
+        );
+      case "PUT /statuses/:id/answered": {
+        const body = await readObject(request);
+        await StatusOps.answeredFrom(
+          access.context,
+          param(params, "id"),
+          StatusOps.parseAnswered(body),
+        );
+        return noContent();
+      }
+      case "GET /statuses/latest":
+        return json(
+          StatusOps.latest(
+            access,
+            {
+              creatorId: idParam("creatorId"),
+              repoId: idParam("repoId"),
+              after: url.searchParams.get("after"),
+              limit: limitParam(url, Status.MAX_PAGE),
+            },
+            Date.now(),
+          ),
+        );
+      default:
+        return notFound();
     }
   }
 

@@ -1804,6 +1804,8 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     };
   if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
     return { status: 200, body: { accountIds: [101], next: null } };
+  if (s.method === "DELETE" && s.path === "/reach/teams/7")
+    return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.
   if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
     return { status: 204, body: null };
@@ -1851,6 +1853,40 @@ async function fakeTenant(
           })),
       },
     };
+  // What agents said they were on (statuses-ops.ts): mona/scout's one status.
+  if (s.path.startsWith("/statuses")) {
+    const said = {
+      id: 4,
+      at: Date.UTC(2026, 11, 3),
+      agentId: 2 ** 40 + 1025,
+      session: null,
+      text: "Moving the carriers",
+      issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+      assuming: ["One server runs it; I haven't checked."],
+      answered: [
+        { n: 1, at: Date.UTC(2026, 11, 3), path: "decisions/one-server.md" },
+      ],
+      removed: null,
+    };
+    if (s.method === "DELETE") return { status: 204, body: null };
+    if (s.method === "POST") return { status: 201, body: said };
+    return {
+      status: 200,
+      body: s.path.startsWith("/statuses/latest")
+        ? {
+            agents: [
+              {
+                agentId: said.agentId,
+                status: said,
+                earlier: null,
+                actedAt: null,
+              },
+            ],
+            next: null,
+          }
+        : { statuses: [said], next: 4 },
+    };
+  }
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
   // A team's grant by slug: core has the repository (write); any other team is the Tenant's 404.
@@ -2285,6 +2321,31 @@ async function fakeRepo(
     };
   if (s.method === "DELETE" && s.path === "/")
     return { status: 204, body: null };
+  // What agents said about its issues (statuses-ops.ts).
+  if (s.path.startsWith("/statuses")) {
+    if (s.method === "POST")
+      return { status: 201, body: { visibility: "public" } };
+    if (s.method === "DELETE") return { status: 204, body: null };
+    return {
+      status: 200,
+      body: {
+        statuses: [
+          {
+            homeId: 101,
+            statusId: 4,
+            agentId: 2 ** 40 + 1025,
+            at: Date.UTC(2026, 11, 3),
+            text: "",
+            issue: { number: 7 },
+            assuming: [],
+            answered: [],
+            removed: { by: 101, at: Date.UTC(2026, 11, 4) },
+          },
+        ],
+        next: 4,
+      },
+    };
+  }
   if (s.method === "GET" && s.path === "/issues/7")
     return { status: 200, body: { number: 7, title: "Write the plan" } };
   if (

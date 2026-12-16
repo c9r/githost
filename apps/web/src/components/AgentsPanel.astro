@@ -125,13 +125,16 @@ const QUIET_MS = 90 * 86_400_000;
                 <IdentityMark name={a.login} kind="Bot" size={32} />
                 <div class="set-row-main">
                   <p class="set-row-h"><a href={agentPath(a.login)} class="set-name">{a.login}</a>{a.name && <span class="ap-name"> {a.name}</span>} {a.revoked && <Label size="sm" variant="danger">Revoked</Label>}</p>
-                  <p class="set-row-d">
-                    {/* A revoked agent keeps its grants, so no count or activity reads as nothing: when it was created, as on main. */}
-                    {a.revoked ? (a.createdAt ? <>created <Time at={a.createdAt} format="date" /></> : null) : <>
-                    {a.reposCount !== null && <><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
-                    {a.activeAt !== null ? <>active <Time at={a.activeAt} /></> : a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? (a.createdAt !== null && Date.now() - a.createdAt > QUIET_MS ? "not active in the last 90 days" : "no activity yet") : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
+                  {/* Facts, named and in ink (.set-facts). A revoked agent keeps its grants, so no count or activity reads as nothing: when it was created. */}
+                  <dl class="set-facts">
+                    {a.revoked ? (a.createdAt !== null && <div><dt>Created</dt><dd><Time at={a.createdAt} format="date" /></dd></div>) : <>
+                    {a.reposCount !== null && <div><dt>Reaches</dt><dd><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a></dd></div>}
+                    {a.activeAt !== null ? <div><dt>Last active</dt><dd><Time at={a.activeAt} /></dd></div>
+                      : a.pushedAt !== null ? <div><dt>Last push</dt><dd><Time at={a.pushedAt} /></dd></div>
+                      : a.reposCount !== null ? <div><dt>Last active</dt><dd>{a.createdAt !== null && Date.now() - a.createdAt > QUIET_MS ? "Not in the last 90 days" : "Never"}</dd></div>
+                      : a.createdAt !== null && <div><dt>Created</dt><dd><Time at={a.createdAt} /></dd></div>}
                     </>}
-                  </p>
+                  </dl>
                   {a.revoked && <p class="set-row-d">No token works, and none can be made, until it's restored.</p>}
                 </div>
               </div>
@@ -168,10 +171,8 @@ const QUIET_MS = 90 * 86_400_000;
 <style>
   .ap-once { display: block; margin-bottom: var(--space-2); }
   .ap-terms { display: block; margin-top: var(--space-2); font-size: var(--text-meta); }
-  .ap-name {
-    font-weight: var(--fw-normal);
-    color: var(--fg-muted);
-  }
-  .revoked .set-name { color: var(--fg-muted); }
+  /* Its display name is a fact about it, in ink; the login's weight sets the two apart. */
+  .ap-name { font-weight: var(--fw-normal); }
+  .revoked .set-name, .revoked .set-facts :is(dt, dd) { color: var(--fg-muted); }
   .revoked :global(.mark) { opacity: 0.55; }
 </style>

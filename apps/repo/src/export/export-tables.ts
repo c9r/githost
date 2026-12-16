@@ -115,6 +115,16 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   decision_hops: { from_id: "account", to_id: "account" },
   decisions_versions: { actor: "account" },
 
+  // Answers: what followed a decision file's answer. The answer itself is in the file; who was told of
+  // it and what each said back is only here.
+  answers: { by_id: "account" },
+  answer_told: { account_id: "account", by_id: "account" },
+  answer_replies: { account_id: "account" },
+  // What agents said they were on about the issues here: read as comments on them are, so carried as
+  // they are, and renumbered by the restore (restore-remap.ts). One that was removed has no words left
+  // to carry.
+  said: { home_id: "account", agent_id: "account", removed_by: "account" },
+
   // CI: workflows, runs, suites, check runs and jobs, statuses (history; logs travel as R2 objects).
   ci_workflows: {},
   // The repository's log retention, in days: a setting.
@@ -377,6 +387,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 
 /** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  said: {
+    answered:
+      "array of {n, belief: {status, n}, at, path, byId}: byId an account, or null",
+  },
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
   },

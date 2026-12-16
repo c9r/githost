@@ -24,6 +24,7 @@ import {
   type RefusalCode,
 } from "@githost/lib/http-error";
 import { ENDED, isEnded } from "../refs/refs.ts";
+import * as Acts from "../acts/acts.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -95,6 +96,12 @@ interface CanAnswer {
   readonly subject: CanSubject;
   /** The protection pattern whose pull request requirement this write bypasses, if any. */
   readonly bypass: string | null;
+  /**
+   * What of that pattern's rule a write to `ref` is let past, by GitHub's rule names
+   * (`pull_request`, `non_fast_forward`): written to the audit log with the move. [] for none, or
+   * without a ref.
+   */
+  readonly skipped: readonly string[];
   /** The caller's path limits, for the write's changed paths. */
   readonly paths: PathGate;
   /**
@@ -802,6 +809,24 @@ function queueOwns(rules: readonly Protection.Summary[], ref: string): boolean {
 }
 
 /**
+ * What of its rule a write to `ref` that checkRef let through skipped: a force push the rule
+ * doesn't allow (an admin's, where admins aren't held to it), and the pull request requirement.
+ */
+function skippedAt(
+  access: Repo.ContextAccess,
+  ref: string,
+  params: CanParams,
+): string[] {
+  const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
+  const p = mostSpecific(ref, rules);
+  if (p === null || params.delete === true) return [];
+  return [
+    ...(p.pr ? ["pull_request"] : []),
+    ...(params.force === true && !p.forcePushes ? ["non_fast_forward"] : []),
+  ];
+}
+
+/**
  * A named ref's checks: review refs, ended work, ref scopes, the merge queue's refs, then protection.
  * Answers the protection pattern bypassed, or null.
  */
@@ -1201,6 +1226,10 @@ async function canAs(
       ? null
       : checkRef(access, f, role, rule, normalizePattern(ref), how);
   const bypass = params.ref === undefined ? null : on(params.ref, params);
+  const skipped =
+    bypass === null || params.ref === undefined || rule.ref !== "write"
+      ? []
+      : skippedAt(access, normalizePattern(params.ref), params);
   const push = ACTIONS["contents:write"];
   const holds = (asked: ActionRule): boolean =>
     [
@@ -1221,6 +1250,7 @@ async function canAs(
     inside: insideOf(f, repo),
     subject,
     bypass,
+    skipped,
     pushes,
     withheld,
     act: actOf(access, f, role),

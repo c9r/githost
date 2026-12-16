@@ -200,7 +200,7 @@ export interface Issue {
   comments: number;
   pull_request?: { merged_at: string | null };
   closed_at: string | null;
-  created_at: string;
+  created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   updated_at: string;
   closed_by: User | null;
   reactions: Reactions;
@@ -212,8 +212,8 @@ export interface IssueComment {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
-  created_at: string;
-  updated_at: string;
+  created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
+  updated_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   reactions: Reactions;
   /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
   reach?: ReachMark[] | undefined;

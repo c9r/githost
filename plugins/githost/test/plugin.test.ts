@@ -164,6 +164,9 @@ void describe("the message", () => {
       paths: ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md"],
     },
     message: undefined,
+    answers: [],
+    request: "",
+    replies: [],
     reach: undefined,
     meantFor: undefined,
   };
@@ -192,6 +195,52 @@ void describe("the message", () => {
       ...(other ? { other_owner: true } : {}),
     },
     text,
+  });
+
+  void test("replies to an answer: each in its writer's words, what it asks said first", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "r1",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          {
+            thread: "9",
+            reason: "reply",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/pause.md",
+              title: "Pausing ends an outage",
+              url: "https://git.example.com/acme/web/decisions/decisions/pause.md",
+            },
+            change: "replies",
+            replies: [
+              {
+                by: "rue",
+                text: "I fixed #4 and told elm.",
+                question: "Should the monthly totals change too?",
+              },
+              { by: "wyn", text: "I told joss about #5." },
+            ],
+          },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const out = render(d);
+    assert.ok(
+      out.includes(
+        [
+          "  rue asks you: Should the monthly totals change too?",
+          "  rue replied:",
+          "  > I fixed #4 and told elm.",
+          "  wyn replied:",
+          "  > I told joss about #5.",
+        ].join("\n"),
+      ),
+      out,
+    );
   });
 
   void test("a message from an agent of another owner says so", () => {
@@ -429,6 +478,38 @@ void describe("the message", () => {
     } finally {
       await s.close();
     }
+  });
+
+  void test("an answer a connected app recorded says through which", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "a",
+        lines: [
+          {
+            thread: "9",
+            reason: "answer",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/ship.md",
+              title: "Ship it?",
+              url: "https://g.example/acme/web/decisions/ship.md",
+            },
+            change: "answered hold by ana",
+            answers: [
+              { answer: "hold", by: "ana", through: "Claude (claude.ai)" },
+            ],
+            request: "",
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.equal(
+      render(d).split("\n")[2],
+      "  ana, through Claude (claude.ai), answered: hold",
+    );
   });
 
   void test("nothing a title says starts a line of its own", () => {
