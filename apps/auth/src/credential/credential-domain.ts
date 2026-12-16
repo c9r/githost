@@ -7,6 +7,7 @@ import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as CredentialOps from "./credential-ops.ts";
 import * as EndingOps from "./ending-ops.ts";
+import * as LeakedOps from "./leaked-ops.ts";
 import * as EndingSql from "./ending-sql.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
@@ -242,6 +243,39 @@ async function deleteToken(
   if (CredentialOps.revokeToken(access.context, tokenId, Date.now()))
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
   return new Response(null, { status: 204 });
+}
+
+/**
+ * POST /credential/leaked `{hashes, where}`: the live credentials of this account they name end, and
+ * its people hear where they were found (leaked-ops.ts). S(auth|repo, leaked) for this account only.
+ */
+async function postLeaked(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { caller, context } = access;
+  const forId =
+    caller.kind === "claims" &&
+    caller.opened.claims.kind === "service" &&
+    caller.opened.claims.purpose === "leaked" &&
+    caller.opened.claims.acting.kind === "for"
+      ? caller.opened.claims.acting.id
+      : undefined;
+  if (forId !== context.entity.accountId)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Leaked credentials are ended at the account they belong to",
+    });
+  const body = LeakedOps.parseLeakedBody(await AccountOps.readJson(request));
+  const { revoked, unknown, grantChanged } = LeakedOps.revokeLeaked(
+    context,
+    body,
+    Date.now(),
+  );
+  if (grantChanged)
+    await AgentsOps.deliverGrantChange(access, "The leaked token is revoked");
+  return AccountOps.json({ revoked, unknown });
 }
 
 /**
@@ -525,6 +559,7 @@ async function postTokenRotate(
 }
 
 export {
+  postLeaked,
   deleteCredentials,
   deleteSessionCurrent,
   deleteToken,

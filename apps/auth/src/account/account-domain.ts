@@ -271,6 +271,8 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.putTokensEnding(access, request);
       case "POST /tokens/ending":
         return await CredentialDomain.postTokensEnding(access, request);
+      case "POST /credential/leaked":
+        return await CredentialDomain.postLeaked(access, request);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":

@@ -34,6 +34,8 @@ async function route(request: Request, env: Env): Promise<Response> {
   switch (route.method + " " + route.path) {
     case "POST /service/rate/charge":
       return await RateLimitService.postServiceCharge(env, request, caller);
+    case "POST /service/credential/leaked":
+      return await CredentialService.postServiceLeaked(env, request, caller);
     case "POST /service/credentials/verify":
       return await CredentialService.postServiceVerify(env, request, caller);
     case "GET /service/oauth/request":
