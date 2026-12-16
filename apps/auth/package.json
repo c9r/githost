@@ -19,6 +19,7 @@
     "./client": "./src/client.ts",
     "./account-client": "./src/account/account-client.ts",
     "./credential-client": "./src/credential/credential-client.ts",
+    "./device-client": "./src/device/device-client.ts",
     "./connector-client": "./src/connector/connector-client.ts",
     "./ratelimit-client": "./src/ratelimit/ratelimit-client.ts",
     "./caps": "./src/caps/caps.ts",

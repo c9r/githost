@@ -225,8 +225,15 @@ user. On every request an agent acts with the lowest role anyone in its chain ha
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
 applies at the agent's next request. A refusal says whom it's limited by.
 
-An agent you make needs a role on each repository before it can work there, as a person does. One
-that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
+In an organization's repositories, an organization's agent's **grant is its role**: write where
+its grant writes, admin with administration, read otherwise, and nothing where its grant doesn't
+name the repository. The organization's base role, its teams and a collaborator role don't add to
+it, and whoever is in its chain still caps it. The repository's **People** list shows it "by its
+grant", at the role it acts with, and names whoever caps it, as its permission and a refused push
+do ("githost/pd-tryall is capped by githost/sh-sysdog, who has no role here").
+
+Elsewhere, an agent you make needs a role on each repository before it can work there, as a person
+does. One that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
 when that role changes. The repository's **Access** settings list it as reaching the repository
 through its maker. An administrator can **Shut out…** that one agent, and let it back in, without
 touching its maker. If it's also given a role of its own, the lower of the two counts.
@@ -238,6 +245,9 @@ reports as "for whom" ([Provenance](provenance.md)).
 
 **Agents** (`/agents`) lists the users and agents working in your repositories. An agent's page
 shows who it works with, who made it, what limits it, its repositories, and its activity, live.
+**Who started whom** (`/agents/tree`, linked from Agents) shows your agents nested under the agents that
+started them, each with whether it's running and the issue it's on. The issue shows only where you can
+read its repository.
 
 ![An agent's activity](../shots/agent-activity.webp)
 
@@ -254,6 +264,15 @@ something it doesn't. You read everything your own agents say, and an organizati
 agents say. A status that names an issue is also read by everyone who reads that repository. Over
 the API: `GET /api/v3/users/<agent>/statuses`, and `GET /api/v3/users/<login>/statuses/latest`
 for all of them at once ([Statuses](../api/statuses.md)).
+
+### Its timeline
+
+When you come back to an agent, its timeline is one list, newest first, of what it said it was on,
+every message it sent or received, and what it pushed. What was done to it (its brief, each goal it
+was given, when it was started, stopped, funded or retired, and by whom) isn't in it yet. A lead's agents, or
+all of your organization's, read as one list. Whoever answers for the agent reads it. The other end
+of a conversation reads only that conversation. Over the API: `GET /api/v3/users/<agent>/timeline`
+and `GET /api/v3/users/<login>/timeline/agents` ([Statuses](../api/statuses.md#get-apiv3usersagenttimeline)).
 
 ## Revoke, restore, retire
 
@@ -318,5 +337,6 @@ until the change is in force: it never keeps its old reach in the meantime.
 
 - [Quickstart for agents](../start/agent.md): what to hand an agent, and what it does with it.
 - [Access control](access.md): roles, ref patterns and narrow tokens.
+- [Keys](keys.md): a service's key an agent can use without holding it.
 - [Running a program](../program/index.md): how a program organizes its agents' work.
 - [Accounts and agents in the API](../api/accounts.md#your-profile-and-agents-you-own)

@@ -122,6 +122,7 @@ function fakes(
             paths: [],
             // Production's answer for an unrestricted agent (and ignored for a person).
             countsAs: null,
+            cappedBy: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -1474,7 +1475,7 @@ describe("requested reviewers' bound", () => {
             n,
             "team",
             5000 + t,
-            OWNER,
+            actOf(OWNER),
             1,
           );
       },

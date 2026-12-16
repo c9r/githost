@@ -76,6 +76,7 @@ function fakes(
                     },
                   ],
             countsAs: null,
+            cappedBy: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -410,6 +411,30 @@ describe("releases", () => {
     expect(
       release(await as(stub, STRANGER, "GET", "/releases/latest")).tag,
     ).toBe("v3");
+  });
+
+  it("says beside an edit that it unpublished a release, or made a published prerelease a release", async () => {
+    const stub = await repo(nextRepo++, fakes());
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1", prerelease: true });
+    await as(stub, OWNER, "PATCH", "/releases/1", { prerelease: false });
+    await as(stub, OWNER, "PATCH", "/releases/1", { name: "One" });
+    await as(stub, OWNER, "PATCH", "/releases/1", { draft: true });
+    const edits = await sqlOf(stub, (sql) =>
+      sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'releases.edited' ORDER BY rowid",
+        )
+        .toArray()
+        .map((r) => {
+          const p = JSON.parse(r.payload) as Record<string, unknown>;
+          return [p["released"] ?? null, p["unpublished"] ?? null];
+        }),
+    );
+    expect(edits).toEqual([
+      [true, null],
+      [null, null],
+      [null, true],
+    ]);
   });
 
   it("makes the latest what make_latest asks: until a later one is published, or never", async () => {

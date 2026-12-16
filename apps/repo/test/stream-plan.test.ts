@@ -28,6 +28,7 @@ function pack(
     duplicates: 0,
     cut: { bottom: [bottom], heads: [head] },
     merged: null,
+    hidden: false,
   };
 }
 
@@ -59,6 +60,22 @@ describe("stream plans", () => {
     expect(planStream(packs, [C], [B])).toBeUndefined();
     expect(planStream(packs, [B], [A])?.packs).toEqual([packs[0]]);
     expect(planClone([{ ...held, stray: [] }])).toBeDefined();
+  });
+
+  it("never gives a clone or fetch a hidden pack, and builds a clone while a ref may reach into one", () => {
+    // A hidden pack holds a deleted branch's commits (clone-carries.md, step 2), with a cut whose
+    // head is the kept tip.
+    const hidden = { ...pack("r/3", 10, A, C), hidden: true };
+    const shown = pack("r/1", 10, A, B);
+    const packs = [shown, hidden];
+    expect(planClone(packs)?.packs).toEqual([shown]);
+    expect(planStream(packs, [C], [A])).toBeUndefined();
+    expect(planStream(packs, [B], [A])?.packs).toEqual([shown]);
+    // A ref moved (a restore) and the hidden pack is marked: the visible packs may lack what the
+    // ref needs, so the engine builds the clone.
+    expect(
+      planClone([shown, { ...hidden, stray: ["unknown"] }]),
+    ).toBeUndefined();
   });
 
   it("an incremental fetch up to MAX_STREAM_BYTES streams", () => {

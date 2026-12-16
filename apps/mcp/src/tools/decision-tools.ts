@@ -308,7 +308,11 @@ const decision: Tool = {
             }
           : null,
       known: decided === null || facts.known,
-      asked_by: whoOf(f.added, named),
+      /** Null for an answer to an assumption: nobody asked; `assumed_by` hears it as an asker would. */
+      asked_by:
+        first(f.front["assumed_by"]) === undefined
+          ? whoOf(f.added, named)
+          : null,
       /** The agent whose assumption the title is, and `decided` what someone said to it; null for a question. */
       assumed_by: first(f.front["assumed_by"]) ?? null,
       // Feedback waits on the asker while the decision is open.
@@ -983,6 +987,8 @@ const chatDecide = decidingTool({
 
 export {
   askDecision,
+  decisionPage,
+  untilRecorded,
   chatDecide,
   decide,
   decision,

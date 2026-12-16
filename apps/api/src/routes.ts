@@ -207,7 +207,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "Reclaim's state, for measurements and operators, after the caller and auth's site-admin (1): the directory's repository (1), repo's GET /packs/reclaim with S(api, reclaim-state) for the caller (1). 200 {packs (the first 200, oldest first, each with what the last scan found), packs_total, bytes_total, live_total, scanned_at, due_at, job, collect, cap, error, why}; 404 for no such repository.",
+      "Reclaim's state, for measurements and operators, after the caller and auth's site-admin (1): the directory's repository (1), repo's GET /packs/reclaim with S(api, reclaim-state) for the caller (1). 200 {packs (the first 200, oldest first, each with what the last scan found, whether it's hidden and whether it's marked), packs_total, bytes_total, live_total, scanned_at, due_at, job, collect, cap, error, why}; 404 for no such repository.",
   },
   {
     aspect: "admin",
@@ -279,7 +279,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: 2,
     summary:
-      "{name, join, providers, claim, plans}, main's: the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
+      "{name, join, providers, claim, plans, version}, main's and the commit it was deployed from (VERSION's tag, no call): the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
   },
   {
     aspect: "admin",
@@ -288,7 +288,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: 2,
     summary:
-      "{name, join, providers, claim, plans}, main's: the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
+      "{name, join, providers, claim, plans, version}, main's and the commit it was deployed from (VERSION's tag, no call): the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
   },
   {
     aspect: "admin",
@@ -389,6 +389,15 @@ const ADMIN_ROUTES: readonly Route[] = [
  * limiter call instead of the caller's three; signing S(api, reads) is local.
  */
 const REST_ROUTES: readonly Route[] = [
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS,
+    summary:
+      "The API's root, as GitHub's: where its main resources are. gh reads it for the credential's headers (gh auth status).",
+  },
   {
     aspect: "rest",
     method: "GET",
@@ -669,9 +678,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/api/v3/orgs/:org",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2 + 4,
+    subrequests: CALLER_CALLS + 3 + 4,
     summary:
-      "{default_repository_permission: none|read|write|admin} (owners; other fields 422): org-v3 patchOrg (≤6: the org from the directory, the Tenant's PUT /reach/base on the caller's seal, then rest getOrg's 4 for the answer).",
+      "{name?, description?, default_repository_permission?: none|read|write|admin, members_can_create_*: false} (owners; any other field, or another value of a fixed one, 422 and named, with nothing changed): org-v3 patchOrg (≤7: the org from the directory, auth's PATCH / for name and description on the caller's seal, the Tenant's PUT /reach/base on it, then rest getOrg's 4 for the answer).",
   },
   {
     aspect: "rest",
@@ -941,6 +950,33 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "GitHub's ref delete (`heads/<branch>`, as gh pr merge --delete-branch sends it): the Repo deletes it as a push of its deletion would be, on the caller's seal, and keeps its tip (archived-refs/restore undoes it): rest deleteGitRef (≤2). 204; 403 when protection forbids it; 422 \"Reference does not exist\", and for the default branch.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{commit}: remove a commit for good, by the repository's administrator (the Repo decides): rest askRemoval (≤3). 202 the removal, looking; what's in the way is looked at next. 409 while another is under way.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A removal's state, for the repository's administrator: what's in the way, named; what confirming lets go of, named; the rounds; or why it stopped: rest removalOf (≤3). 404 for no such removal.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals/:id/confirm",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Confirm a ready removal, by the repository's administrator, recorded with who: every kept tip, closed or merged pull and made object that holds the commit is let go of, then it's removed for good: rest confirmRemoval (≤3). 202; 409 unless ready.",
   },
   {
     aspect: "rest",
@@ -3496,6 +3532,42 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repository's mirror (members:admin): Mirror.View ({remote, key, refs, setBy, setAt, lastPush, refused, pending}), or null. Directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      'Set up the mirror: {remote: "github.com/owner/name", key: NAME}, a saved key given to the mirror. Members:admin, from a person who chose to. Its default branch and v* tags go to the remote from now on. 201 or 200 Mirror.View; 409 not-public; 422 key-not-given. Directory repoByName (1), the Repo (1).',
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "No mirror any more (members:admin). 204; 404 when there was none. Directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/mirror/push",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Push the mirror now (members:admin): 202 Mirror.View, pending. Directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/repos/:owner/:repo/keys/:name/workflows",
     accepts: [raw],
@@ -4007,6 +4079,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/users/:agent/timeline",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "What an agent said, was told and told others, and pushed, one list newest first ({events, next}; ?kinds=message,status,push&before=&per_page=, at most 100; ?with=<login> narrows to its messages with one account): the logins (1, 2 with `with`), its home Tenant's GET /timeline (1), the names (1), the pushes' repositories as the caller reads them (1, only with pushes). The Tenant decides who reads: the agent, its chain and its home's owners; the account in `with`, that conversation alone; others 404.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/timeline/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The timelines of the agents an account made at its home, together, newest first (at most 100 agents; ?kinds=&before=&per_page=): the login (1), the home Tenant's GET /timeline (1), the names (1), the pushes' repositories (1, only with pushes). For the account, whoever reads it, or the home's owners.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:login/statuses/agents",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -4354,6 +4444,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{text}: a message to one of your own or someone you share a repository with, 1 to 16,384 bytes, never to yourself (422): the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. A retired agent's goes to who stands in for it, and the answer names them. 201.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/messages/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A message you sent, or one sent to you: {id, to, sent_at, read_at}, read_at null until it's read (an agent's session took it in, or a person read it): the recipient by login (1), its Inbox's GET /messages/:id on the caller's seal (1), which answers only the sender and the recipient; anyone else, and a message that isn't there, 404.",
   },
   {
     aspect: "principals",

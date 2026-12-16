@@ -17,6 +17,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
+import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type {
   CodeAction,
@@ -176,6 +177,7 @@ async function repository(
                   },
                 ],
           countsAs: tenant.countsAs,
+          cappedBy: null,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -621,12 +623,12 @@ describe("RepoService POST /git/receive", () => {
         .map((x) => x.ref),
     );
     expect(log).toEqual(["refs/heads/topic"]);
-    // A ref that is there is still checked: zero to zero against main is stale.
+    // A ref that is there is still checked: zero to zero against topic is stale.
     const stale = JSON.stringify(
       await push(
         await pushClaim(OWNER),
         r.name,
-        [{ ref: "refs/heads/main", old: ZERO_OID, new: ZERO_OID }],
+        [{ ref: "refs/heads/topic", old: ZERO_OID, new: ZERO_OID }],
         engine,
       ),
     );
@@ -670,6 +672,37 @@ describe("RepoService POST /git/receive", () => {
         garbage: s.exec("SELECT reason FROM pack_garbage").toArray(),
       })),
     ).toEqual({ b: undefined, garbage: [{ reason: "storage limit" }] });
+  });
+
+  it("refuses to delete the default branch, that ref alone, even the owner's", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/topic", B],
+    ]);
+    const { engine } = fakeEngine((h) => stored(h));
+    const got = (await push(
+      await pushClaim(OWNER),
+      r.name,
+      [
+        { ref: "refs/heads/main", old: A, new: ZERO_OID },
+        { ref: "refs/heads/topic", old: B, new: ZERO_OID },
+      ],
+      engine,
+    )) as { report: { unpack: string; refs: unknown[] } };
+    expect(got.report.unpack).toBe("ok");
+    expect(got.report.refs).toEqual([
+      {
+        ref: "refs/heads/main",
+        error: "refusing to delete the current branch: refs/heads/main",
+      },
+      { ref: "refs/heads/topic", ok: true },
+    ]);
+    expect(
+      await sql(r.repoId, (s) => ({
+        main: RefsSql.select(s, "refs/heads/main")?.oid,
+        topic: RefsSql.select(s, "refs/heads/topic"),
+      })),
+    ).toEqual({ main: A, topic: undefined });
   });
 
   it("refuses a ref name git wouldn't accept, that ref alone", async () => {
@@ -967,10 +1000,15 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
-    // As on GitHub, whatever its permissions, it can't create or change a workflow.
+    // As on GitHub, whatever its permissions, it can't create or change a workflow, nor policy.
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
-      n: [".github/workflows/", ".githost/workflows/", ".githost/register.ts"],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
     });
     expect(await send(writer, "refs/heads/plants", B)).toEqual({
       report: {
@@ -979,7 +1017,7 @@ describe("RepoService POST /git/receive", () => {
           {
             ref: "refs/heads/plants",
             error:
-              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts; this changes .github/workflows/new.yml",
+              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts or .githost/config; this changes .github/workflows/new.yml",
             code: "path_limit",
           },
         ],
@@ -1699,8 +1737,9 @@ describe("RepoService POST /git/receive", () => {
     ]);
     await sql(r.repoId, (s) =>
       s.exec(
-        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, 1)",
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
         OTHER_ID,
+        Date.now() - 60_000, // pushed within the week: open work
       ),
     );
     const { engine } = fakeEngine((h) =>
@@ -1748,7 +1787,7 @@ describe("RepoService POST /git/receive", () => {
           "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
-          i + 1,
+          Date.now() - 60_000 + i, // within the week, o24 the newest
         ),
       );
     });
@@ -2551,7 +2590,12 @@ describe("RepoService POST /git/receive", () => {
     );
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
-      n: [".github/workflows/", ".githost/workflows/", ".githost/register.ts"],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
     });
     expect(narrow).toMatchObject({
       report: {
@@ -2568,7 +2612,8 @@ describe("RepoService POST /git/receive", () => {
       branches,
       engine,
     );
-    expect(calls[1]?.head.pathGrant).toBeNull();
+    // Still held off the repository's config, which takes administration: write.
+    expect(calls[1]?.head.pathGrant).toEqual({ s: [], n: [".githost/config"] });
     expect(wide).toMatchObject({
       report: {
         refs: branches.map(({ ref }) => ({ ref, ok: true })),
@@ -2926,7 +2971,7 @@ describe("push hooks on a push", () => {
     expect(stored.reg?.registration).toEqual({
       tree: GITHOST_TREE,
       bundle: REGISTER,
-      hooks: [{ module: "register.ts", ...HOOK }],
+      hooks: [{ module: "register.ts", ...HOOK, work: false }],
       builtins: { "keep-comments": null },
     });
     expect(stored.day.count).toBe(1);
@@ -3475,12 +3520,12 @@ describe("a stopped agent's push", () => {
     stopped: { at: 1_700_000_000_000, by: "mona" },
   };
   const SAVED = "refs/heads/ended/helper/20261215T2315Z";
-  /** What the write queued that would start something: a workflow, or a `push` hook. */
+  /** What the write queued that would set something off: a workflow, a `push` hook, a webhook. */
   const started = (repoId: number): Promise<string[]> =>
     sql(repoId, (q) =>
       q
         .exec<{ type: string }>(
-          "SELECT type FROM actor_queue WHERE type IN ('ci/dispatch', 'pushhooks/event') ORDER BY type",
+          "SELECT type FROM actor_queue WHERE type IN ('ci/dispatch', 'pushhooks/event', 'webhooks/fanout') ORDER BY type",
         )
         .toArray()
         .map((row) => row.type),
@@ -3507,6 +3552,7 @@ describe("a stopped agent's push", () => {
                 paths: null,
                 content: false,
                 partial: false,
+                work: false,
                 catches: false,
                 from: null,
               },
@@ -3524,12 +3570,28 @@ describe("a stopped agent's push", () => {
         Date.now(),
       ),
     );
+    // And a webhook that hears every push and every branch made.
+    await sql(r.repoId, (q) =>
+      WebhooksSql.insert(
+        q,
+        {
+          active: true,
+          events: ["push", "create"],
+          url: "https://hooks.example/acme",
+          contentType: "json",
+          insecureSsl: false,
+          sealedSecret: null,
+        },
+        Date.now(),
+      ),
+    );
     return r;
   };
 
-  it("saves its work to its own ended/ branch, and that starts no workflow and no push hook", async () => {
+  it("saves its work to its own ended/ branch, kept in the log, and that sets off no workflow, push hook or webhook", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
+    const logged = vi.spyOn(console, "log");
     expect(
       await push(
         await pushClaim(stopped),
@@ -3540,6 +3602,74 @@ describe("a stopped agent's push", () => {
     ).toEqual({ report: { unpack: "ok", refs: [{ ref: SAVED, ok: true }] } });
     expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toBeDefined();
     expect(await started(r.repoId)).toEqual([]);
+    // The save is audited on its own line: what, where, and under whose stop.
+    const audit = logged.mock.calls
+      .map(([line]: unknown[]) => line)
+      .filter(
+        (line): line is string =>
+          typeof line === "string" && line.includes('"stopped-save"'),
+      )
+      .map((line): unknown => JSON.parse(line));
+    logged.mockRestore();
+    expect(audit).toEqual([
+      expect.objectContaining({
+        event: "stopped-save",
+        repoId: r.repoId,
+        ref: SAVED,
+        commit: A,
+        login: "helper",
+        stoppedBy: "mona",
+        stoppedAt: 1_700_000_000_000,
+      }),
+    ]);
+    // The push is in the repository's log (and so its feed), as any push is.
+    expect(
+      await sql(r.repoId, (q) =>
+        q
+          .exec<{ id: string }>(
+            "SELECT subject_id AS id FROM repo_events WHERE type = 'refs.pushed'",
+          )
+          .toArray()
+          .map((e) => e.id),
+      ),
+    ).toEqual([SAVED]);
+  });
+
+  it("keeps saved work as it was: no update or deletion of it, stopped or running", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    await push(
+      await pushClaim(stopped),
+      r.name,
+      [{ ref: SAVED, old: ZERO_OID, new: A }],
+      engine,
+    );
+    // An update (forced or not: either way it isn't a new ref) and a deletion.
+    for (const who of [stopped, helper])
+      for (const next of [B, ZERO_OID])
+        expect(
+          await push(
+            await pushClaim(who),
+            r.name,
+            [{ ref: SAVED, old: A, new: next }],
+            engine,
+          ),
+          `${who.stopped === undefined ? "running" : "stopped"} ${next}`,
+        ).toMatchObject({
+          report: {
+            refs: [
+              {
+                ref: SAVED,
+                error: expect.stringContaining(
+                  "never updated or deleted",
+                ) as unknown,
+              },
+            ],
+          },
+        });
+    expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toMatchObject({
+      oid: A,
+    });
   });
 
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
@@ -3573,7 +3703,11 @@ describe("a stopped agent's push", () => {
         engine,
       ),
     ).toMatchObject({ report: { refs: [{ ok: true }] } });
-    expect(await started(r.repoId)).toEqual(["ci/dispatch", "pushhooks/event"]);
+    expect(await started(r.repoId)).toEqual([
+      "ci/dispatch",
+      "pushhooks/event",
+      "webhooks/fanout",
+    ]);
   });
 
   it("is refused at a route of its own: an issue, a comment, a merge", async () => {

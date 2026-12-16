@@ -2,12 +2,12 @@
 // `pnpm selfhost`: provision and deploy the split system (config/workers.ts: eight Workers)
 // on the operator's Cloudflare account, as one instance under one hostname. The switch's deploy:
 // no compatibility with what an instance ran before (no version record, stops, contract check or
-// rollback floor). A new prefix is a new instance; what an older prefix holds is left for the
-// operator to delete.
+// rollback floor). A new prefix is a new instance; `--remove` takes one down whole.
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--rotate-key RING]...
+//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -23,6 +23,8 @@
 //      everything to <host>/mcp)
 //   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
+//   6. check that every Worker serves this commit, then wait (10 minutes at most) until web and the
+//      organizations' Tenants answer on it too (scripts/selfhost/serving.ts)
 //
 // --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
 // publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
@@ -32,6 +34,8 @@
 // with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing. An
 // image the registry doesn't hold yet gets a placeholder too, and the plan fails, after building,
 // if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
+// --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
+// (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -83,7 +87,14 @@ import {
   type BuiltConfig,
   type Shape,
 } from "./selfhost/drops.ts";
-import { readServing, servingProblems } from "./selfhost/serving.ts";
+import {
+  ORG_TENANTS_SQL,
+  orgTenantsOf,
+  readServing,
+  servingProblems,
+  waitForObjects,
+} from "./selfhost/serving.ts";
+import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
@@ -111,6 +122,8 @@ const { values: flags } = parseArgs({
     acceptance: { type: "boolean", default: false },
     namespace: { type: "string", default: "3001" },
     "rotate-key": { type: "string", multiple: true, default: [] },
+    remove: { type: "boolean", default: false },
+    confirm: { type: "string" },
   },
 });
 
@@ -151,6 +164,66 @@ if (!validHost(host)) fail("--host <hostname> names the instance.");
 const prefix = flags.prefix ?? "";
 if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
   fail("--prefix <name>: lowercase letters, digits and dashes.");
+
+// --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
+// only the account, which it finds as a deploy does, through the host's zone.
+if (flags.remove) {
+  const remove = flags.confirm === prefix;
+  if (flags.confirm !== undefined && !remove)
+    fail(
+      `--confirm names the prefix being removed: --confirm ${prefix}. It was ${flags.confirm}.`,
+    );
+  const cf = realCf();
+  const zone = await zoneOf(host, (name) =>
+    cf
+      .run(["zones", "list", "--name", name])
+      .then((r) =>
+        r.code === 0
+          ? jsonOf<Zone[]>(r, "cf zones list")
+          : fail(`cf zones list failed:\n${said(r)}`),
+      ),
+  );
+  if (zone === undefined)
+    fail(
+      `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from.`,
+    );
+  cf.setAccount(zone.account.id);
+  step(
+    remove
+      ? `Removing the instance with prefix ${prefix}`
+      : `What the instance with prefix ${prefix} has`,
+  );
+  let removal: Removal;
+  try {
+    removal = await removeInstance(prefix, remove, {
+      run: (args) => cf.run(args),
+      say,
+    });
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  if (removal.others.length > 0)
+    say(
+      `  left in place, another instance's (its prefix starts with ${prefix}-):\n    ${removal.others.join("\n    ")}`,
+    );
+  if (!remove) {
+    say(
+      removal.left.length === 0
+        ? "\n  nothing to remove"
+        : `\n  nothing was removed. To delete all of it, every repository and account included, with no way back but a backup:\n    pnpm selfhost --remove --host ${host} --prefix ${prefix} --confirm ${prefix}`,
+    );
+    process.exit(0);
+  }
+  if (removal.left.length > 0)
+    fail(
+      `these are still there; run the same command again:\n  ${removal.left.join("\n  ")}`,
+    );
+  step("Removed");
+  say(
+    `  ${prefix}'s Workers, domains and resources are gone. The secrets folder's files for it are yours to delete once nothing needs what they open; the container images stay, shared by the account's instances.`,
+  );
+  process.exit(0);
+}
 const env = flags.env as SecretsEnv;
 if (!["prod", "staging"].includes(env)) fail("--env is prod or staging.");
 const plan = flags.plan;
@@ -771,20 +844,7 @@ for (const w of WORKERS) {
 if (problems.length > 0)
   fail(`this deploy would be missing:\n  ${problems.join("\n  ")}`);
 const instance: Instance = {
-  gateway: `${prefix}-gateway`,
-  web: workerName("web"),
   host,
-  vars: {},
-  withWeb: true,
-  resources: {
-    d1: [],
-    r2: [],
-    queues: { producers: [], consumers: [] },
-    containers: [],
-    services: [],
-    ratelimits: [],
-    secrets: [],
-  },
   workers,
 };
 const instanceDir = join(
@@ -975,8 +1035,42 @@ if (confirmedNow.confirmed.length > 0) {
   );
 }
 // That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
-// Durable Objects still on the earlier code answer beside the new. Only versions that read each
-// other's seals and wire keep that window from failing requests.
+// Durable Objects still on the earlier code answer beside the new. A busy object is the last to go,
+// so the deploy asks the busiest ones, the organizations' Tenants, which code they run, through web
+// (serving.ts waitForObjects), and waits until they run this commit. Only versions that read each
+// other's seals and wire keep the rest of that window from failing requests.
+step("Busy objects on this version");
+const directoryDb = prod.repo.d1.find((d) => d.binding === "directory");
+if (directoryDb === undefined) fail("repo declares no directory database");
+const orgTenants = orgTenantsOf(
+  await mustJson<unknown>([
+    "d1",
+    "query",
+    d1Ids[rn(directoryDb.name)]!,
+    "--sql",
+    ORG_TENANTS_SQL,
+  ]),
+);
+if (orgTenants.length === 0) say("  no organization yet: nothing to wait for");
+else {
+  say(
+    `  waiting until web and ${orgTenants.length} organization Tenant${orgTenants.length === 1 ? "" : "s"} run ${commit} (at most 10 minutes)`,
+  );
+  const behindNow = await waitForObjects({
+    host,
+    tag: commit,
+    tenants: orgTenants,
+    say,
+  });
+  if (behindNow.length > 0)
+    fail(
+      [
+        `every Worker serves ${commit}, but after 10 minutes these objects still answer on earlier code:`,
+        ...behindNow.map((p) => `  ${p}`),
+        "Requests to them can fail on routes only this commit has. Check the repo Worker's logs; running the same command again deploys and waits again.",
+      ].join("\n"),
+    );
+}
 say(
   "  (for some minutes, the earlier code may still answer some requests beside it)",
 );

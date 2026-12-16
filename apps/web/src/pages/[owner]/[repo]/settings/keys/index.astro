@@ -46,7 +46,7 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
                 <div class="set-row-main key-row">
                   <p class="key-ask-h">{a.agent === undefined ? "An agent that’s gone" : <a href={agentPath(a.agent)}>{a.agent}</a>} asks for <code>{a.name}</code></p>
                   {a.why !== "" && <p class="key-about">“{a.why}”</p>}
-                  <p class="key-meta">For {a.place.hosts.map((h, i) => <>{i > 0 && ", "}<code>{h}</code></>)}{a.usual !== null && !a.usualHosts && <> <span class="key-ask-off"><Icon name="alert" /> Not {a.usual.service}’s address</span></>} · <Time at={a.askedAt} /></p>
+                  <p class="key-meta">For {a.place.hosts.map((h, i) => <>{i > 0 && ", "}<code>{h}</code></>)}{a.usual !== null && !a.usualHosts && <> <span class="key-ask-off"><Icon name="alert" />Not {a.usual.service}’s address</span></>} · <Time at={a.askedAt} /></p>
                 </div>
                 <div class="set-row-side"><Button size="sm" href={`${here}/asks/${String(a.id)}`} aria-label={`Answer ${a.agent ?? "the agent"}’s ask for ${a.name}`}>Answer…</Button></div>
               </li>
@@ -65,8 +65,9 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
                   <p class="key-name"><a href={`${here}/${String(k.number)}`}>{k.name}</a></p>
                   {k.about !== "" && <p class="key-about">{k.about}</p>}
                   <p class="key-meta">{k.hosts.join(", ")} · {k.lastUsedAt === null ? <span class="key-unused">Never used</span> : <>Used <Time at={k.lastUsedAt} /></>}</p>
-                  {k.userCount === 0 ? <p class="key-meta">No agent may use it yet.</p> : (
-                    <ul class="key-who" aria-label={`Agents that may use ${k.name}`}>
+                  {k.userCount === 0 && !k.workflows ? <p class="key-meta">Nothing may use it yet.</p> : (
+                    <ul class="key-who" aria-label={`What may use ${k.name}`}>
+                      {k.workflows && <li><Icon name="play" /> Workflows</li>}
                       {k.users.map((u) => <li>{u.login === undefined ? "An agent that’s gone" : <Who name={u.login} kind="Bot" link={false} />}</li>)}
                       {k.userCount > k.users.length && <li>and {k.userCount - k.users.length} more</li>}
                     </ul>
@@ -84,7 +85,7 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
 <style>
   .key-unused { color: var(--fg-default); font-weight: 600; }
   .key-ask-h { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-  .key-ask-off { color: var(--fg-attention); font-weight: 600; white-space: nowrap; }
-  .key-ask-off .octicon { vertical-align: text-bottom; }
+  .key-ask-off { margin-inline-start: 0.25em; color: var(--fg-attention); font-weight: 600; white-space: nowrap; }
+  .key-ask-off .octicon { margin-inline-end: 0.25em; vertical-align: -0.125em; }
   .key-row { gap: var(--space-1); }
 </style>

@@ -30,6 +30,7 @@
     "./grant": "./src/grant.ts",
     "./end-day": "./src/end-day.ts",
     "./key-names": "./src/key-names.ts",
+    "./agent-size": "./src/agent-size.ts",
     "./known-keys": "./src/known-keys.ts",
     "./key-place": "./src/key-place.ts",
     "./claims-sign": "./src/claims-sign.ts",
@@ -37,10 +38,12 @@
     "./ratelimit": "./src/ratelimit.ts",
     "./inbound": "./src/inbound.ts",
     "./versions": "./src/versions.ts",
+    "./code-version": "./src/code-version.ts",
     "./view-query": "./src/view-query.ts",
     "./presign": "./src/presign.ts",
     "./pitr": "./src/pitr.ts",
     "./record-page": "./src/record-page.ts",
+    "./assumption": "./src/assumption.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },

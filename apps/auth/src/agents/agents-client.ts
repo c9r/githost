@@ -32,13 +32,13 @@ async function getTree(
   return response.json<Agents.Tree>();
 }
 
-/** `GET /grant`: the agent's grant and its version. */
+/** `GET /grant`: the agent's grant and its version, and what it covers (AgentsOps.coverOf). */
 async function getGrant(
   access: Client.AccountAccess,
   ref: Account.Ref,
-): Promise<Agents.GrantView> {
+): Promise<Agents.GrantAnswer> {
   const response = await Client.callAccount(access, ref, "GET", "/grant", null);
-  return response.json<Agents.GrantView>();
+  return response.json<Agents.GrantAnswer>();
 }
 
 /** `PUT /grant`: set the agent's grant, wider or narrower, on the version read (409 `grant-changed`); answers once its home Tenant has the new version. */

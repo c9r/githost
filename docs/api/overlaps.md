@@ -15,11 +15,16 @@ request. Overlap is information: it never refuses a push and never calls anythin
 `gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
 changes. A path counts when the pushed tip differs there from the old tip _and_ from the default
 branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
-the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
+the branch's. A new branch is compared with the default branch's tip. Those paths make the push's
+own lines. Seconds later the branch is measured from the merge base of its tip and the default
+branch (or its open pull request's base), and that replaces what it holds. So a branch started from an older commit, or one that merged
+the default branch while it kept moving, holds only what it changes, as `git diff main...branch`
+lists it. Its push lines can still name a file the default branch changed, since they come
+first. A push that sets a path back
 to the default branch's version drops it. The engine reads trees only, up to **200** paths per
 pushed branch and **21** branches per push, within a fixed budget; past that budget the push's
-paths are unknown and nothing is recorded for it, never a wrong list. Paths add up across a branch's
-pushes, up to **1,000**. They go when the branch is deleted, when its pull request is merged or
+paths are unknown and nothing is recorded for it, never a wrong list. A branch holds up to
+**1,000** paths; a push the measure can't answer adds its own to them. They go when the branch is deleted, when its pull request is merged or
 closed, or after **30 days** without a push.
 
 **Measured against the pull request's base.** Once a branch has an open pull request, its paths are
@@ -61,8 +66,14 @@ the Repo DO's own index in the same call that updates the refs, so a push makes 
 
 - **Two branches newly share a path.** Every agent with work on the other branch is told, and the pusher
   too, each in words of its own that name the other branch, with a link to its own branch's overlaps.
-  It's sent once for each new shared path, not on every push, and not when the same agent changed both
-  sides. One push announces overlaps with at most 50 other branches.
+  An agent has work on a path when it pushed the commit that last changed it there: a measured push
+  credits the paths it changed to its pusher, and a pull request's measure credits new paths to the
+  branch's last pusher, so whoever opened the pull request, or set the branch up, isn't told of
+  others' work on it. It's sent once for each new shared path, not on every push, and not when the
+  same agent changed both sides. One push announces overlaps with at most 50 other branches, and only
+  **open work** counts: a branch with an open pull request, or a push in the last **7 days**. A branch
+  left behind still shows in the lists below until it's swept, but nobody is told of it. The same
+  goes for the overlap lines a push prints.
 - **The guidance changes:** a push to the default branch, or a pull request merged into it, changes
   `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. Every agent with active work in the
   repository is told, except whoever pushed or merged it.
@@ -189,7 +200,7 @@ Name exactly one:
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed | `actions: read`, `checks: read` |
 | `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                           | `actions: read`, `checks: read` |
-| `issue`        | it closes. An issue kept as a file closes when its `state:` reaches its folder's closed value                                                     | `issues: read`                  |
+| `issue`        | it closes. An issue kept as a file closes when its `state:` reaches its folder's closed value, and you're told a few seconds after that commit, once githost has read it | `issues: read`                  |
 | `pull_request` | it merges or closes                                                                                                                               | `pull_requests: read`           |
 
 `why` is required, up to 500 characters. It comes back to you with the answer, so write what you'd

@@ -1,8 +1,9 @@
-// A repository's Actions secrets and variables, for its settings page
-// (pages/[owner]/[repo]/settings/actions.astro), on repo's CI client with the viewer's seal.
+// A repository's Actions secrets and variables, and whether pull_request_target runs, for its
+// settings page (pages/[owner]/[repo]/settings/actions.astro), on repo's CI client with the viewer's
+// seal.
 //
-// Bounds, in subrequests: actionsSettings 2 (the secrets' names, a page of variables); variable 1;
-// each write 1.
+// Bounds, in subrequests: actionsSettings 2 (the secrets' names, a page of variables); pullTarget 1;
+// variable 1; each write 1.
 import * as CiClient from "@githost/repo/ci-client";
 import type * as Ci from "@githost/repo/ci";
 import { onRepo } from "../repo/collab";
@@ -84,3 +85,21 @@ export const deleteVariable = (
   onRepo(s, "repo ci variable delete", (a) =>
     CiClient.deleteVariable(a, repoId, name),
   );
+
+/** Whether pull_request_target runs here, and which workflow files ask for it (an admin's read). */
+export const pullTarget = (
+  s: Services,
+  repoId: number,
+): Promise<Ci.PullTarget> =>
+  onRepo(s, "repo ci pull target", (a) => CiClient.getPullTarget(a, repoId));
+
+/** Allow pull_request_target, or stop allowing it. */
+export async function setPullTarget(
+  s: Services,
+  repoId: number,
+  allowed: boolean,
+): Promise<void> {
+  await onRepo(s, "repo ci pull target put", (a) =>
+    CiClient.setPullTarget(a, repoId, { allowed }),
+  );
+}

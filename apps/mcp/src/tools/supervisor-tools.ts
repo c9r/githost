@@ -9,6 +9,11 @@
 //
 // start_agent with a `grant` makes the agent first, at its owner's Account (S(mcp, agents)): the
 // maker's own Account holds the new one to its grant and budget before it exists.
+import {
+  AGENT_SIZES,
+  agentSizesSaid,
+  isAgentSize,
+} from "@githost/lib/agent-size";
 import type * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
@@ -36,6 +41,19 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
+
+/** Dollars as set or given: to the cent, or as much finer as they were ($0.097, never "$0.10"). */
+const asSet = (usd: number): string => {
+  const micros = Math.max(0, Math.round(usd * 1e6));
+  return micros % 10_000 === 0
+    ? "$" + (micros / 1e6).toFixed(2)
+    : "$" + (micros / 1e6).toFixed(6).replace(/0+$/, "");
+};
+
+/** What's left, rounded down to the cent: the words never claim more than is there. */
+const down = (usd: number): string =>
+  "$" +
+  (Math.floor(Math.max(0, Math.round(usd * 1e6)) / 10_000) / 100).toFixed(2);
 
 const WRITE_ONCE = {
   readOnlyHint: false,
@@ -541,6 +559,13 @@ const startAgent: Tool = {
         description:
           "true: start it fresh from its record rather than resume its last conversation.",
       },
+      size: {
+        enum: AGENT_SIZES,
+        description:
+          "In githost's own container, how big it is from this start on: " +
+          agentSizesSaid() +
+          ". Left out, it keeps the size it has; a new agent gets the smallest. Ask for more only for work that needs it, such as building a large project.",
+      },
     },
     ["agent"],
   ),
@@ -562,6 +587,9 @@ const startAgent: Tool = {
     const runner = str(a, "runner") ?? null;
     if (a.fresh !== undefined && typeof a.fresh !== "boolean")
       return badArguments("fresh is true or false");
+    const size = a.size;
+    if (size !== undefined && !isAgentSize(size))
+      return badArguments("size is one of " + agentSizesSaid());
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
@@ -582,6 +610,7 @@ const startAgent: Tool = {
             repos,
             fresh: false,
             resume: a.fresh !== true,
+            ...(size === undefined ? {} : { size }),
           },
         ),
       );
@@ -673,7 +702,7 @@ const stopAgent: Tool = {
   name: "stop_agent",
   title: "Stop an agent",
   description:
-    "Stop an agent, saying why: from its next request it can only read, and save its work to an ended branch, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again. With `agents: write` on an organization you may stop any of its agents not above you; one outside your tree, whoever is above it may start again.",
+    "Stop an agent, saying why: from its next request it can only read, and save its work to an ended branch in a repository it can write to, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again. With `agents: write` on an organization you may stop any of its agents not above you; one outside your tree, whoever is above it may start again.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1009,7 +1038,7 @@ const fund: Tool = {
       "Funded " +
         report.login +
         (typeof headroom === "number"
-          ? ": $" + headroom.toFixed(2) + " to spend"
+          ? ": " + down(headroom) + " to spend"
           : "") +
         (funded.resumed ? "; it goes on." : "."),
     );
@@ -1074,11 +1103,7 @@ const setBudget: Tool = {
       return toolResult(
         false,
         { agent: report.login, set: true, ...view, resumed: funded.resumed },
-        "Set " +
-          report.login +
-          "'s budget to $" +
-          (amount / 1e6).toFixed(2) +
-          ".",
+        "Set " + report.login + "'s budget to " + asSet(amount / 1e6) + ".",
       );
     }
     const answer = await ctx.call("auth", (token) =>
@@ -1098,8 +1123,8 @@ const setBudget: Tool = {
         true,
         { agent: report.login, set: false, ...view },
         report.login +
-          "'s budget changed since you read it, so nothing was set. It's $" +
-          now.toFixed(2) +
+          "'s budget changed since you read it, so nothing was set. It's " +
+          asSet(now) +
           " now: set it again from that.",
       );
     const headroom = view.headroom_usd;
@@ -1115,16 +1140,16 @@ const setBudget: Tool = {
       },
       "Set " +
         report.login +
-        "'s budget to $" +
-        now.toFixed(2) +
+        "'s budget to " +
+        asSet(now) +
         (answer.floor
           ? ", what it had already spent and handed on, so it stops until it's raised"
           : typeof headroom === "number"
-            ? ": $" + headroom.toFixed(2) + " left"
+            ? ": " + down(headroom) + " left"
             : "") +
         (answer.back > 0
-          ? "; $" +
-            (answer.back / 1e6).toFixed(2) +
+          ? "; " +
+            asSet(answer.back / 1e6) +
             " goes back to the agent that made it"
           : "") +
         (answer.resumed ? "; it goes on." : "."),

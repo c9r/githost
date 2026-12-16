@@ -25,6 +25,8 @@ const ORG_AGENT = 2 ** 40 + 4403;
 const NARROW = 2 ** 40 + 4404;
 const LISTED = 2 ** 40 + 4405;
 const LISTED_CHILD = 2 ** 40 + 4406;
+const ORG_LEAD = 2 ** 40 + 4407;
+const ORG_WORKER = 2 ** 40 + 4408;
 
 const WHOLE: Reach.AgentGrant = {
   scopes: { contents: "write", administration: "write" },
@@ -270,7 +272,7 @@ describe("an agent that makes a repository", () => {
     });
     await addAgent(AGENT, PERSON, null);
     await addAgent(CHILD, PERSON, WHOLE);
-    await addAgent(ORG_AGENT, ORG, null);
+    await addAgent(ORG_AGENT, ORG, WHOLE);
   });
 
   it.each(["private", "public"])(
@@ -505,6 +507,31 @@ describe("an agent that makes a repository", () => {
       },
     );
     expect(JSON.parse(lists)).toMatchObject({ repos: [999_998] });
+  });
+
+  it("in its organization, holds what its grant gives on what it makes, and so does the agent above it", async () => {
+    // pd-tryall's case: an organization's agent another agent started, whose grants write. Its
+    // grant is its role there (no collaborator role, no base): write, theirs alike.
+    const WRITES: Reach.AgentGrant = {
+      scopes: { contents: "write" },
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: true,
+    };
+    await addAgent(ORG_LEAD, ORG, WRITES);
+    await addAgent(ORG_WORKER, ORG, WRITES);
+    const lead = agent(ORG_LEAD, ORG, [PERSON]);
+    const worker = agent(ORG_WORKER, ORG, [ORG_LEAD, PERSON]);
+    const made = await make(worker, "/repos", {
+      owner: { id: ORG },
+      name: "worker-scratch",
+      visibility: "private",
+    });
+    expect(made.status).toBe(201);
+    expect(await roleOn(made.repoId, worker)).toBe("write");
+    expect(await roleOn(made.repoId, lead)).toBe("write");
   });
 
   it("reads a grant from before makesRepos as what it could do then", () => {

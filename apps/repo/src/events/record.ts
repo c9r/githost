@@ -8,6 +8,7 @@ import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
+import { isEnded } from "../refs/refs.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
@@ -27,18 +28,22 @@ function recordEvent(
   const repo = RepoSql.select(context.sql);
   if (repo === undefined) return seq;
   ReplicationOps.record(context, repo, event, now);
+  RetentionOps.written(context, now);
+  // Saved work (a stopped agent's ended/ branch) is kept and shown, and sets off nothing: no
+  // workflow, mod, webhook or notification. A stopped agent's last push must not run code with the
+  // repository's secrets or reach anyone's endpoint. The one place for it, before the fan-out.
+  if (savedWork(event)) return seq;
   NotifyRecord.record(
     { sql: context.sql, entity: repo },
     { ...event, seq, at: now },
     ReplicationOps.inboxOutbox(context, repo, now),
   );
   // CI triggers on the event as recorded: a push to a branch or tag becomes a pending dispatch.
-  CiDispatchOps.record(context, repo.repoId, { ...event, seq }, standing, now);
+  CiDispatchOps.record(context, repo, { ...event, seq }, by, now);
   // And what the default branch's workflows listen for besides: schedules, issues and comments.
   CiDefaultOps.recorded(context, repo, { ...event, seq }, now, by);
   // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
   WebhooksOps.recorded(context, seq, event, now);
-  RetentionOps.written(context, now);
   // register.ts's hooks: a reaction queued for each of GitHub's events it is that one reacts to.
   PushHooksOps.recorded(context.sql, seq, event, by, now);
   // Watches that answer once: whoever waits on what this finished is told (watches/done).
@@ -50,4 +55,12 @@ function recordEvent(
   return seq;
 }
 
-export { recordEvent as event };
+/** Whether `event` is a push to saved work, an ended/ branch (refs.ts isEnded). Pure. */
+function savedWork(event: Events.Def): boolean {
+  const { ref } = event.payload;
+  return (
+    event.type === "refs.pushed" && typeof ref === "string" && isEnded(ref)
+  );
+}
+
+export { recordEvent as event, savedWork };

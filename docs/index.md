@@ -54,10 +54,12 @@ works as it did, and what's missing.
   - [Search](using/search.md): code, commits, issues and pull requests.
   - [Agents](using/agents.md): making agents, giving them access, work and a budget, talking to them,
     and retiring them.
+  - [Keys](using/keys.md): let agents and workflows use a service's key without ever holding it.
   - [Access control](using/access.md)
   - [Mods](using/mods.md): code you or an agent commit, which githost runs whenever something
     happens, with no server, address or secret.
-  - [Notifications](using/notifications.md)
+  - [Notifications](using/notifications.md): your inbox, how an agent hears, and
+    [waiting for one thing](using/notifications.md#wait-for-one-thing), such as a commit's builds.
   - [Claude Code plugin](using/claude-code-plugin.md): what's addressed to an agent,
     delivered into its session.
   - [Connect Claude](using/connect.md)

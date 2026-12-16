@@ -63,8 +63,10 @@ mod ranged;
 mod record;
 mod config;
 mod mirror;
+mod push;
 mod reclaim;
 mod reaches;
+mod cover;
 mod logzip;
 mod jobs;
 #[cfg(test)]
@@ -172,8 +174,10 @@ fn with_grants(cfg: &Cfg, grants: HashMap<String, String>) -> Cfg {
 /// and write, not per call: a large pack over a slow egress moves the whole time and finishes.
 #[cfg(not(test))]
 const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+/// In tests, long enough that a small, busy machine running the whole workspace never stalls a
+/// healthy call this long, and short enough that the tests of a stalled one stay quick.
 #[cfg(test)]
-const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(2);
+const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(5);
 const EGRESS_CONNECT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The agent every call to the gateway goes through (EGRESS_STALL, EGRESS_CONNECT).
@@ -726,7 +730,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
 fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnOnce() -> (u16, serde_json::Value) + Send + 'static> {
     let err = |e: Box<dyn std::error::Error + Send + Sync>| (500, serde_json::json!({"error": e.to_string()}));
     let kind = match action {
-        "scan" | "rewrite" | "repack" | "check" | "reaches" => action.to_owned(),
+        "scan" | "rewrite" | "repack" | "check" | "reaches" | "mirror" | "cover" => action.to_owned(),
         _ => return None,
     };
     let (cfg, repo) = (cfg.clone(), repo.to_owned());
@@ -734,6 +738,10 @@ fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnO
         "scan" => reclaim::scan(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
         "check" => reclaim::check(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
         "reaches" => reaches::reaches(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
+        "cover" => cover::cover(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
+        // The mirror's push (push.rs): its own status inside the answer, so the job's status
+        // is the call's.
+        "mirror" => push::job(&cfg, &repo, &body).map(|v| (v["status"].as_u64().unwrap_or(200) as u16, v)).unwrap_or_else(err),
         // The rewrite's own job, waited for whatever it takes (`wait`): this thread is the caller.
         "rewrite" => match reclaim::rewrite(&cfg, &repo, &body) {
             Ok(Some(v)) => (200, v),
@@ -742,6 +750,11 @@ fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnO
         },
         _ => repack(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
     })
+}
+
+/// A clone's cover's key (cover.rs): a pack key whose name starts `cover-`.
+pub(crate) fn valid_cover_key(key: &str, repo: &str) -> bool {
+    valid_key(key, repo) && key[repo.len() + 1..].starts_with("cover-")
 }
 
 /// Pack keys look like `<repo>/<name>.pack`, with a URL- and path-safe name.
@@ -2045,6 +2058,12 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let tc = std::time::Instant::now();
             let found = references(idx_path, data_path)?;
             commits = found.commits;
+            // githost's own tokens (leaked.rs): one refuses the whole push, and the refusal
+            // path below deletes what was staged. The Repo has them revoked and says where they are.
+            if !found.tokens.is_empty() && let Some(n) = new.as_ref() {
+                let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+                return Err(Box::new(leaked::TokensFound { found: found.tokens.found(n, &ids)?, more: found.tokens.more }));
+            }
             (sessions, sessions_truncated) = (found.sessions, found.sessions_truncated);
             sessions_ignored = found.sessions_ignored;
             // Existence is answered by the pack indexes themselves (binary search), not through
@@ -3109,7 +3128,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let protect = all.iter().filter(|(_, o, n)| !zero(o) && !zero(n)).take(protect::MAX_REFS).cloned().collect();
     let head_ref = head.as_ref().map(|(n, t)| (n.as_str(), *t));
     let grant = grant_spec.map(|spec| (spec, pathgrant::wants(&all, head_ref)));
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new() }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new(), stored: false }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)
@@ -3311,6 +3330,8 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
 /// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
 fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, req: tiny_http::Request) {
+    // Timed from here, after the view's fill (logged by ensure_packs when it cost anything).
+    let timer = std::time::Instant::now();
     let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
     // A request git's own server refuses gets its `ERR` line, which git prints as
     // "remote error: <msg>".
@@ -3495,10 +3516,16 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         .and_then(|()| Ok(out.flush()?))
         .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
         .and_then(|()| Ok(out.flush()?));
+    // One line a pack, sent or not: a clone that stalls is otherwise silent until it fails
+    // (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at all).
+    let (wants, common) = (spec.wants.len(), spec.common.len());
     match sent {
-        Ok(()) => Chunked::end(out, true),
+        Ok(()) => {
+            eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}", timer.elapsed());
+            Chunked::end(out, true);
+        }
         Err(e) => {
-            eprintln!("engine: upload-pack {repo}: {e}");
+            eprintln!("engine: upload-pack {repo}: {e} ({wants} wants, {common} common, after {:?})", timer.elapsed());
             Chunked::end(out, false);
         }
     }
@@ -4172,29 +4199,36 @@ pub(crate) mod upload_tests {
     /// A request the gateway got: method, path and body.
     pub(crate) type Call = (String, String, Vec<u8>);
 
-    /// A gateway that answers the upload protocol and records each request.
+    /// A gateway that answers the upload protocol and records each request, each on its own thread
+    /// as the real gateway serves them. Answered one at a time, ten clients streaming at once would
+    /// wait on each other, and on a small, busy machine past EGRESS_STALL.
     pub(crate) fn gateway() -> (String, Arc<Mutex<Vec<Call>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
-            for mut req in server.incoming_requests() {
-                let mut body = Vec::new();
-                req.as_reader().read_to_end(&mut body).unwrap();
-                let (method, path) = (req.method().to_string(), req.url().to_owned());
-                let answer = if path.ends_with("/uploads") {
-                    r#"{"uploadId":"u1"}"#.to_owned()
-                } else if method == "PUT" && path.contains("/uploads/") {
-                    format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
-                } else {
-                    "{}".to_owned()
-                };
-                log.lock().unwrap().push((method, path, body));
-                req.respond(tiny_http::Response::from_string(answer)).ok();
+            for req in server.incoming_requests() {
+                let log = log.clone();
+                std::thread::spawn(move || answer(req, &log));
             }
         });
         (url, seen)
+    }
+
+    fn answer(mut req: tiny_http::Request, log: &Mutex<Vec<Call>>) {
+        let mut body = Vec::new();
+        req.as_reader().read_to_end(&mut body).unwrap();
+        let (method, path) = (req.method().to_string(), req.url().to_owned());
+        let answer = if path.ends_with("/uploads") {
+            r#"{"uploadId":"u1"}"#.to_owned()
+        } else if method == "PUT" && path.contains("/uploads/") {
+            format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
+        } else {
+            "{}".to_owned()
+        };
+        log.lock().unwrap().push((method, path, body));
+        req.respond(tiny_http::Response::from_string(answer)).ok();
     }
 
     pub(crate) fn cfg(gateway: &str) -> Cfg {
@@ -4233,7 +4267,7 @@ pub(crate) mod upload_tests {
         assert!(put.is_err(), "the put fails");
         let get = super::internal_get(&cfg, &format!("{url}/internal/packs/r1/k.pack"), "r1/k.pack").call();
         assert!(get.is_err(), "the get fails");
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "within the stall timeout: {:?}", started.elapsed());
+        assert!(started.elapsed() < super::EGRESS_STALL * 6, "within a few stall timeouts: {:?}", started.elapsed());
     }
 
     #[test]

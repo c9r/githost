@@ -40,6 +40,11 @@ interface ActorRef {
   readonly kind: "User" | "Bot";
   /** An agent's owner; null for a person, and for an agent whose owner its sender didn't know. */
   readonly ownerId: number | null;
+  /**
+   * Who answered for an agent that sent a message, as its credential said then (its creator first):
+   * they may ask whether it was read. Absent for anyone else's line.
+   */
+  readonly above?: readonly number[];
 }
 
 type SubjectType =
@@ -674,10 +679,22 @@ interface MessageAnswer {
   readonly to?: StandIn;
 }
 
+/**
+ * `GET /messages/:messageId`, asked by its sender, this Inbox's owner, or whoever answers for either:
+ * when it was sent, and when it was read, which for an agent is when its session took it in
+ * (ack_delivery). Null until then. Absent where a person read it and the message isn't from one of
+ * their own agents: when a person reads is theirs.
+ */
+interface MessageState {
+  readonly messageId: string;
+  readonly sentAt: number;
+  readonly readAt?: number | null;
+}
+
 /** Who sends a message, as their credential says. */
 type Sender = Pick<
   ClaimsPrincipal,
-  "kind" | "id" | "login" | "owner" | "chain"
+  "kind" | "id" | "login" | "owner" | "chain" | "session"
 >;
 
 /** `POST /forwarded/deliveries`: what was addressed to a retired agent, for who stands in for it. */
@@ -706,6 +723,7 @@ export type {
   MarkAnswer,
   MessageBody,
   MessageAnswer,
+  MessageState,
   Sender,
   ForwardedDeliveries,
   ForwardedMessage,

@@ -163,12 +163,14 @@ which end in a `githost_session` cookie, good for 7 days. A person sees and unli
 sign-ins under **Settings → Sign-in**. The API around them:
 
 - `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
-  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans"}`: what the
+  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans", "version"}`: what the
   instance calls itself, who may join (never the domain list), the enabled providers, whether the
   first-admin claim is still open, and its plans as the public front page shows them: `null` unless
   the operator configured `PLANS`, else `[{"id", "label", "price", "description", "limits":
   {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
-  unlimited; Stripe ids never appear). Limited per address like any anonymous call.
+  unlimited; Stripe ids never appear). Then `"version"`: the commit the instance was deployed from,
+  its first 12 hex digits as the deploy tagged the upload, or `null` where no deploy tagged it.
+  Limited per address like any anonymous call.
 - `GET /api/admin/signin` (admin) → `{"name", "join", "domains", "verifiedEmail", "claimed",
   "invites": [{"email", "invitedBy", "createdAt", "usedBy", "usedAt"}], "providers"}`.
 - `PUT /api/admin/signin` (admin) `{"join", "domains"?: [...], "verifiedEmail"?: bool}`: the
@@ -238,6 +240,11 @@ permission is missing and who can give it, and `X-Accepted-GitHub-Permissions: w
 change too large for githost to read whole is refused the same way, since it can't tell. A person's
 role, a session and a full-access token are unchanged. A CI job's `GITHUB_TOKEN` can't change these
 at all, whatever its `permissions`.
+
+`.githost/config` is the repository's policy (it switches the [built-in rules](../using/hooks.md)
+that judge pushes on and off), so changing it takes **`administration: write`** on a token or an
+agent's grant, as editing a ruleset does on GitHub, refused the same way with
+`X-Accepted-GitHub-Permissions: administration=write`.
 
 **A token never sees less than a visitor with none.** On a public repository the token isn't
 granted, or where it lacks the permission, it reads exactly what a signed-out visitor reads, over

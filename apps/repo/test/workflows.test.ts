@@ -24,6 +24,7 @@ import { WEBHOOK_EVENTS } from "@githost/github-shapes/webhooks";
 import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import type { Sub } from "@githost/lib/claims";
+import * as OverlapSql from "../src/overlap/overlap-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
@@ -44,6 +45,7 @@ import * as PushHooksStart from "../src/pushhooks/pushhooks-start.ts";
 import * as Inbound from "@githost/lib/inbound";
 import type { Landing, Listing } from "../src/pushhooks/pushhooks.ts";
 import * as PushHooksWrite from "../src/pushhooks/pushhooks-write.ts";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
@@ -61,6 +63,8 @@ const STRANGER = 22;
 const WRITER = 33;
 const ADMIN = 44;
 const FIXER = 55;
+const HELPER = 66;
+const OUTSIDE = 77;
 
 const PEOPLE: ReadonlyMap<number, Account> = new Map([
   [OWNER, { id: OWNER, login: "octo", type: "Organization" }],
@@ -68,6 +72,8 @@ const PEOPLE: ReadonlyMap<number, Account> = new Map([
   [WRITER, { id: WRITER, login: "wren", type: "User" }],
   [ADMIN, { id: ADMIN, login: "ada", type: "User" }],
   [FIXER, { id: FIXER, login: "octo/fixer", type: "Bot" }],
+  [HELPER, { id: HELPER, login: "octo/helper", type: "Bot" }],
+  [OUTSIDE, { id: OUTSIDE, login: "ines/bot", type: "Bot" }],
 ]);
 
 const OLD = "1".repeat(40);
@@ -239,6 +245,7 @@ async function inWorld<T>(
                 refs: [],
                 paths: [],
                 countsAs: null,
+                cappedBy: null,
                 grantVersion: 0,
                 grant: null,
                 teams: [],
@@ -1093,7 +1100,11 @@ const HAPPENINGS: readonly (readonly [
       "thread_resolved",
       "thread_unresolved",
     ]),
-    ...each("releases", "release", WEBHOOK_EVENTS.release),
+    // Publishing is `published` and `released` (or `prereleased`); an edit may unpublish.
+    ...each("releases", "release", ["created", "edited", "deleted"]),
+    ["releases.published", "release", { was: { prerelease: false } }],
+    ["releases.published", "release", { was: { prerelease: true } }],
+    ["releases.edited", "release", { unpublished: true }],
     ...each("repo", "repo", ["created", "deleted", "transferred", "edited"]),
     ["repo.edited", "repo", { renamedFrom: "old" }],
     [
@@ -1202,6 +1213,7 @@ describe("a file registered before `push` was the webhook's", () => {
                   paths: null,
                   content: false,
                   partial: false,
+                  work: false,
                   catches: false,
                   from: null,
                 },
@@ -1214,6 +1226,7 @@ describe("a file registered before `push` was the webhook's", () => {
                   paths: null,
                   content: false,
                   partial: false,
+                  work: false,
                   catches: false,
                   from: null,
                 },
@@ -1763,6 +1776,565 @@ describe("a hook that starts an agent", () => {
       expect(runs(w).find((r) => r.hook === "fix")?.message).toBe(
         "didn't start octo/nobody: there's no such agent",
       );
+    });
+  });
+});
+
+describe("a hook that starts the agent the event names", () => {
+  interface Starts {
+    start(ask: { goal?: number; message: string; agent?: string }): void;
+  }
+  interface Labeled {
+    readonly label?: { readonly name: string };
+    readonly issue: { readonly number: number };
+  }
+  /** "Assign an agent and move the card to doing." */
+  const onDoing =
+    (agent?: string): Register =>
+    (on) => {
+      on(
+        "issues.labeled",
+        { start: { assignee: "octo/*" } },
+        function go($: Starts, e: Labeled) {
+          if (e.label?.name === "doing")
+            $.start({
+              goal: e.issue.number,
+              message: "It's yours: go.",
+              ...(agent === undefined ? {} : { agent }),
+            });
+        },
+      );
+    };
+  const starting = async (w: World): Promise<void> => {
+    for (const m of take<PushHooksStart.StartMessage>(w, "pushhooks/start"))
+      await PushHooksStart.receiveStart(w.access, m);
+  };
+  /** An issue `by` assigned to `assignees`, then labeled doing by wren. */
+  const assigned = (
+    w: World,
+    by: Issues.Acting,
+    assignees: readonly number[],
+  ): number => {
+    const now = Date.now();
+    const { number } = IssuesOps.openIssue(
+      w.access,
+      acting(WRITER),
+      { create: { title: "Do it" }, mentions: [] },
+      now,
+    );
+    IssuesOps.editIssue(
+      w.access,
+      by,
+      { number, patch: { assignees: [...assignees] }, mentions: [] },
+      now,
+    );
+    return number;
+  };
+  const doing = (w: World, number: number): void => {
+    IssuesOps.editIssue(
+      w.access,
+      acting(WRITER),
+      { number, patch: { labels: ["doing"] }, mentions: [] },
+      Date.now(),
+    );
+  };
+  /** What the run says after the start is planned and picked, and what went to auth. */
+  const outcome = async (
+    register: Register,
+    arrange: (w: World) => void,
+  ): Promise<{
+    readonly message: string | null | undefined;
+    readonly sent: readonly Inbound.ModStartMessage[];
+  }> =>
+    inWorld(register, async (w) => {
+      await land(w, register);
+      arrange(w);
+      await react(w);
+      await starting(w);
+      return {
+        message: runs(w).find((r) => r.hook === "go")?.message,
+        sent: w.sent,
+      };
+    });
+
+  it("starts the one agent a writer assigned, saying who chose it, and records auth's answer as that agent's", async () => {
+    await inWorld(onDoing(), async (w) => {
+      await land(w, onDoing());
+      doing(w, assigned(w, acting(WRITER), [FIXER, WRITER, OUTSIDE]));
+      await react(w);
+      await starting(w);
+      const [sent] = w.sent;
+      expect(sent).toMatchObject({
+        agentId: FIXER,
+        picker: { id: WRITER, kind: "user", login: "wren" },
+        goal: 1,
+        message: "It's yours: go.",
+      });
+      expect(Inbound.isModStartMessage(sent)).toBe(true);
+      PushHooksStart.answerStart(
+        w.access.context,
+        { key: sent?.key ?? "", session: "s1", why: null },
+        Date.now(),
+      );
+      expect(runs(w).find((r) => r.hook === "go")?.message).toBe(
+        "started octo/fixer",
+      );
+    });
+  });
+
+  it("refuses, saying why, when the assignment isn't a writer's other than the agent's own", async () => {
+    const cases: [string, (w: World) => void][] = [
+      [
+        "didn't start an agent: no agent matching octo/* is assigned to #1",
+        (w) => doing(w, assigned(w, acting(WRITER), [WRITER, OUTSIDE])),
+      ],
+      [
+        // Triage may assign; it can't push, so it doesn't pick what a mod starts.
+        "didn't start an agent: octo/fixer was assigned by sam, who can't push here, and only someone who can picks the agent a mod starts",
+        (w) =>
+          doing(w, assigned(w, withRole(acting(STRANGER), "triage"), [FIXER])),
+      ],
+      [
+        "didn't start an agent: octo/fixer was assigned by sam, who can't push here, and only someone who can picks the agent a mod starts",
+        (w) =>
+          doing(
+            w,
+            assigned(w, cantPush(withRole(acting(STRANGER), "write")), [FIXER]),
+          ),
+      ],
+      [
+        "didn't start an agent: octo/fixer assigned itself, and a mod doesn't start an agent that picked itself",
+        (w) =>
+          doing(
+            w,
+            assigned(
+              w,
+              recorded({
+                actor: { accountId: FIXER, ownerId: OWNER },
+                role: "write",
+                relation: "none",
+                act: actOf(FIXER, OWNER),
+              }),
+              [FIXER],
+            ),
+          ),
+      ],
+      [
+        "didn't start an agent: githost doesn't know who assigned octo/fixer to #1: assign it again",
+        (w) => {
+          const n = assigned(w, acting(WRITER), [FIXER]);
+          w.access.context.sql.exec("UPDATE issue_assignees SET act = 0");
+          doing(w, n);
+        },
+      ],
+      [
+        "didn't start an agent: more than one agent matching octo/* is assigned to #1 (octo/fixer, octo/helper): say which with $.start({agent})",
+        (w) => doing(w, assigned(w, acting(WRITER), [FIXER, HELPER])),
+      ],
+    ];
+    for (const [said, arrange] of cases) {
+      const got = await outcome(onDoing(), arrange);
+      expect(got.message).toBe(said);
+      expect(got.sent).toEqual([]);
+    }
+  });
+
+  it("takes the one $.start({agent}) names, of those the event names", async () => {
+    const two = (w: World): void =>
+      doing(w, assigned(w, acting(WRITER), [FIXER, HELPER]));
+    expect((await outcome(onDoing("octo/helper"), two)).sent).toMatchObject([
+      { agentId: HELPER },
+    ]);
+    expect((await outcome(onDoing("ines/bot"), two)).message).toBe(
+      "didn't start an agent: ines/bot isn't an agent matching octo/* assigned to #1",
+    );
+  });
+
+  it("still starts nothing for an act that isn't a writer's", async () => {
+    const got = await outcome(onDoing(), (w) => {
+      const n = assigned(w, acting(WRITER), [FIXER]);
+      IssuesOps.editIssue(
+        w.access,
+        cantPush(acting(WRITER)),
+        { number: n, patch: { labels: ["doing"] }, mentions: [] },
+        Date.now(),
+      );
+    });
+    expect(got.message).toBe(
+      "didn't start an agent: wren can't push here, and only someone who can sets off a start",
+    );
+    expect(got.sent).toEqual([]);
+  });
+
+  it("takes an issue file's assignee by name, as the commit that assigned it was pushed", async () => {
+    const got = await inWorld(onDoing(), async (w) => {
+      await land(w, onDoing());
+      const { sql } = w.access.context;
+      const path = "issues/do-it.md";
+      const n = IssuesSql.allocateNumber(sql, "file", path, Date.now());
+      sql.exec(
+        "INSERT INTO record_files (path, project, kind, title, front, body, body_truncated, built_from) VALUES (?, '', 'issue', 'Do it', ?, '', 0, 'x')",
+        path,
+        JSON.stringify({ assignees: ["octo/fixer", "@octo/helper", "wren"] }),
+      );
+      sql.exec(
+        "INSERT INTO record_assigned (path, assignee, assigned_by, act) VALUES (?, 'octo/fixer', ?, ?), (?, 'octo/helper', ?, ?)",
+        path,
+        WRITER,
+        ActsSql.put(sql, acting(WRITER).act),
+        path,
+        STRANGER,
+        ActsSql.put(sql, acting(STRANGER).act),
+      );
+      PushHooksStart.planStart(
+        w.access.context,
+        {
+          run: 1,
+          hook: "go",
+          start: { assignee: ["octo/*"] },
+          goal: n,
+          message: "Go",
+        },
+        {
+          standing: "writer",
+          sender: "wren",
+          cause: {
+            event: "issues.labeled",
+            subject: { type: "issue", id: String(n) },
+            by: { accountId: WRITER, login: "wren" },
+          },
+          brought: true,
+        },
+        ActsSql.put(sql, LANDED.act),
+        Date.now(),
+      );
+      await starting(w);
+      return w.sent;
+    });
+    expect(got).toMatchObject([
+      { agentId: FIXER, picker: { id: WRITER, login: "wren" } },
+    ]);
+  });
+
+  describe("on a pull request", () => {
+    const onAsked: Register = (on) => {
+      on(
+        "pull_request.review_requested",
+        { start: { reviewer: "octo/*" }, from: "anyone" },
+        function go($: Starts) {
+          $.start({ message: "Review it." });
+        },
+      );
+    };
+    /** A pull request from sam's fork, its author sam. */
+    const forked = (w: World): number => {
+      const { entity, sql } = w.access.context;
+      const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
+      IssuesSql.insert(sql, {
+        repoId: entity.repoId,
+        number,
+        title: "A change",
+        body: "",
+        author: { accountId: STRANGER, ownerId: null },
+        isPull: true,
+        authorRelation: "none",
+        milestone: null,
+        createdAt: 1,
+      });
+      PullsSql.insert(sql, {
+        number,
+        head: {
+          ref: "refs/heads/change",
+          oid: HEAD,
+          repoId: entity.repoId + 1000,
+        },
+        base: { ref: "refs/heads/main", oid: OLD, repoId: entity.repoId },
+        draft: false,
+        maintainerCanModify: false,
+        waitingOn: { kind: "reviewers", accounts: [] },
+        act: Acts.nobody,
+        topic: null,
+      });
+      return number;
+    };
+    const ask = (w: World, by: Issues.Acting, number: number, who: number) =>
+      PullsOps.requestReviewers(
+        w.access,
+        by,
+        { number, accounts: [who], teams: [], mode: "add" },
+        Date.now(),
+      );
+
+    it("starts the reviewer a writer asked, saying it's a fork's pull request", async () => {
+      const got = await outcome(onAsked, (w) => {
+        ask(w, acting(WRITER), forked(w), FIXER);
+      });
+      expect(got.sent).toMatchObject([
+        {
+          agentId: FIXER,
+          picker: { id: WRITER },
+          cause: { event: "pull_request.review_requested", fork: true },
+        },
+      ]);
+    });
+
+    it("sets nothing off when the fork's author asks, and their request counts for nothing after", async () => {
+      const own = await outcome(onAsked, (w) => {
+        ask(w, acting(STRANGER), forked(w), FIXER);
+      });
+      expect(own.message).toBe(
+        "didn't start an agent: sam can't push here, and only someone who can sets off a start",
+      );
+      expect(own.sent).toEqual([]);
+      const after = await outcome(onAsked, (w) => {
+        const n = forked(w);
+        ask(w, acting(STRANGER), n, FIXER);
+        ask(w, acting(WRITER), n, ADMIN);
+      });
+      expect(after.message).toBe(
+        "didn't start an agent: octo/fixer was asked to review by sam, who can't push here, and only someone who can picks the agent a mod starts",
+      );
+    });
+  });
+
+  it("is checked as it's registered: the widest set is on the page, and fits the event", async () => {
+    const listed = async (event: string, start: unknown) =>
+      checkRegistered(
+        await sandboxRuntime(EVENTS).register({
+          register: ((on) => {
+            on(event, { start }, function go() {});
+          }) satisfies Register,
+        }),
+      );
+    expect(
+      await listed("issues.labeled", { assignee: "octo/*" }),
+    ).toMatchObject([{ start: { assignee: ["octo/*"] } }]);
+    expect(
+      await listed("pull_request", { reviewer: ["octo/*", "ines/bot"] }),
+    ).toMatchObject([{ start: { reviewer: ["octo/*", "ines/bot"] } }]);
+    const refused: [string, unknown, string][] = [
+      [
+        "issues.labeled",
+        "assignee",
+        'list them, as start: {assignee: "owner/*"}',
+      ],
+      ["issues.labeled", { assignee: [] }, "one to 20 agents' logins"],
+      ["issues.labeled", { assignee: "octo" }, "one to 20 agents' logins"],
+      ["issues.labeled", { assignee: "*/*", reviewer: "*/*" }, "one of them"],
+      ["issues.labeled", { reviewer: "octo/*" }, "isn't about a pull request"],
+      [
+        "push",
+        { assignee: "octo/*" },
+        "isn't about an issue or a pull request",
+      ],
+    ];
+    for (const [event, start, said] of refused) {
+      const got = await listed(event, start);
+      expect("error" in got ? got.error : got).toContain(said);
+    }
+  });
+});
+
+describe("a push hook that hears the other work on its paths (program #360)", () => {
+  interface Work {
+    readonly ref: string;
+    readonly branch: string | null;
+    readonly pull: number | null;
+    readonly by: string | null;
+    readonly paths: readonly string[];
+    readonly more: number;
+    readonly pushed_at: string;
+  }
+  interface Pushed {
+    readonly work?: readonly Work[];
+    readonly work_truncated?: boolean;
+  }
+  const line = (x: Work): string =>
+    [
+      x.branch ?? x.ref,
+      String(x.pull),
+      String(x.by),
+      x.paths.join(","),
+      String(x.more),
+    ].join(" ");
+  const onMain: Register = (on) => {
+    on(
+      "push",
+      { ref: "refs/heads/main", work: true },
+      function all($: Dollar, e: Pushed) {
+        $.log(String(e.work_truncated), ...(e.work ?? []).map(line));
+      },
+    );
+    on(
+      "push",
+      { ref: "refs/heads/main", paths: ["src/old.ts", "src/b.ts"], work: true },
+      function renamed($: Dollar, e: Pushed) {
+        $.log(...(e.work ?? []).map(line));
+      },
+    );
+    on("push", { ref: "refs/heads/main" }, function deaf($: Dollar, e: Pushed) {
+      $.log(String("work" in e));
+    });
+  };
+
+  /** Pushes within the week, so the work is open (Overlap.OPEN_MS). */
+  const NOW = Date.now() - 60_000;
+  /** Branches that exist here, each at `oid`. */
+  const branches = (w: World, names: readonly string[]): void => {
+    for (const name of names)
+      RefsSql.apply(
+        w.access.context.sql,
+        [{ name, old: ZERO_OID, new: C1 }],
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
+        1,
+        false,
+      );
+  };
+  const rows = (
+    w: World,
+    ref: string,
+    paths: readonly string[],
+    by: number,
+    at: number,
+  ): void =>
+    OverlapSql.upsertPaths(
+      w.access.context.sql,
+      ref,
+      paths,
+      { agentId: by, ownerId: null },
+      at,
+    );
+
+  /** An open pull request from `flow` into main. */
+  const pull = (w: World): number => {
+    const { entity, sql } = w.access.context;
+    const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
+    IssuesSql.insert(sql, {
+      repoId: entity.repoId,
+      number,
+      title: "Flow",
+      body: "",
+      author: { accountId: WRITER, ownerId: null },
+      isPull: true,
+      authorRelation: "none",
+      milestone: null,
+      createdAt: 1,
+    });
+    PullsSql.insert(sql, {
+      number,
+      head: { ref: "flow", oid: C1, repoId: entity.repoId },
+      base: { ref: "main", oid: OLD, repoId: entity.repoId },
+      draft: false,
+      maintainerCanModify: false,
+      waitingOn: { kind: "reviewers", accounts: [] },
+      act: Acts.nobody,
+      topic: null,
+    });
+    return number;
+  };
+
+  it("lists each other live branch and pull request on the paths it covers, newest first, never the pusher's own", async () => {
+    const got = await inWorld(onMain, async (w) => {
+      await land(w, onMain);
+      branches(w, [
+        "refs/heads/feat",
+        "refs/heads/ren",
+        "refs/heads/mine",
+        "refs/heads/flow",
+      ]);
+      const n = pull(w);
+      rows(w, "refs/heads/feat", ["src/a.ts", "src/c.ts"], FIXER, NOW + 100);
+      rows(w, "refs/heads/ren", ["src/old.ts"], WRITER, NOW + 200);
+      rows(w, "refs/heads/flow", ["src/a.ts"], WRITER, NOW + 300);
+      // ada's own branch, which a landing from it overlaps whole, and a branch since deleted.
+      rows(w, "refs/heads/mine", ["src/a.ts"], ADMIN, NOW + 400);
+      rows(w, "refs/heads/gone", ["src/a.ts"], WRITER, NOW + 500);
+      w.changed.refs = [
+        {
+          ref: "refs/heads/main",
+          changes: [
+            { path: "src/a.ts", status: "M", m: [0] },
+            { path: "src/b.ts", from: "src/old.ts", status: "R", m: [0, 1] },
+          ],
+          cut: [],
+        },
+      ];
+      push(w, ADMIN);
+      w.log.splice(0);
+      await react(w);
+      return { n, runs: runs(w), calls: w.log };
+    });
+    const said = new Map(got.runs.map((r) => [r.hook, r.message]));
+    // A pull request into main is exactly who should hear main moved: one line of work or not.
+    expect(said.get("all")).toBe(
+      [
+        "all: false",
+        `flow ${String(got.n)} wren src/a.ts 0`,
+        "ren null wren src/old.ts 0",
+        "feat null octo/fixer src/a.ts 0",
+      ].join(" "),
+    );
+    expect(said.get("renamed")).toBe("renamed: ren null wren src/old.ts 0");
+    expect(said.get("deaf")).toBe("deaf: false");
+    // One engine read for the paths, and one call for the logins of all the work.
+    expect(got.calls.filter((c) => c === "logins")).toEqual(["logins"]);
+    expect(got.calls.filter((c) => c === "engine push-hooks")).toEqual([
+      "engine push-hooks",
+    ]);
+  });
+
+  it("caps the paths it names, says how many more, and asks no one's login when there's no work", async () => {
+    const one: Register = (on) => {
+      on("push", { work: true }, function all($: Dollar, e: Pushed) {
+        $.log(String(e.work_truncated), ...(e.work ?? []).map(line));
+      });
+    };
+    const got = await inWorld(one, async (w) => {
+      await land(w, one);
+      const paths = Array.from(
+        { length: 25 },
+        (_, i) => `p/${String(i).padStart(2, "0")}`,
+      );
+      w.changed.refs = [
+        {
+          ref: "refs/heads/main",
+          changes: paths.map((path) => ({
+            path,
+            status: "M" as const,
+            m: [0],
+          })),
+          cut: [],
+        },
+      ];
+      push(w, ADMIN);
+      w.log.splice(0);
+      await react(w);
+      const before = { runs: runs(w), calls: w.log.splice(0) };
+      branches(w, ["refs/heads/wide"]);
+      rows(w, "refs/heads/wide", paths, WRITER, NOW + 100);
+      push(w, ADMIN);
+      await react(w);
+      return { before, after: runs(w)[0]?.message };
+    });
+    expect(got.before.runs[0]?.message).toBe("all: false");
+    expect(got.before.calls).not.toContain("logins");
+    expect(got.after).toBe(
+      `all: false wide null wren ${Array.from({ length: 20 }, (_, i) => `p/${String(i).padStart(2, "0")}`).join(",")} 5`,
+    );
+  });
+
+  it("is a push hook's alone", async () => {
+    const wrong: Register = (on) => {
+      on("issues", { work: true }, function x() {});
+    };
+    expect(
+      await sandboxRuntime(EVENTS).register({ register: wrong }),
+    ).toMatchObject({
+      error: expect.stringContaining("work") as unknown,
     });
   });
 });
