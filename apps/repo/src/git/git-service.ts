@@ -236,33 +236,38 @@ function waited(
   concat: (c: ConcatRequest) => Promise<ReadableStream<Uint8Array>>,
 ): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-  const relay = async (): Promise<void> => {
-    const writer = writable.getWriter();
+  // Held until the pack is piped: a failure before then aborts through it (the writable itself
+  // can't be aborted while locked), so git's answer ends in an error, never stays open.
+  let writer: WritableStreamDefaultWriter<Uint8Array> | null =
+    writable.getWriter();
+  const relay = async (w: WritableStreamDefaultWriter<Uint8Array>) => {
     for (;;) {
       const next = await lines.next();
       if (next === null)
         throw new Error("repo's fetch answer ended while the clone waited");
       if (isObject(next) && typeof next.progress === "string") {
-        await writer.write(line({ progress: next.progress }));
+        await w.write(line({ progress: next.progress }));
         continue;
       }
       if (isPlan(next) && "error" in next) {
-        await writer.write(line({ error: next.error }));
-        await writer.close();
+        await w.write(line({ error: next.error }));
+        await w.close();
         return;
       }
       if (!isPlan(next) || !("stream" in next) || next.concat === null)
         throw new Error("repo's fetch answer after the wait isn't a pack");
       const pack = await concat(next.concat);
-      await writer.write(packLine(next.bytes));
-      writer.releaseLock();
+      await w.write(packLine(next.bytes));
+      w.releaseLock();
+      writer = null;
+      // pipeTo aborts the writable itself when the pack fails.
       await pack.pipeTo(writable);
       return;
     }
   };
-  relay().catch(async (error: unknown) => {
+  relay(writer).catch(async (error: unknown) => {
     await lines.cancel(error).catch(() => undefined);
-    await writable.abort(error).catch(() => undefined);
+    await writer?.abort(error).catch(() => undefined);
   });
   return readable;
 }
@@ -640,4 +645,12 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { watched, STALLED, routeGitService, changedOf, judgePush, outcomeOf };
+export {
+  watched,
+  STALLED,
+  routeGitService,
+  changedOf,
+  judgePush,
+  outcomeOf,
+  waited,
+};
