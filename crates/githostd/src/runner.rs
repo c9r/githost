@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type Res<T> = Result<T, String>;
 
@@ -578,6 +578,13 @@ impl Runner {
         .map_err(|e| format!("the session's environment: {e}"))?
         {
             env.insert(k, v.into());
+        }
+        // What the runner was told to pass on (pass_env): in a container, the stand-ins for the agent's
+        // saved keys. Set here too, not only in the daemon's environment, which may be another's.
+        for k in &self.cfg.pass_env {
+            if let Ok(v) = std::env::var(k) {
+                env.insert(k.clone(), v.into());
+            }
         }
         let mut sandbox = json!({
             "enabled": true,
@@ -1225,7 +1232,23 @@ impl Runner {
         let token = self.token_for(session);
         let env = self.base_env();
         let stopped = self.claude.stop(&s.native, &env);
-        let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
+        let mut swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
+        // Still there: it isn't stopped, and nothing of it is put away. githost's answer to each
+        // report asks for it again (`report`).
+        if let Err(e) = self.gone(&s, &stopped, &env) {
+            return Ok(json!({
+                "ok": false,
+                "swept": swept,
+                "error": format!("session {session} of {} is still running: {e}", s.agent.login),
+            }));
+        }
+        // What it started while it was being ended: the first sweep had already looked.
+        swept.extend(sweep::sweep(
+            &s.nonce,
+            &s.workdir,
+            &[],
+            Duration::from_secs(5),
+        ));
         let mut kept = Vec::new();
         let mut all_kept = true;
         match &token {
@@ -1284,11 +1307,35 @@ impl Runner {
             let _ = std::fs::remove_dir_all(self.home.join("sessions").join(dir));
             let _ = std::fs::remove_dir_all(self.home.join("tmp").join(dir));
         }
-        let mut v = json!({ "ok": true, "kept": kept, "swept": swept });
-        if let Err(e) = stopped {
-            v["stop_note"] = json!(e);
+        Ok(json!({ "ok": true, "kept": kept, "swept": swept }))
+    }
+
+    /// Is the session's process gone, after `claude stop` answered `stopped`? One still there is
+    /// killed, and given a few seconds to go. Asked of Claude Code; if it can't say, its answer to
+    /// the stop is all there is.
+    fn gone(&self, s: &Session, stopped: &Res<()>, env: &[(String, String)]) -> Res<()> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let Ok(rows) = self.claude.list(env) else {
+                return stopped.clone();
+            };
+            let live = rows
+                .iter()
+                .find(|r| r.session_id.as_deref() == Some(&s.native.session_id) && r.alive());
+            let Some(row) = live else {
+                return Ok(());
+            };
+            if Instant::now() > deadline {
+                return Err(match stopped {
+                    Ok(()) => "it outlived `claude stop` and a kill".into(),
+                    Err(e) => e.clone(),
+                });
+            }
+            if let Some(pid) = row.pid.filter(|p| *p > 1) {
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
-        Ok(v)
     }
 
     // ---- reconcile ----
