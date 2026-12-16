@@ -40,12 +40,6 @@ const STARTS: ReadonlyMap<string, ReadonlySet<string> | null> = new Map([
   ["issue_comment", new Set(["created", "edited", "deleted"])],
 ]);
 
-/**
- * The events that start nothing in a repository that keeps its issues as files under `.githost/`:
- * there an issue changes by a push, and a push's issue changes don't start workflows yet.
- */
-const UNFILED_ONLY: ReadonlySet<string> = new Set(["issues", "issue_comment"]);
-
 /** The most events, types of one, and characters of a name kept: GitHub has 33 events and 21 types. */
 const MAX_ASKS = 50;
 const MAX_NAME = 60;
@@ -65,14 +59,13 @@ function stored(asks: readonly Ask[]): string {
   );
 }
 
-/** What of a workflow's stored asks starts nothing; `filed` when the repository keeps issues as files. */
-function unstarted(text: string, filed: boolean): Unstarted {
+/** What of a workflow's stored asks starts nothing. */
+function unstarted(text: string): Unstarted {
   const asks = JSON.parse(text) as readonly Ask[];
   const unsupportedEvents: string[] = [];
   let canStart = asks.length === 0;
   for (const [event, types] of asks) {
-    const fires =
-      filed && UNFILED_ONLY.has(event) ? undefined : STARTS.get(event);
+    const fires = STARTS.get(event);
     if (fires === undefined) {
       unsupportedEvents.push(event);
       continue;

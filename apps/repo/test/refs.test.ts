@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import { MIGRATED } from "../src/protection/protection.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import { keptName, ZERO_OID } from "../src/refs/refs.ts";
@@ -1034,13 +1034,7 @@ describe("refs", () => {
           ["refs/heads/guarded", C],
         ] as const)
           RefsSql.apply(sql, [{ name, old: ZERO_OID, new: oid }], by, 1, true);
-        ProtectionSql.put(
-          sql,
-          "guarded",
-          { ...MIGRATED, reviews: null },
-          11,
-          1,
-        );
+        Rules.put(sql, "guarded", { ...MIGRATED, reviews: null }, 11, 1);
       },
     );
     const remove = async (
@@ -1260,7 +1254,7 @@ describe("refs", () => {
       (_instance: RepoDomain, state: DurableObjectState) => {
         const sql = state.storage.sql;
         const by = pushBy(7, 11);
-        ProtectionSql.put(sql, "main", { ...MIGRATED, reviews: null }, 11, 1);
+        Rules.put(sql, "main", { ...MIGRATED, reviews: null }, 11, 1);
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: ZERO_OID, new: A }],

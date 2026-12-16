@@ -40,7 +40,7 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 
 - Primary: `403` with GitHub's message, `X-RateLimit-Remaining: 0` and `Retry-After` (seconds to the reset):
   - `{"message": "API rate limit exceeded for user ID 123. If you reach out to GitHub Support for help, please include the request ID.", "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api", "status": "403"}`;
-  - "…for installation." for a job token;
+  - "…for this job's GITHUB_TOKEN." for a job token;
   - "…for your IP address. …" for anonymous callers.
 - Secondary: `429` with `Retry-After` (seconds until the oldest write in the window leaves it) and GitHub's message: `"You have exceeded a secondary rate limit. Please wait a few minutes before you try again. …"`, `documentation_url` …`#about-secondary-rate-limits`. GitHub's documentation says a secondary limit answers 403 or 429; we always answer 429, which tells the two refusals apart by status as well as by message.
 

@@ -6,6 +6,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as RecordEvent from "../events/record.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
@@ -120,7 +121,7 @@ async function putRule(
     mergeQueue: write.mergeQueue,
   };
   const { context } = access;
-  return context.storage.transactionSync(() => {
+  return AuditActs.byCaller(access, { now }, () => {
     const { sql } = context;
     const had = ProtectionSql.select(sql, pattern);
     if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)
@@ -153,7 +154,7 @@ function removeRule(
   now: number,
 ): void {
   const { context } = access;
-  context.storage.transactionSync(() => {
+  AuditActs.byCaller(access, { now }, () => {
     const { sql } = context;
     if (ProtectionSql.select(sql, pattern) === undefined)
       fail(404, "not-found", normalizePattern(pattern) + " isn't protected");
