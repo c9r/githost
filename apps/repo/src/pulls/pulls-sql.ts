@@ -2270,6 +2270,17 @@ const ROOTS: readonly string[] = [
   "SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
 ];
 
+/** The newest pulls' heads, at most `limit`. */
+function selectHeads(sql: SqlStorage, limit: number): Repo.Oid[] {
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT head_oid AS oid FROM pulls ORDER BY number DESC LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
+}
+
 /** The open pulls whose head is at `oid`, by number, at most `limit` (the pulls_head_oid index). */
 function selectOpenAtHead(
   sql: SqlStorage,
@@ -2291,6 +2302,7 @@ export {
   selectShows,
   countReviewComments,
   ROOTS,
+  selectHeads,
   selectDrafts,
   selectOpenAtHead,
   selectMergedBy,
