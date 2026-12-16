@@ -93,8 +93,18 @@ type ClaudeSpend =
       readonly ownerId: number;
       /** The key, sealed to the engine; null for the engine's own token (runsOnToken). */
       readonly box: string | null;
+      /** The budget that let the call go, and takes what it costs; null: no call was named. */
+      readonly budgetId: number | null;
     }
   | { readonly may: false; readonly why: string; readonly message: string };
+
+/**
+ * POST /claude/spend's body, for a message call: the id its use is counted under. Without one (a
+ * container's start, a token count) nothing will be spent.
+ */
+interface ClaudeCall {
+  readonly call: string;
+}
 
 export type {
   ClaudeKeyAnswer as KeyAnswer,
@@ -104,6 +114,7 @@ export type {
   ClaudeKeyRow as KeyRow,
   ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,
+  ClaudeCall as Call,
 };
 export {
   ANTHROPIC,

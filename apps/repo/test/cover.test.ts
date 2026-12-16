@@ -675,6 +675,89 @@ describe("a clone's cover", () => {
       expect(CoverSql.selectCoverBuilding(c.sql, "base")?.kind).toBe("base");
     });
   });
+
+  it("drops a rest a ref moved away from when the ref is written, and asks the next at once", async () => {
+    await messy(961, []);
+    const { base, rest } = await baseAndRest(961);
+    // A fast-forward drops nothing: the packs it lists stream beside the rest.
+    await inRepo(961, (c) => {
+      c.sql.exec(
+        "INSERT INTO ref_log (ref, old, new, at, replaced, act) VALUES ('refs/heads/main', ?, ?, 3, 0, 0)",
+        MAIN,
+        NEXT,
+      );
+      CoverOps.refsMoved(c, Date.now());
+      expect(CoverSql.selectCoverReady(c.sql, "rest")?.id).toBe(rest.id);
+      expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toBeUndefined();
+    });
+    // A ref no clone is given going (land.ts's queue ref): the rest holds nothing of it, and stays.
+    await inRepo(961, (c) => {
+      c.sql.exec(
+        "INSERT INTO ref_log (ref, old, new, at, replaced, act) VALUES ('refs/land/queue/1-a', ?, ?, 3, 1, 0)",
+        MAIN,
+        "0".repeat(40),
+      );
+      CoverOps.refsMoved(c, Date.now());
+      expect(CoverSql.selectCoverReady(c.sql, "rest")?.id).toBe(rest.id);
+    });
+    // A forced update: the rest goes, and the next is building before any clone asks.
+    await inRepo(961, (c) => {
+      forced(c, "refs/heads/base");
+      CoverOps.refsMoved(c, Date.now());
+      expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)?.state).toBe(
+        "dropped",
+      );
+      expect(CoverSql.selectCoverReady(c.sql, "base")?.id).toBe(base.id);
+      expect(CoverSql.selectCoverBuilding(c.sql, "rest")?.baseId).toBe(base.id);
+    });
+  });
+
+  it("swaps a rest in while pushes land during its build, and builds again past a move away", async () => {
+    await messy(962, []);
+    const b = await asked(962);
+    await built(962, b.jobId, 20, 2000);
+    const r = await asked(962);
+    // Fast-forwards all through the build: it still swaps in.
+    await inRepo(962, (c) => {
+      for (const at of [4, 5, 6])
+        c.sql.exec(
+          "INSERT INTO ref_log (ref, old, new, at, replaced, act) VALUES ('refs/heads/main', ?, ?, ?, 0, 0)",
+          MAIN,
+          NEXT,
+          at,
+        );
+    });
+    const rest = await built(962, r.jobId, 5, 150);
+    expect(rest.state).toBe("ready");
+    // A deletion during the next one's build: it never serves, and another is asked for at once,
+    // which swaps in once a build passes with no move away.
+    const next = await inRepo(962, (c) => {
+      forced(c, "refs/heads/base");
+      CoverOps.refsMoved(c, Date.now());
+      return CoverSql.selectCoverBuilding(c.sql, "rest");
+    });
+    if (next === undefined) throw new Error("no rest asked for");
+    await inRepo(962, (c) => {
+      forced(c, "refs/heads/base");
+    });
+    const key = await inRepo(
+      962,
+      (c) => CoverSql.selectCoverByJob(c.sql, next.jobId)?.key ?? "",
+    );
+    await finish(962, next.jobId, {
+      ok: true,
+      kind: "cover",
+      value: { key, objects: 5, bytes: 150 },
+    });
+    const again = await inRepo(962, (c) => {
+      expect(CoverSql.selectCoverByJob(c.sql, next.jobId)?.state).toBe(
+        "failed",
+      );
+      return CoverSql.selectCoverBuilding(c.sql, "rest");
+    });
+    if (again === undefined) throw new Error("no rest asked for again");
+    expect((await built(962, again.jobId, 5, 150)).state).toBe("ready");
+  });
 });
 
 const encoder = new TextEncoder();
