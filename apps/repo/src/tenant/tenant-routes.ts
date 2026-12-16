@@ -644,6 +644,25 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Limits, counters and warnings: for Account's billing, Repo's view (its administrators' plan warnings), or the owner (an org's owners).",
   },
+  // projects (GitHub's Projects: src/projects)
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/projects/standing",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "{standing: owner | member | outside}: who the caller is to this owner, as its Tenant judges its own people (a person and their agents own theirs; an org's owners own it, its members by isInside). A Project's roles start from it.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/projects",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "{title, ownerLogin}: createProjectV2, for anyone inside. The directory numbers it (1), the Project is made (1), and on a failure there its row goes again (1). 201 Projects.ProjectVal; 404 for one outside.",
+  },
   // issue types (GitHub's: an organization's)
   {
     aspect: "issue-types",

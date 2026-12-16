@@ -15,6 +15,7 @@ import { matchRoute, requireAccepted, type Matched } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import type * as Keys from "./keys.ts";
 import * as KeysAudit from "./keys-audit.ts";
+import * as KeysExport from "./keys-export.ts";
 import * as KeysOps from "./keys-ops.ts";
 import * as KeysParse from "./keys-parse.ts";
 import { KEYS_ROUTES } from "./keys-routes.ts";
@@ -241,6 +242,45 @@ class KeysDomain extends DurableObject<Env> {
       case "DELETE /jobs/:jobId(\\d+)":
         KeysOps.endJob(access, Number(params["jobId"]));
         return noContent();
+      case "GET /export/keys":
+        return json(KeysExport.exportKeys(access.context));
+      case "GET /export/users":
+        return json(
+          KeysExport.exportUsers(
+            access.context,
+            new URL(request.url).searchParams.get("after"),
+          ),
+        );
+      case "GET /export/used":
+        return json(
+          KeysExport.exportUsed(
+            access.context,
+            new URL(request.url).searchParams.get("after"),
+          ),
+        );
+      case "POST /restore/keys":
+        return json(
+          KeysExport.restoreKeys(
+            access,
+            KeysParse.parseRestoreKeys(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "POST /restore/users":
+        return json(
+          KeysExport.restoreUsers(
+            access,
+            KeysParse.parseRestoreUsers(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "POST /restore/used":
+        return json(
+          KeysExport.restoreUsed(
+            access,
+            KeysParse.parseRestoreUsed(await readObject(request)),
+          ),
+        );
       default:
         throw new HttpError({
           status: 404,

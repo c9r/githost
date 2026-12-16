@@ -353,7 +353,20 @@ function verdictOf(v: unknown): KeyEgress.Answer {
   }
   if (!isStrings(hosts))
     throw new Error("/api/runner/keys/use: a verdict of no known form");
-  return { may: true, box: v.box, where: { hosts, headers: read } };
+  // A restored key's: the id its box was sealed under, which must read as a key's id.
+  const sealedAs = v.sealedAs;
+  if (
+    sealedAs !== undefined &&
+    (typeof sealedAs !== "string" ||
+      KeyPlace.parseKeyId(sealedAs) === undefined)
+  )
+    throw new Error("/api/runner/keys/use: a verdict of no known form");
+  return {
+    may: true,
+    box: v.box,
+    where: { hosts, headers: read },
+    ...(sealedAs === undefined ? {} : { sealedAs }),
+  };
 }
 
 /** May the caller use this key for this call now: one use, asked by itself. A job is named in the body. */
