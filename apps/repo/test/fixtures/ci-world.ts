@@ -58,6 +58,8 @@ interface World {
   start: (job: Jobs.Job) => Promise<Jobs.Started>;
   stopFails: boolean;
   readonly admits: number[];
+  /** Each names read a body made (webhooks' port): a pull dispatch's GitHub body. */
+  readonly names: number[];
   /** The CI charges the payer's Tenant took. */
   readonly charges: Usage.CiChargeBody[];
   readonly engineCalls: [string, unknown][];
@@ -126,6 +128,7 @@ async function world(): Promise<World> {
     stopFails: false,
     truncated: false,
     admits: [],
+    names: [],
     charges: [],
     engineCalls: [],
     logs: new Map(),
@@ -149,8 +152,9 @@ async function world(): Promise<World> {
       webhooks: {
         ...NO_WEBHOOKS,
         // The names in an event's body, as `github.event` carries them.
-        names: (ids) =>
-          Promise.resolve({
+        names: (ids) => {
+          w.names.push(ids.length);
+          return Promise.resolve({
             people: new Map(
               ids.map((id) => [
                 id,
@@ -158,7 +162,8 @@ async function world(): Promise<World> {
               ]),
             ),
             forks: new Map(),
-          }),
+          });
+        },
       },
       // A fork pull's head lends its packs for its workflow files' read: none, in this world.
       forks: { ...unusedForks, lend: () => Promise.resolve({ keys: [] }) },

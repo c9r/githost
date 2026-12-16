@@ -18,6 +18,7 @@ import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import type * as Issues from "../src/issues/issues.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
@@ -784,6 +785,82 @@ describe("the default branch's events", () => {
       workflowName: "Triage",
       actor: { accountId: 77 },
     });
+  });
+
+  it("starts a pull's workflows for any of its types, with GitHub's pull_request body", async () => {
+    const LABELS = ".github/workflows/labels.yml";
+    const w = await withFiles([
+      { path: LABELS, content: "on:\n  pull_request:\n    types: [labeled]" },
+      { path: ".github/workflows/ci.yml", content: "on: pull_request" },
+    ]);
+    await drain(w, Date.now());
+    await step(w); // the push
+    w.planned.length = 0;
+    const number = await withAccess(w, (a) => {
+      const { sql } = a.context;
+      const n = IssuesSql.allocateNumber(sql, "pull", null, 1);
+      IssuesSql.insert(sql, {
+        repoId: w.repoId,
+        number: n,
+        title: "Fix the parser",
+        body: "",
+        author: { accountId: 77, ownerId: null },
+        isPull: true,
+        authorRelation: "owner",
+        milestone: null,
+        createdAt: 1,
+      });
+      PullsSql.insert(sql, {
+        number: n,
+        head: { ref: "refs/heads/fix", oid: A, repoId: w.repoId },
+        base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+        draft: false,
+        maintainerCanModify: true,
+        waitingOn: { kind: "reviewers", accounts: [] },
+        topic: null,
+        act: actOf(77),
+      });
+      a.context.storage.transactionSync(() =>
+        RecordEvent.event(
+          a.context,
+          {
+            type: "pulls.labeled",
+            actor: { accountId: 78, ownerId: null },
+            subject: { kind: "pull", id: String(n) },
+            payload: { label: { name: "ready" } },
+          },
+          Date.now(),
+          byOf(a.context.sql, "writer"),
+        ),
+      );
+      return n;
+    });
+    await drain(w, Date.now());
+    await step(w);
+    // The planner is given GitHub's body as `github.event`, and judges the types against `pr.action`.
+    expect(starts(w)).toMatchObject([
+      {
+        event: {
+          event: "pull_request",
+          actor: "u78",
+          pr: { number, action: "labeled" },
+          payload: {
+            action: "labeled",
+            number,
+            label: { name: "ready" },
+            pull_request: { number, title: "Fix the parser", merged: false },
+            sender: { login: "u78" },
+          },
+        },
+      },
+    ]);
+    expect(starts(w)[0]).not.toHaveProperty("only");
+    // A run only of the workflow whose types name it: `on: pull_request` is opened, synchronize, reopened.
+    expect(
+      (await allRuns(w))
+        .filter((r) => r?.event === "pull_request")
+        .map((r) => r?.workflowPath),
+    ).toEqual([LABELS]);
   });
 
   it("gives an issue's run the secrets: it runs the default branch's own workflow, whoever opened it", async () => {

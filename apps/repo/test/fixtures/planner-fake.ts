@@ -1,10 +1,11 @@
 // The engine's planner, for tests of what the Repo does with its answers. The real one
 // (crates/workflow, in the engine's Worker) has its own tests, and tests/system runs both together.
 // A workflow here is JSON: what it's said to plan to. It's read as YAML, of which JSON is a part, so a
-// real workflow file plans too: its `on:` (a name, a list, or a map's keys) says when it starts, and its
-// jobs, whatever they say, are plain ones (`build` when there are none). So one file serves both this
-// and what the Repo reads of `on:` itself (ci-triggers.ts). The turns are the real one's in the small:
-// a job is ready once those it needs are over, skipped when one didn't succeed unless it's `always`.
+// real workflow file plans too: its `on:` (a name, a list, or a map's keys, and a pull's `types`) says
+// when it starts, and its jobs, whatever they say, are plain ones (`build` when there are none). So
+// one file serves both this and what the Repo reads of `on:` itself (ci-triggers.ts). The turns are
+// the real one's in the small: a job is ready once those it needs are over, skipped when one didn't
+// succeed unless it's `always`.
 import type * as Plan from "@githost/engine/plan";
 import { parse } from "yaml";
 import type * as PlanPort from "../../src/repo/plan-port.ts";
@@ -84,12 +85,33 @@ function eventsOf(on: FakeWorkflow["on"]): readonly string[] | undefined {
   return Object.keys(on);
 }
 
+/**
+ * Whether a pull's action is one of the `types` its `on:` names, as filter.rs judges: opened,
+ * synchronize and reopened when it names none. Anything but a pull fires.
+ */
+function typeFires(on: FakeWorkflow["on"], e: Plan.Event): boolean {
+  if (e.event !== "pull_request") return true;
+  const f =
+    typeof on === "object" && !Array.isArray(on)
+      ? (on as { readonly [event: string]: unknown })["pull_request"]
+      : undefined;
+  const types =
+    typeof f === "object" && f !== null && "types" in f
+      ? (f as { readonly types: unknown }).types
+      : undefined;
+  const action = e.pr?.action ?? "synchronize";
+  return Array.isArray(types)
+    ? types.includes(action)
+    : ["opened", "synchronize", "reopened"].includes(action);
+}
+
 function start(i: Plan.Start): Plan.Started {
   const runs = i.files.flatMap((f): Plan.Run[] => {
     const w = read(f.content);
     const fires =
       i.only === undefined
-        ? (eventsOf(w.on)?.includes(i.event.event) ?? true)
+        ? (eventsOf(w.on)?.includes(i.event.event) ?? true) &&
+          typeFires(w.on, i.event)
         : i.only.includes(f.path);
     if (!fires) return [];
     return [

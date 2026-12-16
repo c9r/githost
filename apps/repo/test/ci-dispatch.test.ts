@@ -310,7 +310,7 @@ describe("ci/dispatch", () => {
     expect(await queued(w)).toHaveLength(1);
   });
 
-  it("makes a pull_request dispatch of a pull opened, reopened or pushed to, a fork's marked", async () => {
+  it("makes a pull_request dispatch of each of a pull's GitHub actions, a fork's marked", async () => {
     const w = await world();
     const sent = await runInDurableObject(
       w.stub,
@@ -355,8 +355,12 @@ describe("ci/dispatch", () => {
             | "pulls.opened"
             | "pulls.synchronized"
             | "pulls.reopened"
-            | "pulls.edited",
+            | "pulls.edited"
+            | "pulls.labeled"
+            | "pulls.closed"
+            | "pulls.ready_for_review",
           n: number,
+          payload: Record<string, string | Record<string, string>> = {},
         ) =>
           state.storage.transactionSync(() =>
             RecordEvent.event(
@@ -365,7 +369,7 @@ describe("ci/dispatch", () => {
                 type,
                 actor: person,
                 subject: { kind: "pull", id: String(n) },
-                payload: {},
+                payload,
               },
               Date.now(),
               byOf(context.sql, "writer"),
@@ -374,7 +378,10 @@ describe("ci/dispatch", () => {
         event("pulls.opened", mine);
         event("pulls.synchronized", mine);
         event("pulls.reopened", mine);
-        event("pulls.edited", mine); // not a trigger
+        event("pulls.edited", mine);
+        event("pulls.labeled", mine, { label: { name: "ready" } });
+        event("pulls.ready_for_review", mine);
+        event("pulls.closed", mine);
         event("pulls.opened", fork); // a fork's head: marked, for no secrets and an approval
         return state.storage.sql
           .exec<{ body: string }>(
@@ -401,16 +408,17 @@ describe("ci/dispatch", () => {
       pr("opened"),
       pr("synchronize"),
       pr("reopened"),
-      // A fork's code is a stranger's to hooks, though a writer opened it.
-      [
-        {
-          event: "pull_request",
-          sha: B,
-          ref: "refs/pull/2/head",
-          pr: { ...pr("opened").pr, number: 2, fork: true },
-        },
-        "stranger",
-      ],
+      // Every type GitHub has: whether a workflow's `types` name it is the planner's to judge.
+      pr("edited"),
+      pr("labeled"),
+      pr("ready_for_review"),
+      pr("closed"),
+      {
+        event: "pull_request",
+        sha: B,
+        ref: "refs/pull/2/head",
+        pr: { ...pr("opened").pr, number: 2, fork: true },
+      },
     ]);
   });
 
@@ -534,7 +542,8 @@ describe("ci/dispatch", () => {
     expect(roleReads).toEqual([WRITER]);
     expect(w.admits).toHaveLength(1);
     expect(w.planned).toHaveLength(1);
-    // One logins read and the fork dispatch's own calls: the most a dispatch makes.
+    // One logins read and the fork pull dispatch's own calls, its GitHub body's names too: the most a
+    // dispatch makes.
     expect(
       1 +
         CiDispatchOps.DISPATCH_BATCH *
@@ -542,6 +551,7 @@ describe("ci/dispatch", () => {
             roleReads.length +
             loans.length +
             read.length +
+            w.names.length +
             w.planned.length),
     ).toBe(CiDispatchOps.DISPATCH_COST);
 
@@ -620,15 +630,16 @@ describe("ci/dispatch", () => {
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH; i++)
       await pushed(w, "refs/heads/b" + String(i), ZERO, A);
     await step(w);
-    // One logins read and each dispatch's calls; a fork's also reads whether its author writes here,
-    // and borrows its head's packs, one more each (below, "reads a fork pull's commit").
+    // One logins read and the calls of each dispatch: a push's, so none of a fork pull's read of
+    // whether its author writes here, its loan, or a pull's body, one more each (below, "reads a fork
+    // pull's commit").
     expect(
       1 +
         w.admits.length +
         w.engineCalls.length +
-        w.planned.length +
-        CiDispatchOps.DISPATCH_BATCH,
-    ).toBe(CiDispatchOps.DISPATCH_COST - CiDispatchOps.DISPATCH_BATCH);
+        w.names.length +
+        w.planned.length,
+    ).toBe(CiDispatchOps.DISPATCH_COST - 3 * CiDispatchOps.DISPATCH_BATCH);
     expect(CiDispatchOps.DISPATCH_COST).toBeLessThanOrEqual(
       ALARM_BUDGETS.RepoDomain,
     );
