@@ -8422,6 +8422,7 @@ describe("the record of who was given access", () => {
           at: 0,
           repoId,
           makers: [A.orgAgent, ...above],
+          cause: null,
         },
       ]),
     );

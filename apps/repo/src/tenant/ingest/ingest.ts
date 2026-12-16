@@ -151,6 +151,8 @@ interface RepoMadeEvent extends StreamEventBase {
   readonly repoId: number;
   /** The agent that made it, then its chain, creator first, up to the person: at most 1 + MAX_CHAIN. */
   readonly makers: readonly number[];
+  /** The act that made it, for the audit log's entries of the roles it gives here. */
+  readonly cause: Audit.Cause | null;
 }
 
 /**

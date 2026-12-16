@@ -89,7 +89,7 @@ function parseCause(v: unknown): AuditCause | null {
 }
 
 type AuditWhat =
-  /** The repository itself: deleted, restored, purged. */
+  /** The repository itself: made (whose, and who could see it then), deleted, restored, purged. */
   | "repository"
   | "role"
   | "shut-out"
@@ -197,6 +197,12 @@ function actorOf(outer: Claims | undefined): AuditActor {
   };
 }
 
+/** A new act by whoever `outer` says is acting, for work that begins in another object. */
+function causeOf(outer: Claims | undefined, admin = false): AuditCause {
+  const { by, through } = actorOf(outer);
+  return { act: crypto.randomUUID(), by, admin, through };
+}
+
 export type {
   AuditBy as By,
   AuditThrough as Through,
@@ -216,4 +222,4 @@ export type {
   AuditCopiesBody as CopiesBody,
   AuditNamedAccount as NamedAccount,
 };
-export { NOBODY, actorOf, parseCause };
+export { NOBODY, actorOf, causeOf, parseCause };

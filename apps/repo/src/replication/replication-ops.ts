@@ -326,7 +326,12 @@ function recordMakers(
   ReplicationSql.append(
     context.sql,
     dest,
-    { type: "repo/made", repoId: repo.repoId, makers },
+    {
+      type: "repo/made",
+      repoId: repo.repoId,
+      makers,
+      cause: AuditSql.currentCause(context.sql),
+    },
     now,
   );
   scheduleDelivery(context, destKey(dest), now, 0);
