@@ -143,13 +143,24 @@ function parseLineComment(body: unknown): Pulls.ReviewCommentCreate {
   return lineComment(body, "comment");
 }
 
-/** POST /pulls/:n/reviews/pending/comments: one comment, or `{comments: [...]}`, 1 to 100 of them. */
-function parsePendingComments(
-  body: unknown,
-): readonly Pulls.ReviewCommentCreate[] {
+/**
+ * POST /pulls/:n/reviews/pending/comments: one comment, or `{comments: [...], review?}`, 1 to 100
+ * of them, to the pending review `review` if it's given.
+ */
+function parsePendingComments(body: unknown): {
+  readonly comments: readonly Pulls.ReviewCommentCreate[];
+  readonly reviewId: number | undefined;
+} {
   const b = Parse.record(body);
   const comments = b["comments"];
-  if (comments === undefined) return [lineComment(body, "comment")];
+  if (comments === undefined)
+    return { comments: [lineComment(body, "comment")], reviewId: undefined };
+  const review = b["review"];
+  if (
+    review !== undefined &&
+    (typeof review !== "number" || !Number.isSafeInteger(review) || review < 1)
+  )
+    return Parse.contract("review must be a review id");
   if (
     !Array.isArray(comments) ||
     comments.length === 0 ||
@@ -158,9 +169,12 @@ function parsePendingComments(
     return Parse.contract(
       "comments must be 1 to " + String(MAX_REVIEW_COMMENTS) + " line comments",
     );
-  return comments.map((c: unknown, i) =>
-    lineComment(c, "comments[" + String(i) + "]"),
-  );
+  return {
+    comments: comments.map((c: unknown, i) =>
+      lineComment(c, "comments[" + String(i) + "]"),
+    ),
+    reviewId: review,
+  };
 }
 
 /** POST /pulls/:n/reviews. */

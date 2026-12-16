@@ -493,9 +493,16 @@ async function routePulls(
       );
       const comments =
         review === undefined
-          ? asked
-          : await withHunks(access, number(), asked, review.commitOid);
-      PullsOps.addPendingComments(access, acting, number(), comments, now);
+          ? asked.comments
+          : await withHunks(access, number(), asked.comments, review.commitOid);
+      PullsOps.addPendingComments(
+        access,
+        acting,
+        number(),
+        comments,
+        asked.reviewId,
+        now,
+      );
       return json(
         PullsOps.pendingReview(access, acting, number()) ??
           notFound("no pending review"),

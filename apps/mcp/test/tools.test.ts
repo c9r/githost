@@ -2189,6 +2189,7 @@ describe("comments on a pull request's lines", () => {
       comments: [
         { path: "src/b.ts", line: 2, side: "RIGHT", body: "@mona/scout y" },
       ],
+      review: 9,
     });
     // Submitting: the draft's own texts say whom it tells.
     const done = await call({ review: 9, event: "APPROVE" });
@@ -2203,7 +2204,6 @@ describe("comments on a pull request's lines", () => {
     for (const args of [
       { review: 8, event: "APPROVE" },
       { review: 9 },
-      { review: 8, comments: [{ path: "src/a.ts", line: 4, body: "x" }] },
       {
         review: 9,
         body: "words",

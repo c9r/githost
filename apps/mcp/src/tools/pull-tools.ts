@@ -612,7 +612,7 @@ const reviewPullRequest: Tool = {
   annotations: { title: "Review a pull request", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
   // Submitting a pending review: the repository, the draft, the directory batch for its names, the
-  // submission. Adding to one: the repository, the draft, its comments in one write. Otherwise the
+  // submission. Adding to one: the repository, its comments in one write. Otherwise the
   // directory batch and the review.
   bound: 4,
   write: true,
@@ -779,21 +779,13 @@ async function addToPending(
 ): Promise<ToolResult> {
   const names = await resolve(ctx, r.owner, r.name, []);
   if (isResult(names)) return names;
-  const draft = await ctx.call("repo", (token) =>
-    PullsClient.pendingReview(collab(ctx, token), names.repo.id, number),
-  );
-  if (draft.review.reviewId !== reviewId)
-    return badArguments(
-      "review " +
-        String(reviewId) +
-        " isn't your pending review on #" +
-        String(number),
-    );
+  // The Repo checks `reviewId` is still the caller's pending review, in the write itself.
   const added = await ctx.call("repo", (token) =>
     PullsClient.addPendingComments(
       collab(ctx, token),
       names.repo.id,
       number,
+      reviewId,
       lines,
     ),
   );

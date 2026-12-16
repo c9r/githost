@@ -242,11 +242,15 @@ async function addPendingComment(
   ).json<Pulls.PendingReviewVal>();
 }
 
-/** `POST /pulls/:n/reviews/pending/comments {comments}`: several drafts at once, all or none. */
+/**
+ * `POST /pulls/:n/reviews/pending/comments {comments, review}`: several drafts at once, all or
+ * none, to the caller's pending review `reviewId` (404 when that isn't it).
+ */
 async function addPendingComments(
   access: CollabAccess,
   repoId: number,
   number: number,
+  reviewId: number,
   comments: readonly Omit<
     Pulls.ReviewCommentCreate,
     "mentions" | "mentionedTeams" | "reach"
@@ -258,7 +262,7 @@ async function addPendingComments(
       repoId,
       "POST",
       pullPath(number) + "/reviews/pending/comments",
-      { comments },
+      { comments, review: reviewId },
     )
   ).json<Pulls.PendingReviewVal>();
 }

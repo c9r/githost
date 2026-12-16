@@ -1598,15 +1598,19 @@ function addPendingComment(
   comment: Pulls.ReviewCommentCreate,
   now: number,
 ): void {
-  addPendingComments(access, acting, number, [comment], now);
+  addPendingComments(access, acting, number, [comment], undefined, now);
 }
 
-/** Draft comments added to the caller's pending review together: all of them, or none. */
+/**
+ * Draft comments added to the caller's pending review together: all of them, or none. With
+ * `reviewId`, only to that review: one submitted since, and another begun, is a 404.
+ */
 function addPendingComments(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   number: number,
   comments: readonly Pulls.ReviewCommentCreate[],
+  reviewId: number | undefined,
   now: number,
 ): void {
   for (const comment of comments) {
@@ -1624,6 +1628,12 @@ function addPendingComments(
         number,
         acting.actor.accountId,
       ) ?? notFound("you have no pending review on this pull request");
+    if (reviewId !== undefined && p.reviewId !== reviewId)
+      notFound(
+        "review " +
+          String(reviewId) +
+          " isn't your pending review on this pull request",
+      );
     for (const comment of comments)
       if (
         comment.inReplyTo === undefined &&

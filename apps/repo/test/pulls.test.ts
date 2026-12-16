@@ -2357,6 +2357,7 @@ describe("pulls: a pending review's comments added together", () => {
           { path: "a.ts", body: "one", line: 1 },
           { path: "a.ts", body: "two", line: 2 },
         ],
+        undefined,
         T0 + 1,
       );
       const two = count();
@@ -2370,6 +2371,7 @@ describe("pulls: a pending review's comments added together", () => {
             { path: "a.ts", body: "three", line: 3 },
             { path: "a.ts", body: "@a", line: 4, mentions: [21] },
           ],
+          undefined,
           T0 + 2,
         ),
       ).status;
@@ -2384,16 +2386,29 @@ describe("pulls: a pending review's comments added together", () => {
             body: "n" + String(i),
             line: 1,
           })),
+          undefined,
           T0 + 3,
         ),
       ).status;
-      return { two, mixed, afterMixed, many, after: count() };
+      // Another review's id: refused, nothing added.
+      const other = thrown(() =>
+        PullsOps.addPendingComments(
+          access,
+          owner,
+          n,
+          [{ path: "a.ts", body: "four", line: 1 }],
+          987_654,
+          T0 + 4,
+        ),
+      ).status;
+      return { two, mixed, afterMixed, many, other, after: count() };
     });
     expect(out).toEqual({
       two: 2,
       mixed: 422,
       afterMixed: 2,
       many: 422,
+      other: 404,
       after: 2,
     });
   });
