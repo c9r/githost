@@ -5676,7 +5676,7 @@ export const area: Area = {
       system: "apps/repo/src/merge/merge-path.ts:147",
       anchor: "!ProvenanceSql.sameCode(sql, req.sha, pull.headOid)",
       status: "different",
-      how: "A head that gained only issue or decision commits since `sha` still merges: the caller saw its code (step one, projects-ux).",
+      how: "A head that gained only issue or decision commits since `sha` still merges: the caller saw its code, and the merge carries those words, which no reviewer approved (step one, projects-ux).",
       owner: "plat-actors",
     },
     {
