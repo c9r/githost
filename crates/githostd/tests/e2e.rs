@@ -696,6 +696,65 @@ fn a_session_with_a_budget_that_woke_without_the_plugin_is_stopped() {
     assert!(a["error"].as_str().unwrap().contains("Renew it"), "{a}");
 }
 
+/// The plugin reports a session's use in batches, from inside it: stopped from outside, the turns
+/// since its last report would go with it. What it noted is sent once the session is gone, on the
+/// session's own token, each report as noted; a note for another session isn't.
+#[test]
+fn a_session_stopped_from_outside_has_what_its_plugin_noted_counted() {
+    let fake = Fake::start();
+    fake.agent("erin", "x");
+    let r = start_runner(&fake, json!({ "plugin_dir": plugin() }), json!({}));
+    let work = r.home.join("agents/erin");
+    std::fs::create_dir_all(&work).unwrap();
+    let turn = |id: &str| json!({ "turn": id, "state": "working", "at": "2026-12-16T09:00:00Z", "usage": [{ "model": "claude-opus-5-5", "requests": 1, "input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "ephemeral_1h_input_tokens": 0 }] });
+    let job = |id: &str, kind: &str, session: &str| json!({ "id": id, "kind": kind, "agent": { "login": "erin", "budget": true }, "session": session });
+    let usage =
+        |fake: &Fake, session: &str| fake.calls(&format!("/api/v3/user/sessions/{session}/usage"));
+
+    for (session, noted_for, sent) in [("s-erin-1", "s-erin-1", 2), ("s-erin-2", "s-erin-9", 0)] {
+        std::fs::write(
+            work.join(".fake-claude.json"),
+            json!({
+                "busyMs": 120000,
+                "uncounted": { "session": noted_for, "at": "2026-12-16T09:00:00Z", "reports": [[turn("a"), turn("b")], [turn("c")], []] },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fake.push_job(job(&format!("{session}-start"), "start", session));
+        assert_eq!(ack_of(&fake, &format!("{session}-start"), 60)["ok"], true);
+        let note = r.home.join("sessions").join(session).join("uncounted.json");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !note.exists() {
+            assert!(
+                std::time::Instant::now() < until,
+                "the plugin never noted anything"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        // Mid-turn, nothing reported yet: stopped from outside.
+        fake.push_job(job(&format!("{session}-stop"), "stop", session));
+        let a = ack_of(&fake, &format!("{session}-stop"), 60);
+        assert_eq!(a["ok"], true, "{a}");
+        assert_eq!(a["uncounted"]["reports"], sent, "{a}");
+        let calls = usage(&fake, session);
+        assert_eq!(calls.len(), sent, "{calls:?}");
+        if sent > 0 {
+            let ids: Vec<_> = calls
+                .iter()
+                .flat_map(|c| {
+                    c.2["turns"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|t| t["turn"].clone())
+                })
+                .collect();
+            assert_eq!(ids, [json!("a"), json!("b"), json!("c")]);
+        }
+    }
+}
+
 #[test]
 fn a_stop_is_done_only_once_the_session_is_gone() {
     let fake = Fake::start();

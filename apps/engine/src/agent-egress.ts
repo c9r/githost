@@ -288,7 +288,7 @@ async function disk(
       }
       let put: R2Object | null;
       try {
-        // Two calls, not one with onlyIf spread in: only the onlyIf overload says R2 may answer null.
+        // put with onlyIf answers null when the condition fails: called apart, its overload says so.
         const hashed = sha256 === null ? {} : { sha256 };
         put =
           [...onlyIf.keys()].length === 0
