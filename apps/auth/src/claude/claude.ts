@@ -11,8 +11,8 @@ const CLAUDE_KEY = /^sk-ant-[\x21-\x7e]+$/;
 const CLAUDE_OAUTH = /^sk-ant-o[ar]t/;
 /** Anthropic's API, the one place a real key is sent. */
 const ANTHROPIC = "https://api.anthropic.com";
-/** A key nobody could take for a real one: what a stand-in for Claude is sent (the engine's MADE_UP). */
-const MADE_UP = /stand-in/;
+/** A key nobody could take for a real one, as the engine's MADE_UP: what a stand-in for Claude is sent. */
+const MADE_UP = /^(?:sk-ant-)?stand-in-/;
 
 /** What a key's box is bound to (lib's sealed-box.ts): its use, and the account it's kept at. */
 function boxContext(accountId: number): string {

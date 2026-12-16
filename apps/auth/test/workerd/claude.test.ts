@@ -21,7 +21,7 @@ import {
 } from "./replay.ts";
 
 /** A stand-in, never a real key. */
-const KEY = "sk-ant-api03-a-stand-in-for-tests";
+const KEY = "sk-ant-stand-in-a-for-tests";
 
 async function world(): Promise<void> {
   await makeWorld(SESSION_FIXTURES.start);
@@ -141,17 +141,13 @@ describe("a Claude key", () => {
 
   it("is checked with Anthropic as it's given, and kept only when Anthropic takes it", async () => {
     await world();
-    const refused = await give(
-      "person",
-      "person",
-      "sk-ant-api03-stand-in-refused",
-    );
+    const refused = await give("person", "person", "sk-ant-stand-in-refused");
     expect(refused.status).toBe(422);
     expect(refused.body).toEqual({
       type: "key-refused",
       message: "key: Anthropic refused it: invalid x-api-key",
     });
-    const away = await give("person", "person", "sk-ant-api03-stand-in-away");
+    const away = await give("person", "person", "sk-ant-stand-in-away");
     expect(away.status).toBe(503);
     expect(field(away.body, "type")).toBe("anthropic-away");
     const subscription = await give(

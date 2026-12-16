@@ -56,7 +56,7 @@ async function checkKey(api: string, key: string): Promise<void> {
   const origin = api.trim().replace(/\/+$/, "");
   if (origin !== Claude.ANTHROPIC && !Claude.MADE_UP.test(key))
     throw invalid(
-      "key: this githost calls a stand-in for Claude, so it takes only a made-up key, with stand-in in it",
+      "key: this githost calls a stand-in for Claude, so it takes only a made-up key, starting sk-ant-stand-in-",
     );
   const away = (): HttpError =>
     new HttpError({
