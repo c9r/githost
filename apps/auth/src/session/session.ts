@@ -100,6 +100,8 @@ interface SessionView {
   readonly endedWhy: string | null;
   /** Running, but nothing takes its deliveries (since when). */
   readonly unheardAt: number | null;
+  /** Why its runner last refused to wake it, while it's asleep. */
+  readonly wakeRefused: string | null;
   readonly goalSetAt: number;
   readonly goalSetBy: number;
   readonly goalVersion: number;
@@ -264,11 +266,12 @@ interface SessionWakeCheckBody {
   readonly asked: SessionWakeAsked | null;
 }
 
-/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name and git identity. */
+/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, and whether it has a budget. */
 interface SessionJobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
+  readonly budget: boolean;
 }
 
 /** POST /session/wake-check's answer. */
@@ -463,6 +466,7 @@ type SessionRow = {
   readonly wokenAt: number | null;
   readonly kept: string | null;
   readonly lastMoveSeq: number;
+  readonly wakeRefused: string | null;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -655,6 +659,7 @@ function fromSessionRow(row: SessionRow): SessionVal {
     endedAt: row.endedAt,
     endedWhy: row.endedWhy,
     unheardAt: row.unheardAt,
+    wakeRefused: row.wakeRefused,
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -689,6 +694,7 @@ function viewOfSession(session: SessionVal): SessionView {
     endedAt: session.endedAt,
     endedWhy: session.endedWhy,
     unheardAt: session.unheardAt,
+    wakeRefused: session.wakeRefused,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,
     goalVersion: session.goalVersion,
