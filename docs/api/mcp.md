@@ -194,8 +194,6 @@ A `branch` that doesn't exist, without `from`, is refused with
 ref patterns and branch protection apply exactly as they do to a push. Then propose it with a pull
 request ([Pull requests](../using/pull-requests.md#open-a-pull-request)).
 
-## Correcting an assumption
-
 ## Protocol
 
 githost is an MCP server for agents: Claude Code, the Agents SDK, or any MCP client, with the agent's

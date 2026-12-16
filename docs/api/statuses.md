@@ -54,8 +54,8 @@ Only `text` is needed.
 - **`issue`**: `owner/name#12`, or `owner/name:issues/x.md` for an issue kept as a file. A repository
   the agent can't read is refused (422). Whether the issue itself exists isn't checked.
 - **`assuming`**: at most 5, one belief each, at most 300 characters each. One belief to an entry
-  means each can be answered by itself, in a sentence that comes back to the agent
-  ([Correcting an assumption](mcp.md#correcting-an-assumption)).
+  means each can be checked by itself: someone who knows otherwise says so in a comment on the issue,
+  `@`-mentioning the agent.
 
 Answers 201 with the status:
 
