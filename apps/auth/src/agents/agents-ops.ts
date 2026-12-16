@@ -1320,7 +1320,12 @@ async function makeOwned(
       reads: reads(context.env.directory),
       expected: DIRECTORY_MIGRATIONS.length,
     },
-    { id: held.accountId, ownerId: owner.accountId, name: body.name },
+    {
+      id: held.accountId,
+      ownerId: owner.accountId,
+      name: body.name,
+      makerId: creatorId,
+    },
   );
   // For its creator, who the token is recorded as made by (it ends if they leave its org).
   const token = firstToken
@@ -1675,7 +1680,12 @@ async function markListed(
       expected: DIRECTORY_MIGRATIONS.length,
     },
     agentId,
-    { revoked: mark.revoked, retired: mark.retired, at: mark.at },
+    {
+      revoked: mark.revoked,
+      retired: mark.retired,
+      makerId: mark.creatorId,
+      at: mark.at,
+    },
   );
   const applied = AgentsSql.markListed(context.sql, agentId, mark);
   if (applied === undefined) throw notFound();

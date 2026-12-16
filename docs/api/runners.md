@@ -223,8 +223,10 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 A sleeping session wakes when something it should hear arrives. When an agent has a delivery
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
-agent below it. A message from another agent wakes it from anyone who may message it at all:
-an author under the same root (the same person's or org's agents), or its organization's owner. A comment that asks it to look
+agent below it. A message also wakes it from an agent of the same owner (the same person's or
+organization's), or its organization's owner. One from someone who only shares a repository with it
+([Messages](mcp.md)) never does: starting it would spend its owner's money. It waits for the agent's
+next session; one that's already running hears it, and takes a turn for it when idle. A comment that asks it to look
 now (`reach`: [Reaching an agent from a comment](pulls.md)) wakes it from anyone who can write to
 the repository where the agent can too; one only sent (`"send"`) never wakes it, whoever wrote it.
 Whoever made an organization's agent wakes it by a change only in the organization's
@@ -253,15 +255,15 @@ A runner calls `/api/runner/…` with `Authorization: Bearer <its credential>`. 
 against the caller's address, as an anonymous request does; past 60 a minute, the address is told
 429 until the minute is over.
 
-| Request                                                                   | Answer                                                                                                                                  |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Request                                                                   | Answer                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/runner`                                                         | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
-| `POST /api/runner/jobs/take` `{"wait": s}`                                | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                             |
-| `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                              | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                       |
-| `POST /api/runner/sessions/<id>/state` `{"state"}`                        | The session went to sleep (`asleep`) or is running again (`running`).                                                                   |
-| `POST /api/runner/report` `{"sessions", "folders", "disk_free"}`          | `{"stop", "unknown"}`: the reconcile, below.                                                                                            |
-| `POST /api/runner/sessions/<id>/token`                                    | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                             |
-| `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes) | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                     |
+| `POST /api/runner/jobs/take` `{"wait": s}`                                | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                       |
+| `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                              | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                 |
+| `POST /api/runner/sessions/<id>/state` `{"state"}`                        | The session went to sleep (`asleep`) or is running again (`running`).                                                                                                                                                                             |
+| `POST /api/runner/report` `{"sessions", "folders", "disk_free"}`          | `{"stop", "unknown"}`: the reconcile, below.                                                                                                                                                                                                      |
+| `POST /api/runner/sessions/<id>/token`                                    | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                                                                                                                                       |
+| `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes) | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                                                                                                                               |
 
 **Jobs.** A job is `{id, kind, agent: {login, name?, email?}, session, ends?, resumes?,
 native_id?, goal?, message?, repos?, lease_until}`. Its `kind` is one of:
@@ -436,9 +438,16 @@ or narrow its grant.
   githost last said, and waits if githost never said.
 - **Handed on, up to what's left.** An agent hands on at most what's left of the budget it spends from.
   More is refused (422), with the most it can hand on now.
-- **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
-  is refused with a 422 that says so, whoever asks, and says how much it handed on. A goal or role set
-  meanwhile is kept, and the agent hears it once it's funded.
+- **Running low is said while there's time.** When an agent with a budget has less than 45 minutes of
+  work left, at the pace it spends while it works, githost tells the nearest agent above it that can add
+  money, and the agent itself, so it can say how much it needs. If its maker can't cover it, the one
+  above that is told to give the maker more. A person is told a day ahead, by the clock, and only
+  when no agent below them can cover it. Each is said once, until the agent is given enough that it's no
+  longer low, and never before it has used half of what it has to spend itself. What it handed on
+  counts neither way. Nobody is asked for an agent that's stopped, revoked or retired.
+  `GET /api/v3/users/<agent>/budget` shows `pace` (`usd_per_hour` while it works, `usd_last_day`),
+  `runs_out_at` (when what it has left is gone at the last day's pace; null when that's over a year off,
+  or it spent nothing) and `low_since`.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain
   or a site administrator; an agent funds the agents it made, out of its headroom. One that had spent
   its budget is told

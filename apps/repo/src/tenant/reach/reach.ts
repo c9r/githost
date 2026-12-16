@@ -261,6 +261,18 @@ interface TeamsExpandAnswer {
   }[];
 }
 
+/** `POST /reach/together`: two accounts. */
+interface TogetherBody {
+  readonly accounts: readonly [number, number];
+}
+
+interface TogetherAnswer {
+  /** One repository here gave each of them a role. */
+  readonly together: boolean;
+  /** The other Tenants each stands in, in the body's order; empty for one not homed here. */
+  readonly elsewhere: readonly [readonly number[], readonly number[]];
+}
+
 interface WhichAnswer {
   readonly members: readonly number[];
   readonly owners: readonly number[];
@@ -664,6 +676,8 @@ export type {
   GrantAnswer,
   RoleGrant,
   WhichBody,
+  TogetherAnswer,
+  TogetherBody,
   WhichAnswer,
   TeamsWhichBody,
   TeamsWhichAnswer,

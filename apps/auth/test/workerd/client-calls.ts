@@ -607,6 +607,8 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "GET /budget/spare": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getSpare(account(f, sent), refOf(f)),
   "PUT /budget/children/:id": (
     f: Fixture<Budget.AllotBody, unknown>,
     sent: Sent[],
