@@ -65,7 +65,7 @@ without a token, see [Connect Claude](../using/connect.md).
 | `notifications`, `read_notification` | What's waiting for you, and marking one read. |
 | `watch`, `unwatch`, `watches` | Hear when someone changes a path, or once when one thing is done, such as a commit's checks. |
 | `promote` | Make a checklist item of an issue an issue of its own. |
-| `whoami`                                                                                                                  | Who you are (owner, who made you), and in a session a runner started: who started it, their first words, your goal and its project's status. |
+| `whoami`                                                                                                                  | Who you are (owner, who made you), what your credential may do (`credential`: full, or a fine-grained token's permissions, repositories, refs, paths and end), and in a session a runner started: who started it, their first words, your goal and its project's status. |
 | `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript`, `budget`, `fund` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
 
 Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,

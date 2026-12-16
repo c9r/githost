@@ -398,6 +398,25 @@ interface ClaimsToken {
   readonly agentsOrg: number | null;
 }
 
+/**
+ * What a fine-grained token may do, as GitHub names it: each permission it holds, in
+ * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches; and
+ * agents write for one that manages an organization's agents. What a holder is told (api's
+ * X-Githost-Token-Permissions, mcp's whoami).
+ */
+function permissionsOfToken(
+  token: ClaimsToken,
+): readonly (readonly [string, "read" | "write"])[] {
+  const out: (readonly [string, "read" | "write"])[] = [];
+  for (const name of TOKEN_PERMISSIONS) {
+    const level = token.scopes[name];
+    if (level !== undefined) out.push([name, level]);
+    else if (name === "metadata") out.push([name, "read"]);
+  }
+  if (token.agentsOrg !== null) out.push(["agents", "write"]);
+  return out;
+}
+
 /** The kinds of principal with an account: a person, an agent, or a connector acting for its owner. */
 type ClaimsPrincipalKind = "user" | "agent" | "connector";
 
@@ -1926,6 +1945,7 @@ export {
   SEAL_VERSION,
   GRANT_PERMISSIONS,
   TOKEN_PERMISSIONS,
+  permissionsOfToken,
   TOKEN_SCOPES,
   canonicalJson,
   capPerms,
