@@ -1532,6 +1532,29 @@ describe("the merged reads", () => {
       ).toBe(400);
   });
 
+  it("reads for a connector as its person, and as far as the person reads", async () => {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...user("member"),
+        kind: "connector",
+        credential: { kind: "connector", app: "app" },
+      },
+    });
+    const claim = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "reads", on: seal },
+    });
+    const res = await service("GET", "/reads/repos", claim);
+    expect(res.status).toBe(200);
+    const a = await res.json<Reads.ReposAnswer>();
+    expect(a.repos.map((r) => r.name)).toEqual(
+      (await readRepos("member", "")).names,
+    );
+  });
+
   it("refuses a principal's own seal and a cursor it didn't give", async () => {
     expect(
       (await service("GET", "/reads/repos", await principalSeal("member")))
