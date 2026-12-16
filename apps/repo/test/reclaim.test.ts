@@ -6,6 +6,7 @@ import { actOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
+import type { Claims } from "@githost/lib/claims";
 import { describe, expect, it } from "vitest";
 import type { Job, JobRequest, PackJobReport } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
@@ -22,7 +23,9 @@ import * as PacksSql from "../src/packs/packs-sql.ts";
 import { reclaimPick } from "../src/packs/plan.ts";
 import * as Holders from "../src/packs/holders.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
+import * as ReadableOps from "../src/packs/readable-ops.ts";
 import * as RefsActor from "../src/refs/refs-actor.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -324,6 +327,176 @@ describe("reclaim", () => {
     await inRepo(9250, (c) => {
       expect(PacksSql.selectReach(c.sql)?.key).toBe(reach);
       expect(garbageAll(c.sql)).toContain(second);
+    });
+  });
+
+  it("still gives a read by id what was pushed since the scan after a branch is deleted, but not once an administrator expires kept tips", async () => {
+    // githost.ai, 2026-12-16: every land.ts merge on main since the last scan answered "not our ref"
+    // to a fetch by its id once main had moved on and some proposal branch was deleted or
+    // force-pushed (the deletion marked every pack stray), so CI's checkout of a pending run failed.
+    const started: JobRequest[] = [];
+    const [p0] = await repository(9262, 1, started);
+    if (p0 === undefined) throw new Error("one pack");
+    await step(9262);
+    const scan = started[0];
+    if (scan?.job.kind !== "scan" || scan.job.reach === undefined)
+      throw new Error("no scan started");
+    const reach = scan.job.reach;
+    await reportAndSwap(9262, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [
+          { key: p0, bytes: 1000, live: 1000, unreachable: 0, duplicates: 0 },
+        ],
+        reachable: 10,
+        missing: 0,
+        reach,
+      },
+    });
+    // A merge lands on main and a branch is pushed beside it, in a pack listed since the scan; then
+    // main moves on, so the merge is no ref's tip.
+    const merge = oid(2);
+    const p1 = "r9262/1700000000001-p1.pack";
+    const write = {
+      act: actOf(11),
+      reason: "push",
+      session: null,
+    } as const;
+    const move = (
+      c: Repo.Context,
+      name: string,
+      old: string,
+      next: string,
+      forced: boolean,
+    ): void => {
+      c.storage.transactionSync(() => {
+        const [r] = RefsOps.apply(
+          { context: c, claims: undefined, iss: undefined },
+          [{ name, old, new: next, forced }],
+          write,
+          Date.now(),
+          true,
+        );
+        expect(r?.ok).toBe(true);
+      });
+    };
+    await inRepo(9262, (c) => {
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          {
+            key: p1,
+            objects: 3,
+            bytes: 300,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+          },
+          1,
+        );
+      });
+      move(c, "refs/heads/main", oid(1), merge, false);
+      move(c, "refs/heads/topic", "0".repeat(40), oid(3), false);
+      move(c, "refs/heads/main", merge, oid(4), false);
+      expect(ReadableOps.readableFor(c, [merge])).toEqual({
+        reach,
+        fresh: [p1],
+        ids: [merge],
+      });
+      // The branch is deleted: its old tip is kept, and no clone may be streamed the packs now.
+      move(c, "refs/heads/topic", oid(3), "0".repeat(40), true);
+      const listed = PacksSql.select(c.sql);
+      expect(listed.map((p) => p.stray)).toEqual([["moved"], ["moved"]]);
+      // A read by id still may be given the merge, which main reaches.
+      expect(ReadableOps.readableFor(c, [merge])).toEqual({
+        reach,
+        fresh: [p1],
+        ids: [merge],
+      });
+    });
+    // An administrator expires the kept tips, to be rid of what only they reached: no pack listed
+    // since the scan vouches for a read by id until the next scan.
+    const expired = await stub(9262).fetch("https://repo/refs/kept/expire", {
+      method: "POST",
+      headers: {
+        authorization:
+          "Bearer " +
+          (await testSeal({
+            iss: "api",
+            key: TEST_KEYS.apiPrivate,
+            sub: { kind: "service", purpose: "kept-expire", anonymous: true },
+          })),
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
+    expect(expired.status).toBe(202);
+    await inRepo(9262, (c) => {
+      expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([
+        ["moved", "unknown"],
+        ["moved", "unknown"],
+      ]);
+      expect(ReadableOps.readableFor(c, [merge])).toEqual({
+        reach,
+        fresh: [],
+        ids: [merge],
+      });
+    });
+  });
+
+  it("no pack listed since the scan vouches for a read by id once an administrator removes a kept tip", async () => {
+    const started: JobRequest[] = [];
+    const [p0] = await repository(9263, 1, started);
+    if (p0 === undefined) throw new Error("one pack");
+    const owner: Claims = {
+      kind: "user",
+      id: 11,
+      login: "acme",
+      owner: null,
+      chain: [],
+      token: null,
+      grantVersion: null,
+      credential: { kind: "signed-in" },
+      session: null,
+    };
+    const tip = oid(5);
+    await inRepo(9263, async (c) => {
+      const access = { context: c, claims: owner, iss: undefined };
+      c.storage.transactionSync(() => {
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/topic", old: "0".repeat(40), new: tip }],
+          {
+            act: actOf(11),
+            reason: "push",
+            session: null,
+          },
+          Date.now(),
+          true,
+        );
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/topic", old: tip, new: "0".repeat(40) }],
+          {
+            act: actOf(11),
+            reason: "push",
+            session: null,
+          },
+          Date.now(),
+          true,
+        );
+      });
+      // Before any scan, a deletion's mark leaves the pack readable by id.
+      expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([["moved"]]);
+      expect(PacksSql.selectReadable(c.sql).fresh).toEqual([p0]);
+      const [kept] = c.sql
+        .exec<{ seq: number }>("SELECT seq FROM kept_tips")
+        .toArray();
+      if (kept === undefined) throw new Error("no kept tip");
+      await RefsOps.removeKept(access, kept.seq, undefined, Date.now());
+      expect(PacksSql.selectReadable(c.sql).fresh).toEqual([]);
     });
   });
 

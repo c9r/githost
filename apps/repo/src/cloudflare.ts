@@ -22,6 +22,8 @@ interface RepoEnv {
   readonly NetworkDomain: DurableObjectNamespace;
   /** A repository's keys, and who may use them (src/keys). */
   readonly KeysDomain: DurableObjectNamespace;
+  /** A Project, GitHub's (src/projects). */
+  readonly ProjectDomain: DurableObjectNamespace;
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
   readonly JobDomain: DurableObjectNamespace;

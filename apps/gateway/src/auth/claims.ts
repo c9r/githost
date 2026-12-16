@@ -55,7 +55,10 @@ const MAX_TOKEN_REPOS = MAX_GRANT_REPOS;
 const MAX_TOKEN_REFS = MAX_GRANT_REFS;
 const MAX_TOKEN_PATHS = MAX_GRANT_PATHS;
 /** The permission names a token's scopes may hold (auth/actions.ts), so at most this many. */
-const TOKEN_SCOPES: readonly string[] = TOKEN_PERMISSIONS;
+const TOKEN_SCOPES: readonly string[] = [
+  ...TOKEN_PERMISSIONS,
+  "instance_export",
+];
 /**
  * What starts every seal, and what no raw githost token can start with: tokens are `gh<k>_…`
  * (accounts/tokens.ts: ghp_, gho_, ghu_, ghr_, ghc_, gha_), a job's `ghs_…` (auth/jobtoken.ts), a

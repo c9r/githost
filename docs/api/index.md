@@ -122,6 +122,7 @@ Each part's endpoints:
 - [Issues and pull requests API](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
 - [Provenance API](provenance.md): who pushed what, for whom, and the sessions behind it.
 - [Projects API](projects.md): projects, statuses and plans, found by convention in every repository.
+- [GitHub's Projects API](projects-v2.md): an owner's projects, their fields, items and drafts, in GitHub's REST shapes.
 - [Issue files API](issues.md): issues kept as files: schema, board, counts, conversations and numbers.
 - [Decisions API](decisions.md): merge, review and run-approval decisions, and delegation.
 - [Overlaps and watches API](overlaps.md): who else is changing these files, and hearing when someone does.

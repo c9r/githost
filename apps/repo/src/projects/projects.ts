@@ -1,0 +1,443 @@
+// The Project Domain's contract (program projects/design/idb-projects/PROJECTS-V2.md): GitHub's Projects
+// (v2), one object per Project, `p<id>`. A Project is owned by a person or an organization, holds its
+// fields (Title and Status built in; text, number, date, single select and iteration), and its items:
+// issues and pull requests from any repository its owner's people can read, and drafts. Each item keeps
+// a copy of its content's facts, so a page of a Project is one call, whatever the repositories.
+//
+// Values cross the object's edge as JSON, so absence there is GitHub's `null`.
+import type { DomainStub } from "@githost/lib/domain-fetch";
+
+/** The object's name for Project `id`. */
+const projectName = (id: number): string => "p" + String(id);
+
+/** A Project's roles, GitHub's: what its people may do. */
+type ProjectRole = "read" | "write" | "admin";
+
+/** What a role may do, ranked: none below read. */
+const ROLE_RANK: Readonly<Record<ProjectRole | "none", number>> = {
+  none: 0,
+  read: 1,
+  write: 2,
+  admin: 3,
+};
+
+/** Who someone is to a Project's owner, as the owner's Tenant judges it (GET /reach/standing). */
+type ProjectStanding = "owner" | "member" | "outside";
+
+/** An account as a Project shows it: a creator, an assignee. */
+interface ProjectPerson {
+  readonly id: number;
+  readonly login: string;
+  readonly type: "User" | "Organization" | "Bot";
+}
+
+/** GitHub's ProjectV2FieldType: the kinds of field a Project has. */
+type FieldType =
+  | "TITLE"
+  | "ASSIGNEES"
+  | "LABELS"
+  | "LINKED_PULL_REQUESTS"
+  | "MILESTONE"
+  | "REPOSITORY"
+  | "REVIEWERS"
+  | "PARENT_ISSUE"
+  | "SUB_ISSUES_PROGRESS"
+  | "ISSUE_TYPE"
+  | "TEXT"
+  | "NUMBER"
+  | "DATE"
+  | "SINGLE_SELECT"
+  | "ITERATION";
+
+/** The kinds a person can add (GitHub's ProjectV2CustomFieldType, less multi-select, which GitHub's REST lacks). */
+type CustomFieldType =
+  | "TEXT"
+  | "NUMBER"
+  | "DATE"
+  | "SINGLE_SELECT"
+  | "ITERATION";
+
+const CUSTOM_TYPES: readonly CustomFieldType[] = [
+  "TEXT",
+  "NUMBER",
+  "DATE",
+  "SINGLE_SELECT",
+  "ITERATION",
+];
+
+/** GitHub's ProjectV2SingleSelectFieldOptionColor. */
+type OptionColor =
+  | "BLUE"
+  | "GRAY"
+  | "GREEN"
+  | "ORANGE"
+  | "PINK"
+  | "PURPLE"
+  | "RED"
+  | "YELLOW";
+
+const COLORS: readonly OptionColor[] = [
+  "BLUE",
+  "GRAY",
+  "GREEN",
+  "ORANGE",
+  "PINK",
+  "PURPLE",
+  "RED",
+  "YELLOW",
+];
+
+/** A single select's option: its id is a string, GitHub's, stable through renames. */
+interface FieldOption {
+  readonly id: string;
+  readonly name: string;
+  readonly color: OptionColor;
+  readonly description: string;
+}
+
+/** One iteration of an iteration field: `startDate` is `YYYY-MM-DD`, `duration` in days. */
+interface FieldIteration {
+  readonly id: string;
+  readonly title: string;
+  readonly startDate: string;
+  readonly duration: number;
+}
+
+/** An iteration field's settings: weekday its iterations start (1 Monday … 7 Sunday), and their length. */
+interface IterationConfig {
+  readonly startDay: number;
+  readonly duration: number;
+  readonly iterations: readonly FieldIteration[];
+}
+
+interface FieldVal {
+  readonly fieldId: number;
+  readonly name: string;
+  readonly dataType: FieldType;
+  /** Its place in the field list, from 1. */
+  readonly position: number;
+  /** A single select's options, in order; [] for any other kind. */
+  readonly options: readonly FieldOption[];
+  /** An iteration field's settings; null for any other kind. */
+  readonly iteration: IterationConfig | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** A new field (POST /fields), GitHub's: a single select needs an option; an iteration its settings. */
+interface FieldCreate {
+  readonly name: string;
+  readonly dataType: CustomFieldType;
+  readonly options: readonly OptionSave[];
+  readonly iteration: IterationSave | null;
+}
+
+/** An option as a write gives it: with the id of one it keeps, or none for a new one. */
+interface OptionSave {
+  readonly id: string | null;
+  readonly name: string;
+  readonly color: OptionColor;
+  readonly description: string;
+}
+
+/** An iteration field's settings as a write gives them: `startDate` the first iteration's. */
+interface IterationSave {
+  readonly startDate: string;
+  readonly duration: number;
+  readonly iterations: readonly {
+    readonly id: string | null;
+    readonly title: string;
+    readonly startDate: string;
+    readonly duration: number;
+  }[];
+}
+
+/** A field changed (PATCH /fields/:id): its name, and a single select's options or an iteration's settings, replaced. */
+interface FieldPatch {
+  readonly name: string | null;
+  readonly options: readonly OptionSave[] | null;
+  readonly iteration: IterationSave | null;
+}
+
+/** An issue's or pull request's facts, copied into each item it is (ISSUES-DB.md). */
+interface ContentFacts {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly number: number;
+  readonly isPull: boolean;
+  readonly title: string;
+  readonly body: string;
+  readonly state: "open" | "closed";
+  readonly stateReason: string | null;
+  readonly merged: boolean;
+  readonly type: string | null;
+  readonly author: ProjectPerson | null;
+  readonly assignees: readonly ProjectPerson[];
+  readonly labels: readonly {
+    readonly name: string;
+    readonly color: string;
+    readonly description: string | null;
+  }[];
+  readonly milestone: {
+    readonly number: number;
+    readonly title: string;
+    readonly description: string | null;
+    readonly dueOn: number | null;
+    readonly state: "open" | "closed";
+  } | null;
+  readonly parent: number | null;
+  readonly subIssues: { readonly total: number; readonly completed: number };
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly closedAt: number | null;
+}
+
+/** A draft's own content: it lives in the Project alone. */
+interface DraftFacts {
+  readonly title: string;
+  readonly body: string;
+  readonly assignees: readonly ProjectPerson[];
+}
+
+type ItemContent =
+  | { readonly type: "Issue" | "PullRequest"; readonly facts: ContentFacts }
+  | { readonly type: "DraftIssue"; readonly draft: DraftFacts };
+
+/** An item's value for one custom field. */
+type ItemValue =
+  | { readonly fieldId: number; readonly kind: "text"; readonly text: string }
+  | {
+      readonly fieldId: number;
+      readonly kind: "number";
+      readonly number: number;
+    }
+  | { readonly fieldId: number; readonly kind: "date"; readonly date: string }
+  | {
+      readonly fieldId: number;
+      readonly kind: "option";
+      readonly optionId: string;
+    }
+  | {
+      readonly fieldId: number;
+      readonly kind: "iteration";
+      readonly iterationId: string;
+    };
+
+interface ItemVal {
+  readonly itemId: number;
+  readonly content: ItemContent;
+  readonly creator: ProjectPerson;
+  /** Its order among the Project's items (GitHub's POSITION), ascending. */
+  readonly position: number;
+  readonly archivedAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly values: readonly ItemValue[];
+}
+
+/** One value set: a field and what it holds now, or null to clear it. */
+interface ValueSet {
+  readonly fieldId: number;
+  readonly value:
+    | { readonly text: string }
+    | { readonly number: number }
+    | { readonly date: string }
+    | { readonly optionId: string }
+    | { readonly iterationId: string }
+    /** REST's value, read by the field's kind: an option's or iteration's id, a date, text or a number. */
+    | { readonly raw: string | number }
+    | null;
+}
+
+/** PATCH /items/:id: values set, archived or not, and a draft's own title, body and assignees. */
+interface ItemPatch {
+  readonly values: readonly ValueSet[];
+  readonly archived: boolean | null;
+  readonly draft: {
+    readonly title: string | null;
+    readonly body: string | null;
+  } | null;
+  /**
+   * githost's web alone (a board's drop): a move in the same write as the values, after an item,
+   * or `after: null` for the top. GitHub's shapes never send it.
+   */
+  readonly position: { readonly after: number | null } | null;
+  /** githost's web alone: the item's `updatedAt` as the caller last read it; another is a 409. */
+  readonly expect: number | null;
+}
+
+/** PUT /items/:id/position. */
+interface ItemMove {
+  /** The item it goes after; null for the top. */
+  readonly after: number | null;
+  /** As ItemPatch's. */
+  readonly expect: number | null;
+}
+
+/**
+ * What a write changed, as it was before: each field it set, as a ValueSet that puts it back, and
+ * the item it came after (null at the top), so the web can offer Undo without a read.
+ */
+interface ItemBefore {
+  readonly values: readonly ValueSet[];
+  readonly after: number | null;
+}
+
+/** POST /items: an issue or pull request, by its repository and number, as the front resolved them. */
+interface ItemAdd {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly number: number;
+}
+
+/** POST /drafts. */
+interface DraftAdd {
+  readonly title: string;
+  readonly body: string;
+}
+
+interface ProjectVal {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly ownerLogin: string;
+  readonly ownerType: "User" | "Organization";
+  readonly number: number;
+  readonly title: string;
+  readonly shortDescription: string | null;
+  readonly readme: string | null;
+  readonly public: boolean;
+  readonly closedAt: number | null;
+  readonly creator: ProjectPerson;
+  /** What an organization's members may do here (GitHub's base role); a person's Project has none. */
+  readonly baseRole: ProjectRole | "none";
+  /** The repository folder it's the board of, `<repoId>:<path>`; null for none. */
+  readonly folder: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** POST /: the Project as its owner's Tenant made it. */
+interface ProjectCreate {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly ownerLogin: string;
+  readonly ownerType: "User" | "Organization";
+  readonly number: number;
+  readonly title: string;
+  readonly creator: ProjectPerson;
+}
+
+/** PATCH /: what changes, GitHub's updateProjectV2; null leaves it. */
+interface ProjectPatch {
+  readonly title: string | null;
+  readonly shortDescription: string | null;
+  readonly readme: string | null;
+  readonly public: boolean | null;
+  readonly closed: boolean | null;
+}
+
+/** GET /: the Project and what the caller may do there. */
+interface ProjectView {
+  readonly project: ProjectVal;
+  readonly role: ProjectRole;
+  /** Its items, archived or not, and its fields, counted. */
+  readonly items: number;
+  readonly fields: number;
+}
+
+/**
+ * What a field's or an item's route answers beside its own value: the Project and its fields, so a
+ * front shapes GitHub's answer (its URLs, an item's values by field) from the one call.
+ */
+interface Framed {
+  readonly project: ProjectVal;
+  readonly fields: readonly FieldVal[];
+}
+
+type FramedField = Framed & { readonly field: FieldVal };
+type FramedItem = Framed & { readonly item: ItemVal };
+/** A write's answer: the item now, and what it changed as it was (ItemBefore). */
+type ChangedItem = FramedItem & { readonly before: ItemBefore };
+type FramedItems = Framed & { readonly page: Page<ItemVal> };
+
+/** A page of a list: `after` the cursor of the last row shown; null at the end. */
+interface Page<T> {
+  readonly rows: readonly T[];
+  readonly total: number;
+  readonly after: string | null;
+}
+
+/** The most rows a page holds (GitHub's `first` and `per_page` ≤ 100). */
+const MAX_PAGE = 100;
+/** The most fields a Project has (GitHub's 50). */
+const MAX_FIELDS = 50;
+/** The most options a single select has. */
+const MAX_OPTIONS = 50;
+/** The most items a Project holds, archived included (GitHub's 50,000). */
+const MAX_ITEMS = 50_000;
+/** The longest title and body, GitHub's: an issue's. */
+const MAX_TITLE = 256;
+const MAX_BODY = 65_536;
+
+/** Which items a list shows. */
+type Archived = "no" | "yes" | "all";
+
+/** The binding as far as the client uses it, and the seal it acts with. */
+interface ProjectAccess {
+  readonly ProjectDomain: { getByName(name: string): DomainStub };
+  readonly token: string | undefined;
+}
+
+export type {
+  Archived,
+  ContentFacts,
+  CustomFieldType,
+  DraftAdd,
+  DraftFacts,
+  FieldCreate,
+  FieldIteration,
+  FieldOption,
+  FieldPatch,
+  FieldType,
+  FieldVal,
+  Framed,
+  FramedField,
+  ChangedItem,
+  FramedItem,
+  FramedItems,
+  ItemAdd,
+  ItemContent,
+  ItemBefore,
+  ItemMove,
+  ItemPatch,
+  ItemVal,
+  ItemValue,
+  IterationConfig,
+  IterationSave,
+  OptionColor,
+  OptionSave,
+  Page,
+  ProjectAccess,
+  ProjectCreate,
+  ProjectPatch,
+  ProjectPerson,
+  ProjectRole,
+  ProjectStanding,
+  ProjectVal,
+  ProjectView,
+  ValueSet,
+};
+export {
+  COLORS,
+  CUSTOM_TYPES,
+  MAX_BODY,
+  MAX_FIELDS,
+  MAX_ITEMS,
+  MAX_OPTIONS,
+  MAX_PAGE,
+  MAX_TITLE,
+  ROLE_RANK,
+  projectName,
+};
