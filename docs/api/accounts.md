@@ -212,6 +212,8 @@ it; a retired one's can't (`409`).
   `ended/<agent>/…` branch. Anything else is `403` `agent-stopped`, saying who stopped it and when.
   Stopping it again changes nothing, and asks its runner again if the session hasn't ended. `503`
   `grant-undelivered` means the stop stands, and the agent can do nothing until its home has it.
+  `422` for a retired agent: its session is stopped already, and CI runs it started before that finish.
+  Revoke it to cut those off from githost, or cancel them.
 - `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at"}` while it stands.
 - Starting the agent ([Runners](runners.md#start-an-agent-on-a-runner)) lifts the stop.
   `DELETE /api/v3/users/:agent/stop` → `204` lifts it without starting a session, for an agent that

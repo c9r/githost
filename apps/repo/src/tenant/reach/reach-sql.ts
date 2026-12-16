@@ -1812,6 +1812,16 @@ function setRetired(sql: SqlStorage, accountId: number, at: number): void {
     .toArray();
 }
 
+/** The agent was revoked: what it set going before it was retired is cut off too. */
+function clearRetired(sql: SqlStorage, accountId: number): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET retired_at = NULL WHERE account_id = ? AND retired_at IS NOT NULL RETURNING account_id",
+      accountId,
+    )
+    .toArray();
+}
+
 /** An agent's grant row here; undefined when none was delivered. */
 function selectGrant(sql: SqlStorage, accountId: number): GrantRow | undefined {
   const row = sql
@@ -1920,5 +1930,6 @@ export {
   listInvitations,
   putGrant,
   selectGrant,
+  clearRetired,
   setRetired,
 };

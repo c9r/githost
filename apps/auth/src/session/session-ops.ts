@@ -1027,7 +1027,7 @@ async function pickRunner(
  * refused; then the runner's stop job (1), queued again when it's
  * asked again, since the first may never have reached the runner. A runner with nothing
  * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that
- * failed is queued, and said (503) after the job is queued.
+ * failed is queued, and said (503) after the job is queued. A retired agent is refused (422).
  */
 async function stopAgent(
   access: Account.ContextAccess,
@@ -1037,6 +1037,15 @@ async function stopAgent(
   const by = await StopOps.standingOf(access);
   const { context } = access;
   const agent = refreshAgent(context);
+  // Its session was stopped as it was retired, and its runs were left to finish: "stopped" would say
+  // they're cut off.
+  if (agent.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "revoked",
+      message:
+        "This agent is retired, so there's nothing to stop. CI runs it started before that finish; to cut them off from githost, revoke it, and to end one, cancel it",
+    });
   const open = SessionSql.selectOpen(context.sql, agent.accountId);
   if (open === undefined && params.sessionOnly) throw noSession();
   // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.

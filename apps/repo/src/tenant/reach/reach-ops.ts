@@ -290,6 +290,11 @@ function retired(
     ReachSql.setRetired(sql, accountId, now);
 }
 
+/** An agent homed here was revoked: one retired before leaves nothing to finish. */
+function revoked(context: Tenant.Context, accountId: number): void {
+  ReachSql.clearRetired(context.sql, accountId);
+}
+
 /** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
 function which(context: Tenant.Context, ids: readonly number[]): WhichAnswer {
   if (ids.length > MAX_WHICH)
@@ -2110,6 +2115,7 @@ async function accept(
 export {
   putGrant,
   retired,
+  revoked,
   answersFor,
   restoreMember,
   assignable,

@@ -149,7 +149,8 @@ function queueStep(context: Account.Context, scheduled: number): void {
 /**
  * POST /revoke: this account's credentials end, it stays revoked until a restore, and everything
  * below it follows (the tree/step saga). An agent's session is stopped on its runner, from its own
- * queue; its token ended here, so what it hadn't pushed stays in its folder there. Repeating it changes
+ * queue; its token ended here, so what it hadn't pushed stays in its folder there. Its home is told
+ * it was revoked, which also cuts off what a retired one was left to finish. Repeating it changes
  * nothing but makes sure the saga runs.
  */
 async function revoke(
@@ -166,8 +167,14 @@ async function revoke(
     if (admin) TreeSql.setRevokedByAdmin(context.sql, true);
     if (already === null) {
       AccountOps.endAccountIn(context, { revokedAt }, now);
-      if (context.entity.type === "Bot")
+      if (context.entity.type === "Bot") {
         SessionOps.stopEnded(context, enderOf(access), now);
+        StreamOps.record(
+          context,
+          { type: "account/revoked", accountId: context.entity.accountId },
+          now,
+        );
+      }
       // An agent's seals from before are refused at repo from here (grant-stale).
       bumped = AgentsOps.bumpGrantVersion(context, now);
       TreeSql.markListed(context.sql, now);

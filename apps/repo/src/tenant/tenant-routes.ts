@@ -643,7 +643,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "What stopping an agent put down, at its home, while it's stopped, revoked or retired: {done, pulls, running, runs}: how many pull requests it had set to merge by themselves, and the CI runs it had started that were still running then (at most 20 named). Counts are so far until done. For the agent, anyone in the chain the home keeps, or the Tenant's owners; the reader re-checks that it reads the repositories named. 404 for an agent that isn't stopped.",
+      "What stopping an agent put down, at its home, while it's stopped, revoked or retired: {done, merging, pulls, running, runs}: how many pull requests it had set to merge by themselves, and how many CI runs it had started were still running then (at most 20 of each named). Counts are so far until done. For the agent, anyone in the chain the home keeps, or the Tenant's owners; the reader re-checks that it reads the repositories named. 404 for an agent that isn't stopped.",
   },
   {
     aspect: "views",

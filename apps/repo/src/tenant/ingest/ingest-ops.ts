@@ -491,7 +491,7 @@ function applyEvent(
       UsageOps.setLimits(sql, e.limits);
       return true;
     case "account/revoked":
-      // Applied as a no-op until a listing shows it (plat-retire: never refused).
+      ReachOps.revoked(context, e.accountId);
       return true;
     case "account/retired":
       // A repository's collaborators stop listing it as its maker's.

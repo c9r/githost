@@ -133,7 +133,7 @@ interface GrantAnswer {
   /**
    * When it was retired, as its home heard it, if it might still act until then; null otherwise.
    * Retiring says its work is finished, so a run it set going before then goes on writing; a stop or
-   * a revocation cuts those off, and retiring the agent after doesn't change that.
+   * a revocation cuts those off, and retiring the agent after doesn't change that. Revoking it after it was retired clears this.
    */
   readonly retiredAt: number | null;
 }

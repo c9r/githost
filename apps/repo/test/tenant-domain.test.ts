@@ -1431,6 +1431,15 @@ describe("agents' grants", () => {
         ? Reflect.get(held, "retiredAt")
         : undefined,
     ).toBeGreaterThanOrEqual(before);
+    // Revoked after: what it was left to finish is cut off.
+    await deliver(t, stream, [
+      { type: "account/revoked", seq: 7, at: 0, accountId: A.agent },
+      grantEvent(8, A.agent, 10, none),
+    ]);
+    expect(await grants(t, A.agent)).toMatchObject({
+      version: 10,
+      retiredAt: null,
+    });
   });
 
   it("keeps a stopped agent's runs cut off when it's retired", async () => {

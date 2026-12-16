@@ -4,6 +4,11 @@
 // list: a repository it leaves out costs the page a line.
 import type * as AgentWork from "../../agent-work/agent-work.ts";
 
+/** A pull request it had set to merge by itself. */
+interface StopPull extends AgentWork.Pull {
+  readonly repoId: number;
+}
+
 /** An unfinished run the agent had started. */
 interface StopRun extends AgentWork.Run {
   readonly repoId: number;
@@ -18,7 +23,9 @@ interface StopLeft {
   /** Every repository it worked in was asked and answered; false: these are from those that did. */
   readonly done: boolean;
   /** Pull requests it had set to merge by themselves, by auto-merge or a merge queue: none will. */
-  readonly pulls: number;
+  readonly merging: number;
+  /** The first MAX_NAMED of those. */
+  readonly pulls: readonly StopPull[];
   /**
    * CI runs it had started that haven't finished. Each ends at its next report, within a minute; a
    * retired agent's go on, unless it was stopped or revoked first.
@@ -31,5 +38,5 @@ interface StopLeft {
 /** The repositories asked, the ones it last worked in: a call each. */
 const MAX_ASKED = 20;
 
-export type { StopRun as Run, StopLeft as Left };
+export type { StopPull as Pull, StopRun as Run, StopLeft as Left };
 export { MAX_ASKED };

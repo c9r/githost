@@ -951,6 +951,13 @@ describe("an agent revoked or retired while its session runs", () => {
       null,
     );
     expect(lift).toMatchObject({ status: 422, body: { type: "revoked" } });
+    // Nor does stopping it answer as if it cut off what it was left to finish. Revoking it does.
+    const stop = async () =>
+      await call(AGENT, await seal("person"), "PUT", "/stop", null);
+    expect(await stop()).toMatchObject({
+      status: 422,
+      body: { type: "revoked" },
+    });
     const after = await verify(held);
     expect((await principalIn(text(after.body, "seal"))).stopped).toEqual(by);
     await move(moveOf(id, 2, "ended", { why: "stopped" }));
@@ -959,6 +966,16 @@ describe("an agent revoked or retired while its session runs", () => {
     // Its work is saved: its home holds nothing for it any more.
     await runDurableObjectAlarm(stubOf("agent"));
     expect(await grantTold()).toMatchObject({ grant: { repos: [] } });
+    expect((await stop()).status).toBe(422);
+    const revoked = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/revoke",
+      {},
+    );
+    expect(revoked.status, JSON.stringify(revoked.body)).toBeLessThan(300);
+    expect(await told("account/revoked")).toMatchObject([{ accountId: AGENT }]);
   });
 
   it("retired, ends when its runner hasn't stopped it in an hour, and its home hears", async () => {
