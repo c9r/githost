@@ -33,7 +33,7 @@ function manualTimers(): {
 void describe("reader admission", () => {
   void it("weighs a build by its objects, as eng-flight's bound does", () => {
     assert.equal(buildWeight(undefined), 100 * 2 ** 20);
-    assert.equal(buildWeight(1000), 100 * 2 ** 20 + 400_000);
+    assert.equal(buildWeight(1000), 100 * 2 ** 20 + 2_048_000);
     assert.ok(fitsReader(5_000_000));
     assert.ok(!fitsReader(40_000_000), "that one is the writer's");
   });

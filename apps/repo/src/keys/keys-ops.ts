@@ -5,8 +5,17 @@
 // agent may do is asked of the repository's payer's Tenant at every use and kept by nobody, so a use
 // taken away, a grant narrowed or an agent cut off holds from the next request.
 //
+// A key an agent saved (Def's saverHome; program projects/keys/notebooks/deploy-keys.md) stays that agent's, and
+// the repository's: only its saver gives it, to agents whose chain includes it (requireGiver, admit), never to
+// workflows or the mirror (agentsKeyRefused). Below it is asked as the key is given; a use given stands until it's
+// taken away, though the user is moved from under the saver, or the saver retires. Its value is given again only by
+// its saver, someone above it, or a person who administers the repository (replacing, requireAbove), and once the
+// saver has retired they're who gives it, an agent only below itself. A person's key stays a person's: no agent
+// gives it or changes it.
+//
 // Interleaving: each await here (a seal, the Tenant) lets other requests in. What was read before one is
 // read again after it, and the write or the answer follows in the same synchronous stretch.
+import { isAgentId } from "@githost/directory/read";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -97,6 +106,7 @@ const viewOf = (
     where: key.place,
     version: key.version,
     savedBy: key.savedBy,
+    savedByKind: saverKind(key),
     savedAt: key.savedAt,
     changedBy: key.changedBy,
     changedAt: key.changedAt,
@@ -110,6 +120,9 @@ const viewOf = (
     restored: key.sealedAs !== undefined,
   };
 };
+
+const saverKind = (key: Keys.Def): Keys.SaverKind =>
+  isAgentId(key.savedBy) ? "agent" : "person";
 
 /** The last use of key `number` that ended, as its audit log has it. */
 function takenOf(context: Keys.Context, number: number): Keys.TakenView | null {
@@ -147,6 +160,37 @@ function actingFor(access: Keys.ContextAccess): number {
     });
   return claims.acting.id;
 }
+
+/**
+ * Who writes, as Repo's claim and its actor say: an agent, with its home, or a person. Repo let in an agent
+ * only on its own credential and a person only who chose to (keys-http.ts requireSaver); anyone else isn't
+ * either, and saves, gives and changes nothing.
+ */
+type Writer =
+  | { readonly kind: "person"; readonly id: number }
+  | { readonly kind: "agent"; readonly id: number; readonly home: number };
+
+function writerOf(access: Keys.ContextAccess, body: Keys.Write): Writer {
+  const id = actingFor(access);
+  const by = body.actor.by;
+  if (by?.id !== id)
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "actor isn't who this claim acts for",
+    });
+  if (by.kind === "user") return { kind: "person", id };
+  if (by.kind === "agent" && typeof by.owner === "number")
+    return { kind: "agent", id, home: by.owner };
+  throw signInNeeded("Only a person, or an agent on its own token, does this");
+}
+
+/** The refusal Repo's requireChosen answers, for what only a person, or the agent that saved the key, may do. */
+const signInNeeded = (message: string): HttpError =>
+  new HttpError({ status: 403, type: "sign-in-needed", message });
+
+const PERSONS_KEY =
+  "A key a person saved is a person's to give and change: sign in to githost, or use a token you made signed in";
 
 /** The act a transfer's or a purge's entries belong to: the one Repo says did it, or nobody named here. */
 function causedBy(
@@ -299,13 +343,27 @@ function requireElsewhere(context: Keys.Context, place: KeyPlace.Place): void {
         Keys.CLAUDE_HOST +
         " takes your Claude key, which has a page of its own",
     });
-  const own = new URL(context.env.PUBLIC_ORIGIN).hostname;
-  if (place.hosts.some((host) => host === own || host.endsWith("." + own)))
+  // Every host this instance answers on (its own, api., mcp., www., each public Worker's: OWN_HOSTS, from
+  // config), and no other: a sibling under its domain (try.githost.ai beside githost.ai, staging.example.com
+  // beside example.com) is another instance, with accounts of its own, kept like any service's key (#378).
+  const own = ownHosts(context.env);
+  if (place.hosts.some((host) => own.has(host)))
     throw new HttpError({
       status: 422,
       type: "own-address",
       message: "githost doesn't send keys to itself",
     });
+}
+
+/** The hosts this instance answers on: PUBLIC_ORIGIN's, and every one config names in OWN_HOSTS. */
+function ownHosts(env: Keys.Context["env"]): ReadonlySet<string> {
+  return new Set([
+    new URL(env.PUBLIC_ORIGIN).hostname,
+    ...(env.OWN_HOSTS ?? "")
+      .split(",")
+      .map((h) => h.trim().toLowerCase())
+      .filter((h) => h !== ""),
+  ]);
 }
 
 async function seal(
@@ -348,6 +406,8 @@ function list(access: Keys.ContextAccess): Keys.Answer {
         name: key.name,
         about: key.about,
         where: key.place,
+        savedBy: key.savedBy,
+        savedByKind: saverKind(key),
         version: key.version,
         lastUsedAt: lastSent.get(key.number) ?? null,
         // The list says when the key was last used, not each agent: the key's own page does.
@@ -394,8 +454,20 @@ async function save(
 ): Promise<Keys.View> {
   const { context } = access;
   const { sql, storage } = context;
-  const by = actingFor(access);
+  const writer = writerOf(access, body);
+  const by = writer.id;
   requireElsewhere(context, body.where);
+  // An agent's key goes only below it: never to workflows, which any writer's push reaches.
+  if (writer.kind === "agent" && body.workflows)
+    throw agentsKeyRefused("workflows");
+  // Where is the agent's to say, with the check a person's answer has: a value that looks like another
+  // service's key, sent somewhere that isn't that service, waits for `sure`.
+  const despite =
+    writer.kind === "agent"
+      ? looksElsewhere(body.value, body.where)
+      : undefined;
+  if (despite !== undefined && !body.sure)
+    throw looksRefused(despite, body.where);
   const judge = (): void => {
     requireRoomFor(sql, body.name);
   };
@@ -407,16 +479,21 @@ async function save(
   const box = await seal(context, number, body.where, body.value);
   return write(access, body, now, () => {
     judge();
-    const key = KeysSql.insertKey(sql, {
-      number,
-      name: body.name,
-      about: body.about,
-      box,
-      place: body.where,
-      shape: keyShapeOf(body.value, body.where.hosts),
-      savedBy: by,
-      savedAt: now,
-    });
+    const key = KeysSql.insertKey(
+      sql,
+      {
+        number,
+        name: body.name,
+        about: body.about,
+        box,
+        place: body.where,
+        shape: keyShapeOf(body.value, body.where.hosts),
+        savedBy: by,
+        savedAt: now,
+        saverHome: writer.kind === "agent" ? writer.home : null,
+      },
+      despite?.service ?? null,
+    );
     if (body.workflows)
       KeysSql.putWorkflows(sql, {
         number,
@@ -465,10 +542,62 @@ const changedMeanwhile = (): HttpError =>
   );
 
 /**
+ * Who may change `key` (its value, where it goes, what it's for): one rule, that its saver is the changer or
+ * below it. A person's key, only a person (Repo's requireChosen let them in), never an agent. An agent's key,
+ * its saver; a person who administers the repository; or, "ask", whoever its saver's home says is above it now
+ * (requireAbove): its chain, its person, its organization's owners. Never a sibling, nor one below it.
+ */
+function replacing(
+  key: Keys.Val,
+  writer: Writer,
+  admin: boolean,
+): "yes" | "ask" {
+  if (key.saverHome === null) {
+    if (writer.kind === "agent") throw signInNeeded(PERSONS_KEY);
+    return "yes";
+  }
+  if (writer.id === key.savedBy) return "yes";
+  if (writer.kind === "person" && admin) return "yes";
+  return "ask";
+}
+
+/** What the home of the agent that saved `key` says of it, and of `above` (1). */
+async function saverOf(
+  context: Keys.Context,
+  key: Keys.Val,
+  above: number,
+): Promise<Reach.KeySaverAnswer> {
+  const home = key.saverHome;
+  return home === null
+    ? { above: false, retired: false }
+    : await TenantClient.keySaver(
+        await tenantAccess(context, key.savedBy),
+        { tenantId: home },
+        { accountId: key.savedBy, above },
+      );
+}
+
+/** 403 `not-above` unless the home of the agent that saved `key` says `above` is above it now (1). */
+async function requireAbove(
+  context: Keys.Context,
+  key: Keys.Val,
+  above: number,
+): Promise<void> {
+  if (!(await saverOf(context, key, above)).above)
+    throw new HttpError({
+      status: 403,
+      type: "not-above",
+      message:
+        "An agent's key is changed only by the agent that saved it, those above it, or a person who administers this repository",
+    });
+}
+
+/**
  * PUT /keys/:number: another key under the same name, another place for it, or what it's for. Its users stay. A
  * place that takes more than before takes the key again, so nobody gets someone else's key by sending it
  * somewhere that shows it: always for a new host or header, which the box is bound to, and for more
- * requests unless it's whoever saved it.
+ * requests unless it's whoever saved it. Who may: replacing(). A new value is the changer's key from then on,
+ * as it would be saved: a person's, or the agent's that gave it (1 call to the saver's home when it asks).
  */
 async function change(
   access: Keys.ContextAccess,
@@ -478,12 +607,20 @@ async function change(
 ): Promise<Keys.View> {
   const { context } = access;
   const { sql } = context;
-  const by = actingFor(access);
+  const writer = writerOf(access, body);
+  const by = writer.id;
   const held = KeysSql.selectKey(sql, ref);
   if (held === undefined) throw notFound();
   if (held.version !== body.version) throw changedMeanwhile();
+  const asks = replacing(held, writer, body.admin) === "ask";
   const place = body.where ?? held.place;
   requireElsewhere(context, place);
+  // An agent's where has the check a save of its has.
+  const despite =
+    writer.kind === "agent" && body.value !== null
+      ? looksElsewhere(body.value, place)
+      : undefined;
+  if (despite !== undefined && !body.sure) throw looksRefused(despite, place);
   const id = idOf(context, ref.number);
   if (body.value === null) {
     const sameBox =
@@ -498,6 +635,7 @@ async function change(
         message: "This change needs the key: paste it again with it",
       });
   }
+  if (asks) await requireAbove(context, held, by);
   const box =
     body.value === null
       ? held.box
@@ -505,24 +643,30 @@ async function change(
   return write(access, body, now, () => {
     const current = KeysSql.selectKey(sql, ref);
     if (current === undefined) throw notFound();
+    // A new value is a version too: who saved it is as it was asked about.
     if (current.version !== body.version) throw changedMeanwhile();
-    const key = KeysSql.updateKey(sql, {
-      ...current,
-      about: body.about ?? current.about,
-      box,
-      place,
-      ...(body.value === null
-        ? {}
-        : {
-            shape: keyShapeOf(body.value, place.hosts),
-            savedBy: by,
-            savedAt: now,
-          }),
-      // Only what decides where the key goes: its page says who to ask about that.
-      ...(body.value === null && body.where === null
-        ? {}
-        : { changedBy: by, changedAt: now }),
-    });
+    const key = KeysSql.updateKey(
+      sql,
+      {
+        ...current,
+        about: body.about ?? current.about,
+        box,
+        place,
+        ...(body.value === null
+          ? {}
+          : {
+              shape: keyShapeOf(body.value, place.hosts),
+              savedBy: by,
+              savedAt: now,
+              saverHome: writer.kind === "agent" ? writer.home : null,
+            }),
+        // Only what decides where the key goes: its page says who to ask about that.
+        ...(body.value === null && body.where === null
+          ? {}
+          : { changedBy: by, changedAt: now }),
+      },
+      despite?.service ?? null,
+    );
     return viewOf(context, key, KeysSql.selectUsers(sql, ref));
   });
 }
@@ -593,14 +737,67 @@ const CUT_OFF: Readonly<Record<Reach.KeyRefusal, string>> = {
   repository: "this agent doesn't have access to the key's repository",
 };
 
+/** 422 `not-below`: a key an agent saved goes only to agents whose chain includes it. */
+const notBelow = (): HttpError =>
+  refusal(
+    422,
+    "not-below",
+    "A key an agent saved goes only to agents below it: never to itself, an agent beside or above it, or another's",
+  );
+
+/** 422 `agent-saved`: an agent's key never reaches workflows or the mirror, whoever gives it. */
+const agentsKeyRefused = (to: "workflows" | "mirror"): HttpError =>
+  refusal(
+    422,
+    "agent-saved",
+    "A key an agent saved goes only to agents below it, never to this repository's " +
+      to,
+  );
+
 /**
- * Before an agent is given a key: 422 when it may not use one here now (the payer's Tenant, 1), then its
- * home hears of it first (1), so its list of where the agent has keys is never one short.
+ * Who may give `key` to `agentId`: a person's key, only a person (403 sign-in-needed for an agent); an agent's
+ * key, only the agent that saved it (403 `not-saver`), or once it has retired whoever may change it: those above
+ * it, or a person who administers the repository (the saver's home, 1). An agent never to itself (422
+ * `not-below`). Answers whose chain must hold whom, which is the payer's Tenant's to say (admit): the agent
+ * giving it; null for a person.
+ */
+async function requireGiver(
+  context: Keys.Context,
+  key: Keys.Val,
+  giver: Writer,
+  admin: boolean,
+  agentId: number,
+): Promise<number | null> {
+  if (key.saverHome === null) {
+    if (giver.kind === "agent") throw signInNeeded(PERSONS_KEY);
+    return null;
+  }
+  if (giver.id !== key.savedBy) {
+    const saver = await saverOf(context, key, giver.id);
+    const instead = saver.above || (giver.kind === "person" && admin);
+    if (!saver.retired || !instead)
+      throw new HttpError({
+        status: 403,
+        type: "not-saver",
+        message:
+          "A key an agent saved is given only by that agent, or once it has retired by those above it and the people who administer this repository",
+      });
+  }
+  if (giver.kind === "person") return null;
+  if (agentId === giver.id) throw notBelow();
+  return giver.id;
+}
+
+/**
+ * Before an agent is given a key: 422 when it may not use one here now (the payer's Tenant, 1), or isn't
+ * below the agent giving it, `giver`, now (422 `not-below`); then its home hears of it first (1), so its list
+ * of where the agent has keys is never one short.
  */
 async function admit(
   context: Keys.Context,
   tenantId: number,
   user: { readonly agentId: number; readonly ownerId: number },
+  giver: number | null,
 ): Promise<void> {
   const stands = await standing(context, tenantId, user);
   if (!stands.may)
@@ -609,6 +806,7 @@ async function admit(
       type: CANT[stands.why],
       message: "It can't use this key: " + CUT_OFF[stands.why],
     });
+  if (giver !== null && !stands.chain.includes(giver)) throw notBelow();
   await TenantClient.noteAgentKeys(
     await tenantAccess(context, user.agentId),
     { tenantId: user.ownerId },
@@ -620,7 +818,7 @@ async function admit(
 /**
  * PUT /keys/:number/users/:agentId: let an agent use the key, until a time or until it's taken away.
  * Again, it replaces what it had. 422 for an agent that couldn't use it, so the page never lists one
- * whose every use would fail.
+ * whose every use would fail. Who may: requireGiver; below the agent that gives it: admit.
  */
 async function give(
   access: Keys.ContextAccess,
@@ -631,14 +829,25 @@ async function give(
 ): Promise<Keys.View> {
   const { context } = access;
   const { sql } = context;
-  const givenBy = actingFor(access);
+  const giver = writerOf(access, body);
+  const givenBy = giver.id;
   if (body.until !== null && body.until <= now)
     throw invalid("until: a time still to come");
-  if (KeysSql.selectKey(sql, ref) === undefined) throw notFound();
-  await admit(context, body.tenantId, { agentId, ownerId: body.ownerId });
+  const held = KeysSql.selectKey(sql, ref);
+  if (held === undefined) throw notFound();
+  const above = await requireGiver(context, held, giver, body.admin, agentId);
+  await admit(
+    context,
+    body.tenantId,
+    { agentId, ownerId: body.ownerId },
+    above,
+  );
   return write(access, body, now, () => {
     const key = KeysSql.selectKey(sql, ref);
     if (key === undefined) throw notFound();
+    // A new value meanwhile, from someone else: whose key it is now decides who gives it, and to whom.
+    if (key.savedBy !== held.savedBy || key.saverHome !== held.saverHome)
+      throw changedMeanwhile();
     const at = { number: ref.number, agentId, fromId: 0 };
     if (
       KeysSql.selectUser(sql, at) === undefined &&
@@ -679,6 +888,7 @@ function giveWorkflows(
   return write(access, body, now, () => {
     const key = KeysSql.selectKey(sql, ref);
     if (key === undefined) throw notFound();
+    if (key.saverHome !== null) throw agentsKeyRefused("workflows");
     KeysSql.putWorkflows(sql, {
       number: ref.number,
       givenBy,
@@ -719,6 +929,7 @@ function giveMirror(
   return write(access, body, now, () => {
     const key = KeysSql.selectKey(sql, ref);
     if (key === undefined) throw notFound();
+    if (key.saverHome !== null) throw agentsKeyRefused("mirror");
     KeysSql.putMirror(sql, { number: ref.number, givenBy, givenAt: now });
     return viewOf(context, key, KeysSql.selectUsers(sql, ref));
   });
@@ -1292,6 +1503,8 @@ async function answer(
   const { context } = access;
   const { sql, storage } = context;
   const by = actingFor(access);
+  if (writerOf(access, body).kind !== "person")
+    throw signInNeeded("A person answers an agent's ask");
   if (body.until !== null && body.until <= now)
     throw invalid("until: a time still to come");
   const asked = KeysSql.selectAsk(sql, id);
@@ -1337,7 +1550,7 @@ async function answer(
   const despite = looksElsewhere(value, where);
   if (despite !== undefined && !body.sure) throw looksRefused(despite, where);
   requireRoomFor(sql, asked.name);
-  await admit(context, body.tenantId, user);
+  await admit(context, body.tenantId, user, null);
   const number = storage.transactionSync(() => {
     settle(context, body, now);
     return KeysSql.takeNumber(sql);
@@ -1357,6 +1570,8 @@ async function answer(
         shape: keyShapeOf(value, where.hosts),
         savedBy: by,
         savedAt: now,
+        // A person's answer (Repo's requireChosen): their key.
+        saverHome: null,
       },
       despite?.service ?? null,
     );

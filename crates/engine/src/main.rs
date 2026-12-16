@@ -73,6 +73,7 @@ mod flight;
 mod readable;
 mod logzip;
 mod jobs;
+mod evict;
 #[cfg(test)]
 mod maintenance_bench;
 #[cfg(test)]
@@ -581,6 +582,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             grant: None,
             default_update: None,
             updates: Vec::new(),
+            stored: header(&req, "x-githost-stored") == Some("1"),
         };
         // x-githost-hooks: the repository's push-hook matchers (pushhooks.rs), sent only when it has a
         // registration. A bad header is the gateway's bug: refused, never ignored.
@@ -658,7 +660,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         // No commands and nothing after them (a lone flush: git with nothing to update): nothing to
         // receive or check, so no fill of the repository's packs either. A cold engine filled
         // githost/program's packs for 65 s over one (githost.ai, 2026-12-15 14:12 UTC).
-        let empty = commands.as_ref().is_some_and(|c| c.commands.is_empty()) && r.body_len == Some(r.skip_parsed);
+        let empty = !r.stored && commands.as_ref().is_some_and(|c| c.commands.is_empty()) && r.body_len == Some(r.skip_parsed);
         let res = if empty { Ok(ReceiveRes::default()) } else { receive(cfg, &repo, r, req.as_reader()) };
         match &res {
             Ok(r) => eprintln!("receive {repo} {key}: done in {:?}, {} objects{}", started.elapsed(), r.objects, r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))),
@@ -776,7 +778,6 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
-        "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "rawdiff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" | "dirs" | "tree-delta" | "push-hooks" => respond_api(req, api::handle(cfg, &repo, &action, &body)),
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
 }
@@ -1466,9 +1467,11 @@ pub(crate) struct Using {
 }
 
 impl Using {
-    fn new(cfg: &Cfg, repo: &str) -> Using {
+    pub(crate) fn new(cfg: &Cfg, repo: &str) -> Using {
         let dir = cfg.data.join(repo);
         let mut m = in_use().lock().unwrap_or_else(|e| e.into_inner());
+        // Under the lock eviction takes: a directory it moved aside isn't touched back into being.
+        evict::touch(&dir);
         let u = m.entry(dir.clone()).or_default();
         let seq = u.next;
         u.next += 1;
@@ -1767,6 +1770,9 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     // The keys a few at a time (FILLS), each under its own fill lock: one after another, a cold
     // engine's fill of githost/program was its packs' downloads end to end.
     let missing: Vec<&String> = keys.iter().filter(|k| !cached(cfg, repo, k) && !reclaim::tombstone(cfg, repo, k).exists()).collect();
+    if !missing.is_empty() {
+        evict::make_room(cfg, repo);
+    }
     for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k)) {
         let one = one?;
         filled.waited += one.waited;
@@ -1882,6 +1888,10 @@ struct ReceiveReq {
     default_update: Option<(String, Option<ObjectId>, Option<ObjectId>)>,
     /// The push's commands as (ref, new), in the client's order, for `carried_by` (carry.rs).
     updates: Vec<(String, String)>,
+    /// The pack is already in R2 at `key` (`x-githost-stored: 1`, program push-via-r2.md): read from
+    /// there, never uploaded, never deleted here (the Repo marks a pack no ref took as garbage), and
+    /// the same answer however often it's asked, so a call cut short is retried from R2.
+    stored: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -2231,8 +2241,27 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1)) };
     sweep_staging(cfg, repo);
     timing!("receive {repo}: packs ready {:?}", t0.elapsed());
-    let mut body = BufReader::with_capacity(1 << 20, body);
-    std::io::copy(&mut (&mut body).take(r.skip), &mut std::io::sink())?;
+    let mut client = BufReader::with_capacity(1 << 20, body);
+    std::io::copy(&mut (&mut client).take(r.skip), &mut std::io::sink())?;
+    // One receive of a key at a time, and each from nothing: a key is one push's, so a second
+    // receive of it is a retry after a cut (push-via-r2.md), which waits for the cut one still
+    // running here and then answers as it would have.
+    let _turn = valid_key(&r.key, repo).then(|| {
+        let turn = ReceiveTurn::take(&r.key);
+        std::fs::remove_dir_all(staging(cfg, repo, &r.key)).ok();
+        turn
+    });
+    let mut body: Box<dyn Read + '_> = if r.stored {
+        if !valid_key(&r.key, repo) {
+            return Err("invalid pack key".into());
+        }
+        // Nothing follows the commands: the pack is in R2.
+        std::io::copy(&mut client, &mut std::io::sink())?;
+        let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, r.key), &r.key).call()?;
+        Box::new(BufReader::with_capacity(1 << 20, resp.into_body().into_reader()))
+    } else {
+        Box::new(client)
+    };
     let mut header = Vec::with_capacity(12);
     (&mut body).take(12).read_to_end(&mut header)?;
     let mut res = ReceiveRes::default();
@@ -2264,7 +2293,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         // The pack's length, when the body declares one: then its bytes go to R2 as they arrive,
         // while they are indexed (one put, so at most PART), and the upload is done by the time
         // the pack is checked. Otherwise it is uploaded from the staged file, during the check.
-        let pack_len = r.body_len.and_then(|n| n.checked_sub(r.skip_parsed + r.skip)).filter(|&n| n >= 12 && n <= PART as u64);
+        let pack_len = r.body_len.and_then(|n| n.checked_sub(r.skip_parsed + r.skip)).filter(|&n| !r.stored && n >= 12 && n <= PART as u64);
         let indexed = match pack_len {
             Some(len) => {
                 let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
@@ -2314,6 +2343,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     });
     // Not streamed (no declared length, or over one put): the staged file goes up during the check.
     if let Some((key, o, put @ None)) = &mut new_pack
+        && !r.stored
         && let Some(data) = o.data_path.clone() {
             let (cfg2, key) = (cfg.clone(), key.clone());
             *put = Some(std::thread::spawn(move || {
@@ -2551,9 +2581,14 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let data = o.data_path.as_ref().ok_or("no pack path")?;
             res.bytes = std::fs::metadata(data)?.len();
             let t = std::time::Instant::now();
-            if let Err(e) = uploaded(&key, &o, put).and(indexed) {
+            // A stored pack is already in R2 and isn't this call's to delete (the Repo garbages one
+            // no ref takes): without its index the receive fails, and its retry writes it again.
+            let stored = if r.stored { indexed.map_err(|e| format!("storing the index: {e}").into()) } else { uploaded(&key, &o, put).and(indexed) };
+            if let Err(e) = stored {
                 std::fs::remove_dir_all(&stage).ok();
-                delete_object(cfg, &key);
+                if !r.stored {
+                    delete_object(cfg, &key);
+                }
                 return Err(e);
             }
             timing!("receive {repo}: stored {} bytes, {:?} after the check ({duplicates} duplicates)", res.bytes, t.elapsed());
@@ -2592,6 +2627,32 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             discard_upload(cfg, new_pack);
             Err(e)
         }
+    }
+}
+
+/// The packs being received, by key (`ReceiveTurn`).
+static RECEIVE_TURNS: std::sync::LazyLock<(Mutex<HashSet<String>>, std::sync::Condvar)> = std::sync::LazyLock::new(Default::default);
+
+/// One receive of a pack's key at a time: a retry waits for the cut call still running.
+struct ReceiveTurn(String);
+
+impl ReceiveTurn {
+    fn take(key: &str) -> ReceiveTurn {
+        let (set, freed) = &*RECEIVE_TURNS;
+        let mut held = set.lock().unwrap_or_else(|e| e.into_inner());
+        while held.contains(key) {
+            held = freed.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+        held.insert(key.to_owned());
+        ReceiveTurn(key.to_owned())
+    }
+}
+
+impl Drop for ReceiveTurn {
+    fn drop(&mut self) {
+        let (set, freed) = &*RECEIVE_TURNS;
+        set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        freed.notify_all();
     }
 }
 

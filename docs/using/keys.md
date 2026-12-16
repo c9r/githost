@@ -33,7 +33,9 @@ Actions page's **Secrets and variables**. The same is in the API, as
   choose basic sign-in (as the user name or the password) or another header, with the key and
   nothing else in it.
 - **What it may be used for there:** only the requests you list, one on a line as a method and a
-  path, or any request. With a list, githost stops any other request that uses the key and says
+  path, or any request. In a path, `*` stands for one part and `**` at the end for everything
+  under it, the path itself included: `GET /v1/deliveries/**` covers `/v1/deliveries` and
+  `/v1/deliveries/42/attempts` (a key saved before this change with `/x/**` reaches `/x` itself now too). With a list, githost stops any other request that uses the key and says
   why, and whoever uses it never has the key. With **Any request**, whoever uses it can do
   everything the key can, and may be able to get the key itself, so first make a key at the
   service that can do only what's needed.

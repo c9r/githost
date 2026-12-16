@@ -1,5 +1,5 @@
 {
-  "_": "Session URLs (docs/api/record.md \"Provenance\"): one rule, two implementations. crates/engine/src/session.rs and apps/gateway/src/provenance/session.ts both run every case. Reasons: length, whitespace, parse, scheme, credentials, secret-key, secret-value. An input is a string or {prefix, repeat, times, suffix}; an empty href means the input itself.",
+  "_": "Session URLs (docs/api/record.md \"Provenance\"): one rule, two implementations. crates/engine/src/session.rs and apps/repo/src/provenance/session.ts both run every case. Reasons: length, whitespace, parse, scheme, credentials, secret-key, secret-value. An input is a string or {prefix, repeat, times, suffix}; an empty href means the input itself.",
   "valid": [
     {
       "input": "https://claude.ai/code/session_01AbCdEf",

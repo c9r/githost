@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What needs you · githost</title>
+<style>/* The show_decision view. The host's theme variables (ext-apps' --color-*, --font-*, --border-radius-*)
+   lead; githost's own warm palette stands in where a host sets none. The option buttons are the web's
+   DecisionChoice (apps/web/src/components/record/DecisionChoice.astro), class for class. */
+:root {
+  color-scheme: light dark;
+  --bg: var(--color-background-primary, light-dark(#fbf8f3, #15171c));
+  --surface: var(--color-background-secondary, light-dark(#fffdf9, #1c1f26));
+  --fg: var(--color-text-primary, light-dark(#1d1b18, #ece6dc));
+  --muted: var(--color-text-secondary, light-dark(#5f5850, #a59d91));
+  --line: var(--color-border-primary, light-dark(#d9d1c4, #3a3d45));
+  --link: var(--color-text-info, light-dark(#19648c, #8fe3ff));
+  --ok: var(--color-text-success, light-dark(#1d6b3a, #7fd69b));
+  --bad: var(--color-text-danger, light-dark(#a8261b, #ff9b8f));
+  --amber: light-dark(#ff9a14, #ffc46b);
+  --radius: var(--border-radius-md, 8px);
+  --sans: var(
+    --font-sans,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif
+  );
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.45 var(--sans);
+}
+#app {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* A reason's page shows what fits the inline height; the rest is in githost. */
+.page.text p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+h1 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.2;
+  font-weight: 650;
+  text-wrap: balance;
+}
+h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+p {
+  margin: 0;
+}
+.small {
+  font-size: 13px;
+}
+.muted {
+  color: var(--muted);
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+}
+.meta.ok {
+  color: var(--ok);
+}
+.meta.bad {
+  color: var(--bad);
+}
+.state {
+  padding: 0 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.state.open {
+  color: light-dark(#ad390a, #ff9f5a);
+}
+.state.done {
+  color: light-dark(#6b3fa0, #c9a6ff);
+}
+.tag {
+  font-weight: 600;
+  color: var(--muted);
+}
+a,
+.link {
+  color: var(--link);
+}
+.btn {
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+.btn:focus-visible,
+.more:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.btn.pg {
+  min-width: 32px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 15px;
+  line-height: 1;
+}
+/* Two to a row where the host is phone-wide or more: four options take two rows. */
+.dc-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 6px;
+}
+.dc-choice {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  column-gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px 6px 12px;
+  text-align: start;
+  font-size: 15px;
+  line-height: 1.25;
+}
+.dc-choice-t {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.dc-choice-t .icon {
+  vertical-align: -2px;
+}
+.dc-choice-rec {
+  font-weight: 600;
+  color: var(--muted);
+}
+.dc-choice.rec {
+  border-color: var(--amber);
+  box-shadow: inset 4px 0 0 var(--amber);
+}
+.dc-choice.rec .dc-choice-rec {
+  color: var(--fg);
+}
+.dc-choice.chosen {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.dc-choice[aria-busy="true"] {
+  opacity: 1;
+  border-style: dashed;
+}
+.more {
+  min-height: 34px;
+  text-align: start;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--link);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.pager {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The show_for_you view, after decision.css (the views' design system): rows that fit three to a
+   phone's 200 px. */
+.fy-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-row {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.fy-row:last-child {
+  border-bottom: 0;
+}
+.fy-head {
+  margin: 0;
+}
+.fy-row .meta {
+  margin: 2px 0 0;
+}
+.fy-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>"use strict";(()=>{var $="2026-01-26",f=e=>typeof e=="object"&&e!==null;function C(e){if(!f(e))return{};let o={};return Array.isArray(e.content)&&(o.content=e.content.flatMap(t=>f(t)&&typeof t.type=="string"?[typeof t.text=="string"?{type:t.type,text:t.text}:{type:t.type}]:[])),f(e.structuredContent)&&(o.structuredContent=e.structuredContent),e.isError===!0&&(o.isError=!0),o}function R(e){if(!f(e))return;let o=document.documentElement,t=e.theme==="light"||e.theme==="dark"?e.theme:void 0;t!==void 0&&(o.dataset.theme=t,o.style.colorScheme=t);let i=f(e.styles)?e.styles:{};if(f(i.variables))for(let[n,d]of Object.entries(i.variables))typeof d=="string"&&n.startsWith("--")&&o.style.setProperty(n,d);let u=f(i.css)?i.css.fonts:void 0;if(typeof u=="string"&&u!==""){let n=document.getElementById("host-fonts")??document.head.appendChild(document.createElement("style"));n.id="host-fonts",n.textContent=u}}function M(e,o){let t=window.parent,i=1,u=new Map,n=s=>t.postMessage({jsonrpc:"2.0",...s},"*"),d=(s,r)=>new Promise((l,h)=>{let w=i++;u.set(w,{ok:l,fail:h}),n({id:w,method:s,params:r})}),m=(s,r)=>n({method:s,params:r}),a={onToolResult:()=>{},callTool:async(s,r)=>{let l=await d("tools/call",{name:s,arguments:r});return C(l)},openLink:async s=>{await d("ui/open-link",{url:s})}},y=document.documentElement,g="",b=0,J=s=>{let r=JSON.stringify(s);if(r===g)return;g=r;let l=++b;delete y.dataset.ready,a.onToolResult(C(s)),document.fonts.ready.then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{l===b&&(y.dataset.ready="")})))};window.addEventListener("message",s=>{if(s.source!==t||!f(s.data)||s.data.jsonrpc!=="2.0")return;let r=s.data,l=typeof r.id=="number"||typeof r.id=="string"?r.id:void 0;if(typeof r.method=="string"){let w=f(r.params)?r.params:{};if(r.method==="ui/notifications/tool-result"?J(w):r.method==="ui/notifications/host-context-changed"&&R(w),l===void 0)return;r.method==="ping"||r.method==="ui/resource-teardown"?n({id:l,result:{}}):n({id:l,error:{code:-32601,message:`${r.method} isn't something this view does`}});return}if(typeof l!="number")return;let h=u.get(l);h!==void 0&&(u.delete(l),f(r.error)?h.fail(new Error(typeof r.error.message=="string"?r.error.message:"The host refused.")):h.ok(r.result))});let T="",x=()=>{let s=Math.ceil(window.innerWidth),r=Math.ceil(document.documentElement.getBoundingClientRect().height);`${s}x${r}`!==T&&(T=`${s}x${r}`,m("ui/notifications/size-changed",{width:s,height:r}))};return d("ui/initialize",{appInfo:{name:e,version:o},appCapabilities:{},protocolVersion:$}).then(s=>(R(f(s)?s.hostContext:void 0),m("ui/notifications/initialized",{}),new MutationObserver(x).observe(document.body,{childList:!0,subtree:!0,characterData:!0,attributes:!0}),new ResizeObserver(x).observe(document.documentElement),x(),a))}var L=e=>typeof e=="object"&&e!==null,p=e=>typeof e=="string"?e:"";function c(e,o="",t=""){let i=document.createElement(e);return o!==""&&(i.className=o),t!==""&&(i.textContent=t),i}function A(e,o,t,i="link"){let u=c("a",i,o);return u.href=t,u.addEventListener("click",n=>{n.preventDefault(),e.openLink(t)}),u}function E(e,o){let t=(e.content??[]).flatMap(i=>i.type==="text"&&i.text!==void 0?[i.text]:[]).join(`
+`).trim().replace(/^[a-z][a-z0-9_]*:\s*/,"");return t!==""?t:o}function v(e,o){e?.replaceChildren(c("p","muted small",o))}var k=document.getElementById("app"),H=0,O={decision:"Decide",review:"Review",goal_done:"Confirm done"};function z(e,o,t){let i=p(t.binding),u=Array.isArray(t.options)?t.options.filter(a=>typeof a=="string"):[];if(i===""||u.length===0)return;let n=c("div","fy-choices"),d=c("p","muted small");d.setAttribute("role","status");let m=`fy-rec-${++H}`;for(let a of u){let y=c("button","btn",a);y.type="button",a===p(t.recommend)&&y.setAttribute("aria-describedby",m),y.addEventListener("click",()=>{for(let g of n.querySelectorAll("button"))g.disabled=!0;d.textContent="Deciding\u2026",e.callTool("view_decide",{binding:i,option:a}).then(g=>{if(g.isError===!0||g.structuredContent?.decided===void 0){d.textContent=E(g,"It wasn't decided.");for(let b of n.querySelectorAll("button"))b.disabled=!1;return}n.replaceChildren(),d.textContent=`Decided: ${a}.`})}),n.append(y)}if(p(t.recommend)!==""){let a=c("span","sr-only","Recommended");a.id=m,o.append(a)}o.append(n,d)}function B(e,o){if(k===null)return;let t=o.structuredContent;if(o.isError===!0||t===void 0||!Array.isArray(t.items)){v(k,o.isError===!0?E(o,"githost couldn't read what needs you."):"Nothing to show.");return}let i=c("ul","fy-list");for(let n of t.items){if(!L(n))continue;let d=c("li","fy-row"),m=c("p","fy-head");m.append(c("span","tag",O[p(n.kind)]??"Open")," ",A(e,p(n.title),p(n.page)));let a=p(n.asked_by)!==""?p(n.asked_by):p(n.author);d.append(m,c("p","meta small",a!==""?`${p(n.repo)} \xB7 ${a}`:p(n.repo))),n.kind==="decision"&&z(e,d,n),i.append(d)}let u=[];if(i.childElementCount===0?u.push(c("p","muted","Nothing needs you right now.")):u.push(i),t.more===!0){let n=typeof t.page=="number"?t.page:1,d=c("button","btn more","More");d.type="button",d.addEventListener("click",()=>{d.disabled=!0,e.callTool("show_for_you",{page:n+1}).then(m=>B(e,m))}),u.push(d)}k.replaceChildren(...u)}v(k,"Loading what needs you\u2026");M("githost-for-you","1.0.0").then(e=>{e.onToolResult=o=>B(e,o)});})();
+</script>
+</body>
+</html>
