@@ -231,7 +231,9 @@ async function requireGrantReader(
   if ((await DeputyOps.deputyOf(access, Date.now())) !== undefined) return;
   // A person's credential, or S(api, instance-export) for one (isSiteAdminReading): GET /grant only reads.
   if (await AccountOps.isSiteAdminReading(access)) return;
-  throw forbidden();
+  throw forbidden(
+    "Only this agent, its owner, an account above it, an owner of its organization or an agent of its organization with agents: write (outside its chain, not under it, its person still an owner) reads its grant",
+  );
 }
 
 /** GET /grant: the agent's grant and its version, and what it covers (coverOf). */
