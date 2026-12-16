@@ -48,7 +48,8 @@ ours: `agent`, `user` or `admin`).
 - `DELETE …/releases/{id}` → 204. Deletes its assets; the tag stays.
 
 **Release**: `{url, html_url, assets_url, upload_url, tarball_url, zipball_url, id, node_id, tag_name, target_commitish, name, body, draft, prerelease, created_at, published_at, author, assets}`.
-`body_html` is missing: the notes come as Markdown, whatever `Accept` asks. `html_url` opens the release's page in
+The notes are Markdown; `Accept: application/vnd.github.html+json` (or `full+json`) on the reads adds
+them rendered, as `body_html`. `html_url` opens the release's page in
 the web UI (`/<owner>/<repo>/releases/tag/<tag>`); the list is at `/<owner>/<repo>/releases`, and
 tags at `/<owner>/<repo>/tags`.
 
@@ -97,7 +98,8 @@ at `/<owner>/<name>.git`.
   merge commit, unless it requires linear history. It's held to what a push of the result would be:
   path grants, protection and push hooks. The objects come through the engine, never the client.
   409 if the two conflict (nothing changes), 422 if the repository isn't a fork or the parent lacks
-  the branch, 403 if you can't read the parent.
+  the branch, 403 if you can't read the parent, 404 if the parent is gone (a repository created
+  later under its name is not the parent).
 
 **Consistency.** Cross-repository views (`/api/events`, activity,
 `/api/v3/user/repos`) read one Tenant (the org's or user's index), which Cloudflare

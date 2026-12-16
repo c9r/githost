@@ -24,6 +24,8 @@ Parts in angle brackets, such as `<branch>`, stand for what githost fills in.
 ## Pushing with git
 
 git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason is one of these.
+When a program can act on it, a last line says which kind it is, `remote: githost: refusal code:
+<code>`, the same word REST answers as `code` ([Refusals](../api/v3.md#refusals)).
 
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this

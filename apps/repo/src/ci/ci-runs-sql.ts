@@ -10,6 +10,8 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Events from "../events/events.ts";
 import type * as Ci from "./ci.ts";
+import * as RecordSql from "../record/record-sql.ts";
+import * as CiAsks from "./ci-asks.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -36,15 +38,18 @@ type WorkflowRow = {
   readonly state: Ci.WorkflowState;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly asks: string;
 };
 
 const WORKFLOW_COLUMNS =
-  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt";
+  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt, asks";
 
-const fromWorkflowRow = (repoId: number, r: WorkflowRow): Ci.WorkflowVal => ({
-  repoId,
-  ...r,
-});
+/** A workflow as read; `filed` is whether the repository keeps its issues as files (RecordSql.hasRecord). */
+const fromWorkflowRow = (
+  repoId: number,
+  filed: boolean,
+  { asks, ...r }: WorkflowRow,
+): Ci.WorkflowVal => ({ repoId, ...r, ...CiAsks.unstarted(asks, filed) });
 
 /** What a workflow is when a run first comes from it: its file and its `name:`. */
 interface WorkflowInsert {
@@ -72,7 +77,7 @@ function registerWorkflow(
       now,
     )
     .one();
-  return fromWorkflowRow(repoId, row);
+  return fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
 }
 
 function selectWorkflow(
@@ -86,7 +91,9 @@ function selectWorkflow(
       workflowId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromWorkflowRow(repoId, row);
+  return row === undefined
+    ? undefined
+    : fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
 }
 
 function workflowAt(
@@ -100,7 +107,9 @@ function workflowAt(
       path,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromWorkflowRow(repoId, row);
+  return row === undefined
+    ? undefined
+    : fromWorkflowRow(repoId, RecordSql.hasRecord(sql), row);
 }
 
 /** The paths of the workflows that are off. */
@@ -112,6 +121,23 @@ function disabledPaths(sql: SqlStorage): ReadonlySet<string> {
       )
       .toArray()
       .map((r) => r.path),
+  );
+}
+
+/** Forget what every workflow asks for: the default branch's are about to be read again. */
+function clearAsks(sql: SqlStorage): void {
+  sql.exec("UPDATE ci_workflows SET asks = '[]' WHERE asks != '[]'");
+}
+
+function setAsks(
+  sql: SqlStorage,
+  path: string,
+  asks: readonly CiAsks.Ask[],
+): void {
+  sql.exec(
+    "UPDATE ci_workflows SET asks = ? WHERE path = ?",
+    CiAsks.stored(asks),
+    path,
   );
 }
 
@@ -138,6 +164,7 @@ function selectWorkflows(
   limit: number,
   skip = 0,
 ): Ci.WorkflowVal[] {
+  const filed = RecordSql.hasRecord(sql);
   return sql
     .exec<WorkflowRow>(
       "SELECT " +
@@ -148,7 +175,7 @@ function selectWorkflows(
       skip,
     )
     .toArray()
-    .map((r) => fromWorkflowRow(repoId, r));
+    .map((r) => fromWorkflowRow(repoId, filed, r));
 }
 
 /** The most workflows a repository's count walks. */
@@ -331,6 +358,25 @@ function insertRun(
   const made = selectRun(sql, repoId, runId);
   if (made === undefined) throw new Error("run missing after insert");
   return made;
+}
+
+/**
+ * The people a run acts for: its actor (who pushed, dispatched, or last set its schedule) and
+ * whoever set it off or ran it again. What its jobs write counts as theirs where a required review
+ * asks for someone else (merge-gate.ts). [] for a run not here.
+ */
+function selectPeople(sql: SqlStorage, runId: number): Repo.AccountId[] {
+  const row = sql
+    .exec<{ actorId: number | null; triggeringActorId: number | null }>(
+      "SELECT actor_id AS actorId, triggering_actor_id AS triggeringActorId FROM ci_runs WHERE run_id = ?",
+      runId,
+    )
+    .toArray()[0];
+  if (row === undefined) return [];
+  const ids = [row.actorId, row.triggeringActorId].filter(
+    (id): id is number => id !== null,
+  );
+  return [...new Set(ids)];
 }
 
 function selectRun(
@@ -801,6 +847,9 @@ function setApproved(
 }
 
 export {
+  clearAsks,
+  setAsks,
+  selectPeople,
   selectStanding,
   setApproved,
   RUN_WINDOW,

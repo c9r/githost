@@ -19,7 +19,10 @@ import {
   type RestCall,
 } from "./rest-ops.ts";
 import {
+  etagOf,
   json,
+  notModified,
+  notModifiedResponse,
   pageQueryOf,
   pageResponse,
   tellingLeftOut,
@@ -68,9 +71,16 @@ async function getIssue(
   number: string,
 ): Promise<Response> {
   const n = numberOf(number);
-  return json(
-    await Issues.getIssue(await depsOf(call, READ_METER), owner, name, n),
+  const issue = await Issues.getIssue(
+    await depsOf(call, READ_METER),
+    owner,
+    name,
+    n,
   );
+  // A comment counts as a change even where Repo keeps updated_at as the issue's own.
+  const etag = etagOf(issue.updated_at + "." + String(issue.comments));
+  if (notModified(call.request, etag)) return notModifiedResponse(etag);
+  return json(issue, 200, { ETag: etag });
 }
 
 /** @route PATCH /api/v3/repos/:owner/:repo/issues/:number */

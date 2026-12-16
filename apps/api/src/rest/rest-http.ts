@@ -1,6 +1,6 @@
 // REST v3's HTTP (program design/api.md, "GitHub's shapes, pagination and headers live only in
 // api"): a page request read from `?cursor=&per_page=`, a page answered with GitHub's Link header,
-// an answer's ETag and If-None-Match, a renamed repository's 301. @githost/rest answers values
+// a repository's ETag and If-None-Match, a renamed repository's 301. @githost/rest answers values
 // and opaque cursors; only this module turns them into URLs and headers.
 import { HttpError, type PlanLimit } from "@githost/lib/http-error";
 import { leftOut } from "@githost/rest/bodies";
@@ -22,6 +22,7 @@ function headers(extra: Record<string, string> = {}): Headers {
   return new Headers({
     "Content-Type": "application/json; charset=utf-8",
     "X-GitHub-Media-Type": MEDIA_TYPE,
+    ...("ETag" in extra ? CACHE_HEADERS : {}),
     ...extra,
   });
 }
@@ -110,6 +111,9 @@ function linkedResponse(
   );
 }
 
+/** A strong ETag for a version, as GitHub quotes it. */
+const etagOf = (version: string): string => '"' + version + '"';
+
 /** Whether If-None-Match names this ETag (or `*`). */
 function notModified(request: Request, etag: string): boolean {
   const asked = request.headers.get("if-none-match");
@@ -117,50 +121,19 @@ function notModified(request: Request, etag: string): boolean {
   return asked
     .split(",")
     .map((t) => t.trim().replace(/^W\//, ""))
-    .some((t) => t === "*" || t === etag.replace(/^W\//, ""));
+    .some((t) => t === "*" || t === etag);
 }
 
-/** A weak ETag for a body: the first 22 characters of its SHA-256 in base64url, as main's. */
-async function weakTag(body: ArrayBuffer): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
-  const text = btoa(String.fromCharCode(...digest.subarray(0, 17)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_");
-  return 'W/"' + text.slice(0, 22) + '"';
-}
-
-/**
- * A GET's 200 JSON answer under /api/v3 with a weak ETag over its body, or 304 without one when
- * If-None-Match names it, so polling any route costs its caller nothing while nothing changes.
- * The tag is the body's, never a version's: a role or a label's name changes what's answered
- * without changing the repository's version or the issue's updated_at. It runs on the finished
- * answer, after authorization and what a stranger may not read, and makes no subrequest. Only
- * json()'s own answers: a stream (an asset that happens to be JSON) is never held whole.
- */
-async function tagged(
-  request: Request,
-  url: URL,
-  response: Response,
-): Promise<Response> {
-  if (
-    request.method !== "GET" ||
-    response.status !== 200 ||
-    !url.pathname.startsWith("/api/v3/") ||
-    response.headers.get("X-GitHub-Media-Type") !== MEDIA_TYPE ||
-    response.headers.has("ETag") ||
-    !(response.headers.get("Content-Type") ?? "").startsWith("application/json")
-  )
-    return response;
-  const body = await response.arrayBuffer();
-  const etag = await weakTag(body);
-  const out = new Headers(response.headers);
-  for (const [name, value] of Object.entries({ ETag: etag, ...CACHE_HEADERS }))
-    out.set(name, value);
-  if (!notModified(request, etag))
-    return new Response(body, { status: 200, headers: out });
-  // The Link stays, so a client paging from its cache still finds the next page.
-  out.delete("Content-Type");
-  return new Response(null, { status: 304, headers: out });
+/** A cached representation still current: 304, no body. */
+function notModifiedResponse(etag: string): Response {
+  return new Response(null, {
+    status: 304,
+    headers: {
+      ETag: etag,
+      "X-GitHub-Media-Type": MEDIA_TYPE,
+      ...CACHE_HEADERS,
+    },
+  });
 }
 
 /** A renamed or moved repository, as GitHub answers it: 301 to its id's URL. */
@@ -190,6 +163,7 @@ function planLimitResponse(
     {
       message: error.message,
       type: error.type,
+      code: limit.code,
       hint: limit.page,
       plan_limit: {
         code: limit.code,
@@ -286,15 +260,17 @@ function tellingLeftOut(
 }
 
 export {
+  CACHE_HEADERS,
   tellingLeftOut,
   MAX_BODY_BYTES,
   bodyTooLarge,
   boundedText,
+  etagOf,
   json,
   linkedResponse,
   movedResponse,
   notModified,
-  tagged,
+  notModifiedResponse,
   pageQueryOf,
   pageResponse,
   planLimitResponse,

@@ -25,10 +25,11 @@ export const BOUNDS = {
   deleteRepo: 2,
 } as const;
 
-/** The repository, under the name it was asked by. */
+/** The repository, and the version api derives its ETag from. */
 export interface RepoFound {
   readonly redirected: false;
   readonly repository: ReturnType<typeof repoShape>;
+  readonly version: string;
 }
 
 /**
@@ -81,6 +82,7 @@ export function found(deps: Deps, d: DirectoryRepo, view: RepoView): RepoFound {
         protectedRefs: view.protectedRefs,
       },
     ),
+    version: view.repo.version,
   };
 }
 

@@ -79,7 +79,9 @@ const BOARD_WITH =
   " ORDER BY path LIMIT ?) f " +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path" +
   "), c AS (" +
-  "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col, " +
+  "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw " +
+  // GitHub's open and closed, where the schema doesn't list them (RecordSchema.aliasesOf).
+  "ELSE (SELECT value FROM json_each(?) WHERE key = lower(raw)) END AS col, " +
   "CASE WHEN rnk IS NOT NULL AND " +
   NUMERIC("rnk") +
   " THEN CAST(rnk AS REAL) END AS num FROM b " +
@@ -237,6 +239,7 @@ function readBoard(
   const startKey = keyOr(schema.start, "start");
   const sumKeys = schema.sums.filter((k) => KEY.test(k));
   const listed = schema.state.values;
+  const aliases = RecordSchema.aliasesOf(schema.state);
   const under = project === "" ? "" : project + "/";
   const args = [
     pathOf(column),
@@ -252,6 +255,7 @@ function readBoard(
     under,
     Record_.BOARD_SCAN,
     JSON.stringify(listed),
+    JSON.stringify(aliases),
     due,
     due,
   ];
@@ -278,6 +282,7 @@ function readBoard(
           startKey,
           parentKey: schema.parent,
           closed: schema.state.closed,
+          aliases,
           listed,
           sumKeys,
           due,
@@ -369,7 +374,7 @@ function readBoard(
       pastDue:
         d !== null &&
         d < day &&
-        (schema.state.closed === null || r.raw !== schema.state.closed),
+        (schema.state.closed === null || r.place !== schema.state.closed),
       start: st !== null && DATE.test(st) ? st : null,
       fields: Object.fromEntries(
         sumKeys.flatMap((k) => {
@@ -477,6 +482,7 @@ function familyOf(
     startKey: keyOr(s.start, "start"),
     parentKey: keyOr(s.parent, "parent"),
     closed: s.state.closed,
+    aliases: RecordSchema.aliasesOf(s.state),
   });
   const titles = new Map<string, string>();
   const parents = new Map<string, string>();
@@ -725,6 +731,8 @@ interface ItemKeys {
   readonly startKey: string;
   readonly parentKey: string;
   readonly closed: string | null;
+  /** GitHub's open and closed where the schema doesn't list them (RecordSchema.aliasesOf). */
+  readonly aliases: Readonly<Record<string, string>>;
 }
 
 /** An issue file as a view's query sees it (view-query's Item): its parent as written, untitled. */
@@ -755,7 +763,10 @@ function itemOf(
     path: r.path,
     project: r.project,
     state: raw,
-    closed: o.closed !== null && raw === o.closed,
+    closed:
+      o.closed !== null &&
+      raw !== null &&
+      (raw === o.closed || o.aliases[raw.toLowerCase()] === o.closed),
     assignees: strings(front["assignees"]),
     labels: strings(front["labels"]),
     parent: parent === null ? null : { path: parent, title: null },
@@ -783,6 +794,7 @@ function gatherQueried(
     readonly startKey: string;
     readonly parentKey: string;
     readonly closed: string | null;
+    readonly aliases: Readonly<Record<string, string>>;
     readonly listed: readonly string[];
     readonly sumKeys: readonly string[];
     readonly due: string | null;
@@ -831,7 +843,11 @@ function gatherQueried(
   // States in use that the schema doesn't list, most used first, then by name.
   const unlisted = new Map<string, number>();
   for (const k of kept)
-    if (k.raw !== null && k.raw !== "" && !o.listed.includes(k.raw))
+    if (
+      k.raw !== null &&
+      k.raw !== "" &&
+      RecordSchema.columnOf(k.raw, o.listed, o.aliases) === null
+    )
       unlisted.set(k.raw, (unlisted.get(k.raw) ?? 0) + 1);
   const outsideRows = [...unlisted]
     .map(([value, count]) => ({ value, count }))
@@ -851,9 +867,8 @@ function gatherQueried(
   const places = new Map<string | null, typeof kept>();
   for (const k of kept) {
     const place =
-      k.raw !== null && (o.listed.includes(k.raw) || shownOutside.has(k.raw))
-        ? k.raw
-        : null;
+      RecordSchema.columnOf(k.raw, o.listed, o.aliases) ??
+      (k.raw !== null && shownOutside.has(k.raw) ? k.raw : null);
     const list = places.get(place) ?? [];
     list.push(k);
     places.set(place, list);
@@ -1048,6 +1063,13 @@ function columnTops(
       under,
       Record_.BOARD_SCAN,
       JSON.stringify(open),
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(RecordSchema.aliasesOf(schema.state)).filter(([, v]) =>
+            open.includes(v),
+          ),
+        ),
+      ),
       null,
       null,
       JSON.stringify([]),

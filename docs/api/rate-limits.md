@@ -33,7 +33,7 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 
 - REST: 1.
 - `GET /api/v3/rate_limit`: 0.
-- A conditional request (`If-None-Match` or `If-Modified-Since`): 0 if it answers `304 Not Modified`, and 1 if it answers anything else. The 1 is charged after the answer, and its headers already count it. It is still refused once nothing remains. The late charge is best-effort: if it's lost (the runtime ends work after a response without promising it completes), the count is one lower, and no request is refused for it. That's deliberate. Making it durable would put a queue on every conditional request's path for a soft limit.
+- A conditional request (`If-None-Match`): 0 if it answers `304 Not Modified`, and 1 if it answers anything else. The 1 is charged after the answer, and its headers already count it. It is still refused once nothing remains. The late charge is best-effort: if it's lost (the runtime ends work after a response without promising it completes), the count is one lower, and no request is refused for it. That's deliberate. Making it durable would put a queue on every conditional request's path for a soft limit.
 - GraphQL: GitHub's points. The planner counts the requests each connection needs (one per parent object, at its parents' `first`/`last`), sums them, divides by 100 and rounds, at least 1. It computes them before any call (see "GraphQL").
 
 **Exceeding.**

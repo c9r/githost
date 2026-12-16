@@ -28,6 +28,9 @@ const CALLER_CALLS = 2 + 1;
  */
 const GRAPHQL_SUBREQUESTS = 10;
 
+/** GET /api/runner/keys with no repository: the keys objects of this many repositories, at most. */
+const SESSION_REPOS = 8;
+
 const GRAPHQL_ROUTES: readonly Route[] = [
   {
     aspect: "graphql",
@@ -1330,9 +1333,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "Releases newest first, drafts only to writers, Link's next on the id: the repository (1), the Repo's GET /releases (1), the people (1) (rest listReleases).",
+      "Releases newest first, drafts only to writers, Link's next on the id: the repository (1), the Repo's GET /releases (1), the people (1), and with Accept: …html+json their notes as body_html (≤3) (rest listReleases).",
   },
   {
     aspect: "rest",
@@ -1348,7 +1351,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/latest",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "The newest published release that's neither a draft nor a prerelease: 3 calls, as a release's read (rest getRelease).",
   },
@@ -1357,7 +1360,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/tags/:tag",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "The release of a tag (slashes as %2F or as segments): 3 calls (rest getRelease).",
   },
@@ -1366,7 +1369,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/:release_id",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "A release; a draft is 404 to readers: the repository (1), the Repo (1), the people (1) (rest getRelease).",
   },
@@ -2496,7 +2499,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{expected_head_oid?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+      "{expected_head_sha?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/queue",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The pull out of its base's merge queue, by its enqueuer, its author or someone who could merge it: rest dequeuePull (≤2). 204, in the queue or not.",
   },
   {
     aspect: "rest",
@@ -2838,7 +2850,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write.",
+      "{size}: an import of that many bytes started, reserved against the owner's storage from now until it goes: RepoService /imports on S(api, imports) (1). 201 {id, size, partSize, parts, direct}; 401 anonymous; 403 no write or past the storage limit; 422 no size.",
   },
   {
     aspect: "rest",
@@ -2847,7 +2859,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them.",
+      "A part's presigned PUT straight to R2, its exact length signed, when the host has R2's S3 credentials: RepoService (1). {partNumber, method, bytes, url, expires}; 404 without them; 400 past the import's parts.",
   },
   {
     aspect: "rest",
@@ -2856,7 +2868,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length.",
+      "A part, its Content-Length exactly what the import's size makes it (partSize, the last what's left), streamed to RepoService and on to R2 (1). 411 without a length; 400 another length.",
   },
   {
     aspect: "rest",
@@ -2874,7 +2886,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write. (an acceptance repository's flat name)",
+      "{size}: an import of that many bytes started, reserved against the owner's storage from now until it goes: RepoService /imports on S(api, imports) (1). 201 {id, size, partSize, parts, direct}; 401 anonymous; 403 no write or past the storage limit; 422 no size. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2883,7 +2895,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them. (an acceptance repository's flat name)",
+      "A part's presigned PUT straight to R2, its exact length signed, when the host has R2's S3 credentials: RepoService (1). {partNumber, method, bytes, url, expires}; 404 without them; 400 past the import's parts. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2892,7 +2904,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length. (an acceptance repository's flat name)",
+      "A part, its Content-Length exactly what the import's size makes it (partSize, the last what's left), streamed to RepoService and on to R2 (1). 411 without a length; 400 another length. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -3734,6 +3746,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/runners/:runner_id/allowed",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who may start agents on a computer: auth's list (1), the names (1).",
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    aspect: "principals",
+    method,
+    path: "/api/v3/user/runners/:runner_id/allowed/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Let a person or an agent (owner/name) start agents on a computer, or take them off its list: the account's id from the directory (1), auth's change (1), the names (1).",
+  })),
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/orgs/:org/runners",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -3776,6 +3806,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     summary:
       "Remove: auth revokes the credential (1), an org's id from the directory (1), then the RunnerQueue is revoked (1), so it takes nothing more. 204.",
   },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/runners/:runner_id/allowed",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Who may start agents on a computer: auth's list (1), an org's id from the directory (1), the names (1).",
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    aspect: "principals",
+    method,
+    path: "/api/v3/orgs/:org/runners/:runner_id/allowed/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Let a person or an agent (owner/name) start agents on a computer, or take them off its list: the account's id from the directory (1), an org's id (1), auth's change (1), the names (1).",
+  })),
   {
     aspect: "principals",
     method: "GET",
@@ -4166,9 +4214,9 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/runner/keys",
     accepts: [service(["engine"], "key")],
-    subrequests: 1,
+    subrequests: 2 + SESSION_REPOS,
     summary:
-      "The keys of ?repo=<id> an agent may use now, for its container's stand-ins: {keys: [{key, name, shape, hosts}], more}, from the repository's keys object (1; its own 1). Never a value.",
+      "The keys an agent may use now, for its container's stand-ins: {keys: [{key, name, shape, hosts}], more}. Of ?repo=<id> (a CI job's), from the repository's keys object (1; its own 1); with no repo (a session's), across where it was given one: the directory for its home (1), its home (1), and at most 8 repositories' keys objects (1 each), at most 32 keys. Never a value.",
   },
   {
     aspect: "runner",
@@ -4474,6 +4522,7 @@ export {
   ADMIN_ROUTES,
   GRAPHQL_ROUTES,
   GRAPHQL_SUBREQUESTS,
+  SESSION_REPOS,
   API_ROUTES,
   PRINCIPAL_ROUTES,
   REST_ROUTES,

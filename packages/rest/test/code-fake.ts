@@ -79,11 +79,18 @@ export const SEARCHED: Readonly<
     incomplete_results: false,
     items: [
       hit("mona/kiosk", "src/wrap.ts", 9),
-      hit("mona/kiosk", "src/header.ts", 5),
-      hit("mona/kiosk", "docs/wrap.md", 1),
+      // Four lines match; the answer lists one.
+      { ...hit("mona/kiosk", "src/header.ts", 5), match_lines: 4 },
+      // Too large to index: found by its path.
+      {
+        ...hit("mona/kiosk", "docs/wrap.md", 1),
+        matches: [],
+        content_indexed: false,
+      },
     ],
     indexed: HEAD,
     behind: false,
+    path_only: 2,
   },
   "mona/notes": {
     total_count: 2,
@@ -312,6 +319,17 @@ export function codeHandler(
       : undefined;
   if (action === "search") return searchAnswer(body, params);
   if (action === "searchCommits") return commitsAnswer(body);
+  if (
+    action === "markdown" &&
+    typeof params === "object" &&
+    params !== null &&
+    "docs" in params &&
+    Array.isArray(params.docs)
+  )
+    return {
+      ok: true,
+      value: { html: params.docs.map((d) => `<p>${String(d)}</p>`) },
+    };
   const named: Readonly<Record<string, unknown>> =
     typeof params === "object" && params !== null ? { ...params } : {};
   if (action === "gitTree" || (action === "blob" && "oid" in named))

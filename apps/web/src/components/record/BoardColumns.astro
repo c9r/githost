@@ -304,6 +304,43 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   openLanes();
   // Safari runs this before the columns are laid out, every offset 0: once more when the page has loaded.
   if (document.readyState !== "complete") addEventListener("load", () => requestAnimationFrame(openLanes), { once: true });
+  // The phone's row of states: marks the column in view, and jumps to one without a page jump.
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const jumps = () => {
+    for (const nav of document.querySelectorAll<HTMLElement>(".board-jump")) {
+      if (nav.dataset.ready === "1") continue;
+      nav.dataset.ready = "1";
+      const row = nav.parentElement?.querySelector<HTMLElement>(".board-cols") ?? null;
+      const links = [...nav.querySelectorAll<HTMLAnchorElement>("a[data-jump]")];
+      const cols = links.map((a) => document.getElementById(a.dataset.jump ?? ""));
+      const to = (box: HTMLElement, left: number) => box.scrollTo({ left, behavior: still.matches ? "instant" : "smooth" });
+      const current = (i: number) => {
+        links.forEach((a, j) => a.setAttribute("aria-current", j === i ? "true" : "false"));
+        // Sideways only: scrollIntoView would also take someone far down a column back up to this row.
+        const a = links[i];
+        if (a === undefined) return;
+        const link = a.getBoundingClientRect();
+        const box = nav.getBoundingClientRect();
+        if (link.left < box.left || link.right > box.right) to(nav, nav.scrollLeft + link.left - box.left - (box.width - link.width) / 2);
+      };
+      // Seen within the row that scrolls, not the screen: a column taller than the screen is never mostly on it.
+      const io = new IntersectionObserver((entries) => {
+        for (const en of entries) if (en.isIntersecting) current(cols.indexOf(en.target as HTMLElement));
+      }, { root: row, threshold: 0.6 });
+      cols.forEach((c) => c && io.observe(c));
+      links[0]?.setAttribute("aria-current", "true");
+      nav.addEventListener("click", (e) => {
+        const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[data-jump]") : null;
+        const col = a !== null ? cols[links.indexOf(a)] : null;
+        if (row === null || col == null) return;
+        e.preventDefault();
+        to(row, col.offsetLeft - (row.firstElementChild as HTMLElement).offsetLeft);
+      });
+    }
+  };
+  jumps();
+  // A move redraws the board.
+  new MutationObserver(jumps).observe(document.body, { childList: true, subtree: true });
   all();
   addEventListener("resize", all);
   document.addEventListener("scroll", (e) => { if (e.target instanceof HTMLElement && e.target.matches(".board-cols")) mark(e.target); }, { capture: true, passive: true });
@@ -341,7 +378,9 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   .board-col-acts { display: inline-flex; align-items: center; gap: var(--space-1); }
   .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
   .board-col-h .count, .board-lane-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .board-col-h { min-width: 0; align-items: center; overflow-wrap: break-word; }
+  .board-col-h { min-width: 0; overflow-wrap: break-word; }
+  /* The count shares the name's baseline; the dot has none, so it centers on the row. */
+  .board-col-h > .col-dot { align-self: center; }
   .board-col-head { flex-wrap: wrap; row-gap: 0; }
   /* Over its limit: waiting on someone, not broken, so attention, never danger. */
   .board-col-h .count-over { color: var(--fg-attention); font-weight: var(--fw-semibold); }

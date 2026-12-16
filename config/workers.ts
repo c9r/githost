@@ -119,8 +119,9 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "mcp",
     dir: "apps/mcp",
     defines: ["SessionDomain"],
-    // mcp.<host> in production.
-    local: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
+    // Its one address is <host>/mcp, on the instance's own host, which the docs give and people type,
+    // with the protected resource's metadata beside it. mcp.<host> sends both there (service.ts).
+    apex: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
     binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
   },
   {

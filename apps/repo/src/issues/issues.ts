@@ -92,6 +92,12 @@ interface IssueActingFacts {
    * no can() answered (a ref write's author): they give no verdict.
    */
   readonly refs: readonly (readonly string[])[] | null;
+  /**
+   * For a CI job's token: the people its run acts for (its actor, and whoever set it off or ran it
+   * again), CiRunsSql.selectPeople. A required review counts what the job writes as theirs. Absent
+   * or [] for anyone else.
+   */
+  readonly runPeople?: readonly Repo.AccountId[] | undefined;
 }
 
 interface IssueRef extends Repo.Ref {

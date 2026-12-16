@@ -2,11 +2,9 @@
 // parameters, Link, ETag and 304, 301). What each read answers is @githost/rest's, tested there.
 import { describe, expect, it } from "vitest";
 import {
-  json,
   notModified,
   pageQueryOf,
   pageResponse,
-  tagged,
 } from "../src/rest/rest-http.ts";
 import { forStranger } from "../src/rest/strangers.ts";
 import {
@@ -75,7 +73,7 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin");
     expect(r.status).toBe(200);
-    expect(r.headers.get("etag")).toMatch(/^W\/"[\w-]{22}"$/);
+    expect(r.headers.get("etag")).toBe('"' + REPO_VIEW.repo.version + '"');
     expect(r.headers.get("x-github-media-type")).toBe("github.v3; format=json");
     expect(r.body).toMatchObject({
       id: 501,
@@ -173,7 +171,7 @@ describe("GET /api/v3/repositories/:id", () => {
     const r = await call(w, "GET", "/api/v3/repositories/501");
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ id: 501, full_name: "acceptance/pin" });
-    expect(r.headers.get("etag")).toMatch(/^W\/"[\w-]{22}"$/);
+    expect(r.headers.get("etag")).toBe('"' + REPO_VIEW.repo.version + '"');
     expect((await call(w, "GET", "/api/v3/repositories/x1")).status).toBe(404);
   });
 });
@@ -256,34 +254,6 @@ describe("REST's HTTP", () => {
       withheld: ["issues", "account"],
     });
     expect(held.headers.get("x-githost-withheld")).toBe("issues, account");
-  });
-
-  it("tags a JSON answer by its body, not a version, and keeps a 304's Link", async () => {
-    const url = new URL("/api/v3/repos/o/r/labels", ORIGIN);
-    const link = '<https://h/next>; rel="next"';
-    const answer = (body: unknown) => json(body, 200, { Link: link });
-    const get = (etag = '"none"', method = "GET") =>
-      new Request(url, { method, headers: { "if-none-match": etag } });
-    const first = await tagged(get(), url, answer([{ name: "bug" }]));
-    const etag = first.headers.get("etag") ?? "";
-    expect(etag).toMatch(/^W\/"[\w-]{22}"$/);
-    expect(await first.json()).toEqual([{ name: "bug" }]);
-    const same = await tagged(get(etag), url, answer([{ name: "bug" }]));
-    expect([same.status, await same.text(), same.headers.get("link")]).toEqual([
-      304,
-      "",
-      link,
-    ]);
-    // Anything in the body that differs is a new answer, whatever else stood still.
-    const renamed = await tagged(get(etag), url, answer([{ name: "defect" }]));
-    expect(renamed.status).toBe(200);
-    // A write, and a stream that happens to be JSON, pass through as they are.
-    const wrote = await tagged(get(etag, "POST"), url, answer({}));
-    expect(wrote.headers.get("etag")).toBeNull();
-    const asset = new Response("{}", {
-      headers: { "Content-Type": "application/json" },
-    });
-    expect(await tagged(get(etag), url, asset)).toBe(asset);
   });
 
   it("matches If-None-Match by any listed tag, weak or strong, or *", () => {
