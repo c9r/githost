@@ -111,6 +111,13 @@ async function createProject(
   }
 }
 
+/** A project's title: its status heading, when its folder is named for it (start writes both). */
+function titleOf(name: string, heading: string | null): string | null {
+  return heading !== null && heading !== name && projectSlug(heading) === name
+    ? heading
+    : null;
+}
+
 /**
  * The branch a project is proposed on where the default branch takes only pull requests: the
  * config's `branch:` pattern for it (`project/{name}`), else `project/<slug>`.
@@ -127,4 +134,4 @@ function proposalBranch(access: Repo.ContextAccess, name: string): string {
     : "project/" + slug;
 }
 
-export { createProject, projectSlug, proposalBranch };
+export { createProject, projectSlug, proposalBranch, titleOf };
