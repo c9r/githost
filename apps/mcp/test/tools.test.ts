@@ -3968,9 +3968,9 @@ describe("the supervisor tools", () => {
       token: w.accounts.connector.token,
       method: "tools/list",
     });
-    const tools = at(r.body, "result", "tools");
-    const send = Array.isArray(tools)
-      ? tools.find((t) => at(t, "name") === "send")
+    const tools: unknown = at(r.body, "result", "tools");
+    const send: unknown = Array.isArray(tools)
+      ? tools.find((t: unknown) => at(t, "name") === "send")
       : undefined;
     const said = String(at(send, "description"));
     expect(said).toContain("It isn't private");
