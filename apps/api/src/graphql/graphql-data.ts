@@ -154,6 +154,7 @@ class GraphqlData {
   private readonly commentPages = new Memo<
     Named<Repo.Page<Issues.CommentVal>>
   >();
+  private readonly families = new Memo<Issues.Family>();
   private readonly commentTails = new Memo<
     Named<readonly Issues.CommentVal[]>
   >();
@@ -375,6 +376,15 @@ class GraphqlData {
           list.items.flatMap(pullIds),
         );
       },
+    );
+  }
+
+  /** `issueFamily` source: an issue's parent and sub-issues as links show them (1); they name nobody. */
+  family(r: GraphqlRepo, number: number): Promise<Issues.Family> {
+    return this.families.once(
+      "family " + r.dir.id + " " + number,
+      async () =>
+        await IssuesClient.getFamily(this.deps.collab, r.dir.id, number),
     );
   }
 

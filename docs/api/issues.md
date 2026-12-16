@@ -309,6 +309,18 @@ child reads `found: false` with `moved_to`, and the renamed issue offers them as
 from the index as it stood before the push, so the push that adds or changes it shows the new key
 from the next push on (and from the next push after an index rebuild).
 
+**Sub-issues.** A database issue's parent and children are GitHub's sub-issues, in GitHub's REST
+and GraphQL shapes: `GET …/issues/:n/sub_issues` (in their order), `POST …/sub_issues
+{sub_issue_id, replace_parent?}`, `DELETE …/sub_issue {sub_issue_id}`, `PATCH
+…/sub_issues/priority {sub_issue_id, after_id | before_id}` and `GET …/issues/:n/parent`, each
+write answering the parent; an issue carries `sub_issues_summary` (total, completed, percent) and
+`parent_issue_url`, and GraphQL's `Issue.parent`, `subIssues` and `subIssuesSummary` answer from
+one read. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
+most 100 sub-issues under a parent, 8 levels deep, one parent each (`replace_parent` moves one), no
+loop, and never a pull request. Writing them takes triage. A sub-issue is in the same repository as
+its parent: an `id` names an issue only within its repository. An issue file's parent is its front
+matter's, as above, and it is no sub-issue.
+
 **Due dates.** `due:` (the schema's due key) is the date someone needs the work by: an ISO
 calendar date, `2026-12-20`. Anything else reads as no date. A milestone is a parent with a
 `due`. An issue answers `due` (null without one) and `past_due`: open, and its date is before

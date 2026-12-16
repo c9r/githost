@@ -1156,41 +1156,85 @@ function tailConnection(
   );
 }
 
+/** An issue reached as a parent or a sub-issue: its title and state are in hand, the rest loads when asked. */
+function headNode(
+  ctx: GraphqlContext,
+  scope: GraphqlRepo,
+  head: Issues.Head,
+): IssueNode {
+  return new IssueNode(ctx, scope, head.number, undefined, head);
+}
+
 class IssueNode extends Conversation {
   readonly __typename = "Issue";
   protected readonly kind = "Issue";
   private loaded: Named<Issues.Val> | undefined;
+  /** What a link to it showed, when it was reached as a parent or a sub-issue (the plan's issueHead). */
+  private readonly head: Issues.Head | undefined;
   constructor(
     ctx: GraphqlContext,
     scope: GraphqlRepo,
     number: number,
     loaded: Named<Issues.Val> | undefined,
+    head?: Issues.Head | undefined,
   ) {
     super(ctx, scope, number);
     this.loaded = loaded;
+    this.head = head;
   }
   protected async shared(): Promise<Named<Issues.Val>> {
     this.loaded ??= await this.ctx.data.issue(this.scope, this.number);
     return this.loaded;
   }
+  /** Its title and state: from the link it was reached by, else the issue itself. */
+  private async headOf(): Promise<Issues.Head> {
+    return this.head ?? (await this.shared()).value;
+  }
+  /** Its parent and sub-issues (issueFamily). */
+  private family(): Promise<Issues.Family> {
+    return this.ctx.data.family(this.scope, this.number);
+  }
+  override async title(): Promise<string> {
+    return (await this.headOf()).title;
+  }
+  override async closed(): Promise<boolean> {
+    return (await this.headOf()).state === "closed";
+  }
   async state(): Promise<string> {
-    return (await this.shared()).value.state === "closed" ? "CLOSED" : "OPEN";
+    return (await this.headOf()).state === "closed" ? "CLOSED" : "OPEN";
   }
   async stateReason(): Promise<string | null> {
-    const r = (await this.shared()).value.stateReason;
+    const r = (await this.headOf()).stateReason;
     return r === null ? null : r.toUpperCase();
   }
   issueType(): null {
     return null;
   }
-  parent(): null {
-    return null;
+  /** Its parent, as a link shows it (issueFamily); the rest of it loads only when asked. */
+  async parent(): Promise<IssueNode | null> {
+    const p = (await this.family()).parent;
+    return p === null ? null : headNode(this.ctx, this.scope, p);
   }
-  subIssues(): Connection<never> {
-    return emptyConnection();
+  /** Its sub-issues in their order, as links show them: all of them in the one family read, at most 100. */
+  async subIssues(a: PageArgs): Promise<Connection<IssueNode>> {
+    const all = (await this.family()).subIssues;
+    return pageConnection(
+      { items: all, next: null },
+      cursorAfter(a.after),
+      wanted(a),
+      all.length,
+      (h) => headNode(this.ctx, this.scope, h),
+    );
   }
-  subIssuesSummary() {
-    return { total: 0, completed: 0, percentCompleted: 0 };
+  async subIssuesSummary() {
+    const all = (await this.family()).subIssues;
+    const total = all.length;
+    const completed = all.filter((h) => h.state === "closed").length;
+    return {
+      total,
+      completed,
+      percentCompleted: total === 0 ? 0 : Math.floor((completed * 100) / total),
+    };
   }
   blockedBy(): Connection<never> {
     return emptyConnection();
