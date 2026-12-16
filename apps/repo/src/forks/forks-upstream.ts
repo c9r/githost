@@ -147,14 +147,18 @@ async function mergeUpstream(
   const theirPacks = upstream.packs ?? [];
   const fresh = carry ? [] : theirPacks.filter((p) => !listed.has(p.key));
   if (fresh.length > 0) {
-    await context.ports.forks.borrow(
-      networkId,
-      context.entity.repoId,
-      fresh.map((p) => p.key),
-    );
+    const { repoId } = context.entity;
+    const keys = fresh.map((p) => p.key);
+    // Held from before the borrow until they're listed, so a deleted head's release, which gives
+    // back the same borrow, sees them needed (forks-adopt.ts).
     context.storage.transactionSync(() =>
-      ForksOps.addPacks(context.sql, theirPacks, now),
+      ForksSql.hold(context.sql, repoId, keys),
     );
+    await context.ports.forks.borrow(networkId, repoId, keys);
+    context.storage.transactionSync(() => {
+      ForksOps.addPacks(context.sql, theirPacks, now);
+      ForksSql.letGo(context.sql, repoId, keys);
+    });
   }
 
   // A path-limited writer: the change's paths, checked as a push's would be (the parent's packs are
