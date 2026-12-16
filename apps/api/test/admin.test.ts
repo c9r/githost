@@ -241,7 +241,7 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
     });
     expect(accounts.status).toBe(200);
     // Owned agents by their "owner/name", from the directory's `agents` (`accounts` holds none),
-    // in login order with everyone else: "-" sorts before "/".
+    // in login order with everyone else: "-" sorts before "/". A retired agent is listed too.
     expect(accounts.body).toEqual([
       row("acceptance", 1, "Organization"),
       row("acceptance-agents", 2, "User"),
@@ -249,6 +249,7 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
       row("acceptance-agents/w", 2 ** 40 + 1, "Bot"),
       row("acceptance/deployer", 2 ** 40 + 2049, "Bot"),
       row("mona", 101, "User"),
+      row("mona/gone", 2 ** 40 + 1026, "Bot"),
       row("mona/scout", 2 ** 40 + 1025, "Bot"),
       row("octo-org", 3, "Organization"),
     ]);
@@ -268,7 +269,7 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
     const rest = await call(
       w,
       "GET",
-      "/api/admin/export/accounts?limit=6&after=acceptance-agents",
+      "/api/admin/export/accounts?limit=7&after=acceptance-agents",
       { auth },
     );
     expect(rest.body).toEqual([
@@ -276,6 +277,7 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
       row("acceptance-agents/w", 2 ** 40 + 1, "Bot"),
       row("acceptance/deployer", 2 ** 40 + 2049, "Bot"),
       row("mona", 101, "User"),
+      row("mona/gone", 2 ** 40 + 1026, "Bot"),
       row("mona/scout", 2 ** 40 + 1025, "Bot"),
       row("octo-org", 3, "Organization"),
     ]);

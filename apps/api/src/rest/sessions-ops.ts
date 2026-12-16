@@ -742,10 +742,7 @@ const LEDGER_PAGE = 30;
 const MAX_LEDGER_PAGE = 100;
 
 /** A ledger row in main's shape (budget-sql.ts entryOut), its people by login. */
-function entryOut(
-  e: Budget.Entry,
-  login: (id: number | null) => string | null,
-) {
+function entryOut(e: Budget.Line, login: (id: number | null) => string | null) {
   return {
     id: e.id,
     at: new Date(e.at).toISOString(),
@@ -766,6 +763,16 @@ function entryOut(
     budget_usd: e.budget === null ? null : usd(e.budget),
     spent_usd: usd(e.spent),
     allotted_usd: usd(e.allotted),
+    // The state before a change that isn't a spend: what a set moved the budget from, what a return
+    // added to spent. Null for a spend and the oldest row kept.
+    before:
+      e.before === null
+        ? null
+        : {
+            budget_usd: e.before.budget === null ? null : usd(e.before.budget),
+            spent_usd: usd(e.before.spent),
+            allotted_usd: usd(e.before.allotted),
+          },
   };
 }
 
