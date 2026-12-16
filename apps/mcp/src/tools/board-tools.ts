@@ -56,8 +56,9 @@ const segments = (p: string): string =>
 const TOP = 5;
 
 /** A card as the board tool lists it: what tells cards apart; `issue` reads the rest. */
+// A numbered issue's card (path `#12` on the record's board) has no file: its number is what names it.
 const brief = (c: Record_.Card) => ({
-  path: c.path,
+  ...(/^#\d+$/.test(c.path) ? {} : { path: c.path }),
   number: c.number,
   title: c.title,
   rank: c.rank,
@@ -72,7 +73,7 @@ const board: Tool = {
   name: "board",
   title: "A board",
   description:
-    "A project's board: its issue files (and those of the projects below it) in columns by state, ranked ones first by rank, then the rest newest first. Without `column`, a summary: each column's count and its top 5 cards. With `column` (a state; \"\" for cards with none), that column's cards, 50 at a time from `offset` (each answer's `next`, null at the end). A card here is brief; `issue` reads one whole. `rest` links a column's table on the web. `updating` is true while the board hasn't read the latest push yet: a file just pushed with git may not be on it until that's false (seconds, usually). The columns are the issue folder's schema's state values (see schema); issues with no state or one the schema doesn't list are counted in `outside`. Move a card by committing its file's front matter with commit_files.",
+    "A project's board: its issue files (and those of the projects below it) in columns by state; the root board has the repository's numbered issues too, each named by its number alone (no path), an open one with no column in the first, a closed one in the last, ranked ones first by rank, then the rest newest first. Without `column`, a summary: each column's count and its top 5 cards. With `column` (a state; \"\" for cards with none), that column's cards, 50 at a time from `offset` (each answer's `next`, null at the end). A card here is brief; `issue` reads one whole. `rest` links a column's table on the web. `updating` is true while the board hasn't read the latest push yet: a file just pushed with git may not be on it until that's false (seconds, usually). The columns are the issue folder's schema's state values (see schema); issues with no state or one the schema doesn't list are counted in `outside`. Move any card, a file or not, with update_issue's `column` and `rank`.",
   inputSchema: object(
     {
       repo: S.repo,
