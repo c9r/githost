@@ -1954,7 +1954,11 @@ jobs:
 
 /// Run one job of `wf` (in acme/own) as a container of its own would: its log, once it has passed.
 fn run_own(fake: &Fake, sh: &Arc<Shared>, sha: &str, wf: &str, id: u64, job: &str) -> String {
-    fake.state.lock().unwrap().job_ids.insert(id, job.into());
+    {
+        let mut s = fake.state.lock().unwrap();
+        s.job_ids.insert(id, job.into());
+        s.job_run.insert(id, 1);
+    }
     let token = format!("{SECRET} acme/own x");
     let j = serde_json::from_value(json!({
         "repoId": "r", "jobId": id, "repo": "acme/own", "sha": sha, "branch": "main", "reportToken": token, "githubToken": token,
