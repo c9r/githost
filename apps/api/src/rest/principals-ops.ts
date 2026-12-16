@@ -543,12 +543,9 @@ async function postReassign(
     keyOf(owner, name),
     keyOf(to.slice(0, slash), to.slice(slash + 1)),
   ]);
-  await reassignAgent(
-    access,
-    { accountId: by },
-    agent.accountId,
-    { to: other.accountId },
-  );
+  await reassignAgent(access, { accountId: by }, agent.accountId, {
+    to: other.accountId,
+  });
   return json({ agent: owner + "/" + name, to }, 202);
 }
 
