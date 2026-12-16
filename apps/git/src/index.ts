@@ -11,7 +11,7 @@ import type { ExportedHandler } from "@cloudflare/workers-types";
 import { packsClient } from "@githost/repo/packs-client";
 import { gitDeps } from "./deps.ts";
 import type { GitEnv } from "./env.ts";
-import { serveGit } from "./serve.ts";
+import { failedResponse, serveGit } from "./serve.ts";
 
 export default {
   async fetch(req, env) {
@@ -24,8 +24,9 @@ export default {
         console.error(`git: ${String(res.status)} for ${where}`);
       return res;
     } catch (e) {
-      console.error(`git: 500 for ${where}:`, e);
-      return new Response("internal error\n", { status: 500 });
+      const res = failedResponse(e);
+      console.error(`git: ${String(res.status)} for ${where}:`, e);
+      return res;
     }
   },
 } satisfies ExportedHandler<GitEnv>;

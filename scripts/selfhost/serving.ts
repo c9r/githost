@@ -3,10 +3,11 @@
 // sign-in failing as a 500 until someone notices. Each upload carries the commit as its tag, so a
 // Worker is on this deploy when all of its traffic goes to one version with that tag.
 //
-// A pass doesn't mean requests can't fail on version skew. Tonight (2026-12-16) every Worker read
-// 100% on one version while the earlier code kept answering for about five minutes. It can't see that: for some minutes after a deploy, Durable Objects and isolates
-// still on the earlier code answer beside the new. Only both versions reading each other's seals and
-// wire covers that; this catches the deploy that didn't finish.
+// A pass doesn't mean requests can't fail on version skew. On 2026-12-16, every Worker of two
+// instances read 100% on one version while the earlier code kept answering for about five minutes:
+// isolates and Durable Objects still on it answer beside the new until they're replaced. This can't
+// see that. Only versions that read each other's seals and wire cover it; this catches the deploy
+// that didn't finish.
 import { jsonOf, said, type CfResult } from "./cf.ts";
 
 /** One version a Worker's traffic goes to. */

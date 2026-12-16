@@ -34,16 +34,18 @@ import * as CiTriggers from "./ci-triggers.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import { overLimitWords } from "../repo/over-limit.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
+import { eventBody } from "../webhooks/webhooks-body.ts";
+import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 
 /**
  * Dispatches sent per step: each is a Tenant admission, a read of its workflow files on its first
- * admitted try (a fork pull's borrows the head's packs first), and a Runner call, with one logins
- * read for them all (DISPATCH_COST). Few enough that an alarm has room for a webhook's send beside
+ * admitted try (a fork pull's borrows the head's packs first), a pull's GitHub body named (pullBodyOf),
+ * and a Runner call, with one logins read for them all (DISPATCH_COST). Few enough that an alarm has room for a webhook's send beside
  * them; a full batch arms the next step at once.
  */
 const DISPATCH_BATCH = 2;
 /** The most subrequests a ci/dispatch step makes. */
-const DISPATCH_COST = 1 + DISPATCH_BATCH * 4;
+const DISPATCH_COST = 1 + DISPATCH_BATCH * 5;
 /** A dispatch no runner has taken for this long fails. */
 const DISPATCH_HORIZON_MS = 6 * 3600_000;
 /**
@@ -75,12 +77,18 @@ function retryDelay(tries: number): number {
   return Math.min(15_000 * 2 ** Math.max(0, tries - 1), 5 * 60_000);
 }
 
-/** The pull events that start `pull_request` workflows, with GitHub's action names (its default types). */
-const PULL_ACTIONS: { readonly [type: string]: string } = {
-  "pulls.opened": "opened",
-  "pulls.reopened": "reopened",
-  "pulls.synchronized": "synchronize",
-};
+/**
+ * GitHub's `pull_request` action for one of Repo's events on a pull, when it has one: any of them
+ * starts the workflows whose `types` name it (opened, synchronize and reopened by default), as on
+ * GitHub. The same names its webhooks have (github-shapes' mapping).
+ */
+function pullActionOf(event: Events.Def): string | undefined {
+  if (event.subject.kind !== "pull") return undefined;
+  return (
+    WebhooksOps.githubEvents(event).find((w) => w.event === "pull_request")
+      ?.action ?? undefined
+  );
+}
 
 /** How often a run's account is looked up again before it's taken to be gone. */
 const NAME_TRIES = 3;
@@ -100,8 +108,8 @@ function pullDispatchFor(
   repoId: number,
   event: Events.Def,
 ): Dispatch.Body | undefined {
-  const action = PULL_ACTIONS[event.type];
-  if (action === undefined || event.subject.kind !== "pull") return undefined;
+  const action = pullActionOf(event);
+  if (action === undefined) return undefined;
   const number = Number(event.subject.id);
   if (!Number.isSafeInteger(number)) return undefined;
   const row = PullsSql.selectRow(sql, number);
@@ -473,6 +481,37 @@ function armDispatch(sql: Repo.Context["sql"], due: number): void {
  * directory read for the logins, then per dispatch the Tenant's admission, on its first admitted
  * try one engine read of its workflow files (its placeholders), and the Runner's call.
  */
+/**
+ * A pull dispatch's `github.event`: GitHub's `pull_request` body for the event that made it, as its
+ * webhook has it (`merged`, `label`, `labels`, `draft` and the rest), shaped when it's sent. Sent as
+ * `pullPayload`, which a runner that predates it ignores, making its short body and judging the
+ * workflows' `types` against `pr.action` as before; never as `payload`, which it would take as judged. Undefined for any other dispatch, a
+ * re-run, or an event no longer kept: the runner then makes the short body it always has. 1
+ * subrequest, the names.
+ */
+async function pullBodyOf(
+  context: Repo.Context,
+  d: Dispatch.Val,
+): Promise<Record<string, unknown> | undefined> {
+  const action = d.body.pr?.action;
+  if (
+    d.body.event !== "pull_request" ||
+    action === undefined ||
+    d.body.rerun !== undefined ||
+    d.body.payload !== undefined ||
+    d.eventId === null ||
+    !d.eventId.startsWith("e")
+  )
+    return undefined;
+  const access = { context, claims: undefined, iss: undefined };
+  const ev = WebhooksOps.eventAt(access, Number(d.eventId.slice(1)));
+  if (ev === null) return undefined;
+  return eventBody(access, ev, WebhooksOps.eventFacts(ev), {
+    event: "pull_request",
+    action,
+  });
+}
+
 async function sendDue(context: Repo.Context, now: number): Promise<void> {
   const { sql, ports } = context;
   // Only the message the mark names goes on. Arming replaces the one waiting, but not one that threw
@@ -576,6 +615,13 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
       if (CiDispatchSql.select(sql, d)?.state !== "pending") continue;
       // Handed over before the call: the runner reads the dispatch (its workflows, its commit) as
       // soon as it has answered, before its answer is back here. Not taken, it's pending again.
+      let payload: Record<string, unknown> | undefined;
+      try {
+        payload = await pullBodyOf(context, d);
+      } catch (error) {
+        retry(sql, d, now, "the pull's event body: " + messageOf(error));
+        continue;
+      }
       CiDispatchSql.markSent(sql, d, Date.now());
       let sent: Dispatch.Sent;
       try {
@@ -585,6 +631,7 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
             repo: owner + "/" + repo.name,
             actor,
             ...d.body,
+            ...(payload === undefined ? {} : { pullPayload: payload }),
             // The variables as they stand when it's sent, as GitHub's `vars` (never stored with it).
             vars: CiSecretsOps.varsOf(context),
           },

@@ -230,6 +230,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the expiry pass's mark: restore arms it again for the kept tips it restores",
 
   // Events: delivery.
+  repo_retention:
+    "when the source's next retention step is due, and the size last warned about: the target's own events arm its own",
   repo_event_cursor:
     "how far the source's Tenant acked the stream: the target's starts its own",
 

@@ -98,7 +98,12 @@ const boxContext = (ownerId: number): string =>
 
 const ANTHROPIC = "https://api.anthropic.com";
 /** A key or token nobody could take for a real one. */
-const MADE_UP = /^(?:sk-ant-)?stand-in-/;
+const MADE_UP = /^(?:sk-ant-(?:oat01-)?)?stand-in-/;
+/**
+ * A Claude subscription's token (`claude setup-token`), which only a site administrator may give
+ * (auth's claude.ts): Claude Code takes it as CLAUDE_CODE_OAUTH_TOKEN, and Anthropic as a bearer.
+ */
+const SUBSCRIPTION_TOKEN = /^sk-ant-o[ar]t/;
 
 /**
  * `spend`, unless it would send a real key somewhere that isn't Anthropic: a test instance's CLAUDE_API
@@ -176,7 +181,11 @@ async function spendOf(
         message:
           "githost can't open the Claude key it was given: give it again",
       }
-    : onlyToAnthropic(githost, { may: true, kind: "key", key });
+    : onlyToAnthropic(githost, {
+        may: true,
+        kind: SUBSCRIPTION_TOKEN.test(key) ? "token" : "key",
+        key,
+      });
 }
 
 /**

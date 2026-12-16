@@ -87,7 +87,7 @@ describe("a Claude key", () => {
       "GET",
       "/claude-key",
     );
-    expect(none.body).toEqual({ key: null, containers: true });
+    expect(none.body).toEqual({ key: null, containers: true, tokens: false });
 
     const given = await give("person", "person", "  " + KEY + "\n");
     expect(given.status).toBe(200);
@@ -99,8 +99,13 @@ describe("a Claude key", () => {
     );
     expect(read.body).toEqual(given.body);
     expect(read.body).toEqual({
-      key: { addedBy: ACCOUNTS.person, addedAt: expect.any(Number) as number },
+      key: {
+        kind: "key",
+        addedBy: ACCOUNTS.person,
+        addedAt: expect.any(Number) as number,
+      },
       containers: true,
+      tokens: false,
     });
 
     const rows = await runInDurableObject(stubOf("person"), (_i, state) =>
@@ -156,6 +161,7 @@ describe("a Claude key", () => {
       "sk-ant-oat01-stand-in",
     );
     expect(field(subscription.body, "type")).toBe("subscription-token");
+    expect(subscription.text).not.toContain("sk-ant-oat01");
     // A stand-in for Claude is never sent a key that could be real.
     const real = await give("person", "person", "sk-ant-api03-looks-real");
     expect(real.status).toBe(422);
@@ -168,6 +174,36 @@ describe("a Claude key", () => {
     );
     expect(field(read.body, "key")).toBeNull();
     expect((await give("person", "person")).status).toBe(200);
+  });
+
+  it("takes a subscription's token from a site administrator alone, unchecked, and says which kind it is", async () => {
+    await world();
+    const token = "sk-ant-oat01-stand-in-mine";
+    const refused = await give("person", "person", token);
+    expect(refused.status).toBe(422);
+    expect(field(refused.body, "type")).toBe("subscription-token");
+    expect(refused.text).toContain("Anthropic asks");
+    expect(refused.text).not.toContain(token);
+
+    const given = await give("admin", "admin", token);
+    expect(given.status).toBe(200);
+    expect(field(field(given.body, "key"), "kind")).toBe("token");
+    expect(field(given.body, "tokens")).toBe(true);
+    const rows = await runInDurableObject(stubOf("admin"), (_i, state) =>
+      state.storage.sql.exec("SELECT box, kind FROM ClaudeKey").toArray(),
+    );
+    expect(rows).toMatchObject([{ kind: "token" }]);
+    expect(
+      await openBox(
+        inject("claudeKeys"),
+        Claude.boxContext(ACCOUNTS.admin),
+        rows[0]?.["box"] as string,
+      ),
+    ).toBe(token);
+    // A stand-in for Claude is never sent a token that could be real, an administrator's either.
+    const real = await give("admin", "admin", "sk-ant-oat01-looks-real");
+    expect(real.status).toBe(422);
+    expect(real.text).toContain("made-up token");
   });
 
   it("is the person's own, and an organization's owners'", async () => {
@@ -463,6 +499,11 @@ describe("the engine's claim for a container", () => {
       may: false,
       why: "agent",
     });
+    // Its runner still answers for it, so the engine hears it's revoked and ends the container.
+    expect(
+      (await call("person", await container(), "POST", "/runner/container"))
+        .status,
+    ).toBe(200);
   });
 
   it("stops with a retired owner", async () => {

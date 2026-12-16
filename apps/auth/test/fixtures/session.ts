@@ -289,6 +289,19 @@ const sessionToken = {
   match: ["refused"],
 } satisfies Fixture<null, Session.Token>;
 
+const ends = {
+  name: "its owner's runner reads since when the agent shouldn't be running",
+  method: "GET",
+  route: "/session/ends",
+  path: "/session/ends",
+  account: "agent",
+  caller: { kind: "runner", runner: "r1", owner: "person" },
+  body: null,
+  status: 200,
+  answer: { revokedAt: null, retiredAt: null, stoppedAt: null, spentAt: null },
+  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt"],
+} satisfies Fixture<null, Session.Ends>;
+
 const usage = {
   name: "an agent reports a turn's usage",
   method: "POST",
@@ -663,6 +676,7 @@ const SESSION_FIXTURES = {
   mod,
   listed,
   sessionToken,
+  ends,
   usage,
   usageDays,
   transcriptCheck,

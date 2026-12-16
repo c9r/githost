@@ -190,6 +190,49 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary: "Take an agent's use of a key away (secrets:write). 204.",
   },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/named/:name",
+    accepts: [principal],
+    subrequests: 3,
+    summary: "One key by its name (secrets:write): Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/named/:name",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Save a key by its name, or change the one of that name (secrets:write, a person who chose to: keys-http.ts): {value, or encrypted_value and key_id sealed to the repository's public key; where (a new key's place, or another); about?}. 201 Keys.View when new, else 200. A value that doesn't open is 422, and never kept.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name",
+    accepts: [principal],
+    subrequests: 3,
+    summary: "Remove a key by its name (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/named/:name/users/:agentId(\\d+)",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Let an agent use a key, by its name (secrets:write, a person who chose to): {ownerId, until?}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name/users/:agentId(\\d+)",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Take an agent's use of a key away, by its name (secrets:write). 204.",
+  },
 ];
 
 export { KEYS_ROUTES, REPO_KEYS_ROUTES };

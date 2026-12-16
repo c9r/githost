@@ -15,6 +15,7 @@ import * as KeyPlace from "@githost/lib/key-place";
 import { KNOWN_KEYS } from "@githost/lib/known-keys";
 import { STANDARD_NAMES } from "@githost/lib/secret-names";
 import { openBox } from "@githost/lib/sealed-box";
+import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import type * as Keys from "../src/keys/keys.ts";
 import type { KeysDomain } from "../src/keys/keys-domain.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -368,11 +369,41 @@ const actorFor = (id: number): Audit.Actor => ({
   login: "p" + String(id),
 });
 
-/** Repo's queue, run until nothing more is due. */
+/** Repo's queue, run until nothing more is due; what waits for later (as a purge for the keys' log), now. */
 async function settleRepo(repoId: number): Promise<void> {
-  for (let i = 0; i < 20; i++)
+  for (let i = 0; i < 20; i++) {
+    await runInDurableObject(
+      repoOf(repoId),
+      (_held: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+      },
+    );
     if (!(await runDurableObjectAlarm(repoOf(repoId)))) return;
+  }
 }
+
+/** The keys object's alarm, run until it sets no other: its audit log's copies, sent. */
+async function sendKeys(repoId: number): Promise<void> {
+  for (let i = 0; i < 20; i++)
+    if (!(await runDurableObjectAlarm(keysOf(repoId)))) return;
+}
+
+/** What a Tenant keeps of a repository's keys' log, oldest first. */
+const copiesAt = (
+  tenantId: number,
+  repoId: number,
+): Promise<readonly Audit.Entry[]> =>
+  runInDurableObject(
+    tenantOf(tenantId),
+    (_held: unknown, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ entry: string }>(
+          "SELECT entry FROM audit_log WHERE origin = ? ORDER BY origin_seq",
+          "k" + String(repoId),
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.entry) as Audit.Entry),
+  );
 
 async function transfer(
   repoId: number,
@@ -753,6 +784,8 @@ describe("the next use is refused once", () => {
     expect(await use(key, agent)).toMatchObject({ may: false });
     await ok(asPerson(repoId, "POST", "/purge", {}));
     await settleRepo(repoId);
+    await sendKeys(repoId);
+    await settleRepo(repoId);
     const tables = await runInDurableObject(
       keysOf(repoId) as DurableObjectStub<KeysDomain>,
       (_: KeysDomain, state: DurableObjectState) =>
@@ -806,6 +839,120 @@ describe("who may", () => {
         });
       }
     }
+  });
+
+  it("by name, as a program would: a token its person made signed in may, and nothing else changes", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const chosen = person(OWNER, { ...TOKEN, madeSignedIn: true });
+    const named = "/keys/named/MAPS_TOKEN";
+    const as = <T>(method: string, path: string, body?: unknown) =>
+      asPerson<T>(repoId, method, path, body, chosen);
+    // A token that isn't one: refused, before anything is kept.
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "PUT",
+          named,
+          { value: VALUE, where: WHERE },
+          person(OWNER, TOKEN),
+        )
+      ).body.type,
+    ).toBe("sign-in-needed");
+    expect((await as("GET", named)).status).toBe(404);
+    const saved = await as<Keys.View>("PUT", named, {
+      value: VALUE,
+      where: WHERE,
+    });
+    expect(saved.status).toBe(201);
+    expect(JSON.stringify(saved.body)).not.toContain(VALUE);
+    // Somewhere new takes the key again, by name too.
+    expect(
+      (
+        await as<{ type: string }>("PUT", named, {
+          where: { ...WHERE, hosts: ["evil.example.com"] },
+        })
+      ).body.type,
+    ).toBe("key-needed");
+    const pasted = await as<Keys.View>("PUT", named, {
+      value: "made-up-second",
+    });
+    expect([pasted.status, pasted.body.version]).toEqual([
+      200,
+      saved.body.version + 1,
+    ]);
+    const users = named + "/users/" + String(agent.id);
+    expect(
+      (await as<Keys.View>("PUT", users, { ownerId: agent.ownerId })).status,
+    ).toBe(200);
+    const key = await ok(as<Keys.View>("GET", named));
+    expect(key.users.map((u) => u.agentId)).toEqual([agent.id]);
+    expect(await use(key, agent)).toMatchObject({ may: true });
+    expect((await as("DELETE", users)).status).toBe(204);
+    expect(await use(key, agent)).toMatchObject({ may: false });
+    expect((await as("DELETE", named)).status).toBe(204);
+    expect((await as("GET", named)).status).toBe(404);
+  });
+
+  it("a value sealed to the repository's public key opens here; one that doesn't is 422, and kept nowhere", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const named = "/keys/named/SEALED_TOKEN";
+    const pair = await ok(
+      asPerson<{ keyId: string; key: string }>(
+        repoId,
+        "GET",
+        "/ci/secrets/public-key",
+      ),
+    );
+    const pk = CiSecretsOps.unb64(pair.key);
+    if (pk === undefined) throw new Error("no key");
+    const sealed = (value: string) =>
+      CiSecretsOps.b64(
+        CiSecretsOps.sealTo(new TextEncoder().encode(value), pk),
+      );
+    const wrong = await asPerson<{ type: string; message: string }>(
+      repoId,
+      "PUT",
+      named,
+      {
+        encrypted_value: sealed(VALUE).slice(0, -8) + "AAAAAAA=",
+        key_id: pair.keyId,
+        where: WHERE,
+      },
+    );
+    expect(wrong.status).toBe(422);
+    expect(JSON.stringify(wrong.body)).not.toContain(VALUE);
+    expect(
+      (
+        await asPerson(repoId, "PUT", named, {
+          encrypted_value: sealed(VALUE),
+          key_id: "1",
+          where: WHERE,
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await ok(asPerson<Keys.Answer>(repoId, "GET", "/keys"))).keys,
+    ).toEqual([]);
+    const key = await ok(
+      asPerson<Keys.View>(repoId, "PUT", named, {
+        encrypted_value: sealed(VALUE),
+        key_id: pair.keyId,
+        where: WHERE,
+      }),
+    );
+    await ok(give(repoId, key, agent));
+    const answer = await use(key, agent);
+    if (!answer.may) throw new Error(answer.message);
+    expect(
+      await openBox(
+        TEST_KEYS.boxPrivate,
+        KeyPlace.boxContext(key.id, answer.where),
+        answer.box,
+      ),
+    ).toBe(VALUE);
   });
 
   it("take one away: a token too", async () => {
@@ -1408,11 +1555,106 @@ describe("what's written down", () => {
     expect(last).toMatchObject({
       what: "key-use",
       who: { kind: "account", id: agent.id },
-      by: null,
+      // Whoever transferred it, as Repo says.
+      by: { kind: "user", id: OWNER },
       from: { why: "repository-transferred" },
       after: null,
     });
     expect((await homesOf(repoId)).slice(-2)).toEqual([OWNER, WRITER]);
+    await sendKeys(repoId);
+    expect(await homesOf(repoId)).toEqual([]);
+    // The old owner has all of it; the new one, what the transfer ended.
+    expect((await copiesAt(OWNER, repoId)).at(-1)).toEqual(last);
+    expect(await copiesAt(WRITER, repoId)).toEqual([last]);
+  });
+
+  it("outlives a purge: the owner has every entry before the keys go, and the purge's own say who", async () => {
+    const { repoId, key } = await ready();
+    await ok(asPerson(repoId, "DELETE", "/"));
+    await ok(asPerson(repoId, "POST", "/purge", {}));
+    await settleRepo(repoId);
+    // Not emptied yet: the copies haven't gone.
+    const before = await logOf(repoId);
+    const purge = before.filter((e) => e.from?.why === "repository-purged");
+    expect(purge.map((e) => e.what)).toEqual(["key-use", "key"]);
+    expect(purge[1]).toMatchObject({
+      on: { kind: "key", id: key.id },
+      by: { kind: "user", id: OWNER },
+      after: null,
+    });
+    await sendKeys(repoId);
+    expect(await copiesAt(OWNER, repoId)).toEqual(before);
+    await settleRepo(repoId);
+    expect(
+      await runInDurableObject(
+        keysOf(repoId) as DurableObjectStub<KeysDomain>,
+        (_: KeysDomain, state: DurableObjectState) =>
+          state.storage.sql.exec("SELECT name FROM sqlite_master").toArray(),
+      ),
+    ).toEqual([]);
+    // Said again, it writes nothing more and leaves nothing behind.
+    const token = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "service", purpose: "keys", anonymous: true },
+    });
+    expect(
+      (await call(keysOf(repoId), token, "DELETE", "/", { cause: null }))
+        .status,
+    ).toBe(204);
+    expect(await copiesAt(OWNER, repoId)).toEqual(before);
+  });
+
+  it("a copy a Tenant didn't take is tried again later, and kept till then", async () => {
+    const { repoId } = await ready();
+    const stub = keysOf(repoId) as DurableObjectStub<KeysDomain>;
+    // As though written for an owner whose Tenant isn't there.
+    await runInDurableObject(
+      stub,
+      (_: KeysDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE audit_out SET home = 999999");
+      },
+    );
+    const waiting = (await homesOf(repoId)).length;
+    const started = Date.now();
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    const [failed, alarm] = await runInDurableObject(
+      stub,
+      async (_: KeysDomain, state: DurableObjectState) =>
+        [
+          state.storage.sql
+            .exec<{ failed: number }>("SELECT failed FROM keys_audit_send")
+            .one().failed,
+          await state.storage.getAlarm(),
+        ] as const,
+    );
+    expect(failed).toBe(1);
+    expect(alarm).toBeGreaterThanOrEqual(started + 2_000);
+    expect((await homesOf(repoId)).length).toBe(waiting);
+  });
+
+  it("a purge waits for the copies: 409 audit-not-sent until they arrive", async () => {
+    const { repoId } = await ready();
+    const token = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "service", purpose: "keys", anonymous: true },
+    });
+    const purge = () =>
+      call<{ type: string }>(keysOf(repoId), token, "DELETE", "/", {
+        cause: null,
+      });
+    const refused = await purge();
+    expect([refused.status, refused.body.type]).toEqual([
+      409,
+      "audit-not-sent",
+    ]);
+    const entries = (await logOf(repoId)).length;
+    expect((await purge()).status).toBe(409);
+    expect((await logOf(repoId)).length).toBe(entries);
+    await sendKeys(repoId);
+    expect((await purge()).status).toBe(204);
+    expect((await copiesAt(OWNER, repoId)).length).toBe(entries);
   });
 
   it("or the change isn't made: nothing writes here without saying who", async () => {
