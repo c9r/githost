@@ -19,6 +19,7 @@ import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -69,6 +70,7 @@ import * as AccountSql from "./account-sql.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  ...AuditSql.migrations,
   ...AccountSql.migrations,
   ...CredentialSql.migrations,
   ...RateLimitSql.migrations,
