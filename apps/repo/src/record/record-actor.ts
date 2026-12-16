@@ -11,6 +11,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { canStill } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordBears from "./record-bears.ts";
 import * as RecordEvents from "./record-events.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordOps from "./record-ops.ts";
@@ -23,6 +24,11 @@ interface RecordComputeMessage {
 
 interface RecordFeedMessage {
   readonly type: "record/feed";
+}
+
+/** One step of carrying decided decisions to the repositories they bear on (record-bears.ts). */
+interface RecordBearsMessage {
+  readonly type: "record/bears";
 }
 
 /** Issue files a push or a merge closes, at most CLOSE_BATCH, as whoever pushed or merged. */
@@ -38,6 +44,7 @@ interface RecordCloseMessage extends Record_.CloseFiles {
 type RecordMessage =
   | RecordComputeMessage
   | RecordFeedMessage
+  | RecordBearsMessage
   | RecordEvents.Message
   | RecordCloseMessage;
 
@@ -104,6 +111,8 @@ function receiveRecordMessage(
       return RecordOps.compute(access, Date.now());
     case "record/feed":
       return RecordFeed.step(access, Date.now());
+    case "record/bears":
+      return RecordBears.step(access, Date.now());
     case "record/events":
       return RecordEvents.receive(receive.context, message);
     case "record/close":
@@ -122,6 +131,7 @@ const recordPolicies: Queue.Policies<RecordMessage> = {
     why: "The marks it reads stay until a step tells them: a lost step leaves them for the next pass that marks a decision to arm again (a mark older than a minute is taken as lost and replaced). One directory batch for the `for:` names of at most FEED_PATHS decisions 1, and for the owner's agents of bare names 1; the Inbox deliveries go through the outbox.",
     cost: 2,
   },
+  ...RecordBears.policies,
   "record/events": {
     kind: "must-not-be-lost",
     why: "What a push did to issue files, as issues' events, queued by the pass that found it and recorded off it, a bounded number a message. Lost, webhooks and hooks would never hear of those issues. Local SQL in one transaction: it records all of them or none.",

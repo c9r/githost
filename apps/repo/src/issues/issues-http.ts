@@ -324,6 +324,7 @@ function pageParams(url: URL): Issues.PageParams {
         ? undefined
         : (url.searchParams.get("timeline_after") ?? undefined),
     timelineFrom: Parse.queryInt(url, "timeline_from"),
+    decisionsFrom: Parse.queryInt(url, "decisions_from"),
   };
 }
 

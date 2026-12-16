@@ -18,6 +18,7 @@ import migration0010 from "../../migrations/record/0010-parent-from-top.sql";
 import migration0011 from "../../migrations/record/0011-changed-keys.sql";
 import migration0012 from "../../migrations/record/0012-workers.sql";
 import migration0013 from "../../migrations/record/0013-unfound.sql";
+import migration0014 from "../../migrations/record/0014-bears.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -39,6 +40,7 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 11, name: "changed-keys", sql: migration0011 },
   { aspect: "record", version: 12, name: "workers", sql: migration0012 },
   { aspect: "record", version: 13, name: "unfound", sql: migration0013 },
+  { aspect: "record", version: 14, name: "bears", sql: migration0014 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -92,6 +94,9 @@ const FILE_COLUMNS =
 
 type MetaKey =
   | "gen"
+  /** When the decisions-bearing step was last queued (record-bears.ts), and its last send's version. */
+  | "bears_armed"
+  | "bears_v"
   | "armed"
   | "places"
   | "issues_from"

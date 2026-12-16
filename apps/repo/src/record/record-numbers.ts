@@ -12,6 +12,7 @@
 //
 // Subrequests: can() ≤ 2; a read then names the people in front matter (≤ 2, record-people.ts) and a
 // list its filters' logins (1). A write is one record write (record-routes.ts), read back.
+import * as RecordBears from "./record-bears.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
@@ -736,6 +737,7 @@ async function page(
     timeline: windowOf(context, f, params),
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
+    decisions: RecordBears.here(context.sql, f.number, params.decisionsFrom),
   };
 }
 

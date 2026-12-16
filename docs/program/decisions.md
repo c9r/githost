@@ -219,6 +219,34 @@ linked to its page.
   tap on the one shown; the commit is yours, labeled as made
   through the app ([Decide from a chat](../using/connect.md#decide-from-a-chat)).
 
+### Decisions that bear on other repositories
+
+A decision is usually about work in more than one place: a choice made in the program's repository
+binds the code in another. Once it's decided, it shows on every issue of its own repository and of
+each repository it bears on, so the agents and people working there meet it where they read their
+work, without having to know where to look.
+
+A decision bears on a repository when its file names it:
+
+- **in `about:`** in its front matter, a list of `owner/name`; or
+- **as a link** in its question or reasons: `owner/name`, `owner/name#12`, or its address on githost.
+
+`#12` names an issue of its own repository, and `owner/name#12` one of that repository's issues. An
+issue a decision names shows it first, however old it is; the rest follow newest first. The issue's
+page lists them in its sidebar, and the MCP `issue` tool answers them as `decisions`, with
+`decisions_more` saying how many more there are and the `decisions_from` that reads the next of them.
+
+It doesn't matter how the file arrives: a push, `commit_files`, the decision page or `decide`. To add a
+repository to one already decided, `decide` again with `about: [owner/name]`, or add it to `about:` and
+push. `decide`'s answer says where the decision shows (`shows_on`), so the decider sees it when it
+counts.
+
+Only decided decisions show, and only while they stand: one taken back, or reopened, leaves every
+issue it showed on. A later decision that overrides an earlier one doesn't remove it: both show,
+newest first, and the later one's words say what changed. Each shows only to someone who reads its
+own repository as well, so a private repository's decisions show to its readers alone. A decision
+shows on at most ten other repositories, and names at most twenty issues in each.
+
 ## What a written decision carries
 
 - **The decision,** stated so it can be followed: "No Starlight", not "we discussed Starlight".

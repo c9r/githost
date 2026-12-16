@@ -1,0 +1,56 @@
+---
+/**
+ * An issue's Side section of the decisions that bear on its repository: those that name the issue
+ * first, then the newest. Each is a decided decision of this repository, or of another that links
+ * or names this one, shown only to someone who reads that one too. A later decision overriding an
+ * earlier one shows both, newest first: the decider's words say which stands.
+ *
+ * @example <SideDecisions repo={name} here={found.repoId} number={7} decisions={page.decisions} readable={readable} more={href} />
+ */
+import Time from "../Time.astro";
+import { decisionPath } from "../../lib/record";
+import { plural } from "../../lib/format";
+import type * as Issues from "@githost/repo/issues";
+interface Props {
+  /** This repository, owner/name. */
+  repo: string;
+  /** This repository's id: a decision of its own needs no read. */
+  here: number;
+  /** This issue's number: a decision that names it says so. */
+  number: number;
+  decisions: Issues.PageRead["decisions"];
+  /** The other repositories the viewer reads, by id. */
+  readable: ReadonlyMap<number, string>;
+  /** The page that shows the next of them, when there are more. */
+  more: string | undefined;
+  /** How many more there are past these. */
+  left: number;
+}
+const { repo, here, number, decisions, readable, more, left } = Astro.props;
+const shown = decisions.items.flatMap((d) => {
+  const from = d.repoId === here ? repo : readable.get(d.repoId);
+  return from === undefined ? [] : [{ d, from }];
+});
+---
+<section class="side-sec" aria-labelledby="side-decisions">
+  <h2 id="side-decisions" class="side-h">Decisions</h2>
+  {shown.length === 0 ? <p class="muted small">None decided bear on this repository</p> : (
+    <ul class="side-list roomy">
+      {shown.map(({ d, from }) => (
+        <li class="dec">
+          <a href={decisionPath(from, d.path)}>{d.title}</a>
+          <span class="dec-answer">Decided: {d.answer}</span>
+          <span class="dec-meta">{from === repo ? "" : `${from} · `}{d.decidedBy !== null ? `${d.decidedBy.name} · ` : ""}<Time at={d.decidedAt} />{d.issues.includes(number) ? " · names this issue" : ""}</span>
+        </li>
+      ))}
+    </ul>
+  )}
+  {more !== undefined && left > 0 && <p class="small"><a href={more}>{plural(left, "more decision", "more decisions")}</a></p>}
+</section>
+<style>
+  .dec { display: flex; flex-direction: column; min-width: 0; }
+  .dec a { color: var(--fg-default); font-weight: var(--fw-medium); overflow-wrap: anywhere; min-height: 24px; display: inline-flex; align-items: center; }
+  .dec a:hover { color: var(--fg-accent); }
+  .dec-answer { overflow-wrap: anywhere; }
+  .dec-meta { font-size: var(--text-meta); color: var(--fg-muted); }
+</style>

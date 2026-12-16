@@ -22,6 +22,15 @@ const WRITE_SUBREQUESTS = 15;
 const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
+    method: "PUT",
+    path: "/record/bearing",
+    accepts: [service(["repo"], "decision-bearing")],
+    subrequests: 0,
+    summary:
+      "From another Repo, a decided decision of its that bears on this repository, or one taken back: {sourceRepoId, path, v, decision | null} (record-bears.ts). Kept unless a newer `v` already is; an issue here shows it to whoever reads its repository. 204.",
+  },
+  {
+    aspect: "record",
     method: "GET",
     path: "/record",
     accepts: read,

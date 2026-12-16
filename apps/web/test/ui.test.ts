@@ -2692,6 +2692,22 @@ void describe("server rendering", () => {
       /title="ada\/builder-1"[^>]*>builder-1<\/a>/,
     );
     assert.doesNotMatch(page, /A hidden mention/);
+    // The decisions bearing on atlas: its own, naming this issue, and one from a repository the
+    // reader reads, each linked to its page; one from a repository they can't read is left out,
+    // and the rest are a link away.
+    const decided =
+      /id="side-decisions"[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+    assert.match(
+      decided,
+      /href="\/acceptance\/atlas\/decisions\/empty\.md"[^>]*>Empty files are zero rows\?<\/a>/,
+    );
+    assert.match(decided, /names this issue/);
+    assert.match(decided, /href="\/ada\/notes\/decisions\/notes\.md"[^>]*>/);
+    assert.doesNotMatch(decided, /A hidden decision/);
+    assert.match(
+      decided,
+      /decisions_from=3#side-decisions"[^>]*>22 more decisions/,
+    );
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
     assert.match(

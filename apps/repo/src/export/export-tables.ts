@@ -401,6 +401,15 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "what the source's Inboxes were told: the next record pass tells every account its open decisions again",
   record_feed_pending:
     "feed changes in flight: the next record pass sends decisions again",
+  record_bears_pending:
+    "decision paths waiting to be carried: the rebuild marks every decision again",
+  record_bears_told:
+    "which repositories were told of a decision: their ids are another instance's, so the rebuild tells them again",
+  record_bears_out:
+    "sends in flight to other repositories: the rebuild works them out again",
+  record_bearing:
+    "decisions bearing on this repository, its own rebuilt from git and others' as their record passes tell it: an old one shows again when its repository next records it",
+  record_bearing_issue: "which issues those decisions name: rebuilt with them",
 };
 
 /** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */

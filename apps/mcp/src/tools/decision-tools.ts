@@ -18,7 +18,10 @@ import {
   frontOf,
   frontValue,
   withDecided,
+  withKeys,
 } from "@githost/lib/front-matter";
+import { reposByNames } from "@githost/directory/read";
+import * as BearsNames from "@githost/repo/record-bears-names";
 import * as Answers from "@githost/repo/answers";
 import * as AnswersClient from "@githost/repo/answers-client";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -188,9 +191,10 @@ async function untilRecorded(
   names: Resolved,
   path: string,
   blob: string | undefined,
+  reads = RECORD_READS,
 ): Promise<boolean> {
   if (blob === undefined) return false;
-  for (const ms of RECORD_WAITS_MS.slice(0, RECORD_READS)) {
+  for (const ms of RECORD_WAITS_MS.slice(0, reads)) {
     await new Promise<void>((done) => setTimeout(done, ms));
     try {
       const c = await ctx.call("repo", (token) =>
@@ -498,6 +502,78 @@ function viaTrailers(via: "claude-chat" | "view", who: Principal): string {
   );
 }
 
+/** At most this many repositories one `about` names. */
+const MAX_ABOUT = 10;
+const ABOUT_NAME =
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}$/;
+
+/** `about`: repositories as `owner/name`, at most MAX_ABOUT; the message when it isn't. */
+function aboutOf(v: unknown): string[] | string {
+  if (v === undefined || v === null) return [];
+  const list = typeof v === "string" ? [v] : v;
+  if (
+    !Array.isArray(list) ||
+    list.length > MAX_ABOUT ||
+    !list.every((x) => typeof x === "string" && ABOUT_NAME.test(x.trim()))
+  )
+    return (
+      "about is a list of at most " +
+      String(MAX_ABOUT) +
+      " repositories, owner/name each"
+    );
+  return list
+    .filter((x): x is string => typeof x === "string")
+    .map((x) => x.trim());
+}
+
+/** The file with `about` grown by `more`, each once; the file as it was when there's nothing new. */
+function withAbout(text: string, more: readonly string[]): string {
+  if (more.length === 0) return text;
+  const front = frontOf(text);
+  if (front === null) return text;
+  const had = strings(frontValue(front.lines, "about"));
+  const seen = new Set(had.map((x) => x.toLowerCase()));
+  const added = more.filter((x) => !seen.has(x.toLowerCase()));
+  return added.length === 0
+    ? text
+    : (withKeys(text, { about: [...had, ...added] }) ?? text);
+}
+
+/**
+ * The other repositories a decision file shows on, as the record will read it (repo
+ * record-bears-names.ts) and the directory finds them (1 call; none when it names none): `owner/name`
+ * each. What's carried is worked out again from the file once it's recorded; this says what to expect.
+ */
+async function showsOn(
+  ctx: ToolContext,
+  names: Resolved,
+  text: string,
+): Promise<string[]> {
+  const front = frontOf(text);
+  const about = front === null ? [] : strings(frontValue(front.lines, "about"));
+  const named = BearsNames.namesOf({ about }, "", text).repos;
+  if (named.length === 0) return [];
+  const found = await reposByNames(ctx.directory, named);
+  const out = new Map<number, string>();
+  for (const r of found)
+    if (r !== undefined && r.id !== names.repo.id && out.size < 10)
+      out.set(r.id, r.owner + "/" + r.name);
+  return [...out.values()];
+}
+
+/** What a decided decision's answer says of where it shows: on its own repository's issues, and these. */
+function showsOnLine(own: string, on: readonly string[]): string {
+  return on.length === 0
+    ? "It shows on the issues of " +
+        own +
+        " only. If it bears on another repository's work, decide again with about: [owner/name] and it shows there too."
+    : "It shows on the issues of " +
+        own +
+        " and of " +
+        on.join(", ") +
+        ", to whoever reads both. Another repository it bears on: decide again with about: [owner/name].";
+}
+
 /** How a decision-writing tool differs: its words, its answer's argument, and whether it's reported. */
 interface Deciding {
   readonly name: string;
@@ -543,6 +619,13 @@ function decidingTool(t: Deciding): Tool {
                 description: t.becauseDescription,
               },
             }),
+        about: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: MAX_ABOUT,
+          description:
+            "Optional: other repositories this bears on, owner/name each, kept in the file's `about:`. A decided decision shows on the issues of its own repository and of every repository it links or names in `about`, to whoever reads both, so the agents working there meet it. The answer says where it shows.",
+        },
         ...(t.chat === true
           ? {
               oid: {
@@ -573,8 +656,8 @@ function decidingTool(t: Deciding): Tool {
     },
     purpose: COLLAB_PURPOSE,
     otherPurposes: [CODE_PURPOSE],
-    // The directory batch, the decision (deciding only), the file's text, the commit, and the record
-    // read back at most RECORD_READS times.
+    // The directory batch, the decision (deciding only), the file's text, the commit, the record read
+    // back at most RECORD_READS - 1 times, and the repositories it names.
     bound: 4 + RECORD_READS,
     write: true,
     async handler(a, ctx) {
@@ -591,6 +674,8 @@ function decidingTool(t: Deciding): Tool {
           : null);
       if (bad !== null) return badArguments(bad);
       const answer = typeof given === "string" ? given.trim() : "";
+      const about = aboutOf(a["about"]);
+      if (typeof about === "string") return badArguments(about);
       const because =
         t.becauseDescription === undefined
           ? undefined
@@ -654,7 +739,8 @@ function decidingTool(t: Deciding): Tool {
       if (
         was === answer &&
         wasReported === t.reported &&
-        (because === undefined || because === wasBecause)
+        (because === undefined || because === wasBecause) &&
+        withAbout(read.text, about) === read.text
       )
         return toolResult(
           false,
@@ -664,7 +750,7 @@ function decidingTool(t: Deciding): Tool {
       // A decision the caller makes is theirs: a `reported` left from an earlier answer goes.
       const next = withDecided(read.text, answer, t.reported, because);
       if ("refused" in next) return badArguments(path + " is " + next.refused);
-      const content = next.text;
+      const content = withAbout(next.text, about);
       const repoId = names.repo.id;
       const done = await ctx.call("repo", (token) =>
         CommitsClient.commitFiles(collab(ctx, token), repoId, {
@@ -678,7 +764,15 @@ function decidingTool(t: Deciding): Tool {
         }),
       );
       const page = decisionPage(ctx, names, path);
-      const recorded = await untilRecorded(ctx, names, path, done.blobs[path]);
+      const recorded = await untilRecorded(
+        ctx,
+        names,
+        path,
+        done.blobs[path],
+        RECORD_READS - 1,
+      );
+      const on = await showsOn(ctx, names, content);
+      const own = names.repo.owner + "/" + names.repo.name;
       return toolResult(
         false,
         {
@@ -689,12 +783,15 @@ function decidingTool(t: Deciding): Tool {
           page,
           /** False: the record hasn't read it yet, so `decision` still reads it open for a few seconds. */
           recorded,
+          shows_on: [own, ...on],
           // Whoever asked hears an answer from githost, but not their own commit of one.
           ...(t.reported ? { request: ANSWER_REQUEST } : {}),
         },
         t.done +
           ": " +
           page +
+          "\n\n" +
+          showsOnLine(own, on) +
           (recorded ? "" : "\n\n" + NOT_RECORDED) +
           (t.reported ? "\n\n" + ANSWER_REQUEST : ""),
       );

@@ -73,6 +73,7 @@ function fakePort(ids: Record<string, number>): {
         told.push([target, number, source]);
         return "told";
       },
+      bear: async () => "gone",
     },
   };
 }

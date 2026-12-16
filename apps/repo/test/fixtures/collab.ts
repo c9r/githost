@@ -164,6 +164,7 @@ const COLLAB_FIXTURES = {
       },
       labels: { items: [bug], total: 1 },
       milestones: { items: [], total: 0 },
+      decisions: { items: [], naming: 0, total: 0, from: 0 },
     },
     // The issue's times and the timeline's events are the Domain's own: checked by shape.
     match: ["viewer", "labels", "milestones"],

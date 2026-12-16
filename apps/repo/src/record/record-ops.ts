@@ -48,6 +48,7 @@ import {
   transcriptDaysOf,
 } from "./record-config.ts";
 import * as RecordEvents from "./record-events.ts";
+import * as RecordBears from "./record-bears.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
@@ -1613,6 +1614,7 @@ function applyIssues(
     RecordSql.clearFiles(sql);
     clearIndexMeta(sql);
     RecordFeed.markedAll(sql, false, now);
+    RecordBears.markedAll(sql, false, now);
     return;
   }
   if (i.mode === "diff") {
@@ -1651,6 +1653,7 @@ function applyIssues(
       }
     }
     RecordFeed.marked(sql, decisions, now);
+    RecordBears.marked(sql, decisions, now);
     RecordSql.settleParents(sql);
     // `next`: each board the diff can move, its tops before and after (one query a board).
     nextTells(
@@ -1787,6 +1790,7 @@ function applyIssues(
   RecordSql.pruneAssignedBy(sql);
   // The index is new whole: the feed compares every decision with what it told.
   RecordFeed.markedAll(sql, true, now);
+  RecordBears.markedAll(sql, true, now);
   // A rebuild the engine cut short leaves files out that still exist: their history stays.
   if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
     RecordSql.pruneHistory(sql);
@@ -1925,6 +1929,7 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       RecordSql.clearFiles(sql);
       clearIndexMeta(sql);
       RecordFeed.markedAll(sql, false, now);
+      RecordBears.markedAll(sql, false, now);
       RecordSql.metaSet(sql, "build_tips", undefined);
       // Read at pinned tips that are no longer the branches (the default branch renamed during a
       // rebuild), or the refs moved: look again at the branches as they are.

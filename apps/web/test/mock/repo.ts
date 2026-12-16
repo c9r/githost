@@ -3641,6 +3641,48 @@ export class RepoDomain {
         },
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        // The decisions bearing on atlas: its own, which names this issue; one from ada/notes, which
+        // the reader reads; one from a repository they can't (999), left out. 25 in all.
+        decisions: {
+          items: [
+            {
+              repoId: 7,
+              path: "decisions/empty.md",
+              title: "Empty files are zero rows?",
+              project: "",
+              answer: "yes",
+              because: null,
+              decidedBy: { accountId: ADA, name: "ada" },
+              decidedAt: now - 5 * H,
+              issues: [it.number],
+            },
+            {
+              repoId: 10,
+              path: "decisions/notes.md",
+              title: "Notes link with owner/name",
+              project: "",
+              answer: "always",
+              because: null,
+              decidedBy: null,
+              decidedAt: now - 4 * H,
+              issues: [],
+            },
+            {
+              repoId: 999,
+              path: "decisions/hidden.md",
+              title: "A hidden decision",
+              project: "",
+              answer: "no",
+              because: null,
+              decidedBy: null,
+              decidedAt: now - 3 * H,
+              issues: [],
+            },
+          ],
+          naming: 1,
+          total: 25,
+          from: 0,
+        },
       });
     }
     // The viewer's watches in atlas (the repository keeps them): src/ on main, and README.md on the

@@ -888,6 +888,29 @@ function crossRefsPort(env: Env): CrossRefsPort.Port {
       await res.body?.cancel();
       return "told";
     },
+    async bear(targetRepoId, body) {
+      const token = await mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "decision-bearing", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      const res = await env.RepoDomain.getByName(
+        storageKey(targetRepoId),
+      ).fetch("https://repo/record/bearing", {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+      return "told";
+    },
   };
 }
 

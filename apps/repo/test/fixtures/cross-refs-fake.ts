@@ -4,4 +4,5 @@ import type * as CrossRefsPort from "../../src/repo/cross-refs-port.ts";
 export const NO_CROSS_REFS: CrossRefsPort.Port = {
   repoIds: async () => new Map(),
   tell: async () => "gone",
+  bear: async () => "gone",
 };

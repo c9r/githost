@@ -25,6 +25,7 @@ import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as RecordAsk from "./record-ask.ts";
+import * as RecordBears from "./record-bears.ts";
 import type * as RecordBoard from "./record-board.ts";
 import * as RecordCounts from "./record-counts.ts";
 import * as RecordGuide from "./record-guide.ts";
@@ -581,6 +582,81 @@ async function proposeProject(
   return { ...made, pull: pull.number };
 }
 
+const badBearing = (): HttpError =>
+  new HttpError({
+    status: 422,
+    type: "invalid",
+    message:
+      "{sourceRepoId, path, v, decision: {title, project, answer, because, decidedBy, decidedAt, issues} | null}",
+  });
+
+const text = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.length <= max;
+
+/** `PUT /record/bearing`'s body, as record-bears.ts sends it: checked, every text bounded. */
+function parseBearing(body: unknown): RecordBears.BearingBody {
+  if (typeof body !== "object" || body === null) throw badBearing();
+  const get = (k: string): unknown => Reflect.get(body, k);
+  const sourceRepoId = get("sourceRepoId");
+  const path = get("path");
+  const v = get("v");
+  const d = get("decision");
+  if (
+    typeof sourceRepoId !== "number" ||
+    !Number.isSafeInteger(sourceRepoId) ||
+    !text(path, 1000) ||
+    typeof v !== "number" ||
+    !Number.isSafeInteger(v)
+  )
+    throw badBearing();
+  if (d === null) return { sourceRepoId, path, v, decision: null };
+  if (typeof d !== "object") throw badBearing();
+  const of = (k: string): unknown => Reflect.get(d, k);
+  const title = of("title");
+  const project = of("project");
+  const answer = of("answer");
+  const because = of("because");
+  const decidedAt = of("decidedAt");
+  const issues = of("issues");
+  const by = of("decidedBy");
+  const byName: unknown =
+    typeof by === "object" && by !== null ? Reflect.get(by, "name") : undefined;
+  const byId: unknown =
+    typeof by === "object" && by !== null
+      ? Reflect.get(by, "accountId")
+      : undefined;
+  if (
+    !text(title, 1000) ||
+    !text(project, 1000) ||
+    !text(answer, 1000) ||
+    !(because === null || text(because, 1000)) ||
+    typeof decidedAt !== "number" ||
+    !Array.isArray(issues) ||
+    issues.length > 20 ||
+    !issues.every((n) => typeof n === "number" && Number.isSafeInteger(n)) ||
+    !(by === null || text(byName, 200)) ||
+    !(by === null || byId === null || typeof byId === "number")
+  )
+    throw badBearing();
+  return {
+    sourceRepoId,
+    path,
+    v,
+    decision: {
+      title,
+      project,
+      answer,
+      because,
+      decidedAt,
+      issues: issues.filter((n): n is number => typeof n === "number"),
+      decidedBy:
+        by === null || typeof byName !== "string"
+          ? null
+          : { name: byName, accountId: typeof byId === "number" ? byId : null },
+    },
+  };
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -588,6 +664,14 @@ async function routeRecord(
   const { request, url } = routing;
   const { route } = matchRoute(RECORD_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
+  // Another Repo's decision that bears on this one (record-bears.ts), on repo's own claim: no reader.
+  if (route.method === "PUT" && route.path === "/record/bearing") {
+    RecordBears.received(
+      access.context.sql,
+      parseBearing(await readBody(request)),
+    );
+    return new Response(null, { status: 204 });
+  }
   if (route.method === "POST" && route.path === "/record/projects") {
     // Making a project is a push: can()'s contents:write on the default branch, before the body.
     const base = access.context.entity.defaultBranch;

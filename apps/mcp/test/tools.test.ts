@@ -1166,6 +1166,7 @@ function repoAnswer(s: Sent): Answer {
         },
         labels: { items: [], total: 0 },
         milestones: { items: [], total: 0 },
+        decisions: { items: [], naming: 0, total: 0, from: 0 },
       },
     };
   if (s.path.startsWith("/issues/comments/9"))
@@ -2301,6 +2302,95 @@ describe("the issue tools", () => {
       "repo",
       "directory",
     ]);
+  });
+
+  it("issue shows the decisions bearing on the repository that the caller reads, those naming the issue first, and says how to read more", async () => {
+    const decided = (
+      repoId: number,
+      path: string,
+      answer: string,
+      issues: number[] = [],
+    ) => ({
+      repoId,
+      path,
+      title: "Pausing ends an outage?",
+      project: "program",
+      answer,
+      because: answer === "no" ? "Pausing isn't recovering." : null,
+      decidedBy: { accountId: 3, name: "Oren" },
+      decidedAt: Date.UTC(2026, 11, 3),
+      issues,
+    });
+    const w = fakeWorld({
+      repo: (s) => {
+        const answer = repoAnswer(s);
+        return s.path.startsWith("/issues/7/page")
+          ? {
+              ...answer,
+              body: {
+                ...Object(answer.body),
+                decisions: {
+                  items: [
+                    decided(777, "program/decisions/pause.md", "no", [7]),
+                    decided(888, "secret/decisions/x.md", "yes"),
+                    decided(501, "decisions/own.md", "keep"),
+                  ],
+                  naming: 1,
+                  total: 30,
+                  from: 0,
+                },
+              },
+            }
+          : answer;
+      },
+      reads: (s) =>
+        s.path === "/reads/readable"
+          ? {
+              status: 200,
+              body: {
+                found: [
+                  {
+                    asked: "acme/program",
+                    repo: { repoId: 777, name: "program" },
+                  },
+                ],
+              },
+            }
+          : answerFor(s),
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "decisions")).toEqual([
+      {
+        title: "Pausing ends an outage?",
+        decided: "no",
+        because: "Pausing isn't recovering.",
+        decided_by: "Oren",
+        decided_at: "2026-12-03T00:00:00.000Z",
+        repo: "acme/program",
+        path: "program/decisions/pause.md",
+        names_this_issue: true,
+      },
+      {
+        title: "Pausing ends an outage?",
+        decided: "keep",
+        decided_by: "Oren",
+        decided_at: "2026-12-03T00:00:00.000Z",
+        repo: "mona/kiosk",
+        path: "decisions/own.md",
+      },
+    ]);
+    // One read for the other repositories, by id; the one the caller can't read isn't shown.
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.path === "/reads/readable")
+        .map((c) => c.body),
+    ).toEqual([{ names: [], ids: [777, 888] }]);
+    expect(String(at(out, "decisions_more"))).toContain("decisions_from: 3");
   });
 
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
@@ -5323,6 +5413,31 @@ describe("the decision tools", () => {
         base: "d".repeat(40),
       },
     ]);
+  });
+
+  it("decide keeps about in the file and says which repositories the decision shows on", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    const r = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      option: "yes",
+      about: ["hubot/kiosk", "mona/nowhere"],
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const edits = at(sent(w).find((c) => c.path === "/commits")?.body, "edits");
+    expect(JSON.stringify(edits)).toContain(
+      "about: [hubot/kiosk, mona/nowhere]",
+    );
+    const answer = at(r.body, "result", "structuredContent");
+    // Its own repository, then the ones that exist; a name nobody has isn't there to show on.
+    expect(at(answer, "shows_on")).toEqual(["mona/kiosk", "hubot/kiosk"]);
+    const bad = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      option: "yes",
+      about: ["not a repo"],
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
   });
 
   it("decide waits for the record to read the answer, so reading it back straight after finds it", async () => {

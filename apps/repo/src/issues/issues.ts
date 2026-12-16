@@ -3,6 +3,7 @@
 // by issues, pull requests and issue files). Its tables: issue_numbers, issues, labels,
 // issue_labels, milestones, issue_assignees, issue_mentions, issue_comments, reactions,
 // issue_events, issues_versions (migrations/issues).
+import type * as Bears from "../record/record-bears.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { Role } from "../repo/actions.ts";
 
@@ -604,6 +605,12 @@ interface IssuePageRead {
   /** The label and milestone pickers (assignee candidates are the Tenant's collaborators). */
   readonly labels: IssuePicker<LabelVal>;
   readonly milestones: IssuePicker<MilestoneVal>;
+  /**
+   * The decided decisions bearing on this repository, newest first: its own, and those another
+   * repository's decision files carry here (record-bears.ts). A front shows a carried one only to a
+   * reader of the repository it lives in.
+   */
+  readonly decisions: Bears.DecisionsHere;
 }
 
 /**
@@ -634,6 +641,8 @@ interface IssuePageParams {
    * Kept while the pages move to `timelineAfter`; it goes after.
    */
   readonly timelineFrom?: number | undefined;
+  /** The decisions bearing on the repository from this offset among the newest, in place of the first. */
+  readonly decisionsFrom?: number | undefined;
 }
 
 /** How many numbers one link-facts read takes: a page's bodies' `#n` candidates. */

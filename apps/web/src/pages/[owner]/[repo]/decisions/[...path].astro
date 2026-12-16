@@ -48,6 +48,12 @@ import { viewerCan } from "../../../../lib/can";
 import { namedWork } from "@githost/lib/pass-on";
 import { decisionPathsFor } from "@githost/lib/record-page";
 import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
+import { namesOf } from "@githost/repo/record-bears-names";
+/** The other repositories a decision file bears on, as the record reads them: owner/name each, lowercase. */
+const bearsOn = (file: { front: Parameters<typeof namesOf>[0]; title: string; body: string }, own: string): string[] => {
+  const named = namesOf(file.front, file.title, file.body).repos;
+  return [...new Set(named.map((r) => `${r.owner}/${r.name}`.toLowerCase()))].filter((n) => n !== own.toLowerCase());
+};
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
 // (newer than the index) doesn't list the answer.
 const UNLISTED = Symbol("unlisted");
@@ -88,7 +94,7 @@ const repo = found.detail;
 const s = Astro.locals.services;
 const code = await s.code();
 // The repository (2), the decision file from repo's record (1, or 2 when the likelier path isn't it), the people it names and which
-// other repositories it reached that they read (1 each, together), and its rendered text (1, below); a post adds the file's blob and the commit.
+// other repositories it reached or bears on that they read (1 each, together), and its rendered text (1, below); a post adds the file's blob and the commit.
 const data = await load(Astro, async () => {
   const read = (at: string) => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, at));
   const c = await read(likely).catch((e: unknown) => {
@@ -96,8 +102,13 @@ const data = await load(Astro, async () => {
     path = other;
     return read(other);
   });
-  const [who, reads] = await Promise.all([people(s, decisionPeople(c)), readsNamed(s, reposElsewhere(c.after, MAX_READABLE))]);
-  return decisionPageOf(c, who, { login: Astro.locals.me?.name, admin: repo.permissions?.admin === true, push: repo.permissions?.push === true }, reads);
+  const elsewhere = reposElsewhere(c.after, MAX_READABLE);
+  const bears = bearsOn(c.file, name).slice(0, Math.max(0, MAX_READABLE - elsewhere.length));
+  const [who, reads] = await Promise.all([people(s, decisionPeople(c)), readsNamed(s, [...new Set([...elsewhere, ...bears])])]);
+  const page = decisionPageOf(c, who, { login: Astro.locals.me?.name, admin: repo.permissions?.admin === true, push: repo.permissions?.push === true }, reads);
+  // Where it shows once decided (docs/program/decisions.md#decisions-that-bear-on-other-repositories): the
+  // repositories it names that the viewer reads, which are the ones that exist for them.
+  return page === null ? null : { ...page, showsOn: bears.filter((n) => reads.has(n)) };
 });
 if (data instanceof Response) return data;
 // A file that isn't a decision file has no decision page.
@@ -335,6 +346,11 @@ const crumbs = [
             <>{d.reported ? "Recorded by" : belief !== null ? "Said by" : "Decided by"} <Who name={decider} kind={deciderKind} size={16} />{by.app !== null && <> through <strong>{by.app}</strong></>} <Time at={Date.parse(by.at)} /> in <a href={commitPath(name, by.sha)} class="mono">{short(by.sha)}</a>{d.reported && <>, as told to them</>}{by.pusher === null && <>; pushed before githost kept a record of who pushed it</>}.</>
           ) : d.known ? "Decided outside githost's record of who pushed it." : "Who decided and when isn't known yet: the commit that set it is further back than githost has read."}
         </p>
+        {belief === null && (
+          <p class="small muted" id="dc-shows-on">
+            Shows on the issues of {name}{d.showsOn.length > 0 && <> and of {d.showsOn.map((n, i) => <>{i > 0 && ", "}<a href={`/${n}/issues`}>{n}</a></>)}</>}, to whoever reads it. <a href="/docs/program/decisions#decisions-that-bear-on-other-repositories">Another repository it bears on</a>: name it in <code>about:</code>.
+          </p>
+        )}
         {canDecide && belief !== null && (
           <details class="dc-act">
             <summary>Change what you said</summary>
