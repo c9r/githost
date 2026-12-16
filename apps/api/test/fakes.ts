@@ -917,7 +917,10 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
-  const token = { token: "ghp_agentnew", view: {} };
+  const token = {
+    token: "ghp_agentnew",
+    view: { expiresAt: 2_000_000_000_000 },
+  };
   if (s.method === "POST" && s.path === "/agents")
     return {
       status: 201,
@@ -1726,6 +1729,8 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     return { status: 200, body: { accountIds: [101], next: null } };
   // A team's grant on the org's repository pin (501): B-13.
   if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
+    return { status: 204, body: null };
+  if (s.method === "DELETE" && s.path === "/reach/teams/7")
     return { status: 204, body: null };
   if (s.method === "DELETE" && /^\/reach\/members\/\d+$/.test(s.path))
     return { status: 204, body: null };
@@ -3028,10 +3033,73 @@ function fakePulls(s: Sent): Answer | undefined {
     status: 404,
     body: { type: "not-found", message: "not found" },
   };
-  if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+$/.test(path))
-    return path.endsWith("/reviews/3")
-      ? { status: 200, body: { ...review, reviewId: 3 } }
-      : missing;
+  // The caller's own pending review, 4, with draft 7.
+  const pending = {
+    ...review,
+    reviewId: 4,
+    state: "PENDING",
+    body: "So far.",
+    submittedAt: null,
+  };
+  const drafts = { review: pending, comments: [{ ...line, reviewId: 4 }] };
+  const ok = (body: unknown): Answer => ({ status: 200, body });
+  const thread = {
+    threadId: 7,
+    pull: 5,
+    path: "a",
+    resolved: null,
+    outdated: false,
+    comments: [line],
+    more: false,
+    replies: 0,
+  };
+  if (/^\/pulls\/\d+\/reviews\/pending$/.test(path))
+    return s.method === "GET" ? ok(drafts) : { status: 204, body: null };
+  if (/^\/pulls\/\d+\/reviews\/pending\/comments$/.test(path))
+    return { status: 201, body: drafts };
+  if (/^\/pulls\/\d+\/reviews\/pending\/events$/.test(path))
+    return ok({ ...review, reviewId: 4, body: field(s.body, "body") ?? "" });
+  if (/^\/pulls\/\d+\/reviews\/3\/dismissals$/.test(path))
+    return ok({ ...review, reviewId: 3, state: "DISMISSED" });
+  if (/^\/pulls\/\d+\/reviews\/\d+$/.test(path)) {
+    if (path.endsWith("/reviews/4")) return ok(pending);
+    if (!path.endsWith("/reviews/3")) return missing;
+    return ok({
+      ...review,
+      reviewId: 3,
+      ...(s.method === "PUT" ? { body: field(s.body, "body") } : {}),
+    });
+  }
+  if (/^\/pulls\/\d+\/suggestions$/.test(path))
+    return {
+      status: 201,
+      body: {
+        sha: "f".repeat(40),
+        applied: field(s.body, "comments"),
+        revision: 2,
+      },
+    };
+  if (/^\/pulls\/\d+\/auto-merge$/.test(path))
+    return s.method === "PUT"
+      ? ok({ ...Object(s.body), by: person, at: 0 })
+      : { status: 204, body: null };
+  const reaction = {
+    subject: "review-comment",
+    subjectId: 7,
+    account: 101,
+    content: field(s.body, "content") ?? "heart",
+    at: 1_700_000_000_000,
+  };
+  if (path === "/pulls/comments/7/reactions")
+    return s.method === "GET"
+      ? ok({ items: [reaction], next: null })
+      : { status: 201, body: reaction };
+  if (/^\/pulls\/comments\/7\/(reactions\/[^/]+|resolution)$/.test(path))
+    return { status: 204, body: null };
+  if (s.method === "PATCH" && path === "/pulls/comments/7")
+    return ok({ ...line, body: field(s.body, "body") });
+  if (s.method === "DELETE" && path === "/pulls/comments/7")
+    return { status: 204, body: null };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+\/comments$/.test(path))
     return {
       status: 200,
@@ -3041,22 +3109,10 @@ function fakePulls(s: Sent): Answer | undefined {
     return { status: 200, body: { items: [line], next: null } };
   if (s.method === "GET" && /^\/pulls\/comments\/\d+$/.test(path))
     return path === "/pulls/comments/7" ? { status: 200, body: line } : missing;
+  if (s.method === "GET" && /^\/pulls\/\d+\/threads$/.test(path))
+    return ok({ items: [thread], next: null });
   if (s.method === "GET" && /^\/pulls\/\d+\/threads\/\d+$/.test(path))
-    return path.endsWith("/threads/7")
-      ? {
-          status: 200,
-          body: {
-            threadId: 7,
-            pull: 5,
-            path: "a",
-            resolved: null,
-            outdated: false,
-            comments: [line],
-            more: false,
-            replies: 0,
-          },
-        }
-      : missing;
+    return path.endsWith("/threads/7") ? ok(thread) : missing;
   const entry = {
     number: 5,
     base: "refs/heads/main",

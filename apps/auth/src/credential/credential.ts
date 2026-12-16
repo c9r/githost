@@ -390,7 +390,8 @@ interface CredentialSessionOpened {
 }
 
 /**
- * When a new token stops working: auth's default (DEFAULT_TOKEN_MS, 90 days), a time within a
+ * When a new token stops working: auth's default (DEFAULT_TOKEN_MS, 90 days, for a person's; never
+ * for an agent's, or with the token that gives it), a time within a
  * year (MAX_TOKEN_MS), or never, which an agent's token may be (an agent supervisor runs for months
  * on one token) and a person's fine-grained one (as GitHub's), but never a person's full token.
  */
