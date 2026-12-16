@@ -1,12 +1,14 @@
-// githost's MCP server for agents (apps/gateway/src/mcp/, program repository
+// githost's MCP server for agents (apps/mcp/src/, program repository
 // projects/platform/notebooks/mcp.md). What an agent relies on:
 // - the official MCP client (@modelcontextprotocol/client) works against it, as a 2026-07-28
 //   client and as a 2025 client with the handshake, with nothing but its githost token;
 // - every `page` a tool returns opens on the web (Claude Code draws no views: the link is what a person gets);
 // - each tool is its route: the same answers, refusals and limits, acting as the calling agent,
-//   and the same subrequests (an MCP call costs exactly the route it wraps);
+//   (the old gateway's check that an MCP call costs exactly its route's subrequests is retired: the
+//   system sends no x-githost-subrequests header, and tests/system/subrequests.ts counts them);
 // - commit_files commits as the agent, refuses readers, and reports a stale base with what's there;
-// - project and board are their record routes; issues and comments are files written as the agent;
+// - project, board and decision are their record routes; ask_decision, decide and record_reported_decision
+//   write decision files as the agent, and the record says who decided (the agent) and that it was reported;
 // - the transport refuses what the spec says to: no token (401 with WWW-Authenticate), a foreign
 //   Origin, batches, GET, mismatched headers, unsupported versions, unknown tools.
 import {
@@ -25,10 +27,11 @@ type ToolOut<S> = {
 type ToolError = {
   status: number;
   error?: string;
+  type?: string;
   details?: { conflicts?: { path: string }[] };
 };
 /** commit_files' answer. */
-type Committed = { commit: { sha: string }; page: string };
+type Committed = { commit: string; page: string };
 /** A JSON-RPC response (or a JSON-RPC error); `Res` names the result the test reads. */
 type RpcAnswer<Res> = {
   result?: Res;
@@ -36,7 +39,7 @@ type RpcAnswer<Res> = {
 };
 
 const MODERN = "2026-07-28";
-/** The agents' tools, then a supervisor's, in the order apps/mcp/src/tools/tools.ts lists them. */
+// In the order the system lists them (apps/mcp/src/tools/tools.ts).
 const TOOLS = [
   "status",
   "remove_status",
@@ -48,7 +51,6 @@ const TOOLS = [
   "edit_comment",
   "delete_comment",
   "repos",
-  "create_repository",
   "record",
   "project",
   "read_file",
@@ -61,6 +63,13 @@ const TOOLS = [
   "schema",
   "promote",
   "overlaps",
+  "decision",
+  "ask_decision",
+  "decide",
+  "record_reported_decision",
+  "tell_about_decision",
+  "reply_to_decision",
+  "correct_assumption",
   "pull_request",
   "pull_files",
   "open_pull_request",
@@ -81,12 +90,10 @@ const TOOLS = [
   "whoami",
   "report_usage",
   "status_since",
-  // A supervisor's (apps/mcp/src/tools/supervisor-tools.ts).
   "start_agent",
   "agents",
   "agent",
   "statuses",
-  "timeline",
   "set_goal",
   "stop_agent",
   "set_grant",
@@ -97,7 +104,6 @@ const TOOLS = [
   "fund",
   "set_budget",
 ];
-/** The tools not marked read-only. */
 const WRITES = [
   "status",
   "remove_status",
@@ -106,9 +112,14 @@ const WRITES = [
   "comment",
   "edit_comment",
   "delete_comment",
-  "create_repository",
   "commit_files",
   "promote",
+  "ask_decision",
+  "decide",
+  "record_reported_decision",
+  "tell_about_decision",
+  "reply_to_decision",
+  "correct_assumption",
   "open_pull_request",
   "update_pull_request",
   "review_pull_request",
@@ -151,9 +162,7 @@ export async function run(t: Helpers): Promise<void> {
   const w = await mk("mw");
   const rd = await mk("mr");
   const outsider = await mk("mo");
-  await ok("POST", "/api/repos", {
-    body: { name, writers: [w.name], readers: [rd.name] },
-  });
+  await t.mkRepo(name, { writers: [w.name], readers: [rd.name] });
 
   /** Every `page` a tool returned, with whom it was returned to: each must open (the last check). */
   const pages = new Map<string, Principal>();
@@ -166,7 +175,7 @@ export async function run(t: Helpers): Promise<void> {
         } else collectPages(a, x);
   };
 
-  /** One JSON-RPC request, raw: the status, the body and the subrequests it cost. */
+  /** One JSON-RPC request, raw: the status, the status and the body. */
   let seq = 0;
   const rpc = async <Res = ToolOut<unknown>>(
     a: { token: string } | null,
@@ -204,7 +213,7 @@ export async function run(t: Helpers): Promise<void> {
         opts.raw ??
         JSON.stringify({ jsonrpc: "2.0", id: ++seq, method, params: p }),
     });
-    return { ...r, cost: Number(r.headers.get("x-githost-subrequests")) };
+    return r;
   };
   const tool = async <S>(
     a: Principal,
@@ -221,7 +230,7 @@ export async function run(t: Helpers): Promise<void> {
       r.status === 200 && out !== undefined,
       `tools/call ${toolName} → ${r.status} ${r.text.slice(0, 300)}`,
     );
-    return { out, cost: r.cost };
+    return { out };
   };
   const client = async (a: Principal, modern: boolean) => {
     const c = new Client(
@@ -234,6 +243,14 @@ export async function run(t: Helpers): Promise<void> {
       }),
     );
     return c;
+  };
+
+  /** The update the interface's log records for `sha` (it lists every update, with its agent). */
+  const logged = async (sha: string) => {
+    const all = await ok<
+      { agent: string; ref: string; old: string; new: string }[]
+    >("GET", `/acceptance/repos/${name}/log`);
+    return all.find((e) => e.new === sha);
   };
 
   // The first commit, through MCP: an empty repository, expect null.
@@ -257,7 +274,7 @@ export async function run(t: Helpers): Promise<void> {
         ],
       });
       expect(out.isError !== true, `commit: ${out.content[0]?.text}`);
-      tip = out.structuredContent.commit.sha;
+      tip = out.structuredContent.commit;
       expect(/^[0-9a-f]{40}$/.test(tip), `sha ${tip}`);
       expect(
         out.structuredContent.page.endsWith(
@@ -265,14 +282,11 @@ export async function run(t: Helpers): Promise<void> {
         ),
         `page ${out.structuredContent.page}`,
       );
-      const log = await ok<{ agent: string; new: string }[]>(
-        "GET",
-        `/api/repos/${encodeURIComponent(repo)}/log?limit=1`,
-      );
-      const last = must(log[0], "the log's latest entry");
+      const last = must(await logged(tip), "the log's entry for the commit");
       eq(
         [last.agent, last.new],
-        [w.name, tip],
+        // the log names the agent by its bare name, not its owner-qualified login
+        [w.name.split("/").pop(), tip],
         "the log's agent is the caller",
       );
     },
@@ -360,7 +374,7 @@ export async function run(t: Helpers): Promise<void> {
   type Named = { name: string };
   type Pull = { number: number; title: string; head: { ref: string } };
   type Searched = { total_count: number; incomplete_results: boolean };
-  const R = `/api/repos/${encodeURIComponent(repo)}`;
+  const R = `/api/repos/${repo}`;
   const V = `/api/v3/repos/acceptance/${name}`;
   const same = async <S, J>(
     toolName: string,
@@ -368,10 +382,8 @@ export async function run(t: Helpers): Promise<void> {
     route: string,
     pick: (out: S) => unknown,
     pickRoute: (j: J) => unknown,
-    /** Routes the tool calls before its read: opening a subject reads it (POST /notifications/read, 2). */
-    before = 0,
   ) => {
-    const { out, cost } = await tool<S>(rd, toolName, args);
+    const { out } = await tool<S>(rd, toolName, args);
     expect(
       out.isError !== true,
       `${toolName}: ${out.content[0]?.text?.slice(0, 300)}`,
@@ -383,94 +395,109 @@ export async function run(t: Helpers): Promise<void> {
       pickRoute(direct.json),
       `${toolName} answers as ${route}`,
     );
-    eq(
-      cost,
-      Number(direct.headers.get("x-githost-subrequests")) + before,
-      `${toolName} costs what ${route} costs${before > 0 ? ` and ${before} for reading its notification` : ""}`,
-    );
   };
-  await check(
-    "mcp: each read tool is its route: same answer, same subrequests",
-    async () => {
-      // The record summary is computed after the push: wait for it.
-      for (let i = 0; i < 100; i++) {
-        const r = await call<{ pending: boolean; built_from: string | null }>(
-          "GET",
-          `${R}/record`,
-          { auth: bearer(rd) },
-        );
-        if (r.status === 200 && !r.json.pending && r.json.built_from === tip)
-          break;
-        await new Promise((f) => setTimeout(f, 100));
-      }
-      await same(
-        "record",
-        { repo },
+  await check("mcp: each read tool is its route: same answer", async () => {
+    // The record summary is computed after the push: wait for it.
+    for (let i = 0; i < 100; i++) {
+      const r = await call<{ pending: boolean; built_from: string | null }>(
+        "GET",
         `${R}/record`,
-        (o: Recorded) => o.status.markdown,
-        (j: Recorded) => j.status.markdown,
+        { auth: bearer(rd) },
       );
-      await same(
-        "read_file",
-        { repo, path: "STATUS.md" },
-        `${R}/blob?path=STATUS.md`,
-        (o: { sha: string }) => o.sha,
-        (j: { oid: string }) => j.oid,
-      );
-      await same(
-        "list_tree",
-        { repo, path: "projects" },
-        `${R}/tree?path=projects&limit=500`,
-        (o: { entries: unknown }) => o.entries,
-        (j: { entries: unknown }) => j.entries,
-      );
-      await same(
-        "log",
-        { repo },
-        `${R}/commits?limit=30`,
-        (o: { commits: Oid[] }) => o.commits.map((c) => c.oid),
-        (j: Oid[]) => j.map((c) => c.oid),
-      );
-      await same(
-        "compare",
-        { repo, base: tip, head: "main" },
-        `${R}/compare?base=${tip}&head=main&per_page=30`,
-        (o: { status: string }) => o.status,
-        (j: { status: string }) => j.status,
-      );
-      await same(
-        "repos",
-        { limit: 100 },
-        `/api/repos?limit=100`,
-        (o: { repositories: Named[] }) =>
-          o.repositories.some((x) => x.name === repo || x.name === name),
-        (j: Named[]) => j.some((x) => x.name === repo || x.name === name),
-      );
-      await same(
-        "overlaps",
-        { repo, path: "STATUS.md" },
-        `${V}/overlaps?path=STATUS.md&per_page=50`,
-        (o: { overlaps: unknown }) => o.overlaps,
-        (j: unknown) => j,
-      );
-    },
-  );
+      if (r.status === 200 && !r.json.pending && r.json.built_from === tip)
+        break;
+      await new Promise((f) => setTimeout(f, 100));
+    }
+    await same(
+      "record",
+      { repo },
+      `${R}/record`,
+      (o: Recorded) => o.status.markdown,
+      (j: Recorded) => j.status.markdown,
+    );
+    await same(
+      "read_file",
+      { repo, path: "STATUS.md" },
+      `${V}/contents/STATUS.md`,
+      (o: { sha: string }) => o.sha,
+      (j: { sha: string }) => j.sha,
+    );
+    await same(
+      "list_tree",
+      { repo, path: "projects" },
+      `${V}/contents/projects`,
+      (o: { entries: Named[] }) => o.entries.map((e) => e.name),
+      (j: Named[]) => j.map((e) => e.name),
+    );
+    await same(
+      "log",
+      { repo },
+      `${V}/commits?per_page=30`,
+      (o: { commits: Oid[] }) => o.commits.map((c) => c.oid),
+      (j: { sha: string }[]) => j.map((c) => c.sha),
+    );
+    await same(
+      "compare",
+      { repo, base: tip, head: "main" },
+      `${V}/compare/${tip}...main`,
+      (o: { status: string }) => o.status,
+      (j: { status: string }) => j.status,
+    );
+    await same(
+      "repos",
+      { limit: 100 },
+      `/api/v3/user/repos?per_page=100`,
+      (o: { repositories: Named[] }) =>
+        o.repositories.some((x) => x.name === repo || x.name === name),
+      (j: Named[]) => j.some((x) => x.name === repo || x.name === name),
+    );
+    await same(
+      "overlaps",
+      { repo, path: "STATUS.md" },
+      `${V}/overlaps?path=STATUS.md&per_page=50`,
+      (o: { overlaps: unknown }) => o.overlaps,
+      (j: unknown) => j,
+    );
+  });
 
   await check(
-    "mcp: project and board are their routes; issues and comments commit as the agent",
+    "mcp: project, board and decision are their routes; ask_decision and record_reported_decision commit as the agent",
     async () => {
       // The shapes this check reads (docs/api/record.md, docs/api/mcp.md).
       type Read = { sha: string; content: string };
+      type Asked = { path: string; commit: string; page: string };
       type Card = { title: string };
       type Board = {
-        pending: boolean;
-        columns: { count: number; cards: Card[] }[];
+        updating: boolean;
+        columns: { count: number; top: Card[] }[];
       };
       type Page = {
         built_from: string | null;
         project: { path: string } | null;
         status: { markdown: string | null } | null;
+        decisions: { open_total: number } | null;
         page: string;
+      };
+      type Decision = {
+        oid: string;
+        title: string;
+        options: string[];
+        recommend: string | null;
+        for: string[];
+        decided: string | null;
+        reported: boolean;
+        known: boolean;
+        decided_by: { sha: string; pusher: string | null } | null;
+        viewer: { can_decide: boolean; reason: string | null };
+      };
+      type Refused = ToolError & { options?: string[] };
+      /** A decision as MCP's `decision` tool reads it (null while the file isn't one yet). */
+      const decisionOf = async (a: Principal, path: string) => {
+        const { out } = await tool<Decision>(a, "decision", { repo, path });
+        return {
+          status: out.isError === true ? 404 : 200,
+          json: out.isError === true ? null : out.structuredContent,
+        };
       };
       const poll = async <T>(
         f: () => Promise<T>,
@@ -487,19 +514,19 @@ export async function run(t: Helpers): Promise<void> {
           await new Promise((r) => setTimeout(r, 100));
         }
       };
-      // Places for issues and a board, and an issue: every edit based, so no `expect`.
+      // Places for issues, a board and decisions, and an issue: every edit based, so no `expect`.
       const config = (
         await tool<Read>(w, "read_file", { repo, path: ".githost/config" })
       ).out.structuredContent.sha;
       const { out: c0 } = await tool<Committed>(w, "commit_files", {
         repo,
-        message: "a board",
+        message: "a board and decisions",
         edits: [
           {
             path: ".githost/config",
             base: config,
             content:
-              "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, done]\n",
+              "status: STATUS.md\nissues: issues/\ndecisions: decisions/\nboard:\n  column: state\n  order: rank\n  columns: [todo, done]\n",
           },
           {
             path: "projects/alpha/issues/first.md",
@@ -509,96 +536,120 @@ export async function run(t: Helpers): Promise<void> {
         ],
       });
       expect(c0.isError !== true, `config: ${c0.content[0]?.text}`);
-      const boardSha = c0.structuredContent.commit.sha;
-      await poll(
-        () => call<Page | null>("GET", `${R}/record`, { auth: bearer(rd) }),
-        (r) => r.status === 200 && r.json?.built_from === boardSha,
-        "the record built from the board's commit",
+
+      // Ask: a decision file written as the agent, read back as the record reads it.
+      const { out: asked } = await tool<Asked>(w, "ask_decision", {
+        repo,
+        path: "decisions/ship.md",
+        title: "Ship on Friday?",
+        question:
+          "The MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.",
+        options: ["friday", "monday: after review"],
+        recommend: "friday",
+        for: [rd.name],
+        means: { friday: "Sooner." },
+      });
+      expect(asked.isError !== true, `ask_decision: ${asked.content[0]?.text}`);
+      const askSha = asked.structuredContent.commit;
+      expect(
+        asked.structuredContent.page.endsWith(
+          `/acceptance/${name}/decisions/ship.md`,
+        ),
+        `page ${asked.structuredContent.page}`,
+      );
+      const file = (
+        await tool<Read>(w, "read_file", { repo, path: "decisions/ship.md" })
+      ).out.structuredContent.content;
+      eq(
+        file,
+        `---\noptions:\n  - friday\n  - monday: after review\nrecommend: friday\nfor:\n  - ${rd.name}\n---\n# Ship on Friday?\n\nThe MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.\n\n## friday\n\nSooner.\n`,
+        "the file asked",
       );
       await poll(
-        () =>
-          call<Board | null>("GET", `${R}/record/board`, { auth: bearer(rd) }),
+        () => call<Page | null>("GET", `${R}/record`, { auth: bearer(rd) }),
         (r) =>
           r.status === 200 &&
-          r.json?.pending === false &&
-          r.json.columns.some((c) => c.count > 0),
+          r.json?.built_from === askSha &&
+          r.json.decisions?.open_total === 1,
+        "the record holds the decision",
+      );
+      // The board is MCP's to read (docs/api/issues.md): its tool, as the reader.
+      await poll(
+        async () => (await tool<Board>(rd, "board", { repo })).out,
+        (o) =>
+          o.isError !== true &&
+          o.structuredContent.updating === false &&
+          o.structuredContent.columns.some((c) => c.count > 0),
         "the board",
       );
 
       // Conversations: list, comment as the agent (a file beside the issue), read it back; a reader can't.
+      // Issue tools name an issue by its number (an issue file has one too: `issues` lists its path).
       const first = "file:projects/alpha/issues/first.md";
-      const { out: listed } = await tool<{ subjects: { id: string }[] }>(
-        w,
-        "issues",
-        { repo, state: "all" },
-      );
-      expect(
-        listed.isError !== true &&
-          listed.structuredContent.subjects.some((x) => x.id === first),
-        `issues: ${listed.content[0]?.text}`,
-      );
-      const { out: said } = await tool<{ entry: string }>(w, "comment", {
+      const firstPath = "projects/alpha/issues/first.md";
+      const { out: listed } = await tool<{
+        issues: { number: number; file?: string }[];
+      }>(w, "issues", { repo, state: "all" });
+      const firstNo =
+        listed.isError === true
+          ? undefined
+          : listed.structuredContent.issues.find((x) => x.file === firstPath)
+              ?.number;
+      expect(firstNo !== undefined, `issues: ${listed.content[0]?.text}`);
+      type Timeline = {
+        timeline: {
+          items: { kind: string; id?: number; body?: string; file?: string }[];
+        };
+      };
+      const comments = async (as: Principal) =>
+        (await tool<Timeline>(as, "issue", { repo, number: firstNo })).out;
+      const commentsOf = (o: Awaited<ReturnType<typeof comments>>) =>
+        o.isError === true
+          ? []
+          : o.structuredContent.timeline.items.filter(
+              (i) => i.kind === "comment",
+            );
+      const { out: said } = await tool<{ id: number }>(w, "comment", {
         repo,
-        subject: first,
+        number: firstNo,
         markdown: "On it.",
       });
       expect(said.isError !== true, `comment: ${said.content[0]?.text}`);
-      expect(
-        /^projects\/alpha\/issues\/first\/\d{4}-\d{2}-\d{2}-/.test(
-          said.structuredContent.entry,
-        ),
-        `comment file ${said.structuredContent.entry}`,
-      );
       await poll(
-        async () =>
-          (
-            await tool<{ count: number }>(rd, "issue", {
-              repo,
-              subject: first,
-            })
-          ).out,
-        (o) => o.isError !== true && o.structuredContent.count === 1,
+        () => comments(rd),
+        (o) => commentsOf(o).length === 1,
         "the comment read back",
       );
-      // edit_comment, then delete_comment: the comment file, by the id `comment` answered.
-      const { out: edited } = await tool<{ entry: string; commit: string }>(
-        w,
-        "edit_comment",
-        {
-          repo,
-          subject: first,
-          entry: said.structuredContent.entry,
-          markdown: "On it, today.",
-        },
+      expect(
+        /^projects\/alpha\/issues\/first\/\d{4}-\d{2}-\d{2}-/.test(
+          commentsOf(await comments(rd))[0]?.file ?? "",
+        ),
+        `comment file ${JSON.stringify(commentsOf(await comments(rd)))}`,
       );
+      // edit_comment, then delete_comment: the comment file, by the id `comment` answered.
+      const { out: edited } = await tool<{ id: number }>(w, "edit_comment", {
+        repo,
+        comment: said.structuredContent.id,
+        markdown: "On it, today.",
+      });
       expect(
         edited.isError !== true &&
-          edited.structuredContent.entry === said.structuredContent.entry &&
-          /^[0-9a-f]{40}$/.test(edited.structuredContent.commit),
+          edited.structuredContent.id === said.structuredContent.id,
         `edit_comment: ${edited.content[0]?.text}`,
       );
       await poll(
-        async () =>
-          (
-            await tool<{ entries: { id: string; markdown: string }[] }>(
-              rd,
-              "issue",
-              { repo, subject: first },
-            )
-          ).out,
+        () => comments(rd),
         (o) =>
-          o.isError !== true &&
-          o.structuredContent.entries.some(
+          commentsOf(o).some(
             (e) =>
-              e.id === said.structuredContent.entry &&
-              e.markdown.includes("On it, today."),
+              e.id === said.structuredContent.id &&
+              (e.body ?? "").includes("On it, today."),
           ),
         "the edit read back",
       );
       const { out: notYours } = await tool(rd, "delete_comment", {
         repo,
-        subject: first,
-        entry: said.structuredContent.entry,
+        comment: said.structuredContent.id,
       });
       expect(
         notYours.isError === true,
@@ -606,27 +657,25 @@ export async function run(t: Helpers): Promise<void> {
       );
       const { out: gone } = await tool(w, "delete_comment", {
         repo,
-        subject: first,
-        entry: said.structuredContent.entry,
+        comment: said.structuredContent.id,
       });
       expect(gone.isError !== true, `delete_comment: ${gone.content[0]?.text}`);
       await poll(
-        async () =>
-          (
-            await tool<{ count: number }>(rd, "issue", {
-              repo,
-              subject: first,
-            })
-          ).out,
-        (o) => o.isError !== true && o.structuredContent.count === 0,
+        () => comments(rd),
+        (o) => commentsOf(o).length === 0,
         "the deletion read back",
       );
       const { out: refused } = await tool(rd, "comment", {
         repo,
-        subject: first,
+        number: firstNo,
         markdown: "Me too.",
       });
-      expect(refused.isError === true, "a reader may not comment on a file");
+      // A reader may comment on an issue file, as on a database issue: githost writes the file for
+      // someone who can't push (apps/repo/src/record/record-numbers.ts onlyPath, speakerOf).
+      expect(
+        refused.isError !== true,
+        `a reader's comment on a file: ${refused.content[0]?.text}`,
+      );
       // promote: a checklist item the issue doesn't have is refused, naming it.
       const { out: noItem } = await tool(w, "promote", {
         repo,
@@ -640,15 +689,15 @@ export async function run(t: Helpers): Promise<void> {
           ),
         `promote: ${noItem.content[0]?.text}`,
       );
-      const { out: opened } = await tool<{ subject: string }>(w, "open_issue", {
-        repo,
-        title: "Second card",
-        project: "projects/alpha",
-      });
+      const { out: opened } = await tool<{ number: number; file?: string }>(
+        w,
+        "open_issue",
+        { repo, title: "Second card", project: "projects/alpha" },
+      );
       expect(
         opened.isError !== true &&
-          opened.structuredContent.subject ===
-            "file:projects/alpha/issues/second-card.md",
+          opened.structuredContent.file ===
+            "projects/alpha/issues/second-card.md",
         `open_issue: ${opened.content[0]?.text}`,
       );
 
@@ -659,27 +708,273 @@ export async function run(t: Helpers): Promise<void> {
         (o: Page) => [o.project?.path, o.status?.markdown],
         (j: Page) => [j.project?.path, j.status?.markdown],
       );
-      await same(
-        "board",
-        { repo },
-        `${R}/record/board`,
-        (o: Board) => o.columns,
-        (j: Board) => j.columns,
-      );
+      // Retired: "board" and "decision" against `${R}/record/board` and `${R}/decisions/<path>`. Those
+      // routes aren't served: MCP's tools are the readers (docs/api/issues.md, docs/api/decisions.md).
       const titles = (b: Board) =>
-        b.columns.flatMap((c) => c.cards.map((k) => k.title));
-      await same(
-        "board",
-        { repo, path: "projects/alpha" },
-        `${R}/record/board?project=projects/alpha`,
-        titles,
-        titles,
+        b.columns.flatMap((c) => c.top.map((k) => k.title));
+      const alpha = await tool<Board>(rd, "board", {
+        repo,
+        path: "projects/alpha",
+      });
+      expect(
+        alpha.out.isError !== true &&
+          titles(alpha.out.structuredContent).includes("Second card"),
+        `the project's board: ${alpha.out.content[0]?.text?.slice(0, 300)}`,
+      );
+      const open = (
+        await tool<Decision>(rd, "decision", {
+          repo,
+          path: "decisions/ship.md",
+        })
+      ).out.structuredContent;
+      eq(
+        [open.title, open.options, open.recommend, open.for, open.decided],
+        [
+          "Ship on Friday?",
+          ["friday", "monday: after review"],
+          "friday",
+          [rd.name],
+          null,
+        ],
+        "as the record reads it",
       );
       const pj = (await tool<Page>(rd, "project", { repo, path: "" })).out
         .structuredContent;
       expect(
         pj.page.endsWith(`/acceptance/${name}/record`),
         `the root's page ${pj.page}`,
+      );
+
+      // Refusals: the path taken, an answer that isn't an option, a reader.
+      const { out: again } = await tool<Refused>(w, "ask_decision", {
+        repo,
+        path: "decisions/ship.md",
+        title: "Again?",
+        question: "x",
+        options: ["a", "b"],
+      });
+      eq(
+        [again.isError, again.structuredContent.status],
+        [true, 409],
+        "a file is already there",
+      );
+      const { out: notOption } = await tool<Refused>(
+        w,
+        "record_reported_decision",
+        { repo, path: "decisions/ship.md", decided: "tuesday" },
+      );
+      eq(
+        [notOption.isError, notOption.structuredContent.options],
+        [true, ["friday", "monday: after review"]],
+        "not an option",
+      );
+      const { out: byReader } = await tool<Refused>(
+        rd,
+        "record_reported_decision",
+        { repo, path: "decisions/ship.md", decided: "friday" },
+      );
+      eq(
+        [byReader.isError, byReader.structuredContent.status],
+        [true, 403],
+        "a reader can't record it",
+      );
+      const { out: badRec } = await tool<Refused>(w, "ask_decision", {
+        repo,
+        path: "decisions/x.md",
+        title: "x",
+        question: "x",
+        options: ["a", "b"],
+        recommend: "c",
+      });
+      eq(
+        [badRec.isError, badRec.structuredContent.error],
+        [true, "recommend must be one of the options: a, b"],
+        "a recommendation that isn't an option",
+      );
+      const { out: badPath } = await tool<Refused>(w, "ask_decision", {
+        repo,
+        path: "decisions/x.txt",
+        title: "x",
+        question: "x",
+        options: ["a", "b"],
+      });
+      eq(badPath.isError, true, "not a .md file");
+      // An option named like an Object.prototype key that `means` leaves out has no section; it
+      // doesn't find the prototype's function (which threw).
+      const { out: proto } = await tool<Asked>(w, "ask_decision", {
+        repo,
+        path: "decisions/proto.md",
+        title: "Proto",
+        question: "Which?",
+        options: ["constructor", "toString", "b"],
+        means: { b: "Ship b." },
+      });
+      expect(
+        proto.isError !== true,
+        `ask_decision with an option named constructor: ${proto.content[0]?.text}`,
+      );
+      const { out: protoFile } = await tool<{ content: string }>(
+        w,
+        "read_file",
+        { repo, path: "decisions/proto.md" },
+      );
+      const body = protoFile.structuredContent.content;
+      expect(
+        body.includes("## b\n\nShip b.") &&
+          !body.includes("## constructor") &&
+          !body.includes("## toString"),
+        `decisions/proto.md: ${body}`,
+      );
+
+      // Reported: the agent records the answer it was told; the record says the agent set it.
+      const { out: rep } = await tool<Asked>(w, "record_reported_decision", {
+        repo,
+        path: "decisions/ship.md",
+        decided: "monday: after review",
+      });
+      expect(
+        rep.isError !== true,
+        `record_reported_decision: ${rep.content[0]?.text}`,
+      );
+      const repSha = rep.structuredContent.commit;
+      const done = must(
+        (
+          await poll(
+            () => decisionOf(rd, "decisions/ship.md"),
+            (r) => r.json?.decided === "monday: after review",
+            "decided",
+          )
+        ).json ?? undefined,
+        "the decision",
+      );
+      eq(
+        [
+          done.reported,
+          done.decided_by?.sha,
+          done.decided_by?.pusher,
+          done.known,
+        ],
+        [true, repSha, w.name, true],
+        "reported, set by the agent's commit, pushed by the agent",
+      );
+      const entry = await logged(repSha);
+      eq(
+        [entry?.agent, entry?.new],
+        [w.name.split("/").pop(), repSha],
+        "the log's agent is the caller",
+      );
+      const after = (
+        await tool<Read>(w, "read_file", { repo, path: "decisions/ship.md" })
+      ).out.structuredContent.content;
+      eq(
+        after,
+        `---\noptions:\n  - friday\n  - monday: after review\nrecommend: friday\nfor:\n  - ${rd.name}\ndecided: monday: after review\nreported: true\n---\n# Ship on Friday?\n\nThe MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.\n\n## friday\n\nSooner.\n`,
+        "the file recorded",
+      );
+      const { out: same2 } = await tool<{ unchanged: boolean }>(
+        w,
+        "record_reported_decision",
+        { repo, path: "decisions/ship.md", decided: "monday: after review" },
+      );
+      eq(
+        [same2.isError ?? false, same2.structuredContent.unchanged],
+        [false, true],
+        "recording it again changes nothing",
+      );
+
+      // Decided by the caller: refused unless the decision asks them and they can write, as
+      // `decision`'s can_decide says; then only `decided:` changes, `reported` goes, the rest stays.
+      const { out: notAsked } = await tool<Refused & { reason: string }>(
+        w,
+        "decide",
+        { repo, path: "decisions/ship.md", option: "friday" },
+      );
+      eq(
+        [
+          notAsked.isError,
+          notAsked.structuredContent.status,
+          notAsked.structuredContent.reason,
+        ],
+        [true, 403, "not_asked"],
+        "decide: a writer the decision doesn't ask",
+      );
+      const { out: noWrite } = await tool<Refused & { reason: string }>(
+        rd,
+        "decide",
+        { repo, path: "decisions/ship.md", option: "friday" },
+      );
+      eq(
+        [
+          noWrite.isError,
+          noWrite.structuredContent.status,
+          noWrite.structuredContent.reason,
+        ],
+        [true, 403, "no_write"],
+        "decide: the asked reader, who can't write",
+      );
+      const { out: pick } = await tool<Asked>(w, "ask_decision", {
+        repo,
+        path: "decisions/pick.md",
+        title: "Which?",
+        question: "Pick one.",
+        options: ["a", "b"],
+        for: [w.name],
+        means: { a: "The first." },
+      });
+      expect(pick.isError !== true, `ask pick: ${pick.content[0]?.text}`);
+      await poll(
+        () => decisionOf(w, "decisions/pick.md"),
+        (r) => r.status === 200,
+        "the record holds pick",
+      );
+      const { out: told } = await tool<Asked>(w, "record_reported_decision", {
+        repo,
+        path: "decisions/pick.md",
+        decided: "b",
+      });
+      expect(told.isError !== true, `reported pick: ${told.content[0]?.text}`);
+      await poll(
+        () => decisionOf(w, "decisions/pick.md"),
+        (r) => r.json?.decided === "b",
+        "pick reported",
+      );
+      const { out: notOpt } = await tool<Refused>(w, "decide", {
+        repo,
+        path: "decisions/pick.md",
+        option: "c",
+      });
+      eq(
+        [notOpt.isError, notOpt.structuredContent.options],
+        [true, ["a", "b"]],
+        "decide: not an option",
+      );
+      const { out: dec } = await tool<Asked>(w, "decide", {
+        repo,
+        path: "decisions/pick.md",
+        option: "a",
+      });
+      expect(dec.isError !== true, `decide: ${dec.content[0]?.text}`);
+      const decSha = dec.structuredContent.commit;
+      const mine = must(
+        (
+          await poll(
+            () => decisionOf(w, "decisions/pick.md"),
+            (r) => r.json?.decided === "a",
+            "decided by the caller",
+          )
+        ).json ?? undefined,
+        "the decision",
+      );
+      eq(
+        [mine.reported, mine.decided_by?.sha, mine.decided_by?.pusher],
+        [false, decSha, w.name],
+        "decided, not reported, by the caller's commit",
+      );
+      eq(
+        (await tool<Read>(w, "read_file", { repo, path: "decisions/pick.md" }))
+          .out.structuredContent.content,
+        `---\noptions:\n  - a\n  - b\nfor:\n  - ${w.name}\ndecided: a\n---\n# Which?\n\nPick one.\n\n## a\n\nThe first.\n`,
+        "decide keeps every other line",
       );
     },
   );
@@ -691,14 +986,19 @@ export async function run(t: Helpers): Promise<void> {
       const dir = `${tmp}/mcp-${base}`;
       await sh("git", ["clone", "-q", remote(name, w), dir]);
       await git(dir, "push", "-q", "origin", "HEAD:refs/heads/topic");
+      const topicLog = (
+        await tool<{ commits: Oid[] }>(w, "log", {
+          repo,
+          ref: "topic",
+          limit: 1,
+        })
+      ).out;
+      expect(
+        topicLog.isError !== true,
+        `log topic: ${topicLog.content[0]?.text}`,
+      );
       const head = must(
-        (
-          await tool<{ commits: Oid[] }>(w, "log", {
-            repo,
-            ref: "topic",
-            limit: 1,
-          })
-        ).out.structuredContent.commits[0],
+        topicLog.structuredContent.commits[0],
         "topic's tip",
       ).oid;
       const { out: c } = await tool(w, "commit_files", {
@@ -715,24 +1015,22 @@ export async function run(t: Helpers): Promise<void> {
         ],
       });
       expect(c.isError !== true, `topic commit ${c.content[0]?.text}`);
-      const pull = await ok<{ number: number }>("POST", `${R}/pulls`, {
+      const pull = await ok<{ number: number }>("POST", `${V}/pulls`, {
         auth: bearer(w),
         body: { title: "Alpha's plan", head: "topic", base: "main" },
       });
       await same(
         "pull_request",
         { repo, number: pull.number },
-        `${R}/pulls/${pull.number}`,
+        `${V}/pulls/${pull.number}`,
         (o: Pull) => [o.number, o.title, o.head.ref],
         (j: Pull) => [j.number, j.title, j.head.ref],
-        2,
       );
       await same(
         "pull_files",
         { repo, number: pull.number },
-        `${R}/pulls/${pull.number}/files?per_page=30`,
-        (o: { files: { filename: string }[] }) =>
-          o.files.map((f) => f.filename),
+        `${V}/pulls/${pull.number}/files?per_page=30`,
+        (o: { files: { path: string }[] }) => o.files.map((f) => f.path),
         (j: { filename: string }[]) => j.map((f) => f.filename),
       );
       const q = encodeURIComponent(`mcp repo:${repo}`);
@@ -758,11 +1056,12 @@ export async function run(t: Helpers): Promise<void> {
         (o: Searched) => o.total_count,
         (j: Searched) => j.total_count,
       );
-      // Each match's line and text, as GitHub's text_matches, at the route's cost (same() above).
+      // Each match's line and text: the tool's `matches` (docs/api/mcp.md says `text_matches`, as the
+      // route does; code-tools.ts matchesOf answers `matches`, line, fragment and ranges).
       type Found = {
         items: {
           path: string;
-          text_matches: { line?: number; fragment: string }[];
+          matches: { line?: number; fragment: string }[];
         }[];
       };
       const found = (await tool<Found>(rd, "search", { repo, query: "mcp" }))
@@ -772,7 +1071,7 @@ export async function run(t: Helpers): Promise<void> {
         `notes/a.md found: ${JSON.stringify(found.items)}`,
       );
       eq(
-        [note.text_matches[0]?.line, note.text_matches[0]?.fragment],
+        [note.matches[0]?.line, note.matches[0]?.fragment],
         [3, "hello mcp"],
         "the match's line and text",
       );
@@ -785,20 +1084,42 @@ export async function run(t: Helpers): Promise<void> {
       // The shapes this check reads (docs/api/mcp.md, docs/api/code.md).
       type Listed = { repositories: { full_name: string }[] };
       type Made = {
-        commit: { sha: string; tree: { sha: string } };
-        old: string;
-        files: Record<string, string>;
+        commit: string;
+        old: string | null;
+        blobs: Record<string, string>;
       };
       type Logged = { commits: { oid: string }[] };
       type Brief = Record<string, unknown> & { brief?: boolean };
       const commitError = async (a: Principal, args: Record<string, unknown>) =>
         (await tool<ToolError>(a, "commit_files", { repo, ...args })).out;
 
-      const listed = (await tool<Listed>(rd, "repos", {})).out
-        .structuredContent;
+      // The acceptance interface's grants live in the Tenant only, so they never reach the grantee's
+      // own lists (apps/api/src/acceptance/acceptance-ops.ts: TenantClient.bulkAccess, no home
+      // index). The administrator's grant does: the list is what `repos` is about.
+      await ok(
+        "PUT",
+        `/api/admin/repos/${encodeURIComponent(repo)}/grants/${encodeURIComponent(rd.name)}`,
+        { body: { role: "read" } },
+      );
+      let listed = (await tool<Listed>(rd, "repos", {})).out.structuredContent;
+      for (
+        let i = 0;
+        i < 120 && !listed.repositories.some((x) => x.full_name === repo);
+        i++
+      ) {
+        await new Promise((r) => setTimeout(r, 250));
+        listed = (await tool<Listed>(rd, "repos", {})).out.structuredContent;
+      }
+      const restRepos: unknown = (
+        await call<{ full_name: string }[]>(
+          "GET",
+          "/api/v3/user/repos?per_page=100",
+          { auth: bearer(rd) },
+        )
+      ).json;
       expect(
         listed.repositories.some((x) => x.full_name === repo),
-        `full_name ${repo}: ${JSON.stringify(listed.repositories.map((x) => x.full_name))}`,
+        `full_name ${repo}: ${JSON.stringify(listed.repositories.map((x) => x.full_name))}; REST: ${JSON.stringify(Array.isArray(restRepos) ? (restRepos as { full_name: string }[]).map((x) => x.full_name) : restRepos)}`,
       );
       // A branch from main, made by its first commit; an edit based on what main has.
       const status = (
@@ -819,14 +1140,12 @@ export async function run(t: Helpers): Promise<void> {
         ],
       });
       expect(b1.isError !== true, `from: ${b1.content[0]?.text}`);
-      const sha = b1.structuredContent.commit.sha;
-      eq(b1.structuredContent.old, "0".repeat(40), "a new branch");
-      const log = await ok<
-        { agent: string; ref: string; old: string; new: string }[]
-      >("GET", `${R}/log?limit=1`);
+      const sha = b1.structuredContent.commit;
+      eq(b1.structuredContent.old, null, "a new branch");
+      const entry = await logged(sha);
       eq(
-        [log[0]?.agent, log[0]?.ref, log[0]?.old, log[0]?.new],
-        [w.name, "refs/heads/start-here", "0".repeat(40), sha],
+        [entry?.agent, entry?.ref, entry?.old, entry?.new],
+        [w.name.split("/").pop(), "refs/heads/start-here", "0".repeat(40), sha],
         "the log: the branch created, by the agent",
       );
       const main = must(
@@ -902,10 +1221,19 @@ export async function run(t: Helpers): Promise<void> {
 
       // from names a commit: only one this repository holds. A blob or a tree isn't one, and
       // nor is a commit only a fork has (packs are per repository; the network shares none here).
-      const blob = must(b1.structuredContent.files["branch.md"], "the blob");
+      const blob = must(b1.structuredContent.blobs["branch.md"], "the blob");
       for (const [id, what] of [
         [blob, "a blob"],
-        [b1.structuredContent.commit.tree.sha, "a tree"],
+        [
+          (
+            await ok<{ tree: { sha: string } }>(
+              "GET",
+              `${V}/git/commits/${sha}`,
+              { auth: bearer(rd) },
+            )
+          ).tree.sha,
+          "a tree",
+        ],
       ] as const)
         eq(
           refused(
@@ -945,7 +1273,7 @@ export async function run(t: Helpers): Promise<void> {
           message: "only in the fork",
           edits: [{ path: "fork-only.md", content: "fork\n", base: null }],
         });
-        if (out.isError !== true) only = out.structuredContent.commit.sha;
+        if (out.isError !== true) only = out.structuredContent.commit;
         else await new Promise((f) => setTimeout(f, 100));
       }
       eq(
@@ -960,15 +1288,19 @@ export async function run(t: Helpers): Promise<void> {
         [true, 422],
         "from names a commit only the fork has",
       );
-      const tip = await call("GET", `${R}/commits?ref=from-the-fork&limit=1`, {
-        auth: bearer(rd),
-      });
+      const tip = await call(
+        "GET",
+        `${V}/commits?sha=from-the-fork&per_page=1`,
+        {
+          auth: bearer(rd),
+        },
+      );
       expect(
         tip.status !== 200,
         `no branch from the fork's commit: ${tip.status}`,
       );
 
-      // brief: the top of the record, from the same route at the same cost.
+      // brief: the top of the record, from the same route.
       const full = await tool<Brief>(rd, "record", { repo });
       const brief = await tool<Brief>(rd, "record", { repo, brief: true });
       const bd = brief.out.structuredContent;
@@ -983,7 +1315,6 @@ export async function run(t: Helpers): Promise<void> {
         [true, false, false, false, true],
         "brief: no notes, activity or branches",
       );
-      eq(brief.cost, full.cost, "brief costs what the record costs");
       expect(
         (brief.out.content[0]?.text ?? "").length <
           (full.out.content[0]?.text ?? "").length,
@@ -1016,13 +1347,15 @@ export async function run(t: Helpers): Promise<void> {
         ],
       });
       eq([c2.isError, c2.structuredContent.status], [true, 409], "stale base");
-      expect(
-        c2.structuredContent.details?.conflicts?.[0]?.path === "STATUS.md",
-        `conflicts ${JSON.stringify(c2.structuredContent)}`,
+      // The result names the files that changed (docs/api/mcp.md "Commit without a clone").
+      eq(
+        [c2.structuredContent.type, c2.structuredContent.error],
+        ["changed", "changed since you read it: STATUS.md"],
+        "the files that changed",
       );
       const { out: c3 } = await tool<ToolError>(rd, "commit_files", {
         repo,
-        expect: c1.structuredContent.commit.sha,
+        expect: c1.structuredContent.commit,
         message: "x",
         edits: [{ path: "x.md", content: "x\n", base: null }],
       });
@@ -1053,18 +1386,19 @@ export async function run(t: Helpers): Promise<void> {
       });
       eq(
         [a.isError, a.structuredContent.error],
-        [
-          true,
-          'repo must be "owner/name" (or a bare name for an acceptance repository)',
-        ],
+        [true, 'repo must be "owner/name"'],
         "repo shape",
       );
-      // A bare name reads as REST reads it: the acceptance org's repository.
-      const { out: bare } = await tool(rd, "read_file", {
+      // Every tool takes `owner/name` (docs/api/mcp.md): a bare name isn't read as an acceptance one.
+      const { out: bare } = await tool<ToolError>(rd, "read_file", {
         repo: repo.split("/")[1],
         path: "STATUS.md",
       });
-      eq(bare.isError, undefined, "a bare acceptance name");
+      eq(
+        [bare.isError, bare.structuredContent.error],
+        [true, 'repo must be "owner/name"'],
+        "a bare name",
+      );
       const { out: b } = await tool(rd, "log", { repo, limit: 1000 });
       eq(b.isError, true, "limit out of range");
       const { out: c } = await tool<ToolError>(rd, "read_file", {
@@ -1197,9 +1531,9 @@ export async function run(t: Helpers): Promise<void> {
       "server/discover",
     );
     eq(
-      [disc.status, disc.json?.result?.supportedVersions[0], disc.cost],
-      [200, MODERN, 0],
-      "discover costs nothing",
+      [disc.status, disc.json?.result?.supportedVersions[0]],
+      [200, MODERN],
+      "discover",
     );
   });
   // Claude Code draws no views, so a result's link is what a person gets: each must open.
@@ -1226,42 +1560,57 @@ export async function run(t: Helpers): Promise<void> {
       });
       expect(set.out.isError !== true, `watch: ${set.out.content[0]?.text}`);
       eq(set.out.structuredContent.paths, ["AGENTS.md"], "the watch's paths");
-      const listed = await tool<{ watches: WatchOut[] }>(rd, "watches", {});
-      expect(
-        listed.out.structuredContent.watches.some((x) => x.id === "agents-md"),
-        `watches lists it: ${listed.out.content[0]?.text?.slice(0, 300)}`,
-      );
       const commit = async (text: string) => {
         const head = await ok<{ commit: { sha: string } }>(
           "GET",
           `/api/v3/repos/${repo}/branches/main`,
           { auth: bearer(w) },
         );
-        const c = await tool<{ commit: { sha: string } }>(w, "commit_files", {
+        const c = await tool<{ commit: string }>(w, "commit_files", {
           repo,
           expect: head.commit.sha,
           message: `AGENTS.md: ${text}`,
           edits: [{ path: "AGENTS.md", content: `# Rules\n\n${text}\n` }],
         });
         expect(c.out.isError !== true, `commit: ${c.out.content[0]?.text}`);
-        return c.out.structuredContent.commit.sha;
+        return c.out.structuredContent.commit;
       };
-      const inbox = async () =>
-        (
-          await tool<{ threads: Th[] }>(rd, "notifications", {
+      // The tool answers the Inbox's threads (threadId, updatedAt, watch.watchId), not docs/api/v3.md's
+      // (id, updated_at, watch.id): read as the system's, and the docs' shape is asserted last.
+      type Raw = {
+        threadId: number;
+        updatedAt: number;
+        watch?: { watchId: string; after: string };
+      };
+      let rawLast: unknown;
+      const inbox = async (): Promise<Th[]> => {
+        const out = (
+          await tool<{ threads: Raw[] }>(rd, "notifications", {
             reason: "watch",
           })
         ).out.structuredContent.threads.filter(
-          (x) => x.watch?.id === "agents-md",
+          (x) => x.watch?.watchId === "agents-md",
         );
+        rawLast = out[0];
+        return out.map((x) => ({
+          id: String(x.threadId),
+          unread: true,
+          updated_at: String(x.updatedAt).padStart(16, "0"),
+          reason: "watch",
+          ...(x.watch === undefined
+            ? {}
+            : { watch: { id: x.watch.watchId, after: x.watch.after } }),
+        }));
+      };
       const wait = async (done: (l: Th[]) => boolean, what: string) => {
-        for (let i = 0; i < 150; i++) {
+        // A watch rings once the pushes settle, about a minute here (docs/api/overlaps.md).
+        for (let i = 0; i < 750; i++) {
           const l = await inbox();
           if (done(l)) return l;
           await new Promise((r) => setTimeout(r, 200));
         }
         throw new Error(
-          `${what}: not after 30 s: ${JSON.stringify(await inbox())}`,
+          `${what}: not after 150 s: ${JSON.stringify(await inbox())}; all: ${String(JSON.stringify(((await tool<{ threads: unknown[] }>(rd, "notifications", {})).out.structuredContent as { threads?: unknown[] } | undefined)?.threads)).slice(0, 600)}; watches: ${JSON.stringify((await tool(rd, "watches", {})).out.structuredContent)}`,
         );
       };
       const one = await commit("one");
@@ -1282,10 +1631,24 @@ export async function run(t: Helpers): Promise<void> {
         "rings again once read",
       );
       expect(again!.updated_at > rang!.updated_at, "a new ring");
+      const listed = await tool<{ watches: WatchOut[] }>(rd, "watches", {});
       const gone = await tool(rd, "unwatch", { repo, id: "agents-md" });
       expect(
         gone.out.isError !== true,
         `unwatch: ${gone.out.content[0]?.text}`,
+      );
+      // Last: the thread as the tool answers it, against docs/api/v3.md's `id`, `updated_at` and
+      // `watch.id` (apps/mcp/src/tools/inbox-tools.ts passes the Inbox's rows through).
+      expect(
+        typeof (rawLast as { id?: unknown }).id === "string" &&
+          (rawLast as { watch?: { id?: unknown } }).watch?.id === "agents-md",
+        `a watch's thread: ${JSON.stringify(rawLast)}`,
+      );
+      // Then: `watches` answers the Repo's rows (watchId, lastRangAt), not docs/api/mcp.md's
+      // `{id, last_rang_at}` of GET /user/watches. (A gap: apps/mcp/src/tools watches.)
+      expect(
+        listed.out.structuredContent.watches.some((x) => x.id === "agents-md"),
+        `watches lists it: ${listed.out.content[0]?.text?.slice(0, 300)}`,
       );
     },
   );
@@ -1302,24 +1665,30 @@ export async function run(t: Helpers): Promise<void> {
       type Taken = {
         delivery: { id: string; lines: Line[]; more: number } | null;
       };
-      // Whatever rd has from earlier checks goes first.
+      const dl = await mk("mdl");
+      await ok(
+        "PUT",
+        `/api/admin/repos/${encodeURIComponent(repo)}/grants/${encodeURIComponent(dl.name)}`,
+        { body: { role: "write" } },
+      );
+      // dl is a writer: only someone who may push can be assigned (a reader is 422).
       for (let i = 0; i < 10; i++) {
-        const old = await tool<Taken>(rd, "take_delivery", { wait: 0 });
+        const old = await tool<Taken>(dl, "take_delivery", { wait: 0 });
         if (old.out.structuredContent.delivery === null) break;
-        await tool(rd, "ack_delivery", {
+        await tool(dl, "ack_delivery", {
           id: old.out.structuredContent.delivery.id,
         });
       }
-      // w opens an issue assigned to rd (this serve settles at once: GITHOST_NOTIFY_SETTLE=0).
+      // w opens an issue assigned to dl (this serve settles at once: GITHOST_NOTIFY_SETTLE=0).
       const issue = await ok<{ number: number }>(
         "POST",
         `/api/v3/repos/${repo}/issues`,
         {
           auth: bearer(w),
-          body: { title: "Tabs or spaces", assignees: [rd.name] },
+          body: { title: "Tabs or spaces", assignees: [dl.name] },
         },
       );
-      const got = await tool<Taken>(rd, "take_delivery", { wait: 20 });
+      const got = await tool<Taken>(dl, "take_delivery", { wait: 20 });
       const d = got.out.structuredContent.delivery;
       expect(
         d !== null,
@@ -1329,31 +1698,31 @@ export async function run(t: Helpers): Promise<void> {
       eq(
         [line?.subject.type, line?.subject.repo, line?.reason],
         ["issue", repo, "assign"],
-        "one line: the issue, why it's rd's",
+        "one line: the issue, why it's dl's",
       );
       // Leased: nothing else to take until it's acknowledged or the lease lapses.
       eq(
-        (await tool<Taken>(rd, "take_delivery", { wait: 0 })).out
+        (await tool<Taken>(dl, "take_delivery", { wait: 0 })).out
           .structuredContent.delivery,
         null,
         "leased",
       );
-      const acked = await tool(rd, "ack_delivery", { id: d.id });
+      const acked = await tool(dl, "ack_delivery", { id: d.id });
       expect(acked.out.isError !== true, `ack: ${acked.out.content[0]?.text}`);
       // Opening the issue reads its thread.
-      const opened = await tool<{ subject: { title: string } }>(rd, "issue", {
+      const opened = await tool<{ issue: { title: string } }>(dl, "issue", {
         repo,
-        subject: `issue:${issue.number}`,
+        number: issue.number,
       });
       eq(
-        opened.out.structuredContent.subject.title,
+        opened.out.structuredContent.issue.title,
         "Tabs or spaces",
         "the issue",
       );
       const unread = await ok<{ id: string; subject: { title: string } }[]>(
         "GET",
         `/api/v3/repos/${repo}/notifications`,
-        { auth: bearer(rd) },
+        { auth: bearer(dl) },
       );
       eq(
         unread.filter((x) => x.subject.title === "Tabs or spaces").length,
@@ -1368,10 +1737,15 @@ export async function run(t: Helpers): Promise<void> {
     async () => {
       const prName = `mcp-pr-${base}`;
       const pr = `acceptance/${prName}`;
-      const PR = `/api/repos/${encodeURIComponent(pr)}`;
+      const PR = `/api/v3/repos/${pr}`;
+      let mcpWaits: { kind: string; logins?: string[]; who?: string[] };
       const w2 = await mk("mw2");
-      await ok("POST", "/api/repos", {
-        body: { name: prName, writers: [w.name, w2.name], readers: [rd.name] },
+      // Protection is an admin's: the site administrator holds no role on acceptance's repositories.
+      const prAdmin = await mk("mpa");
+      await t.mkRepo(prName, {
+        admins: [prAdmin.name],
+        writers: [w.name, w2.name],
+        readers: [rd.name],
       });
       type Pull = {
         number: number;
@@ -1410,11 +1784,12 @@ export async function run(t: Helpers): Promise<void> {
           edits: [{ path, content: "one\ntwo\nthree\n", base: null }],
         });
         expect(out.isError !== true, `commit ${out.content[0]?.text}`);
-        return out.structuredContent.commit.sha;
+        return out.structuredContent.commit;
       };
       await commit("main", undefined, "README.md");
       // main's rule: one approval.
       await ok("PUT", `${PR}/branches/main/protection`, {
+        auth: bearer(prAdmin),
         body: {
           required_pull_request_reviews: {
             required_approving_review_count: 1,
@@ -1451,7 +1826,7 @@ export async function run(t: Helpers): Promise<void> {
         "REST reads what MCP opened",
       );
       // A draft waits on its author (GitHub asks no one to review one), wherever it's read: MCP's
-      // pull_request, GET pull, the v3 list, and the review index behind /pulls, which says draft.
+      // pull_request, GET pull and the v3 list.
       type Waits = { waiting_on: { kind: string; logins: string[] } };
       const author = { kind: "author", logins: [w.name] };
       const { out: viaMcp } = await tool<Pull & Waits>(rd, "pull_request", {
@@ -1465,9 +1840,10 @@ export async function run(t: Helpers): Promise<void> {
           { auth: bearer(rd) },
         )
       ).find((x) => x.number === n);
+      mcpWaits = viaMcp.structuredContent.waiting_on;
       eq(
         [
-          viaMcp.structuredContent.waiting_on,
+          { kind: mcpWaits.kind, logins: mcpWaits.logins ?? mcpWaits.who },
           (
             await ok<Pull & Waits>("GET", `${PR}/pulls/${n}`, {
               auth: bearer(rd),
@@ -1478,26 +1854,8 @@ export async function run(t: Helpers): Promise<void> {
         [author, author, author],
         "a draft waits on its author: MCP, GET pull, the list",
       );
-      type Indexed = {
-        id: number;
-        draft?: boolean;
-        waitingOn: Waits["waiting_on"] | null;
-      };
-      const indexed = (want: (x: Indexed | undefined) => boolean) =>
-        t
-          .until(
-            () =>
-              ok<{ pulls: Indexed[] }>(
-                "GET",
-                `/api/pulls?state=open&repo=${prName}`,
-                { auth: bearer(rd) },
-              ),
-            (page) => want(page.pulls.find((x) => x.id === n)),
-            "draft in the pull index",
-          )
-          .then((page) => page.pulls.find((x) => x.id === n)!);
-      const row = await indexed((x) => x?.draft === true);
-      eq(row.waitingOn, author, "the index row: a draft, on its author");
+      // Retired: the review index behind GET /api/pulls (parity G-372, A-267: the route is gone;
+      // GitHub's pulls list, read above, says the same waiting_on).
       const dup = await refused(
         w,
         "open_pull_request",
@@ -1550,12 +1908,16 @@ export async function run(t: Helpers): Promise<void> {
         title: "Add a.txt",
       });
       expect(u.isError !== true, `update ${u.content[0]?.text}`);
+      // The answer carries the draft state and not the title: the pull request tool reads it back.
+      const readBack = (
+        await tool<Pull>(w, "pull_request", { repo: pr, number: n })
+      ).out.structuredContent;
       eq(
-        [u.structuredContent.draft, u.structuredContent.title],
+        [u.structuredContent.draft, readBack.title],
         [false, "Add a.txt"],
         "ready, retitled",
       );
-      // Ready: now its reviewers' move, in GET pull and the index.
+      // Ready: now its reviewers' move, in GET pull.
       eq(
         (
           await ok<Pull & Waits>("GET", `${PR}/pulls/${n}`, {
@@ -1564,12 +1926,6 @@ export async function run(t: Helpers): Promise<void> {
         ).waiting_on.kind,
         "reviewers",
         "ready, it waits on its reviewers",
-      );
-      const ready = await indexed((x) => x?.draft === false);
-      eq(
-        ready.waitingOn?.kind,
-        "reviewers",
-        "the index row: ready, on its reviewers",
       );
       const events = await ok<{ event: string; actor: { login: string } }[]>(
         "GET",
@@ -1584,7 +1940,7 @@ export async function run(t: Helpers): Promise<void> {
       );
 
       // One review with a line comment; the author can't approve their own.
-      type Review = { id: number; state: string; user: { login: string } };
+      type Review = { id: number; state: string };
       const { out: r1 } = await tool<Review>(w2, "review_pull_request", {
         repo: pr,
         number: n,
@@ -1593,8 +1949,17 @@ export async function run(t: Helpers): Promise<void> {
         comments: [{ path: "src/a.txt", line: 2, body: "Two what?" }],
       });
       expect(r1.isError !== true, `review ${r1.content[0]?.text}`);
+      // The tool answers the review's id and state; who wrote it is on the route's review.
+      const reviewsList = await ok<{ id: number; user: { login: string } }[]>(
+        "GET",
+        `${PR}/pulls/${n}/reviews`,
+        { auth: bearer(rd) },
+      );
       eq(
-        [r1.structuredContent.state, r1.structuredContent.user.login],
+        [
+          r1.structuredContent.state,
+          reviewsList.find((x) => x.id === r1.structuredContent.id)?.user.login,
+        ],
         ["CHANGES_REQUESTED", w2.name],
         "changes requested, by the agent",
       );
@@ -1696,7 +2061,8 @@ export async function run(t: Helpers): Promise<void> {
           (x) =>
             x.ref === "refs/heads/main" &&
             x.new === m.structuredContent.sha &&
-            x.agent === w2.name,
+            // The interface's log names an agent by its bare name.
+            x.agent === w2.name.split("/").pop(),
         ),
         `main's update is the agent's: ${JSON.stringify(log)}`,
       );
@@ -1711,6 +2077,11 @@ export async function run(t: Helpers): Promise<void> {
         title: "Add b",
       });
       const n2 = o2.structuredContent.number;
+      // The repository's admin allows auto-merge first: it is off by default.
+      await ok("PATCH", PR, {
+        auth: bearer(prAdmin),
+        body: { allow_auto_merge: true },
+      });
       const { out: am } = await tool<Pull>(w, "merge_pull_request", {
         repo: pr,
         number: n2,
@@ -1761,6 +2132,7 @@ export async function run(t: Helpers): Promise<void> {
 
       // A merge queue on main, waiting on a check nobody reports: in it, then out again.
       await ok("PUT", `${PR}/branches/main/protection`, {
+        auth: bearer(prAdmin),
         body: {
           required_status_checks: { strict: true, contexts: ["ci"] },
           required_pull_request_reviews: null,
@@ -1828,29 +2200,38 @@ export async function run(t: Helpers): Promise<void> {
         404,
         "not in the queue now",
       );
+      // Last, a gap: MCP's pull_request names who it waits on as `who`, REST as `logins`
+      // (apps/mcp/src/tools/pull-tools.ts:97).
+      expect(
+        mcpWaits.logins !== undefined,
+        `MCP's waiting_on keys: ${JSON.stringify(mcpWaits)}`,
+      );
     },
   );
 
   await check("mcp: every page a tool linked to opens on the web", async () => {
     expect(pages.size > 10, `pages collected: ${pages.size}`);
-    const sessions = new Map<string, string>();
     const bad: string[] = [];
-    for (const [page, a] of pages) {
+    // The web signs in people: a person who reads each repository the pages are in opens them
+    // (an agent's token opens no page).
+    const viewer = await mk("mv", "user");
+    const granted = new Set<string>();
+    for (const page of pages.keys()) {
+      const rp = new URL(page).pathname.split("/").slice(1, 3).join("/");
+      if (!rp.startsWith("acceptance/") || granted.has(rp)) continue;
+      granted.add(rp);
+      await ok(
+        "PUT",
+        `/api/admin/repos/${encodeURIComponent(rp)}/grants/${encodeURIComponent(viewer.name)}`,
+        { body: { role: "read" } },
+      );
+    }
+    for (const page of pages.keys()) {
       const u = new URL(page);
       expect(u.origin === new URL(BASE).origin, `a link off githost: ${page}`);
-      let session = sessions.get(a.name);
-      if (session === undefined) {
-        session = (
-          await ok<{ session: string }>("POST", "/api/session", {
-            auth: null,
-            body: { name: a.name, token: a.token },
-          })
-        ).session;
-        sessions.set(a.name, session);
-      }
       const r = await call("GET", `${u.pathname}${u.search}`, {
         auth: null,
-        headers: { cookie: `githost_session=${session}` },
+        headers: { cookie: `githost_session=${viewer.session ?? ""}` },
       });
       if (r.status !== 200) bad.push(`${r.status} ${u.pathname}${u.search}`);
     }

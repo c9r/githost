@@ -43,6 +43,7 @@ import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
 import * as OrgV3 from "../src/rest/org-v3-ops.ts";
+import * as ProjectsOps from "../src/rest/projects-ops.ts";
 import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
 import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
@@ -1827,8 +1828,91 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
 
 const ORG_V3_KEYS = new Set(ORG_V3.map(([m, route]) => m + " " + route));
 
+/** GitHub's Projects REST (rest/projects-ops.ts): each route and a path for it. */
+const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
+  ...(
+    [
+      ["orgs", ":org", "acceptance"],
+      ["users", ":username", "mona"],
+    ] as const
+  ).flatMap(([kind, who, login]) => {
+    const route = "/api/v3/" + kind + "/" + who + "/projectsV2";
+    const path = "/api/v3/" + kind + "/" + login + "/projectsV2";
+    return [
+      ["GET", route, path, undefined],
+      ["GET", route + "/:project_number", path + "/1", undefined],
+      ["GET", route + "/:project_number/fields", path + "/1/fields", undefined],
+      [
+        "POST",
+        route + "/:project_number/fields",
+        path + "/1/fields",
+        { name: "Due", data_type: "date" },
+      ],
+      [
+        "GET",
+        route + "/:project_number/fields/:field_id",
+        path + "/1/fields/3",
+        undefined,
+      ],
+      ["GET", route + "/:project_number/items", path + "/1/items", undefined],
+      [
+        "POST",
+        route + "/:project_number/items",
+        path + "/1/items",
+        { type: "Issue", owner: "acme", repo: "pin", number: 1 },
+      ],
+      [
+        "GET",
+        route + "/:project_number/items/:item_id",
+        path + "/1/items/1",
+        undefined,
+      ],
+      [
+        "PATCH",
+        route + "/:project_number/items/:item_id",
+        path + "/1/items/1",
+        { fields: [] },
+      ],
+      [
+        "DELETE",
+        route + "/:project_number/items/:item_id",
+        path + "/1/items/1",
+        undefined,
+      ],
+    ] as const;
+  }),
+  [
+    "POST",
+    "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
+    "/api/v3/orgs/acceptance/projectsV2/1/drafts",
+    { title: "T" },
+  ],
+  [
+    "POST",
+    "/api/v3/user/:user_id/projectsV2/:project_number/drafts",
+    "/api/v3/user/1/projectsV2/1/drafts",
+    { title: "T" },
+  ],
+];
+
+const projectsRoute = (path: string): boolean => path.includes("/projectsV2");
+
 const CASES: readonly Case[] = [
   ...ORG_PEOPLE_CASES,
+  ...PROJECTS.map(([method, route, path, body]): Case => ({
+    method,
+    route,
+    name: "a person's call",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+      return w;
+    },
+  })),
   ...ORG_V3.map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -1855,6 +1939,7 @@ const CASES: readonly Case[] = [
         ["GET", "/:id"],
         ["DELETE", "/:id"],
         ["GET", "/:id/tables/:table"],
+        ["GET", "/:id/keys/:part"],
         ["GET", "/:id/collaborators"],
         ["GET", "/:id/teams"],
         ["GET", "/:id/shut-out"],
@@ -1872,7 +1957,10 @@ const CASES: readonly Case[] = [
           w,
           method,
           base +
-            suffix.replace(":id", EXPORT_ID).replace(":table", "refs") +
+            suffix
+              .replace(":id", EXPORT_ID)
+              .replace(":table", "refs")
+              .replace(":part", "keys") +
             (suffix.endsWith("/object")
               ? "?path=packs%2F%7Bkey%7D%2F1.pack"
               : ""),
@@ -1893,6 +1981,7 @@ const CASES: readonly Case[] = [
         ["POST", ""],
         ["DELETE", "/:id"],
         ["POST", "/:id/tables/:table"],
+        ["POST", "/:id/keys/:part"],
         ["POST", "/:id/commit"],
         ["PUT", "/:id/object"],
         ["POST", "/:id/uploads"],
@@ -1913,6 +2002,7 @@ const CASES: readonly Case[] = [
             suffix
               .replace(":id", EXPORT_ID)
               .replace(":table", "refs")
+              .replace(":part", "keys")
               .replace(":upload", EXPORT_ID)
               .replace(":n", "1"),
           { auth: "Bearer " + w.accounts.person.token },
@@ -2016,12 +2106,17 @@ const CASES: readonly Case[] = [
       ["GET", "/uses", undefined],
       ["PUT", "/workflows", { until: null }],
       ["DELETE", "/workflows", undefined],
+      ["PUT", "/mirror", {}],
+      ["DELETE", "/mirror", undefined],
     ] as const
   ).map(([method, below, body]): Case => ({
     method,
     route:
       "/api/repos/:owner/:repo/keys/:name" +
-      (below === "" || below === "/uses" || below === "/workflows"
+      (below === "" ||
+      below === "/uses" ||
+      below === "/workflows" ||
+      below === "/mirror"
         ? below
         : "/agents/:login"),
     name: "a signed-in caller's key, by name: " + method + below,
@@ -3424,6 +3519,18 @@ const CASES: readonly Case[] = [
             before: null,
             after: { at: Date.UTC(2026, 11, 3) - 1, by: 1, rank: 0 },
           },
+          {
+            id: "n4",
+            at: "2026-12-02T23:59:59.998Z",
+            agent: "mona/scout",
+            kind: "session",
+            session: "s-1",
+            moment: "ended",
+            why: "stopped",
+            until: null,
+            detail: null,
+            by: { login: "acceptance", type: "User" },
+          },
         ],
         next: null,
         // One agent's whole read: its unheard notes, and whether the caller may send it one.
@@ -3762,6 +3869,21 @@ describe("each route's subrequest bound", () => {
       expect(boundOf(method, route), method + " " + route).toBe(3 + bound);
   });
 
+  it("Projects' bounds are the caller's 3 and projects-ops' BOUNDS", () => {
+    const B = ProjectsOps.BOUNDS;
+    for (const r of REST_ROUTES.filter((x) => projectsRoute(x.path)))
+      expect(r.subrequests, r.method + " " + r.path).toBe(
+        3 +
+          (r.method === "GET" && r.path.endsWith("/projectsV2")
+            ? B.list
+            : r.method === "POST" && r.path.endsWith("/items")
+              ? B.addItem
+              : r.path.startsWith("/api/v3/user/")
+                ? B.userDraft
+                : B.one),
+      );
+  });
+
   it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -3781,7 +3903,8 @@ describe("each route's subrequest bound", () => {
             !userAgentsRoute(r.method + " " + r.path) &&
             !deletedRoute(r.path) &&
             !accountRoute(r.method + " " + r.path) &&
-            !notificationsRoute(r.path),
+            !notificationsRoute(r.path) &&
+            !projectsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
@@ -3841,6 +3964,7 @@ describe("each route's subrequest bound", () => {
       "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "/api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "/api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
       "/api/repos/:owner/:repo/mirror": 3 + 2,
       "/api/repos/:owner/:repo/mirror/push": 3 + 2,
     });
@@ -4251,7 +4375,7 @@ describe("each route's subrequest bound", () => {
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
       "POST /api/admin/repos": 6,
-      "GET /api/admin/export/accounts": 5,
+      "GET /api/admin/export/accounts": 6,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "GET /api/admin/repos/:repo/reclaim": 6,
       "POST /api/admin/repos/:repo/reclaim": 6,
@@ -4312,6 +4436,8 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "PUT /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
       "DELETE /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
       "GET /api/repos/:owner/:repo/mirror": 3 + 2,
       "PUT /api/repos/:owner/:repo/mirror": 3 + 2,
       "DELETE /api/repos/:owner/:repo/mirror": 3 + 2,
@@ -4366,14 +4492,15 @@ describe("each route's subrequest bound", () => {
         ),
       ),
       // Export and restore: the caller, auth's site-admin (a site administrator's backup goes on
-      // S(api, admin)), then RepoService.
+      // S(api, admin)), then RepoService; a backup token's start is recorded at auth (1).
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/export", "/api/repos/:repo/export"].flatMap(
           (p) => [
-            ["POST " + p, 3 + 2],
+            ["POST " + p, 3 + 3],
             ["GET " + p + "/:id", 3 + 2],
             ["DELETE " + p + "/:id", 3 + 2],
             ["GET " + p + "/:id/tables/:table", 3 + 2],
+            ["GET " + p + "/:id/keys/:part", 3 + 2],
             ["GET " + p + "/:id/collaborators", 3 + 4],
             ["GET " + p + "/:id/teams", 3 + 3],
             ["GET " + p + "/:id/shut-out", 3 + 4],
@@ -4389,6 +4516,7 @@ describe("each route's subrequest bound", () => {
               "POST ",
               "DELETE /:id",
               "POST /:id/tables/:table",
+              "POST /:id/keys/:part",
               "POST /:id/commit",
               "PUT /:id/object",
               "POST /:id/uploads",

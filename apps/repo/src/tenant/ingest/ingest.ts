@@ -197,6 +197,8 @@ interface AccountSessionEvent extends StreamEventBase {
   readonly until: number | null;
   /** The runner's own words, as it said them ("API Error: 400 …"), at most MAX_SESSION_DETAIL; null when none. */
   readonly detail: string | null;
+  /** Who stopped or retired it, by account id: an ended moment's, when someone did. Null otherwise. */
+  readonly by: number | null;
 }
 
 type AccountEvent =

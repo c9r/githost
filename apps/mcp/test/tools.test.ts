@@ -3107,7 +3107,7 @@ describe("the pull request tools", () => {
     expect(at(out, "author")).toBe("mona/scout");
     expect(at(out, "waiting_on")).toEqual({
       kind: "reviewers",
-      who: ["hubot"],
+      logins: ["hubot"],
     });
     expect(at(out, "head")).toEqual({ ref: "fix", sha: HEAD, repo_id: 501 });
     expect(at(out, "url")).toMatch(/\/mona\/kiosk\/pull\/7$/);

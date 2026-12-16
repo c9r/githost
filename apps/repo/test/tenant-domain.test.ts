@@ -5030,7 +5030,7 @@ describe("the audit log, read (GET /audit)", () => {
     expect(roles.entries).toEqual([]);
   });
 
-  it("keeps an Account's own copies from auth, and refuses auth's for any other origin", async () => {
+  it("keeps an Account's own copies from auth at its home, and refuses any other origin, another home, and an account origin from repo", async () => {
     const fromAuth: Caller = {
       kind: "service",
       iss: "auth",
@@ -5057,6 +5057,53 @@ describe("the audit log, read (GET /audit)", () => {
         (await call(t(), "POST", "/audit/copies", fromAuth, body(origin)))
           .status,
       ).toBe(403);
+    // An account homed elsewhere (person's agent is person's), even sending as itself: 403.
+    expect(
+      (
+        await call(
+          t(),
+          "POST",
+          "/audit/copies",
+          { ...fromAuth, for: "agent" },
+          body("a" + String(A.agent)),
+        )
+      ).status,
+    ).toBe(403);
+    // Its own home takes it, and the person's own Tenant takes the person's.
+    expect(
+      (
+        await call(
+          tenantName("person"),
+          "POST",
+          "/audit/copies",
+          { ...fromAuth, for: "agent" },
+          body("a" + String(A.agent)),
+        )
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await call(
+          tenantName("person"),
+          "POST",
+          "/audit/copies",
+          { ...fromAuth, for: "person" },
+          body("a" + String(A.person)),
+        )
+      ).status,
+    ).toBe(204);
+    // An Account's origin is auth's alone: repo's claim may not write one.
+    expect(
+      (
+        await call(
+          t(),
+          "POST",
+          "/audit/copies",
+          repoSvc("audit"),
+          body("a" + String(A.orgAgent)),
+        )
+      ).status,
+    ).toBe(403);
     const kept = (await ok(
       t(),
       "GET",
@@ -6213,7 +6260,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       session: string,
       m: Ingest.SessionMoment,
       why: Ingest.SessionWhy | null,
-      more: { until?: number; detail?: string } = {},
+      more: { until?: number; detail?: string; by?: number } = {},
     ): Ingest.StreamEvent => ({
       type: "account/session",
       seq,
@@ -6224,6 +6271,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       why,
       until: more.until ?? null,
       detail: more.detail ?? null,
+      by: more.by ?? null,
     });
     // The old session ended unasked; the new one waits on a limit, then is back.
     const first = await deliver(home, agentStream, [
@@ -6332,6 +6380,25 @@ describe("the feed and reviews, as a reader sees them", () => {
         ],
       }),
     ).toEqual({ acked: n(9), refused: [n(8), n(9)] });
+    // Stopped by someone: the end says who, and only an end does.
+    await deliver(home, agentStream, [
+      moment(n(10), 0.5, "s-new", "resumed", null, { by: A.person }),
+      moment(n(11), 0, "s-new", "ended", "stopped", { by: A.person }),
+    ]);
+    const stopped = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=session",
+      as("person"),
+    )) as Timeline.Page;
+    expect(
+      stopped.events
+        .slice(0, 2)
+        .map((e) => (e.kind === "session" ? [e.moment, e.by] : [])),
+    ).toEqual([
+      ["ended", A.person],
+      ["resumed", null],
+    ]);
   });
 
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {

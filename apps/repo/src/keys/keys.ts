@@ -18,6 +18,8 @@ import type { Shared } from "./shared.ts";
 const MAX_KEYS = 100;
 /** Most agents one key is given to. */
 const MAX_USERS = 100;
+/** Rows a page of an export's givings or record of use, and at most a restore's page. */
+const EXPORT_PAGE = 500;
 /** A key's value, at most, in characters: it travels in one header. */
 const MAX_VALUE = 8 * 1024;
 /** Most keys one agent is told of as it starts. */
@@ -57,6 +59,11 @@ interface KeyVal extends KeyDef {
   readonly version: number;
   readonly changedBy: number;
   readonly changedAt: number;
+  /**
+   * A key restored from a backup: the key id its box was sealed under, in the repository the backup was
+   * taken of (migrations/keys/0010-sealed-as.sql). Undefined for a key saved here.
+   */
+  readonly sealedAs: string | undefined;
 }
 
 interface UserRef extends KeyRef {
@@ -120,18 +127,26 @@ interface KeyView {
   readonly users: readonly UserView[];
   /** Given to the repository's workflows; null: no CI job may use it. */
   readonly workflows: WorkflowsView | null;
+  /** Given to the repository's mirror; null: the mirror may not push with it. */
+  readonly mirror: MirrorView | null;
   /** The last use of it that ended, whoever has it now; null: none has. */
   readonly taken: TakenView | null;
+  /**
+   * Came back with the repository from a backup and not saved again since (program#364): it opens only on
+   * the githost it was saved on, so a person told so can save it again if its uses are refused.
+   */
+  readonly restored: boolean;
 }
 
 /**
- * A use that ended: an agent's or the workflows', `by` whom (null: nobody, as when the repository changed hands,
+ * A use that ended: an agent's, the workflows' or the mirror's, `by` whom (null: nobody, as when the repository changed hands,
  * `why`) and `at` when. From the audit log, which keeps it.
  */
 interface TakenView {
   readonly who:
     | { readonly kind: "agent"; readonly id: number }
-    | { readonly kind: "workflows" };
+    | { readonly kind: "workflows" }
+    | { readonly kind: "mirror" };
   readonly by: number | null;
   readonly at: number;
   readonly why: "repository-transferred" | null;
@@ -149,6 +164,17 @@ interface WorkflowsView {
   readonly lastUsedAt: number | null;
 }
 
+/**
+ * A key given to the repository's mirror: githost's own push of it to GitHub (mirror/) may use it, through the
+ * engine's key door. A person gives it on purpose, as they give an agent its use; until it's taken away.
+ */
+interface MirrorView {
+  readonly givenBy: number;
+  readonly givenAt: number;
+  /** When the mirror last sent a request with it; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
+}
+
 /** A key in the list. */
 interface KeyRow {
   readonly id: string;
@@ -163,6 +189,7 @@ interface KeyRow {
   readonly users: readonly UserView[];
   readonly userCount: number;
   readonly workflows: WorkflowsView | null;
+  readonly mirror: MirrorView | null;
 }
 
 /** GET /keys: every key here, by name. */
@@ -224,6 +251,9 @@ interface ChangeBody extends KeysWrite {
 interface WorkflowsBody extends KeysWrite {
   readonly until: number | null;
 }
+
+/** PUT /keys/:number/mirror, from Repo: who gives it is the write's actor, and when is now. */
+type MirrorBody = KeysWrite;
 
 /** PUT /keys/:number/users/:agentId, from Repo. */
 interface GiveBody extends KeysWrite {
@@ -296,9 +326,9 @@ const MAX_ASKS = 20;
 /** Most one agent may have open in a repository, so one can't crowd out the rest. */
 const MAX_AGENT_ASKS = 3;
 
-/** Who asked to use a key: an agent, or a CI job by its id. */
+/** Who asked to use a key: an agent, a CI job by its id, or the repository's mirror by the repository's. */
 interface UsedBy {
-  readonly kind: "agent" | "job";
+  readonly kind: "agent" | "job" | "mirror";
   readonly id: number;
 }
 
@@ -366,6 +396,24 @@ interface JobUseBody extends UseBody {
 }
 
 /**
+ * POST /use for the repository's mirror, on the engine's `mirror-key` claim (anonymous): `mirror` is the id of the
+ * repository whose mirror asks. Only this object's own keys given to the mirror are answered, and only when
+ * `mirror` is this object's repository.
+ */
+interface MirrorUseBody extends UseBody {
+  readonly mirror: number;
+}
+
+/**
+ * GET /mirror/:name, from Repo's mirror: the key `name` as a stand-in takes it, and who gave it to the mirror;
+ * both null unless a key of that name is here and given to the mirror now.
+ */
+interface MirrorKeyAnswer {
+  readonly key: KeyHeld | null;
+  readonly givenBy: number | null;
+}
+
+/**
  * PUT /jobs/:jobId, from Repo's ci/pump as it starts a trusted plan's job: the names of the secrets the
  * job's workflow uses (null: all of them), the names among those that are the workflow's own secrets, and
  * when the job must be over (its time limit).
@@ -396,12 +444,105 @@ type UseVerdict =
       readonly box: string;
       /** What the box is bound to, so the engine can open it (key-place.ts boxContext). */
       readonly where: Pick<KeyPlace.Place, "hosts" | "headers">;
+      /**
+       * The key id the box was sealed under, when that isn't the key's own: a key restored from a backup
+       * (KeyVal's sealedAs). Absent for a key saved here.
+       */
+      readonly sealedAs?: string;
     }
   | { readonly may: false; readonly message: string };
 
 /** POST /use's answer: one for each use, in the order they were asked. */
 interface UseAnswer {
   readonly answers: readonly UseVerdict[];
+}
+
+/**
+ * A key as a repository's export carries it (program#364), its box still sealed to the engine: nothing
+ * opens it on the way out or in. `Who` is an account: its id in the keys object, its login (null when the
+ * directory has none) in Repo's export and in a backup, since ids aren't the same on the instance a backup
+ * is restored onto.
+ */
+interface ExportedKey<Who> {
+  readonly number: number;
+  readonly name: string;
+  readonly about: string;
+  readonly box: string;
+  readonly place: KeyPlace.Place;
+  readonly shape: KnownKeys.Shape;
+  readonly version: number;
+  readonly savedBy: Who;
+  readonly savedAt: number;
+  readonly changedBy: Who;
+  readonly changedAt: number;
+  readonly sentDespite: string | null;
+  /**
+   * Restored itself, and not saved again since: its box opens only under the repository it was first
+   * saved in, so a restore of this export leaves it out (the owner saves it again).
+   */
+  readonly restored: boolean;
+  /** Given to the repository's workflows; null when it isn't. */
+  readonly workflows: {
+    readonly givenBy: Who;
+    readonly givenAt: number;
+    readonly until: number | null;
+  } | null;
+}
+
+/** An agent's use of a key, as an export carries it: `from` null when a person gave it. */
+interface ExportedUser<Who> {
+  readonly number: number;
+  readonly agent: Who;
+  readonly from: Who | null;
+  readonly owner: Who;
+  readonly givenBy: Who;
+  readonly givenAt: number;
+  readonly until: number | null;
+  readonly mayPassOn: boolean;
+}
+
+/** A row of the record of use, as an export carries it: a job by its id, which the restored CI keeps. */
+interface ExportedUse<Who> extends Omit<Used, "by"> {
+  readonly number: number;
+  readonly by:
+    | { readonly kind: "agent"; readonly id: Who }
+    | { readonly kind: "job"; readonly id: number };
+}
+
+/** GET /export/keys: every key, by number. */
+interface ExportedKeys<Who> {
+  readonly keys: readonly ExportedKey<Who>[];
+}
+
+/** GET /export/users and /export/used: a page, and where the next starts; null after the last. */
+interface ExportedPage<Row> {
+  readonly rows: readonly Row[];
+  readonly next: string | null;
+}
+
+/**
+ * POST /restore/keys, from Repo's restore: the keys of the export of repository `source`, which each box
+ * was sealed under (`r<source>.<number>`). Repo takes `source` from the restore's own manifest.
+ */
+interface RestoreKeysBody extends KeysWrite {
+  readonly source: number;
+  readonly keys: readonly ExportedKey<number>[];
+}
+
+/** POST /restore/users: givings of keys restored here, each agent one this instance has. */
+interface RestoreUsersBody extends KeysWrite {
+  readonly users: readonly ExportedUser<number>[];
+}
+
+/** POST /restore/used: the record of use of keys restored here. */
+interface RestoreUsedBody {
+  readonly used: readonly ExportedUse<number>[];
+}
+
+/** What a restore page wrote, and what it left out because it named a key not restored here. */
+interface RestoredAnswer {
+  readonly restored: number;
+  readonly skipped: number;
 }
 
 /** A key an agent may use, for the engine to put a stand-in in its container as it starts. */
@@ -443,6 +584,10 @@ export type {
   UsedRun,
   WorkflowsBody,
   WorkflowsView,
+  MirrorBody,
+  MirrorKeyAnswer,
+  MirrorUseBody,
+  MirrorView,
   AnswerBody,
   Ask,
   AskBody,
@@ -474,6 +619,15 @@ export type {
   JobBody,
   JobUseBody,
   UseVerdict,
+  ExportedKey,
+  ExportedKeys,
+  ExportedPage,
+  ExportedUse,
+  ExportedUser,
+  RestoreKeysBody,
+  RestoreUsedBody,
+  RestoreUsersBody,
+  RestoredAnswer,
   Used,
   UsedAnswer,
   UsedBy,
@@ -483,6 +637,7 @@ export type {
   UserView,
 };
 export {
+  EXPORT_PAGE,
   CLAUDE_HOST,
   MAX_AGENT_ASKS,
   MAX_ASKS,

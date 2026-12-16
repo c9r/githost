@@ -304,6 +304,48 @@ describe("grant-stale", () => {
   });
 });
 
+describe("a seal that runs out during a tool call", () => {
+  const EXPIRED = {
+    status: 401,
+    body: { type: "claims-expired", message: "The seal has expired" },
+  };
+
+  it("claims-expired re-verifies once and retries the call once on the fresh seal", async () => {
+    let calls = 0;
+    const w = fakeWorld({ inbox: () => (++calls === 1 ? EXPIRED : THREADS) });
+    const r = await callTool(w, w.accounts.agent.token, "notifications", {});
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(w.authCalls()).toHaveLength(2);
+    const [first, second] = w.repoCalls();
+    expect(first?.authorization).not.toBe(second?.authorization);
+  });
+
+  it("a second claims-expired is the MCP error, without asking again", async () => {
+    const w = fakeWorld({ inbox: () => EXPIRED });
+    const r = await callTool(w, w.accounts.agent.token, "watches", {});
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.authCalls()).toHaveLength(2);
+    expect(w.repoCalls()).toHaveLength(2);
+  });
+
+  it("a cached seal with under 30 s left is re-verified before the call, once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const w = fakeWorld({ inbox: () => THREADS });
+      await rpc(w, { token: w.accounts.agent.token, method: "ping" });
+      expect(w.authCalls()).toHaveLength(1);
+      // Still handed out by the cache (until 10 s before its exp), but too short for a write.
+      vi.setSystemTime(Date.now() + 45_000);
+      const r = await callTool(w, w.accounts.agent.token, "notifications", {});
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+      expect(w.authCalls().length).toBeGreaterThanOrEqual(2);
+      expect(w.repoCalls()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("grant-pending", () => {
   it("waits out Retry-After and retries once with the same seal, never re-verifying", async () => {
     let calls = 0;

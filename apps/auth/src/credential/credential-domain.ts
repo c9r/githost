@@ -258,6 +258,47 @@ async function deleteToken(
 }
 
 /**
+ * POST /tokens/:tokenId/exported `{repository}`: an export a backup token (program#375) started, in
+ * the audit log, as this account's own act through that token. Only api, acting for this account
+ * (exportTokenReader confirmed it's a site administrator); the token must be a live backup token of
+ * its, or nothing is written (404). No subrequests.
+ */
+function postTokenExported(
+  access: Account.ContextAccess,
+  tokenId: string,
+  body: unknown,
+): Response {
+  const { caller, context } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for" ||
+    caller.opened.claims.acting.id !== context.entity.accountId
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only api, acting for this account, records its exports",
+    });
+  const repository: unknown = AccountOps.isRecord(body)
+    ? body["repository"]
+    : undefined;
+  if (
+    repository !== null &&
+    (typeof repository !== "number" ||
+      !Number.isSafeInteger(repository) ||
+      repository <= 0)
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "repository: a repository's id, or null for the accounts",
+    });
+  CredentialOps.recordExport(context, tokenId, repository, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/**
  * POST /tokens/made-by `{memberId}`: the tokens that person made here end (they left the
  * organization that owns this agent; its walk calls, under `S(auth, member-left)`). Its grant
  * version goes up and reaches its home Tenant (1) when any did.
@@ -548,6 +589,7 @@ export {
   postTokenRunner,
   postSessions,
   postSessionsOidc,
+  postTokenExported,
   postTokenRotate,
   postTokens,
   deleteTokensEnding,

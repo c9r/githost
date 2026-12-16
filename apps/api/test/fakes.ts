@@ -273,6 +273,25 @@ const AGENT: Principal = {
   grantVersion: 0,
 };
 
+/** A backup job's token (program#375), as a seal carries it. */
+const BACKUP_TOKEN = {
+  token: {
+    id: "t-backup",
+    scopes: { instance_export: "read" },
+    repos: [],
+    refs: null,
+    paths: null,
+    expiresAt: Date.now() + 86_400_000,
+    agentsOrg: null,
+  },
+  credential: {
+    kind: "token",
+    id: "t-backup",
+    expiresAt: Date.now() + 86_400_000,
+    madeSignedIn: true,
+  },
+} as const satisfies Pick<Principal, "token" | "credential">;
+
 /** The site administrators auth's fake knows. */
 const SITE_ADMINS: ReadonlySet<number> = new Set([101]);
 
@@ -301,7 +320,9 @@ type AccountName =
   | "connector"
   | "narrow"
   | "wide"
-  | "manager";
+  | "manager"
+  | "backup"
+  | "lapsed";
 
 /** Each world's accounts, with fresh tokens: the seal cache is per isolate, shared by tests. */
 function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
@@ -346,6 +367,18 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
           agentsOrg: null,
         },
       },
+      kind: "p",
+    },
+    // mona's backup token (program#375): instance_export alone, no repositories, made signed in.
+    backup: {
+      token: newToken("p", 101) + "b",
+      principal: { ...ADMIN, ...BACKUP_TOKEN },
+      kind: "p",
+    },
+    // The same made by hubot, who isn't a site administrator: auth's maker check would refuse it.
+    lapsed: {
+      token: newToken("p", 102) + "b",
+      principal: { ...PERSON, ...BACKUP_TOKEN },
       kind: "p",
     },
     // hubot's that manages an organization's agents; auth says whose (the fakes don't).
@@ -466,6 +499,20 @@ async function instanceExportSeal({
         : { kind: "service", purpose, for: forId },
     aud: ["api"],
     exp,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
+/** The engine's claim for a repository's mirror's key door, which names nobody. */
+async function mirrorKeySeal(): Promise<string> {
+  const key = await importSigningKey(testServiceKeys("engine"), {
+    iss: "engine",
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "service", purpose: "mirror-key", anonymous: true },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
     rid: "test-" + String(++sealsSigned),
   });
 }
@@ -1131,6 +1178,9 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
+  // A backup token's export, recorded (credential-domain.ts postTokenExported).
+  if (s.method === "POST" && /^\/tokens\/[^/]+\/exported$/.test(s.path))
+    return { status: 204, body: undefined };
   const token: Credential.TokenCreated = {
     token: "ghp_agentnew",
     view: { ...TOKEN_VIEW, expiresAt: 2_000_000_000_000 },
@@ -2279,6 +2329,19 @@ async function fakeTenant(
             why: null,
             before: null,
             after: { at: at - 1, by: 1, rank: 0 },
+          },
+          // The session that stop ended, and who stopped it.
+          {
+            id: "n4",
+            at: at - 2,
+            agentId,
+            kind: "session",
+            session: "s-1",
+            moment: "ended",
+            why: "stopped",
+            until: null,
+            detail: null,
+            by: 1,
           },
         ],
         next: null,
@@ -4869,6 +4932,10 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         getByName: (name: string) =>
           fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
       },
+      ProjectDomain: {
+        getByName: (name: string) =>
+          fakeStub("project", name, sent, () => NOT_FOUND),
+      },
       InboxDomain: {
         getByName: (name: string) =>
           fakeStub(
@@ -4990,6 +5057,7 @@ export {
   field,
   jobKeySeal,
   keyUseSeal,
+  mirrorKeySeal,
   newToken,
   update,
 };
