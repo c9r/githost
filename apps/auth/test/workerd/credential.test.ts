@@ -825,6 +825,28 @@ describe("an instance_export token (program#375)", () => {
     });
   });
 
+  it("is sealed for api alone: another front's verify is refused, and repo won't open api's", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("admin", "admin", "session", BACKUP);
+    const { token } = await made.json<Credential.TokenCreated>();
+    const asked = async (aud: readonly string[]): Promise<Response> =>
+      await stubOf("admin").fetch("https://auth/verify", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ aud, rid: "test", meter: null }),
+      });
+    expect(await status(await asked(["mcp", "auth", "repo"]))).toBe(401);
+    expect(await status(await asked(["git", "repo"]))).toBe(401);
+    const seal = await sealOf(await asked(["api", "auth", "repo"]));
+    expect((await openAt(seal, "api"))?.claims).toMatchObject({
+      id: ACCOUNTS.admin,
+    });
+    await expect(openAt(seal, "repo")).rejects.toMatchObject({ status: 401 });
+  });
+
   it("refuses anyone else: a person who isn't an administrator, an administrator on a token, or for someone else", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     expect(

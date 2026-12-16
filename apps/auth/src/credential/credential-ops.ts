@@ -277,6 +277,8 @@ async function verify(
     return await verifySessionToken(context, params);
   const token = await liveToken(context, params.credential, params.now);
   const entity = context.entity;
+  // Before anything is charged: a backup's token asked for by anyone but api is refused.
+  const aud = audienceOf(token, params);
   // Before anything is charged: an agent whose grant has expired is refused, never sealed.
   const grantVersion = AgentsOps.sealGrantVersion(context, params.now);
   const chain =
@@ -318,10 +320,28 @@ async function verify(
   const seal = await signPrincipal(
     context,
     principalOf(context, entity, token, grantVersion, chain),
-    params,
+    { ...params, aud },
     token.expiresAt,
   );
   return { seal, ...answer };
+}
+
+/**
+ * Who a token's seal is addressed to: as asked, but an `instance_export` token's only to api, where
+ * exportReader takes it, and to auth, which api's charge of a cached seal presents it at. So mcp,
+ * git, repo and the rest never take it (rev-auth). A front other than api asking is the one 401.
+ */
+function audienceOf(
+  token: Credential.Val,
+  params: CredentialVerifyParams,
+): readonly IssuerName[] {
+  if (!isInstanceExport(token.permissions)) return params.aud;
+  if (
+    (params.via !== undefined && params.via !== "api") ||
+    !params.aud.includes("api")
+  )
+    throw badCredentials();
+  return params.aud.filter((aud) => aud === "api" || aud === "auth");
 }
 
 /**
