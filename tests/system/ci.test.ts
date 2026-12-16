@@ -63,6 +63,8 @@ async function serve(unisolated: boolean): Promise<Served> {
         ADMIN_CLAIM: CODE,
         ...idp.env,
         GITHOST_RUNNER_ALLOW_UNISOLATED: unisolated ? "1" : "",
+        // A job fetches from this serve by its token, past the sandbox's own loopback.
+        GITHOST_RUNNER_NETWORK: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
