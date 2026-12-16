@@ -205,7 +205,7 @@ fn main() {
                 while !STOP.load(Ordering::Relaxed) {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
-                r2.stopping.store(true, Ordering::Relaxed);
+                r2.stop_by_signal();
             });
             r.run().unwrap_or_else(|e| die(e));
         }

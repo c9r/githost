@@ -173,6 +173,21 @@ async function getSessionToken(
   return response.json<Session.Token>();
 }
 
+/** `GET /session/ends`: since when the agent shouldn't be running, for its owner's runner. */
+async function getEnds(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Ends> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/ends",
+    null,
+  );
+  return response.json<Session.Ends>();
+}
+
 /** `POST /session/moved`: a runner moved the session (auth `runner-queue/moved`). */
 async function sessionMoved(
   access: Client.AccountAccess,
@@ -340,6 +355,7 @@ export {
   getReach,
   listSessions,
   getSessionToken,
+  getEnds,
   sessionMoved,
   wakeCheck,
   sessionHeard,
