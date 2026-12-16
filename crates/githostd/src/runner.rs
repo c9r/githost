@@ -1692,7 +1692,7 @@ impl Runner {
     fn settle_uncounted(&self, s: &Session, token: &str) -> serde_json::Value {
         let path = self.files_dir(s).join(UNCOUNTED);
         let Ok(text) = std::fs::read_to_string(&path) else {
-            return json!({ "reports": 0 });
+            return json!({ "reports": 0, "noted": false });
         };
         #[derive(serde::Deserialize)]
         struct Note {
