@@ -491,9 +491,24 @@ function parseResult(v: unknown): JobResult {
         Array.isArray(x)
           ? x.map((id: unknown) => (typeof id === "string" ? id : bad(what)))
           : bad(what);
+      if (typeof value.commit !== "string" || typeof value.stored !== "boolean")
+        return bad("what holds a commit names it, and whether it's stored");
+      const { commit, stored, kind, names } = value;
+      if (kind === "tag" || kind === "tree" || kind === "blob")
+        return {
+          ok: true,
+          kind: "reaches",
+          value: {
+            commit,
+            kind,
+            stored,
+            names: typeof names === "string" ? names : null,
+          },
+        };
       if (
-        typeof value.commit !== "string" ||
-        typeof value.stored !== "boolean" ||
+        (kind !== "commit" && kind !== null) ||
+        !count(value.files_unread) ||
+        !count(value.copies_unread) ||
         !count(value.roots) ||
         !count(value.holding_total) ||
         !count(value.broken_total) ||
@@ -503,14 +518,15 @@ function parseResult(v: unknown): JobResult {
         !Array.isArray(value.copies)
       )
         return bad(
-          "what holds a commit names it, whether it's stored, its totals and copies",
+          "what holds a commit says what it is, its totals and copies",
         );
       return {
         ok: true,
         kind: "reaches",
         value: {
-          commit: value.commit,
-          stored: value.stored,
+          commit,
+          kind,
+          stored,
           roots: value.roots,
           holding: ids(value.holding, "holding lists object ids"),
           holding_total: value.holding_total,
@@ -518,6 +534,8 @@ function parseResult(v: unknown): JobResult {
           broken_total: value.broken_total,
           files_total: value.files_total,
           files_checked: value.files_checked,
+          files_unread: value.files_unread,
+          copies_unread: value.copies_unread,
           copies_total: value.copies_total,
           copies: value.copies.map((c: unknown) =>
             isRecord(c) &&

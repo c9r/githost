@@ -1417,9 +1417,21 @@ export interface CheckResult {
   /** The first missing objects, each with the root it hangs from (`is_root`: the root itself). */
   missing: { id: string; root: string; is_root: boolean }[];
 }
-/** What holds a commit (reaches.rs). The lists are cut to fit a queue message; the totals aren't. */
-export interface ReachesResult {
+/** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
+export type ReachesResult = HoldsResult | NotCommitResult;
+/** The id asked about is a tag's, a tree's or a file's: nothing here says what holds it. */
+export interface NotCommitResult {
   commit: string;
+  kind: "tag" | "tree" | "blob";
+  stored: boolean;
+  /** The commit a tag names. */
+  names: string | null;
+}
+/** The lists are cut to fit a queue message; the totals aren't. */
+export interface HoldsResult {
+  commit: string;
+  /** Null when the engine has no such object: a commit gone for good, or one that never was. */
+  kind: "commit" | null;
   /** Whether a listed pack has it: false once it's gone from storage, not only unreachable. */
   stored: boolean;
   roots: number;
@@ -1432,7 +1444,11 @@ export interface ReachesResult {
   /** Files it brought in, and how many of them were looked for elsewhere (0 unless `files`). */
   files_total: number;
   files_checked: number;
+  /** Its own trees that aren't stored: above 0, it brought in files nobody could look for. */
+  files_unread: number;
   copies_total: number;
+  /** Trees of the other roots that aren't stored: above 0, there may be copies nobody could see. */
+  copies_unread: number;
   /** Each copy's blob id, its path, and one root that holds it there without reaching the commit. */
   copies: { id: string; path: string; root: string }[];
 }
