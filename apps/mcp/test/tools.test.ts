@@ -1579,6 +1579,25 @@ describe("the issue tools", () => {
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
   });
 
+  it("a write naming more people than one text tells says who wasn't told", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const comment = (markdown: string) =>
+      callTool(w, w.accounts.person.token, "comment", {
+        repo: "mona/kiosk",
+        number: 7,
+        markdown,
+      });
+    const crowd = Array.from({ length: 22 }, (_, i) => "@p" + String(i + 1));
+    const r = await comment(crowd.join(" "));
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
+      "Not told: @p21, @p22.",
+    );
+    expect(JSON.stringify((await comment("@mona")).body)).not.toContain(
+      "Not told",
+    );
+  });
+
   it("comment and review_pull_request send whom the text mentions and how they hear it", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     // `@owner/name` may be the owner's team as well as an agent: the Repo asks its Tenant which.

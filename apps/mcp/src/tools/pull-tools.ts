@@ -400,6 +400,7 @@ const openPullRequest: Tool = {
   // The directory batch, the write; a fork's head adds its directory read and its tip.
   bound: 4,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -478,6 +479,7 @@ const updatePullRequest: Tool = {
   // The directory batch, the write; a new base adds its tip.
   bound: 3,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -600,6 +602,7 @@ const reviewPullRequest: Tool = {
   // The directory batch, the review.
   bound: 2,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);

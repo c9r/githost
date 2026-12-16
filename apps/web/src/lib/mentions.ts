@@ -1,6 +1,6 @@
 // Whom the texts of one write mention together, before anyone is looked up: a review is told once for
 // its summary and every line comment in it. Pure, so the tests share it.
-import { candidates } from "@githost/rest/bodies";
+import { candidates, leftOutNotice } from "@githost/rest/bodies";
 
 export interface Named {
   /** People and agents, by login, to find in the directory. */
@@ -19,4 +19,41 @@ export function namedIn(
     logins: [...new Set(found.flatMap((c) => c.logins))],
     teams: [...new Set(found.flatMap((c) => c.teams))],
   };
+}
+
+/** The conversation forms' actions whose text tells whom it names as it's sent (collab-forms.ts). */
+const TELLS: ReadonlySet<string> = new Set([
+  "comment",
+  "close",
+  "close-not-planned",
+  "reopen",
+  "edit",
+  "review",
+  "approve",
+  "reject",
+  "verdict",
+  "line-comment",
+  "reply",
+]);
+
+/** `done`, and after it whom `text` names past what one text tells (bodies.ts leftOutNotice). */
+export function withLeftOut(done: string, full: string, text: string): string {
+  const said = leftOutNotice([text], full);
+  return said === undefined ? done : `${done} ${said}`;
+}
+
+/** withLeftOut for a conversation form: an edited comment, or one held for a review, tells no one. */
+export function formLeftOut(
+  done: string,
+  full: string,
+  form: FormData,
+): string {
+  const action = form.get("action");
+  const body = form.get("body");
+  return typeof body === "string" &&
+    typeof action === "string" &&
+    TELLS.has(action) &&
+    form.get("mode") !== "review"
+    ? withLeftOut(done, full, body)
+    : done;
 }

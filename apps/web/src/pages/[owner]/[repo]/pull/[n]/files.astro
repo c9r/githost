@@ -12,6 +12,7 @@
 // work merged in from the base isn't the pull's own); a closed or merged one's from the base it
 // was opened or merged against. A page draws its patches within the inline budget
 // (lib/diff-budget.ts): a file left out says so, and `?file=<path>` draws it.
+import { formLeftOut } from "../../../../../lib/mentions";
 import Blankslate from "../../../../../components/Blankslate.astro";
 import FileDiff from "../../../../../components/collab/FileDiff.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
@@ -81,7 +82,7 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
     const r = (await pullAction(repoPullWrites(s, { repoId: found.repoId, full: name }, num), form)) ?? (await issueAction(repoIssueWrites(s, { repoId: found.repoId, full: name }, num), form, "pull request"));
-    return Astro.redirect(after(here, r ?? { failed: "Unknown action." }), 303);
+    return Astro.redirect(after(here, r === null ? { failed: "Unknown action." } : { ...r, done: formLeftOut(r.done, name, form) }), 303);
   } catch (e) {
     return Astro.redirect(after(here, { failed: failure(e) }), 303);
   }

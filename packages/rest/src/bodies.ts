@@ -146,6 +146,52 @@ export function candidates(text: string, full: string): Candidates {
   return { numbers: [...numbers], logins, teams, shas };
 }
 
+/** Names a notice lists before it counts the rest. */
+const MAX_NAMED_LEFT = 10;
+
+/**
+ * The names `texts` mention past what one text's mentions take (MAX_MENTIONS, MAX_SLASHED), each
+ * once, as written: no one looks them up, so they aren't told. One another text names is.
+ */
+export function leftOut(
+  texts: readonly (string | undefined)[],
+  full: string,
+): readonly string[] {
+  const told = new Set<string>();
+  const past = new Map<string, string>();
+  for (const text of texts) {
+    if (text === undefined) continue;
+    for (const l of candidates(text, full).logins) told.add(l.toLowerCase());
+    const t = prose(text);
+    for (const [, login] of t.matchAll(MENTION)) {
+      const l = (login ?? "").replace(/[._-]+$/, "");
+      past.set(l.toLowerCase(), l);
+    }
+    for (const [, o, name] of t.matchAll(SLASHED)) {
+      const l = `${o ?? ""}/${(name ?? "").replace(/[._-]+$/, "")}`;
+      past.set(l.toLowerCase(), l);
+    }
+  }
+  return [...past].filter(([key]) => !told.has(key)).map(([, l]) => l);
+}
+
+/** What to say to whoever wrote `texts` when they name more than are told; undefined when all are. */
+export function leftOutNotice(
+  texts: readonly (string | undefined)[],
+  full: string,
+): string | undefined {
+  const names = leftOut(texts, full);
+  if (names.length === 0) return undefined;
+  const more = names.length - MAX_NAMED_LEFT;
+  return (
+    `A text tells the first ${String(MAX_MENTIONS)} people it names and the first ${String(MAX_SLASHED)} agents and teams ` +
+    `written as @owner/name. Not told: ${names
+      .slice(0, MAX_NAMED_LEFT)
+      .map((l) => "@" + l)
+      .join(", ")}${more > 0 ? ` and ${String(more)} more` : ""}.`
+  );
+}
+
 /**
  * A body cut where each ```suggestion block stands (the blocks themselves left out): n blocks give
  * n + 1 segments. Fences are found as web's splitBody finds them, so both count the same blocks;

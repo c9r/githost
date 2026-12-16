@@ -176,6 +176,7 @@ const promote: Tool = {
   // The directory batch, the file read (by path only), the promote.
   bound: 3,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);

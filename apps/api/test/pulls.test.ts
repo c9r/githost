@@ -80,6 +80,14 @@ describe("REST v3 pulls", () => {
         { body: said, mentions: [101], mentionedTeams: ["core"] },
       ]);
     }
+    // Past one text's limit, the write goes ahead and its answer says who wasn't told.
+    const crowd = Array.from({ length: 22 }, (_, i) => "@p" + String(i + 1));
+    const left = await call(w, "POST", PIN + "/issues/1/comments", {
+      auth,
+      body: { body: crowd.join(" ") },
+    });
+    expect(left.status).toBe(201);
+    expect(left.headers.get("x-githost-not-told")).toBe("p21, p22");
     const before = w.sent.length;
     await call(w, "POST", PIN + "/pulls/5/reviews", {
       auth,

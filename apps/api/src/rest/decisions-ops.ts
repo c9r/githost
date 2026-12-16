@@ -13,7 +13,7 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import { json } from "./rest-http.ts";
+import { json, tellingLeftOut } from "./rest-http.ts";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -84,7 +84,13 @@ async function postDecisionAct(
   const deps = await depsOf(call, WRITE_METER);
   if (deps.viewer === undefined) throw unauthenticated();
   const body = await bodyOf(call.request);
-  return json(await Decisions.actOnDecision(deps, owner, name, n, body));
+  const decision = await Decisions.actOnDecision(deps, owner, name, n, body);
+  const answers = body["action"] === "approve" || body["action"] === "feedback";
+  return tellingLeftOut(
+    json(decision),
+    owner + "/" + name,
+    answers ? [body["note"]] : [],
+  );
 }
 
 /** @route GET /api/user/decisions */

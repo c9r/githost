@@ -360,6 +360,7 @@ const openIssue: Tool = {
   // The directory batch, the write.
   bound: 2,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -423,6 +424,7 @@ const updateIssue: Tool = {
   purpose: COLLAB_PURPOSE,
   bound: 2,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -592,6 +594,7 @@ const comment: Tool = {
   // The directory batch, the comment, the thread settled.
   bound: 3,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);

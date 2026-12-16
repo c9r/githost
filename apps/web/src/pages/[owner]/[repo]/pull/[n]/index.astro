@@ -1,4 +1,5 @@
 ---
+import { formLeftOut } from "../../../../../lib/mentions";
 import type { CommitCheckState } from "../../../../../lib/api";
 import { HttpError } from "@githost/lib/http-error";
 import { commitChecks } from "../../../../../lib/ci/read";
@@ -69,7 +70,7 @@ if (Astro.request.method === "POST") {
   try {
     const r = (await pullAction(repoPullWrites(s, place, num), form)) ?? (await issueAction(repoIssueWrites(s, place, num), form, "pull request"));
     if (!r) return Astro.redirect(after(back, { failed: named("Unknown action.") }), 303);
-    return Astro.redirect(after(back, { ...r, done: named(r.done), anchor: back === here ? r.anchor : undefined }), 303);
+    return Astro.redirect(after(back, { ...r, done: formLeftOut(named(r.done), name, form), anchor: back === here ? r.anchor : undefined }), 303);
   } catch (e) {
     return Astro.redirect(after(back, { failed: named(action === "merge" ? mergeFailure(e) : failure(e)) }), 303);
   }
