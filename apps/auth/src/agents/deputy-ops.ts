@@ -22,7 +22,7 @@ import type * as Agents from "./agents.ts";
 interface Deputy {
   readonly id: number;
   readonly login: string;
-  /** Its own grant as it stands at its Account; null: unrestricted. */
+  /** What its own grant covers, read at its Account (AgentsOps.coverOf): never null for an organization's agent. */
   readonly grant: Agents.Grant | null;
 }
 
@@ -30,8 +30,8 @@ interface Deputy {
  * The caller as a deputy of this agent's organization, or undefined when it isn't one: an agent of
  * the same organization, outside this agent's chain, never this agent nor one it's under, whose own
  * grant has agents: write (or no grant) and hasn't ended, and whose person is an owner of the
- * organization now (its Tenant, 1). A person's agents have none: their person owns them all. Its grant is read at its Account (1). Two calls at most, and
- * none for any other caller.
+ * organization now (its Tenant, 1). A person's agents have none: their person owns them all. What
+ * its grant covers is read at its Account (1). Two calls at most, and none for any other caller.
  */
 async function deputyOf(
   access: Account.ContextAccess,
@@ -62,8 +62,9 @@ async function deputyOf(
     !(await AccountOps.orgStandingOf(access, entity.ownerId, person)).owner
   )
     return undefined;
-  const held = await AgentsOps.grantAt(access, principal.id);
-  const { grant } = held;
+  // What its grant covers: an organization's agent with no grant covers only what Repo gives it
+  // (ORG_NO_GRANT), which has no agents: write, so it's no deputy.
+  const { covers: grant } = await AgentsOps.grantAt(access, principal.id);
   if (
     grant !== null &&
     (grant.scopes["agents"] !== "write" ||
@@ -109,10 +110,14 @@ function requireWithin(
   });
 }
 
-/** The agent's own grant as it stands here (null: unrestricted). */
+/**
+ * What the agent's own grant covers as it stands here (AgentsOps.coverOf): an organization's agent
+ * with no grant covers ORG_NO_GRANT, never everything, so a deputy may act on it.
+ */
 function grantHere(context: Account.Context): Agents.Grant | null {
-  return (
-    AgentsSql.selectGrant(context.sql, context.entity.accountId)?.grant ?? null
+  return AgentsOps.coverOf(
+    context,
+    AgentsSql.selectGrant(context.sql, context.entity.accountId)?.grant ?? null,
   );
 }
 

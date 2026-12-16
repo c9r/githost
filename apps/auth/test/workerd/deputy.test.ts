@@ -3,7 +3,7 @@
 // while that one's grant lies within its own. rev-authority's case: A (agents: write, repository 501)
 // and B (repositories 501 and 502, from a person) outside each other's chains. A can't widen B,
 // start or steer B, or retire it; B, without agents: write, does nothing to A; A stops B, recorded
-// with who and why.
+// with who and why. A grant it narrows freely, and widens only within its own.
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
@@ -258,6 +258,92 @@ describe("an organization's agent with agents: write", () => {
     expect(
       (await send(c.id, seal, "POST", "/retire", { reason: null })).status,
     ).toBe(202);
+  });
+
+  it("sets a sibling's grant: narrower freely, wider only within its own", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const b = await ofOrg("b", B_GRANT);
+    const c = await ofOrg("c", C_GRANT);
+    const seal = await sealOf(a);
+    // B holds more than A, and A narrows it all the same.
+    const narrowed = await send(b.id, seal, "PUT", "/grant", {
+      version: 0,
+      grant: { ...B_GRANT, repos: [502] },
+    });
+    expect([narrowed.status, field(narrowed.body, "version")]).toEqual([
+      200, 1,
+    ]);
+    // C's lies within A's: A widens it to all of its own, and no further.
+    const widened = await send(c.id, seal, "PUT", "/grant", {
+      version: 0,
+      grant: A_GRANT,
+    });
+    expect([widened.status, field(widened.body, "version")]).toEqual([200, 1]);
+    const past = await send(c.id, seal, "PUT", "/grant", {
+      version: 1,
+      grant: { ...A_GRANT, repos: [501, 502] },
+    });
+    expect([past.status, field(past.body, "type")]).toEqual([403, "forbidden"]);
+    expect(String(field(past.body, "message"))).toContain("(repos: 502)");
+    // An organization's agent with no grant covers what Repo gives it, without agents: write.
+    const e = await make(
+      ACCOUNTS.org,
+      await principalSeal("person", "session"),
+      "e",
+      { ...C_GRANT, repos: "all" },
+    );
+    const noGrant = await send(
+      e.id,
+      await principalSeal("person", "session"),
+      "PUT",
+      "/grant",
+      { version: 0, grant: null },
+    );
+    expect(noGrant.status).toBe(200);
+    expect(
+      (
+        await send(c.id, await sealOf(e), "PUT", "/grant", {
+          version: 1,
+          grant: C_GRANT,
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it("sets the grant of one it made within its own, never its own grant", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const seal = await sealOf(a);
+    const d = await make(ACCOUNTS.org, seal, "d", C_GRANT);
+    const widened = await send(d.id, seal, "PUT", "/grant", {
+      version: 0,
+      grant: { ...C_GRANT, scopes: { contents: "write" } },
+    });
+    expect([widened.status, field(widened.body, "version")]).toEqual([200, 1]);
+    expect(
+      (
+        await send(d.id, seal, "PUT", "/grant", {
+          version: 1,
+          grant: { ...C_GRANT, repos: [501, 502] },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await send(a.id, seal, "PUT", "/grant", {
+          version: 0,
+          grant: { ...A_GRANT, repos: [501, 502] },
+        })
+      ).status,
+    ).toBe(403);
+    // And D does nothing to the grant of the one above it.
+    expect(
+      (
+        await send(a.id, await sealOf(d), "PUT", "/grant", {
+          version: 0,
+          grant: C_GRANT,
+        })
+      ).status,
+    ).toBe(403);
   });
 
   it("does nothing to an agent above it, nor once its person no longer owns the organization", async () => {
