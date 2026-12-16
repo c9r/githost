@@ -1,7 +1,7 @@
 // Authentication, once per request (design/mcp.md): the 401 and the resource metadata it names,
 // the seal cache, the shed with a fresh random credential each time, and a Domain's grant-stale
 // re-verified once and never more.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { handleMcpRequest } from "../src/service.ts";
 import {
   REVOKED_MESSAGE,
@@ -307,5 +307,35 @@ describe("grant-pending", () => {
     ]).toEqual([200, -32003, "grant-pending", 0]);
     expect(w.authCalls()).toHaveLength(1);
     expect(w.repoCalls()).toHaveLength(2);
+  });
+});
+
+describe("the request's log line", () => {
+  it("names who made it, and its owner, never its credential", async () => {
+    const w = fakeWorld();
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await rpc(w, { token: w.accounts.agent.token, method: "tools/list" });
+    } finally {
+      log.mockRestore();
+    }
+    const requests = lines
+      .filter((l) => l.startsWith("{"))
+      .map((l): unknown => JSON.parse(l));
+    expect(requests).toEqual([
+      expect.objectContaining({
+        front: "mcp",
+        method: "POST",
+        status: 200,
+        rpc: "tools/list",
+        caller: "agent",
+        login: "mona-bot",
+        owner: 101,
+      }),
+    ]);
+    expect(lines.join("\n")).not.toContain(w.accounts.agent.token);
   });
 });

@@ -144,14 +144,28 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   if (who.kind === "refused") throw badCredentials(who.message);
   if (who.kind === "limited") throw limited(who.retryAfter);
   if (who.kind === "over")
-    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+    refuseRate(
+      request,
+      {
+        kind: "account",
+        id: who.principal?.id,
+        login: who.principal?.login,
+        owner: who.principal?.owner,
+      },
+      who.rate,
+    );
   refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
     recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
   if (who.caller.rate !== null)
     recordRate(
       request,
-      { kind: "account", id: who.caller.principal.id },
+      {
+        kind: "account",
+        id: who.caller.principal.id,
+        login: who.caller.principal.login,
+        owner: who.caller.principal.owner,
+      },
       who.caller.rate,
     );
   return {

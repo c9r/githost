@@ -61,6 +61,7 @@ import {
   RateRefused,
   rateOf,
   refusedResponse,
+  requestLine,
   settleRate,
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
@@ -2319,6 +2320,8 @@ async function handleApiRequest(
   // A copy: a response passed on from another Worker has headers that can't be set.
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
+  // Charged as `read`, the request the routes saw.
+  console.log(JSON.stringify(requestLine(read, out.status)));
   return out;
 }
 

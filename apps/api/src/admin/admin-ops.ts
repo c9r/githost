@@ -100,11 +100,25 @@ async function adminCaller(
       retryAfter: who.retryAfter,
     });
   if (who.kind === "over")
-    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+    refuseRate(
+      request,
+      {
+        kind: "account",
+        id: who.principal?.id,
+        login: who.principal?.login,
+        owner: who.principal?.owner,
+      },
+      who.rate,
+    );
   if (who.caller.rate !== null)
     recordRate(
       request,
-      { kind: "account", id: who.caller.principal.id },
+      {
+        kind: "account",
+        id: who.caller.principal.id,
+        login: who.caller.principal.login,
+        owner: who.caller.principal.owner,
+      },
       who.caller.rate,
     );
   const { principal } = who.caller;
