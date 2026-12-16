@@ -122,9 +122,10 @@ is refused and nothing waits. The run's page says why.
 The rest of this page says exactly which part of GitHub Actions githost supports, what it does
 differently, and what it refuses.
 
-Workflows are parsed and run by the CI runner (`crates/runner`), a native Rust service: a
-Container per dispatch in production, a process on loopback in local development. The
-gateway keeps runs, jobs, logs and the API (see [The gateway's side](#the-gateways-side-runs-checks-logs-api), owned by the gateway).
+githost's planner (`crates/workflow`) reads a commit's workflow files and works out their jobs. The
+repository keeps the runs and starts each job when its turn comes, and each job is run by a runner
+(`crates/runner`) in a container of its own. Both are Rust. [The gateway's side](#the-gateways-side-runs-checks-logs-api)
+says what the repository does.
 
 <!-- The section below is the runner's (crates/runner/src/workflow). -->
 
@@ -588,19 +589,11 @@ the `ci` queue; `workflow_dispatch` comes through the API.
 | `merge_group` | the merge queue asks for checks (`checks_requested`) on a group it formed | the group's merge commit / `refs/heads/gh-readonly-queue/<base>/...` |
 | `workflow_dispatch` | `POST …/actions/workflows/<file>/dispatches` | the tip of the `ref` asked for |
 
-The runner reads every workflow file at that commit and runs the ones whose `on:` filters
-match (branches, tags, paths, PR `types`).
-
-It reads them before fetching anything. The gateway's engine reads `.github/workflows` at the
-commit (`GET /internal/ci/workflows/<owner>/<name>/<sha>`, one engine call; at most 100 files,
-512 KiB each, 4 MiB in all). A push of a commit without workflow files starts no runner at
-all: the engine checks each new tip for `.github/workflows/*.yml|*.yaml` as it receives the push,
-and CI dispatches nothing for a tip without them. A commit without workflow files that reaches
-the runner some other way (a merge, a release's tag) costs no git fetch. With
-some, the dispatch fetches no file contents: only the commit (`filter tree:0`), or, when a
-workflow has a `paths` filter, the commit, the one to compare it with and their trees
-(`filter blob:none`). A job's `actions/checkout` fetches the commit's whole tree once per
-dispatch, when the first job asks for it, so a run that never checks out never fetches it.
+githost reads every workflow file at that commit and starts the ones whose `on:` filters match
+(branches, tags, paths, PR `types`). It reads at most 100 files in `.github/workflows`, 512 KiB each
+and 4 MiB in all; past that none of them run, and a failed run says so. No runner is needed for this:
+a commit without workflow files starts nothing, and a job's `actions/checkout` is the first thing
+that fetches the commit.
 
 **Pull requests differ from GitHub here.** GitHub runs `pull_request` workflows on a test-merge
 commit of the head into the base (`refs/pull/<n>/merge`, `GITHUB_SHA` = that merge). githost
@@ -621,9 +614,12 @@ waits for checks that never come. When the group goes (`destroyed`: merged, inva
 dequeued), its runs still going are cancelled. A run's title is the group's merge commit
 subject.
 
-Each event dispatches once, even when the event queue delivers it twice. When no runner is up, the
-dispatch waits: githost retries it with backoff (15 s, doubling, at most 5 min apart) for 6 hours,
-and the run shows it is waiting for a runner; past that the run fails saying no runner took it.
+Each event starts its workflows once, even when it's delivered twice. If the files can't be read just
+then, githost tries again with growing waits for 6 hours, and then shows a failed run that says why.
+
+**A job that can't start yet waits, and its page says what for:** the jobs it needs, its concurrency
+group, a place (an account runs [20 jobs at once](#limits)), or its machine. A job that gets no machine
+within 6 hours fails, saying why.
 
 ### Runs, jobs and checks
 
@@ -631,14 +627,13 @@ and the run shows it is waiting for a runner; past that the run fails saying no 
   name, so `GET …/commits/<sha>/check-runs` shows CI jobs and agents' own check runs together.
   Branch protection requires check names or status contexts.
 - **Re-run** makes a new attempt. Re-running failed jobs runs them and the jobs that need them;
-  the rest keep their results and logs. **Cancel** tells the runner at once, and again in reply to its
-  next report.
-- **Concurrency groups** ([above](#concurrency)) are kept by the repository: the runner evaluates
-  a group and asks for a place when it registers a run (or before it starts a job), then asks
-  again every 2 s while it waits. Nothing fans out when a holder finishes; the waiting runner's
-  next ask takes the place.
-- A run whose runner stops reporting for 10 minutes is ended: its unfinished jobs fail with
-  "Runner stopped reporting", or end `cancelled` if a cancel was pending.
+  the rest keep their results and logs.
+- **Cancel** ends at once the jobs that haven't started. One that's running has 5 minutes for its
+  `always()` steps, as on GitHub, and then its container is stopped.
+- **Concurrency groups** ([above](#concurrency)) are kept by the repository. A run or a job that waits
+  for its group starts when whoever holds it finishes; it has no container while it waits.
+- A job that nothing is heard from for 15 minutes fails with "The runner stopped answering". The
+  run's other jobs go on.
 - **A failed run notifies** (reason `ci_activity`, in `GET /api/v3/notifications`) whoever
   triggered it, even though they are the actor, and for a pull request also its author. The
   thread's subject is the run's check suite: "<workflow> #<n> failed on <branch>" (or `#<PR>`;
@@ -702,8 +697,8 @@ your writers by keeping it out of this repository.
 ### Runs that wait for approval
 
 As GitHub does by default, **a pull request from a fork whose author can't write here waits for
-approval** before anything runs. The runner reads the workflow files and registers the runs, but
-the repository holds them. Each held run is `completed` / `action_required` with one check, "Approval
+approval** before anything runs. githost reads the workflow files and makes the runs, and holds
+them. Each held run is `completed` / `action_required` with one check, "Approval
 required" (`action_required`), so the pull request shows it and required checks stay unmet. No job
 starts and no secrets or token go out.
 
@@ -715,7 +710,7 @@ starts and no secrets or token go out.
   more often than needed.
 - **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
-  run then goes to the runner and runs as its next attempt, with no secrets and a read-only
+  run then runs as its next attempt, with no secrets and a read-only
   `GITHUB_TOKEN`. Its re-runs stay that way. Readers get 403 and outsiders 404; approving it again gets 409 while it
   waits to start, and 403 after.
 - **What counts as a fork**: a pull request whose head is in another repository, as collab's
@@ -741,9 +736,7 @@ A push to `ended/…`, where an agent's unfinished work is saved when it's stopp
 A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
 tags, it starts none for tags, as GitHub does. Every ref still updates.
 
-At most 20 dispatches of one repository are in flight at once: the runner took them, and either
-one of their runs hasn't completed yet or they were taken in the last 10 minutes with no run yet.
-Further runs wait as `queued`, and the run shows `waiting: this repository already has 20
-dispatches in progress`. They start as earlier ones finish. They still fail if they wait 6 hours,
-like a run no runner takes. The operator sets the number with `CI_MAX_INFLIGHT_DISPATCHES`
-([Deploying](../selfhost/deploy.md)); `0` means no limit.
+An account runs at most 20 jobs at once, across all the repositories it pays for. More than that is
+never refused: each waits as `queued`, its page says it's waiting for a place, and it starts as
+another job's container stops. A job waiting for approval, for its group or for the jobs it needs
+holds no place.
