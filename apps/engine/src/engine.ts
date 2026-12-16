@@ -101,6 +101,12 @@ export interface ReceiveHead extends Granted, Sizing {
   hooks: HookSpec | null;
   /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][], n: paths[]}`), for one only. */
   pathGrant: { s: string[][]; n?: string[] } | null;
+  /**
+   * The pack is already in R2 at `key` (push-via-r2.md): the body holds only the commands, and the
+   * engine reads the pack from there, writes only its index, and answers the same when asked again.
+   * Absent: false, the pack follows in the body.
+   */
+  stored?: boolean | undefined;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
