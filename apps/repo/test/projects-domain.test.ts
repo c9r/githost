@@ -556,8 +556,9 @@ describe("its items follow their issues", () => {
           project_id: number;
           item_id: number;
           pending: number;
+          status_name: string | null;
         }>(
-          "SELECT number, project_id, item_id, pending FROM project_items ORDER BY project_id",
+          "SELECT number, project_id, item_id, pending, status_name FROM project_items ORDER BY project_id",
         )
         .toArray(),
     );
@@ -597,12 +598,14 @@ describe("its items follow their issues", () => {
         project_id: p.id,
         item_id: item.itemId,
         pending: 0,
+        status_name: null,
       },
       {
         number: opened.number,
         project_id: gone.id,
         item_id: other.itemId,
         pending: 0,
+        status_name: null,
       },
     ]);
     await ok(call(projectOf(gone.id), owner, "DELETE", "/"));
@@ -668,6 +671,7 @@ describe("its items follow their issues", () => {
         project_id: p.id,
         item_id: item.itemId,
         pending: 0,
+        status_name: "Done",
       },
     ]);
 
@@ -702,11 +706,108 @@ describe("its items follow their issues", () => {
       later.item.values.find((v) => v.fieldId === status?.fieldId),
     ).toEqual({ fieldId: status?.fieldId, kind: "option", optionId: todo?.id });
 
+    // The Status set by hand reached the Repo with the write; its list reads it.
+    const listed = await ok(
+      call<{
+        rows: { projectId: number; itemId: number; status: unknown }[];
+        total: number;
+      }>(
+        repoOf(repo.id),
+        owner,
+        "GET",
+        "/project-items/" + String(opened.number),
+      ),
+    );
+    expect(listed).toEqual({
+      rows: [
+        {
+          projectId: p.id,
+          itemId: item.itemId,
+          status: { optionId: todo?.id, name: "Todo" },
+        },
+      ],
+      total: 1,
+      after: null,
+    });
+
     // Deleting the item ends the membership in the Repo.
     await ok(
       call(projectOf(p.id), owner, "DELETE", "/items/" + String(item.itemId)),
     );
     expect(await members(repo.id)).toEqual([]);
+  });
+
+  it("is a folder's board by its admin's link, which the folder's repository keeps", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Hooks folder");
+    const repo = await makeRepo(OWNER);
+    const linked = await ok(
+      call<Projects.ProjectVal>(projectOf(p.id), owner, "PUT", "/folder", {
+        repoId: repo.id,
+        path: "/projects/hooks/",
+      }),
+    );
+    expect(linked.folder).toBe(String(repo.id) + ":projects/hooks");
+    const folders = () =>
+      runInDurableObject(repoOf(repo.id), (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ project_id: number; path: string }>(
+            "SELECT project_id, path FROM folder_projects",
+          )
+          .toArray(),
+      );
+    expect(await folders()).toEqual([
+      { project_id: p.id, path: "projects/hooks" },
+    ]);
+    expect(
+      (await projectByNumber(reads(env.directory), "p4801", p.number))?.folder,
+    ).toBe(String(repo.id) + ":projects/hooks");
+    // A path that isn't a folder is refused by the repository, and nothing changes.
+    expect(
+      (
+        await call(projectOf(p.id), owner, "PUT", "/folder", {
+          repoId: repo.id,
+          path: "../up",
+        })
+      ).status,
+    ).toBe(400);
+    // Its items' writes ask the folder's repository (the path rule): its admin writes them.
+    await ok(
+      call(projectOf(p.id), owner, "POST", "/drafts", {
+        title: "In the folder",
+      }),
+    );
+    // To another repository's folder: the old one lets go, the new one keeps it.
+    const other = await makeRepo(OWNER);
+    await ok(
+      call(projectOf(p.id), owner, "PUT", "/folder", {
+        repoId: other.id,
+        path: "docs",
+      }),
+    );
+    const foldersAt = (id: number) =>
+      runInDurableObject(repoOf(id), (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ project_id: number; path: string }>(
+            "SELECT project_id, path FROM folder_projects",
+          )
+          .toArray(),
+      );
+    expect(await folders()).toEqual([]);
+    expect(await foldersAt(other.id)).toEqual([
+      { project_id: p.id, path: "docs" },
+    ]);
+    await ok(call(projectOf(p.id), owner, "DELETE", "/folder"));
+    expect(await foldersAt(other.id)).toEqual([]);
+    // A deleted Project lets go of its folder first.
+    await ok(
+      call(projectOf(p.id), owner, "PUT", "/folder", {
+        repoId: repo.id,
+        path: "projects/hooks",
+      }),
+    );
+    await ok(call(projectOf(p.id), owner, "DELETE", "/"));
+    expect(await folders()).toEqual([]);
   });
 
   it("takes the membership routes only from a Project", async () => {

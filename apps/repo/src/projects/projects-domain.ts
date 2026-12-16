@@ -107,6 +107,33 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         number,
         m,
       ),
+    folder: async (repoId, projectId, path) =>
+      ProjectItemsClient.folder(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        path,
+      ),
+    folderWrites: async (repoId, projectId) =>
+      ProjectItemsClient.writes(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+      ),
+    unfolder: async (repoId, projectId) =>
+      ProjectItemsClient.folder(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        null,
+      ),
+    status: async (repoId, number, m) =>
+      ProjectItemsClient.status(
+        await membershipAccess(env, seal),
+        repoId,
+        number,
+        m,
+      ),
     leave: async (repoId, number, projectId) =>
       ProjectItemsClient.leave(
         await membershipAccess(env, seal),
@@ -302,6 +329,15 @@ class ProjectDomain extends DurableObject<Env> {
       case "DELETE /items/:itemId(\\d+)":
         await ProjectsOps.deleteItem(ctx, itemId);
         return noContent();
+      case "PUT /folder":
+        return json(
+          await ProjectsOps.setFolder(
+            ctx,
+            ProjectsParse.parseFolder(await readObject(request)),
+          ),
+        );
+      case "DELETE /folder":
+        return json(await ProjectsOps.setFolder(ctx, null));
       case "PUT /items/facts":
         return json(
           await ProjectsOps.contentChanged(

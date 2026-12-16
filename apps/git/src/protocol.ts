@@ -330,7 +330,9 @@ export function renderFetch(
             // The answer broke before its pack began (a deploy resetting the object that relays it, a
             // dropped connection). Unsaid, git reads the bare end as "bad pack header" or "early EOF".
             const why = error instanceof Error ? error.message : String(error);
-            if (sectioned && max > 0) return cutShort(c, why);
+            // Past the engine's bytes, which opened the packfile section on its sideband, as inside
+            // repo's own section: band 3, git prints why.
+            if ((sectioned || engined) && max > 0) return cutShort(c, why);
             if (sectioned || engined || error instanceof MalformedAnswer)
               throw error;
             c.enqueue(
@@ -342,7 +344,7 @@ export function renderFetch(
           }
           if (line === null) {
             // Inside the packfile section with no pack yet: the answer ended early, which no error said.
-            if (sectioned && max > 0)
+            if ((sectioned || engined) && max > 0)
               return cutShort(c, "it ended before the pack");
             return c.close();
           }

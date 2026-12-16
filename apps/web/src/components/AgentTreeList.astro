@@ -7,9 +7,8 @@
  * @example <AgentTreeList nodes={page.roots} owner="ada" />
  */
 import StateLabel from "./StateLabel.astro";
-import { accountPath, agentShown, issuePath, sessionPath, sessionsPath } from "../lib/format";
-import { issueFilePath } from "../lib/record";
-import { goalWords } from "../lib/sessions";
+import { accountPath, agentShown, sessionPath, sessionsPath } from "../lib/format";
+import { goalHref, goalWords } from "../lib/sessions";
 import type { TreeNode } from "../lib/account/tree";
 
 interface Props {
@@ -44,7 +43,7 @@ const { nodes, owner, top = false, more = 0 } = Astro.props;
             <span class="tree-quiet">not running</span>
           )}
           {n.on !== null && (
-            <span class="tree-on">on <a href={"number" in n.on ? issuePath(n.on.repo, n.on.number) : issueFilePath(n.on.repo, n.on.path)}>{goalWords(n.on)}</a></span>
+            <span class="tree-on">on {goalHref(n.on) !== null ? <a href={goalHref(n.on)!}>{goalWords(n.on)}</a> : <q>{goalWords(n.on)}</q>}</span>
           )}
           {notShown > 0 && n.below.length === 0 && (
             <a class="tree-quiet tree-below" href={`/agents/tree?${new URLSearchParams({ under: n.login })}`}>started {notShown}</a>

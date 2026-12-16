@@ -661,7 +661,8 @@ function reposOf(
   goal: Session.Goal | null,
   origin: string,
 ): RunnerQueue.JobSpec["repos"] {
-  const repos = named ?? (goal === null ? [] : [goal.repo]);
+  const repo = goal === null ? undefined : Session.goalRepo(goal);
+  const repos = named ?? (repo === undefined ? [] : [repo]);
   return repos.length === 0
     ? undefined
     : repos.map((r) => ({
@@ -679,10 +680,10 @@ function reposOf(
  */
 async function keptDays(
   access: Account.ContextAccess,
-  goal: Session.Goal,
+  goalRepo: string,
 ): Promise<number | null> {
   const { context } = access;
-  const [owner = "", name = ""] = goal.repo.split("/");
+  const [owner = "", name = ""] = goalRepo.split("/");
   const repo = await repoByName(reads(context.env.directory), owner, name);
   if (repo === undefined || repo.ownerId !== refreshAgent(context).ownerId)
     return null;
@@ -706,7 +707,7 @@ async function keptDays(
       status: 503,
       type: "unavailable",
       message:
-        goal.repo +
+        goalRepo +
         " didn't say how its transcripts are kept, so nothing was started: try again",
     });
   }
@@ -715,7 +716,7 @@ async function keptDays(
       status: 422,
       type: "bad-config",
       message:
-        goal.repo +
+        goalRepo +
         "'s .githost/config doesn't parse, so it can't say whether to keep a transcript, and nothing was started: " +
         kept.error,
     });
@@ -922,7 +923,10 @@ async function startAs(
   now: number,
 ): Promise<Session.View> {
   const { context } = access;
-  const asked = body.goal === null ? null : await keptDays(access, body.goal);
+  // Words alone name no repository: nothing says its transcripts are off.
+  const goalRepo = body.goal === null ? undefined : Session.goalRepo(body.goal);
+  const asked =
+    goalRepo === undefined ? null : await keptDays(access, goalRepo);
   // The role asked, else the one the renewed or resumed session has, read again as its program has
   // it now: a resumed conversation still needs its instructions after its next compaction.
   const self = context.entity.accountId;
