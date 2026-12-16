@@ -987,13 +987,16 @@ const UNSEEN = 4;
 /** Helpers let go before anything at all has been priced. */
 const UNPRICED_HELPERS = 3;
 
+/** Dollars to the millionth, as githost counts them. */
+const micros = (n: number): number => Math.round(n * 1e6) / 1e6;
+
 const dollars = (n: number): string => "$" + Math.max(0, n).toFixed(2);
 
 /** What a refused request answers in the model's place. */
 export const UNKNOWN =
   "githost hasn't said what this agent may still spend, so nothing was sent to the model. The session and its files stay as they are. It goes on once githost answers.";
 export const SPENT =
-  "This agent's budget is spent, so nothing more was sent to the model. The session and its files stay as they are, and it goes on from here when its budget is raised.";
+  "This agent's budget is spent, or what's left wouldn't cover another step, so nothing more was sent to the model. The session and its files stay as they are, and it goes on from here when its budget is raised.";
 export const HELPER_STOPPED =
   "Stopped before finishing: the agent's budget is nearly spent, and what's left is kept for the main conversation to save its work. Whatever was already written to files is still there.";
 
@@ -1010,7 +1013,8 @@ export function renderLow(b: Budget, left: number): string {
  * Keeps a session inside its budget while a turn runs. Every model request asks first, helpers'
  * and workflows' too, and one that may not go is answered here, so it costs nothing.
  *
- * - The main conversation goes while there's anything left. A request is let go or not on what
+ * - The main conversation goes while what's left covers one more request at the dearest it has
+ *   made, so it stops just under the number rather than over it. A request is let go or not on what
  *   githost last said, less what's been used since.
  * - A helper goes only while what's left covers it, every helper's request still out, and what's
  *   kept for the main conversation to save its work. So a crowd that starts together can't all get
@@ -1021,7 +1025,7 @@ export function renderLow(b: Budget, left: number): string {
  * plugin goes on: githost never had its budget to keep.
  *
  * A request's cost isn't known until it's answered. It's guessed at the dearest seen so far in its
- * kind of loop, so the number can be passed by how far the last requests outran that guess.
+ * kind of loop, so the number can be passed only by how far the last request outran that guess.
  */
 export class Purse {
   /** As githost last said: undefined before it has, null for no budget. */
@@ -1085,8 +1089,7 @@ export class Purse {
    * a dollar, as githost counts: what rounding leaves over isn't money to spend.
    */
   private left(b: Budget): number {
-    const left = b.headroom - this.unreported();
-    return Math.round(left * 1e6) / 1e6;
+    return micros(b.headroom - this.unreported());
   }
 
   /** Dollars used and not yet counted by githost. */
@@ -1150,7 +1153,9 @@ export class Purse {
       const kept = this.kept(b);
       if (left > kept) this.said = false;
       if (!helper) {
-        if (left <= 0) return SPENT;
+        // Not one that would likely pass the number: a request's cost is known only once it's
+        // answered, so stopping at nothing left would go over by up to one (7% of a $0.40 budget).
+        if (left <= 0 || left < micros(this.guess("main"))) return SPENT;
         if (left <= kept && !this.said) {
           this.said = true;
           this.say(renderLow(b, left));
@@ -1626,7 +1631,17 @@ export function register(on: On): void {
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
       // Then, in the background, what an earlier session couldn't report.
-      void resend($.store, reporter($), c.session?.id).catch(() => 0);
+      // Claude Code loads a hooks module only where $ is spelled $.noun.event(...) at each call:
+      // the store's calls are made here, never `$.store` handed on.
+      void resend(
+        {
+          get: (key) => $.store.get(key),
+          keys: () => $.store.keys(),
+          delete: (key) => $.store.delete(key),
+        },
+        reporter($),
+        c.session?.id,
+      ).catch(() => 0);
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
         if (purse?.waiting === true)

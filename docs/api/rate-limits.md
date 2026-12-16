@@ -17,6 +17,7 @@ Every authenticated request is rate limited as GitHub's API is, with GitHub's he
 | `core`                                                    | a job's `GITHUB_TOKEN` (calls from workflow steps; [CI and workflows](../using/ci.md))                                                                                        | 1,000 an hour, per job      |
 | `graphql`                                                 | the same, counted apart                                                                                                                                                       | 1,000 points, per job       |
 | `core`                                                    | anonymous, per IP                                                                                                                                                             | 60 a minute (see below)     |
+| `core` and `graphql`, each                                | an owner's agents, all of them together, beside each agent's own limit (our addition, below). The owner's own requests don't count.                                         | 100,000 an hour             |
 | secondary                                                 | a user or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
 
 The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted.
@@ -41,7 +42,8 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 - Primary: `403` with GitHub's message, `X-RateLimit-Remaining: 0` and `Retry-After` (seconds to the reset):
   - `{"message": "API rate limit exceeded for user ID 123. If you reach out to GitHub Support for help, please include the request ID.", "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api", "status": "403"}`;
   - "…for this job's GITHUB_TOKEN." for a job token;
-  - "…for your IP address. …" for anonymous callers.
+  - "…for your IP address. …" for anonymous callers;
+  - "API rate limit exceeded for the owner of user ID 123: this hour's requests by all of its owner's agents, which share one bucket, have used it. The agent's own limit still has room. A site administrator can raise the owner's limit." when an agent's owner's shared bucket is spent. The headers then give the shared bucket's numbers, with `X-RateLimit-Remaining: 0`, and `Retry-After` runs to its reset.
 - Secondary: `429` with `Retry-After` (seconds until the oldest write in the window leaves it) and GitHub's message: `"You have exceeded a secondary rate limit. Please wait a few minutes before you try again. …"`, `documentation_url` …`#about-secondary-rate-limits`. GitHub's documentation says a secondary limit answers 403 or 429; we always answer 429, which tells the two refusals apart by status as well as by message.
 
 **`GET /api/v3/rate_limit`.** Free, and answered even when nothing remains. Returns GitHub's shape for the caller's account:
@@ -52,6 +54,13 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 - `PATCH /api/v3/user/agents/:login` with `{"rate_limit": {"core": 1000, "graphql": 500}}` (either field, or `null` for the defaults) returns `{"login", "rate_limit"}`, both fields there and `null` where the default holds. Any other field is refused (422).
 - The org form is `PATCH /api/v3/orgs/:org/agents/:login`, for the org's owners only.
 - Caps can't exceed the defaults (422) and need a full-access credential, as other agent management does.
+
+**An owner's shared bucket** (our addition). Each agent has its own 5,000 an hour, and an owner may have hundreds of agents, so without more an owner could multiply its allowance by making agents. All of an owner's agents, including agents made by its agents, also draw on one bucket of the owner's, 100,000 requests an hour for `core` and as many points for `graphql`. A request must fit both. The secondary limit stays each agent's own.
+
+- An agent doesn't ask its owner on every request. It takes a block of 200 from the owner's bucket and spends it itself, asking again when it's spent. A block that the owner's bucket can only partly fill is the rest of it.
+- Once the owner's bucket is spent, an agent finishes the block it holds, and then each of the owner's agents is refused until the owner's hour resets. One that was refused asks again after a minute at the soonest.
+- If the owner's Account can't be asked, the request is served on the agent's own limit, which still bounds it.
+- The 100,000 is one of the [limits on what one account makes](../using/limits.md), named `requests`, and a site administrator raises it for one owner there. The busiest hour measured on githost.ai, with about 55 of one owner's agents at work, came to about 2,200 requests from everyone together, about 2% of it.
 
 **A site administrator's caps** (our addition, GitHub Enterprise's `/admin` prefix).
 
@@ -67,6 +76,7 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 **Cost in subrequests.** The counting is part of a call each request makes anyway:
 
 - for a user or agent, the Account DO's `verify()`, or, when the API already holds that credential's verified seal (for up to a minute), the Account's `POST /rate/charge` in its place;
+- for an agent, once per block of 200 (above), one call from its Account to its owner's, and at most two when a block runs out at once;
 - for a job token, the Repo DO's `policy()`;
 - for an anonymous caller, the binding: 1 call where there were none;
 - for a signed-out page, the binding, in place of the signed-in shell's two calls.

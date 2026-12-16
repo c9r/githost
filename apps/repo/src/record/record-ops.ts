@@ -1699,7 +1699,7 @@ function applyIssues(
   // A rebuild the engine cut short leaves files out that still exist: their history stays.
   if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
     RecordSql.pruneHistory(sql);
-  RecordSql.clearNoted(sql, "all");
+  // swapNext settled the noted files the rebuild read; those githost wrote since stay noted.
   // Nothing was compared, so what the pushes since the last index did to issues raised no event.
   const from = RecordSql.metaGet(sql, "issues_from");
   if (from !== undefined && from !== i.built_from)
@@ -2522,6 +2522,8 @@ function board(
   writes: RecordBoard.Writes | null = null,
   /** Whether they may push a path on the default branch. */
   pushes: ((path: string) => boolean) | null = null,
+  /** One column's cards from an offset (an agent paging it), instead of every column's first page. */
+  page: RecordBoard.Page | null = null,
 ): Record_.Board {
   const { sql } = access.context;
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
@@ -2539,6 +2541,7 @@ function board(
     view,
     writes,
     pushes,
+    page,
   );
   // Pending while the index is behind the default branch's tip too, not only while it rebuilds: a
   // page drawn straight after a commit (a card moved) shows what that commit wrote until the index

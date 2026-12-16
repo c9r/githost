@@ -395,10 +395,15 @@ describe("rate limits", () => {
     ).toEqual(["/rate/charge", "/service/credentials/verify"]);
   });
 
-  it("refuses past the primary limit 403 and the secondary 429, in GitHub's words", async () => {
+  it("refuses past the primary limit 403, the owner's shared one 403 and the secondary 429, in GitHub's words", async () => {
     for (const [refused, status, message] of [
       ["primary", 403, /^API rate limit exceeded for user ID \d+\./],
       ["secondary", 429, /^You have exceeded a secondary rate limit\./],
+      [
+        "owner",
+        403,
+        /^API rate limit exceeded for the owner of user ID \d+: .*share one bucket.*A site administrator can raise/,
+      ],
     ] as const) {
       const w = fakeWorld({ rateRefused: refused });
       const auth = "Bearer " + w.accounts.person.token;
@@ -412,7 +417,7 @@ describe("rate limits", () => {
       );
       expect(field(r.body, "status")).toBe(String(status));
       expect(r.headers.get("retry-after")).toBe("30");
-      if (refused === "primary")
+      if (refused !== "secondary")
         expect(r.headers.get("x-ratelimit-remaining")).toBe("0");
       expect(w.sent.slice(before).some((s) => s.to === "repo")).toBe(false);
     }
@@ -1026,6 +1031,7 @@ describe("what the caller's credential may do", () => {
   const PIN = "/api/v3/repos/acceptance/pin";
   const told = (h: Headers) => ({
     scopes: h.get("x-oauth-scopes"),
+    asked: h.get("x-accepted-oauth-scopes"),
     permissions: h.get("x-githost-token-permissions"),
     accepted: h.get("x-accepted-github-permissions"),
   });
@@ -1037,27 +1043,32 @@ describe("what the caller's credential may do", () => {
     expect(await as(w.accounts.person.token)).toEqual({
       scopes:
         "admin:org, admin:repo_hook, delete_repo, notifications, repo, user, workflow",
+      asked: "",
       permissions: null,
       accepted: null,
     });
     expect(await as(w.accounts.narrow.token)).toEqual({
       scopes: null,
+      asked: null,
       permissions: "issues=write,metadata=read",
       accepted: null,
     });
     expect(await as(w.accounts.manager.token)).toEqual({
       scopes: null,
+      asked: null,
       permissions: "issues=write,metadata=read,agents=write",
       accepted: null,
     });
     expect(await as(w.accounts.agent.token)).toEqual({
       scopes: null,
+      asked: null,
       permissions: null,
       accepted: null,
     });
     // A stranger is told nothing of a credential.
     expect(told((await call(w, "GET", PIN)).headers)).toEqual({
       scopes: null,
+      asked: null,
       permissions: null,
       accepted: null,
     });
@@ -1072,6 +1083,7 @@ describe("what the caller's credential may do", () => {
     expect(r.status).toBe(403);
     expect(told(r.headers)).toEqual({
       scopes: null,
+      asked: null,
       permissions: "issues=write,metadata=read",
       accepted: "administration=write",
     });

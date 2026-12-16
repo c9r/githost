@@ -1387,6 +1387,30 @@ void describe("server rendering", () => {
     );
     // The job's stored log, step by step; a long one says where the page stops reading it.
     const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
+    // A writer re-runs one job of a finished run (and the jobs that need it), back on the run's page.
+    assert.match(job, /Re-run this job/);
+    const postJob = (jobId: number) =>
+      fetch(`${base}/acceptance/atlas/actions/jobs/${String(jobId)}`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `githost_session=${SESSION}`,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "action=rerun&run=11",
+      });
+    const again = await postJob(22);
+    assert.equal(again.status, 303);
+    assert.match(
+      again.headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/actions\/runs\/11\?done=Re-running\+this\+job/,
+    );
+    // repo's refusal is the flash, on the job's own page.
+    assert.match(
+      (await postJob(24)).headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/actions\/jobs\/24\?failed=the\+run\+is\+still\+going/,
+    );
     assert.match(job, /Run tests/);
     assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
     assert.match(job, /Process completed with exit code 101/);
@@ -4233,7 +4257,7 @@ void describe("server rendering", () => {
     assert.match(notes, /Change visibility/);
     assert.match(
       notes,
-      /For 90 days it can be restored and its name stays taken; after that it.{1,6}s gone for good\./,
+      /For 90 days it can be restored, its name stays taken and it still counts toward storage; after that it.{1,6}s gone for good, or sooner from there\./,
     );
     assert.match(
       where(await post("/ada/notes/settings", { action: "visibility" })),
@@ -4255,7 +4279,7 @@ void describe("server rendering", () => {
           verify: "ada/notes",
         }),
       ),
-      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored from Settings › Repositories, and its name stays taken\./,
+      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored from Settings › Repositories, its name stays taken, and it counts toward storage until it's gone for good\./,
     );
   });
 
@@ -4314,6 +4338,53 @@ void describe("server rendering", () => {
     assert.match(
       await get("/orgs/acceptance/settings"),
       /href="\/orgs\/acceptance\/settings\/repositories"/,
+    );
+    // Delete for good: offered beside Restore…, behind a confirmation that asks for the name typed.
+    assert.match(mine, /Delete for good…/);
+    const asking = await get("/settings/repositories?confirm=purge&id=11");
+    assert.match(asking, /Delete ada\/old-notes for good\?/);
+    assert.match(asking, /Its storage stops counting/);
+    assert.match(
+      asking,
+      /To confirm, type <strong class="mono"[^>]*>ada\/old-notes<\/strong>/,
+    );
+    const purge = (verify: string) =>
+      post("/settings/repositories", {
+        action: "purge",
+        id: "11",
+        name: "old-notes",
+        verify,
+      });
+    const typo = where(await purge("ada/old-note"));
+    assert.equal(
+      typo,
+      "/settings/repositories?confirm=purge&id=11&typed=ada/old-note#purge",
+    );
+    assert.match(
+      await get(
+        "/settings/repositories?confirm=purge&id=11&typed=ada%2Fold-note",
+      ),
+      /value="ada\/old-note" aria-invalid="true" aria-describedby="purge-wrong"[\s\S]*id="purge-wrong"[^>]*>That isn.t its name\./,
+    );
+    assert.equal(
+      where(await purge("ada/old-notes")),
+      "/settings/repositories?purged=ada/old-notes",
+    );
+    assert.match(
+      await get("/settings/repositories?purged=ada%2Fold-notes"),
+      /Deleted for good\.[\s\S]*ada\/old-notes is gone\. Its storage no longer counts/,
+    );
+    // An organization's administrator who isn't its owner is told who may.
+    assert.match(
+      where(
+        await post("/orgs/acceptance/settings/repositories", {
+          action: "purge",
+          id: "12",
+          name: "retired",
+          verify: "acceptance/retired",
+        }),
+      ),
+      /failed=Only acceptance's owners can delete its repositories for good\./,
     );
   });
 

@@ -430,7 +430,6 @@ function clearNext(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_files_next");
 }
 
-/** A rebuild's last page: the staged files replace the live ones. */
 /** The issue files among `paths` on the default branch, with what their last change touched. One read. */
 function selectIssueChanges(
   sql: SqlStorage,
@@ -456,14 +455,27 @@ function selectDecisionFronts(
     .toArray();
 }
 
+/**
+ * A rebuild's last page: the staged files replace the live ones, except where githost wrote a file
+ * (record_noted) after the tips the rebuild read: there the live row (or its absence, for a file it
+ * deleted) is newer, and stays noted for the next pass to read. A noted file the rebuild read as it
+ * is live (the same blob, or absent both) is settled, and no longer noted.
+ */
 function swapNext(sql: SqlStorage): void {
-  sql.exec("DELETE FROM record_files");
+  sql.exec(
+    "DELETE FROM record_noted WHERE path IN (SELECT n.path FROM record_noted n " +
+      "LEFT JOIN record_files f ON f.path = n.path LEFT JOIN record_files_next x ON x.path = n.path " +
+      "WHERE f.oid IS x.oid)",
+  );
+  sql.exec(
+    "DELETE FROM record_files WHERE path NOT IN (SELECT path FROM record_noted)",
+  );
   sql.exec(
     "INSERT INTO record_files (" +
       FILE_COLUMNS +
       ") SELECT " +
       FILE_COLUMNS +
-      " FROM record_files_next",
+      " FROM record_files_next WHERE path NOT IN (SELECT path FROM record_noted)",
   );
   sql.exec("DELETE FROM record_files_next");
 }

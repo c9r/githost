@@ -3,7 +3,7 @@
 // - `GET /api/v3/admin/accounts/:login/caps` → {account, caps, changes}: each cap's `limit` in force,
 //   its `default`, and the change that set it; the latest changes, newest first.
 // - `PUT /api/v3/admin/accounts/:login/caps {organizations?, agents?, tokens?, runners?,
-//   repositories?, reason?}`: each a whole number up to its ceiling, or null for the default. Only
+//   repositories?, requests?, reason?}`: each a whole number up to its ceiling, or null for the default. Only
 //   in a web session the administrator signed in to (auth refuses a token, 403 sign-in-required);
 //   each change is kept with who made it. Answers as GET.
 // 404 for anyone not a site administrator, as the plan routes answer.
@@ -20,6 +20,7 @@ const NAMES: readonly Caps.Name[] = [
   "tokens",
   "runners",
   "repositories",
+  "requests",
 ];
 
 const isName = (v: string): v is Caps.Name =>
@@ -52,6 +53,7 @@ function viewShape(login: string, view: Caps.View) {
       tokens: entry(view.caps.tokens),
       runners: entry(view.caps.runners),
       repositories: entry(view.caps.repositories),
+      requests: entry(view.caps.requests),
     },
     changes: view.changes.map(changeShape),
   };

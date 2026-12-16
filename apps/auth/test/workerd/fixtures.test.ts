@@ -40,6 +40,7 @@ const PORTED = new Set([
   "PUT /site-admin",
   "GET /whoami",
   "POST /rate/late",
+  "POST /rate/lease",
   "GET /rate",
   "PUT /rate",
   "GET /caps",

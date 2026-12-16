@@ -337,12 +337,20 @@ async function requireMayRun(
   throw notFound();
 }
 
-/** Who may read its sessions: the agent itself, its person owner or its chain (still a member, 1). 404 otherwise. */
+/**
+ * Who may read its sessions: the agent itself, its person owner, its chain (still a member, 1), or an
+ * owner of its organization (1), as may read its budget. 404 otherwise.
+ */
 async function requireReader(access: Account.ContextAccess): Promise<void> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw notFound();
   if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
-  if (await AccountOps.isChainMember(access, chainOf(context))) return;
+  // Its chain, or else an owner of its organization, who may start, stop and fund it (1 either way).
+  const chain = chainOf(context);
+  const principal = AccountOps.principalOf(access);
+  if (principal !== undefined && chain.includes(principal.id)) {
+    if (await AccountOps.isChainMember(access, chain)) return;
+  } else if (await AccountOps.isOrgOwner(access)) return;
   throw notFound();
 }
 
@@ -1147,6 +1155,15 @@ function requireUnspent(
 ): void {
   if (spentAt === null) return;
   if (budgetId !== agent.accountId)
+    throw new HttpError({
+      status: 422,
+      type: "budget",
+      message:
+        agent.login +
+        " has no budget of its own, and the budget above it that it spends from is spent: fund that one, or give " +
+        agent.login +
+        " a budget of its own",
+    });
   throw new HttpError({
     status: 422,
     type: "budget",
@@ -1673,6 +1690,7 @@ function lineDelivery(
 async function wakeSession(access: Account.ContextAccess): Promise<void> {
   const by = await requireMayRun(access);
   const { context } = access;
+  const budget = await BudgetSpendOps.standing(context, access.rid);
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined || live.state === "starting") throw noSession();
@@ -1913,6 +1931,8 @@ async function sessionToken(
  * GET /session/ends: whether the agent should still be running, for a runner of its owner's. The
  * engine asks of a container's agent each minute and ends the container itself, since nothing inside
  * one can be relied on to stop. Its own rows: a revoke reaches each agent below at its own object.
+ * Also auth's own, for its owner (`budget`), which asks before every call a container makes to Claude.
+ * Spent: its own budget, or the one above it that it spends from.
  */
 async function endsOf(access: Account.ContextAccess): Promise<Session.Ends> {
   const { context } = access;
@@ -1943,13 +1963,16 @@ function endedOf(
 ): Pick<Session.Ends, "revokedAt" | "retiredAt" | "stoppedAt"> {
   const { caller, context } = access;
   const agent = context.entity;
-  if (
-    caller.kind !== "claims" ||
-    caller.opened.claims.kind !== "runner" ||
-    agent.type !== "Bot" ||
-    caller.opened.claims.owner !== agent.ownerId
-  )
-    throw notFound();
+  if (agent.type !== "Bot" || caller.kind !== "claims") throw notFound();
+  const { claims } = caller.opened;
+  const runner = claims.kind === "runner" && claims.owner === agent.ownerId;
+  const auth =
+    caller.opened.iss === "auth" &&
+    claims.kind === "service" &&
+    claims.purpose === "budget" &&
+    claims.acting.kind === "for" &&
+    claims.acting.id === agent.ownerId;
+  if (!runner && !auth) throw notFound();
   return {
     revokedAt: agent.revokedAt,
     retiredAt: agent.retiredAt,

@@ -448,6 +448,15 @@ whether the session is now `working` or `idle`. githost prices them at Anthropic
 counts them against the agent's [budget](#budgets). They're the harness's own count, which githost
 can't check.
 
+**In githost's containers, githost counts.** An agent running in a container githost runs is counted
+from Claude's own answers, as each passes githost on its way back to the container, streamed or not.
+Its plugin still reports, and its reports say only what the session is doing (`activity`), because the
+agent's own code can change what its plugin says and can't change Claude's answer. Missing from that
+count: what tokens don't say (web searches, fast mode, a long prompt's higher price), and an answer of
+more than 8 MiB that isn't streamed. An answer cut off on its way was still written, so it's counted
+all the same: a stream at what its text comes to (a token for every three characters), a whole one that
+can't be read at all at the most it could have written (its `max_tokens`).
+
 A session reports for itself, and late for one of its agent's sessions that has ended, while githost
 still keeps that session: what an earlier session used and couldn't report before it ended. A
 session's token never reports for another session that's still going. Each turn counts once, under
@@ -511,12 +520,23 @@ or narrow its grant.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
   request asks first, subagents' and workflows' too. Near the end, subagents stop and the session is
   told to save its work with what's left. Then nothing more is sent: the session and its files stay,
-  and it goes on once it's funded. It stops close to the number, not exactly on it, because a
-  request's cost isn't known until it ends. The turn that used the budget up tells the agent's
+  and it goes on once it's funded. A request's cost isn't known until it ends, so it stops
+  just under the number: before a request that would likely pass it, judged by the dearest it has
+  made. A request dearer than any before it can still pass it, by the difference. The turn that used the budget up tells the agent's
   creator: a delivery with reason `budget`, which wakes an asleep supervisor.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
+  An agent spending from a budget above isn't started or woken while that one is spent: the 422 says to
+  fund it, or give the agent a budget of its own. A repository's mod starts only an agent with a
+  budget, its own or one above it.
+- **Raised, and the team goes on.** When a spent budget is raised, every agent below that it stopped
+  hears so (a delivery saying what's left between them), which wakes it. Nobody has to find which
+  agents to start again.
+- **Checked outside githost's own containers too.** Before each call an agent in one of githost's
+  containers makes to Claude, githost reads its budget: once it's spent, its own or the one above it
+  spends from, the call isn't made, and Claude Code hears why. One stopping or retiring is let finish
+  keeping its work. What it spends is still counted from its plugin's reports.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
   reached, a session a runner started keeps its own count from what githost last said, and waits if

@@ -423,6 +423,19 @@ const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
     call: (sent) =>
       CALLS["PUT /rate"](RatelimitF.anOwnerCanTSetTheSecondaryLimit, sent),
   },
+  anAgentLeasesFromItsOwnerSSharedBucket: {
+    f: RatelimitF.anAgentLeasesFromItsOwnerSSharedBucket,
+    call: (sent) =>
+      CALLS["POST /rate/lease"](
+        RatelimitF.anAgentLeasesFromItsOwnerSSharedBucket,
+        sent,
+      ),
+  },
+  aStrangerCanTLeaseFromIt: {
+    f: RatelimitF.aStrangerCanTLeaseFromIt,
+    call: (sent) =>
+      CALLS["POST /rate/lease"](RatelimitF.aStrangerCanTLeaseFromIt, sent),
+  },
   aFrontResolvesOwnerNameAtTheOwner: {
     f: RatelimitF.aFrontResolvesOwnerNameAtTheOwner,
     call: (sent) =>
@@ -857,6 +870,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   belowAsk: {
     f: SessionF.belowAsk,
     call: (sent) => CALLS["POST /budget/below/ask"](SessionF.belowAsk, sent),
+  },
+  above: {
+    f: SessionF.above,
+    call: (sent) => CALLS["POST /budget/above"](SessionF.above, sent),
   },
   sessionById: {
     f: SessionF.sessionById,

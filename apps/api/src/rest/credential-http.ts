@@ -4,6 +4,8 @@
 //   full-access token) reaches whatever the person does, so it names every classic scope githost
 //   has an equivalent of. gh reads it to say what's missing. A fine-grained token has none, as on
 //   GitHub; nor has an agent, whose grant its home Tenant holds, out of this request's sight.
+//   Beside it, `X-Accepted-OAuth-Scopes`, empty: GitHub sends both together (its /user answers an
+//   empty one), and no githost route asks a full credential for a scope.
 // - `X-Githost-Token-Permissions`, ours: a fine-grained token's permissions, in the syntax of
 //   GitHub's `X-Accepted-GitHub-Permissions` (`contents=write,issues=read`), so a refusal's header
 //   and this one compare directly. GitHub tells a fine-grained token nothing about itself.
@@ -50,8 +52,10 @@ function credentialHeaders(principal: Principal): Record<string, string> {
   if (principal.token !== null) {
     const value = acceptedPermissions([permissionsOfToken(principal.token)]);
     if (value !== undefined) out["X-Githost-Token-Permissions"] = value;
-  } else if (principal.kind === "user")
+  } else if (principal.kind === "user") {
     out["X-OAuth-Scopes"] = FULL_SCOPES.join(", ");
+    out["X-Accepted-OAuth-Scopes"] = "";
+  }
   const credential = principal.credential;
   if (credential.kind === "token" && credential.expiresAt !== null)
     out["GitHub-Authentication-Token-Expiration"] = expirationOf(

@@ -559,7 +559,10 @@ interface Description {
 interface Column {
   readonly value: string | null;
   readonly count: number;
-  /** The first PAGE_CARDS cards, by rank as a number (lower first), then path. */
+  /**
+   * The first PAGE_CARDS cards: ranked ones by rank as a number (lower first), then path; then the
+   * rest, newest added first (record-board BOARD_CARDS).
+   */
   readonly cards: readonly Card[];
   /** A state set that the schema doesn't list. */
   readonly unlisted: boolean;

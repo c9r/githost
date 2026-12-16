@@ -7,6 +7,7 @@
 import { CLAIMS_MS } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { openBox } from "@githost/lib/sealed-box";
+import type * as ClaudeUsage from "./claude-usage.ts";
 
 /** Whose container it is. From repo's seal and row at boot, never from anything the container says. */
 interface AgentOf {
@@ -90,6 +91,34 @@ async function callAs(
       redirect: "manual",
     }),
   );
+}
+
+/**
+ * What one call to Claude used, as Claude's answer said, told to the agent's record: the agent's
+ * spend (claude-usage.ts). One call. Throws when githost doesn't take it.
+ */
+async function used(
+  githost: AgentGithost,
+  of: AgentOf,
+  call: string,
+  at: number,
+  usage: ClaudeUsage.Used,
+): Promise<void> {
+  const response = await callAs(
+    githost,
+    of,
+    "POST",
+    "/api/runner/claude/used",
+    {
+      agent: of.agentId,
+      call,
+      at,
+      usage,
+    },
+  );
+  await response.body?.cancel();
+  if (!response.ok)
+    throw new Error("githost answered " + String(response.status));
 }
 
 /** What a key's box is bound to: as auth's claude.ts boxContext. */
@@ -228,4 +257,4 @@ async function keyRefused(
 }
 
 export type { AgentGithost as Githost, AgentOf as Of, AgentSpend as Spend };
-export { boxContext, callAs, claimOf, keyRefused, spendOf };
+export { boxContext, callAs, claimOf, keyRefused, spendOf, used };

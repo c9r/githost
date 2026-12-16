@@ -1496,6 +1496,14 @@ void describe("the budget", () => {
     assert.equal(await run(0.5), 16);
   });
 
+  void test("stops under its number, not over, when its requests don't divide it", async () => {
+    // $0.40 at 3 cents a request: 13 go ($0.39), and the 14th, which would pass it, doesn't.
+    const { g, ask, run } = purse(0.4);
+    assert.equal(await run(0.03), 13);
+    assert.ok(g.spent <= 0.4, `spent $${String(g.spent)}`);
+    assert.equal(await ask(false), SPENT);
+  });
+
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {
     for (const cost of [0.1, 0.3, 0.5001, 0.7, 1.1]) {
       const { g, run } = purse(cost * 20);
