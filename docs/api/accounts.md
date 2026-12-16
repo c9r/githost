@@ -63,12 +63,13 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   agent named as one of its teams (and a team as one of its agents: they share one set of
   names), or past 10,000. The `:login` of the paths below is the full login or the bare name.
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token and session ends, and
-  the agent stays revoked: git and the API answer `401` for it, and minting it a token answers
+  the agent stays revoked: git, the API and MCP answer `401` for it, and say `This agent was revoked
+  at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
   `409 "agent revoked"`. Its name, grants and history stay.
-  **Everything below it is revoked too:** the agents it made, theirs, and so on. Up to 8 of them
-  stop before the `204` (a small tree is stopped by the time you see the answer); the rest stop a
-  page at a time on each agent's own schedule, every level at once, typically within seconds
-  whatever the tree's width (a 20×2 tree locally: about a second). While it runs, `GET
+  **Everything below it is revoked too:** the agents it made, theirs, and so on. The agent
+  itself is stopped by the time you see the `204`. Those below it stop just after, 8 at a time on
+  each agent's own schedule, every level at once: typically within a second, or a few for a wide
+  tree. While it runs, `GET
   /api/v3/users/:login` shows `cascade: {"kind": "revoke", "started_at", "remaining"}`
   (`remaining`: its own agents not yet reached), `null` after. Restoring an agent brings back
   that agent only; the agents below it stay revoked until each is restored.
@@ -183,10 +184,13 @@ it; a retired one's can't (`409`).
 An org's agent does at most what its creator can, so when the member who made it leaves the org it
 can do nothing there, at once. It is never silent:
 - `GET /api/v3/users/:agent` shows `stopped: {"reason": "creator_left", "org"}` (`null`
-  otherwise), within seconds of the removal, and its page says so;
-- its refusals say `"its creator left <org>; an org owner can adopt it (POST
-  /api/v3/users/<agent>/adopt)"`;
-- the org's owners get one notice listing the agents that stopped.
+  otherwise), and its page says so;
+- the org's agents list, `GET /api/v3/orgs/:org/agents`, has the same `stopped` on each agent;
+- the org's owners get one notice saying who left, how many agents stopped, and the first three by
+  name.
+
+The agent itself is refused as if it had no role there. The refusal doesn't give the reason, so an
+agent refused everywhere at once reads `stopped` on its own user.
 `stopped` clears when an org owner adopts it, or when its creator rejoins the org.
 
 ### Adopting an agent
@@ -248,6 +252,4 @@ A site administrator gets every principal by name, without `repos` (at most 500 
 ### `GET /api/agents/:name`
 One entry as above, 404 if it isn't in the caller's list. For a site administrator, the principal with the repositories they hold a role on (from their home), at most 100, and `reposMore: true` past them.
 
-### `GET /api/agents/:name/activity?after=<cursor>&limit=50`
-The event feed below, filtered to events whose `agent` is `:name` (empty for a name the
-caller can't see).
+What an agent did is the event feed's, one actor's: [`GET /api/events?actor=<owner/name>`](events.md).

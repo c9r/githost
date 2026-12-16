@@ -462,9 +462,22 @@ type TeamRow = {
 
 const TEAM_COLUMNS = "team_id AS teamId, slug, name, members";
 
-/** A new team; its id is the next after the highest ever used (ids aren't reused while rows hold them). */
-/** A new team, under the next id team_ids hands out: an id is never used twice. */
-function insertTeam(sql: SqlStorage, slug: string, name: string): TeamRow {
+/** Ids each organization has for its teams. */
+const TEAM_IDS = 1_000_000;
+
+/**
+ * A new team of organization `orgId`'s. Its id is the organization's own range and the next number
+ * team_ids hands out, so it's never used twice, here or by any other organization. Repositories keep
+ * these ids (who may skip a rule, whom an approval counts for), and a repository can move to another
+ * owner: a number every organization counted from 1 would then name a team nobody chose. It's the
+ * id the API shows.
+ */
+function insertTeam(
+  sql: SqlStorage,
+  orgId: number,
+  slug: string,
+  name: string,
+): TeamRow {
   const { last } = sql
     .exec<{ readonly last: number }>(
       "UPDATE team_ids SET last = last + 1 WHERE k = 0 RETURNING last",
@@ -474,7 +487,7 @@ function insertTeam(sql: SqlStorage, slug: string, name: string): TeamRow {
     .exec<TeamRow>(
       "INSERT INTO teams (team_id, slug, name) VALUES (?, ?, ?) RETURNING " +
         TEAM_COLUMNS,
-      last,
+      orgId * TEAM_IDS + last,
       slug,
       name,
     )
@@ -952,6 +965,25 @@ function selectAccess(
       accountId,
     )
     .toArray()[0];
+}
+
+/** A repository's direct grants after `after` by account id, at most `limit`. */
+function listAccess(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): AccessRow[] {
+  return sql
+    .exec<AccessRow>(
+      "SELECT " +
+        ACCESS_COLUMNS +
+        " FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
+      repoId,
+      after,
+      limit,
+    )
+    .toArray();
 }
 
 /**
@@ -1608,6 +1640,7 @@ export type {
 };
 export {
   limitsInForce,
+  listAccess,
   reachMigrations as migrations,
   selectAsker,
   putAsker,
