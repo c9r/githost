@@ -37,7 +37,15 @@ describe("presign", () => {
     expect(r2).toBeDefined();
     if (r2 === undefined) return;
     const u = new URL(
-      await presignPart(r2, "tmp/imports/r1/x", "up/+=", 3, new Date(0), 3600),
+      await presignPart(
+        r2,
+        "tmp/imports/r1/x",
+        "up/+=",
+        3,
+        4,
+        new Date(0),
+        3600,
+      ),
     );
     expect(u.origin + u.pathname).toBe(
       "https://acct.r2.cloudflarestorage.com/packs/tmp/imports/r1/x",

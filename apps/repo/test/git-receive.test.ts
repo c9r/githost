@@ -72,6 +72,7 @@ import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import {
   MAX_OPEN_IMPORTS,
+  PART,
   TOO_MANY_IMPORT_UPDATES,
 } from "../src/imports/imports.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
@@ -3646,6 +3647,12 @@ async function imports(
   );
 }
 
+/** An import's start, declaring `size` bytes. */
+const sized = (size: number) => ({
+  method: "POST",
+  body: JSON.stringify({ size }),
+});
+
 describe("RepoService /imports", () => {
   it("takes a part through RepoService, and applies a bundle's refs on complete", async () => {
     const r = await repository("private");
@@ -3655,7 +3662,10 @@ describe("RepoService /imports", () => {
     const started = await imports(
       claim,
       `acme/${r.name}`,
-      { method: "POST" },
+      sized(
+        encoder.encode("# v2 git bundle\n" + A + " refs/heads/main\n\nPACK")
+          .byteLength,
+      ),
       engine,
     );
     expect(started.status).toBe(201);
@@ -3742,12 +3752,7 @@ describe("RepoService /imports", () => {
       }),
     );
     const complete = async (updates?: unknown) => {
-      const started = await imports(
-        claim,
-        `acme/${r.name}`,
-        { method: "POST" },
-        engine,
-      );
+      const started = await imports(claim, `acme/${r.name}`, sized(4), engine);
       const { id } = await started.json<{ id: string }>();
       const bytes = encoder.encode("PACK");
       const part = await (
@@ -3831,12 +3836,7 @@ describe("RepoService /imports", () => {
         },
       },
     };
-    const started = await imports(
-      claim,
-      `acme/${r.name}`,
-      { method: "POST" },
-      slow,
-    );
+    const started = await imports(claim, `acme/${r.name}`, sized(4), slow);
     const { id } = await started.json<{ id: string }>();
     const bytes = encoder.encode("PACK");
     const put = await imports(
@@ -3866,12 +3866,7 @@ describe("RepoService /imports", () => {
     const { engine } = importEngine((req) =>
       bundled(req, [{ ref: "refs/heads/main", oid: B }]),
     );
-    const started = await imports(
-      claim,
-      `acme/${r.name}`,
-      { method: "POST" },
-      engine,
-    );
+    const started = await imports(claim, `acme/${r.name}`, sized(4), engine);
     const { id } = await started.json<{ id: string }>();
     const bytes = encoder.encode("PACK");
     const put = await imports(
@@ -3943,7 +3938,7 @@ describe("RepoService /imports", () => {
     const reader = await imports(
       await importClaim(OTHER),
       `acme/${r.name}`,
-      { method: "POST" },
+      sized(4),
       engine,
     );
     expect(reader.status).toBe(403);
@@ -3956,12 +3951,7 @@ describe("RepoService /imports", () => {
     const { engine } = importEngine((req) => bundled(req, []));
     const statuses = await Promise.all(
       Array.from({ length: MAX_OPEN_IMPORTS + 3 }, async () => {
-        const res = await imports(
-          claim,
-          `acme/${r.name}`,
-          { method: "POST" },
-          engine,
-        );
+        const res = await imports(claim, `acme/${r.name}`, sized(4), engine);
         await res.body?.cancel();
         return res.status;
       }),
@@ -3974,6 +3964,122 @@ describe("RepoService /imports", () => {
         (s) => s.exec("SELECT * FROM imports").toArray().length,
       ),
     ).toBe(MAX_OPEN_IMPORTS);
+    // The refused starts' reservations are released, each once.
+    await runInDurableObject(
+      domain(r.repoId),
+      (_i, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "DELETE FROM actor_queue WHERE type = 'imports/expire'",
+        );
+      },
+    );
+    await drain(r.repoId);
+    expect(r.tenant.settles.filter((x) => x.bytes === 0)).toHaveLength(3);
+  });
+
+  it("reserves an import's declared size from its start, takes only parts that make it, and releases it when the import goes", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const { engine } = importEngine((req) => bundled(req, []));
+    // A start names its size.
+    const bare = await imports(
+      claim,
+      `acme/${r.name}`,
+      { method: "POST" },
+      engine,
+    );
+    expect(bare.status).toBe(422);
+    await bare.body?.cancel();
+    // Past the payer's storage, it's refused, and nothing is opened.
+    r.tenant.overLimit = true;
+    const over = await imports(
+      claim,
+      `acme/${r.name}`,
+      sized(PART + 1),
+      engine,
+    );
+    expect(over.status).toBe(403);
+    expect(await over.text()).toContain("over its storage limit");
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
+    r.tenant.overLimit = false;
+    const started = await imports(
+      claim,
+      `acme/${r.name}`,
+      sized(PART + 4),
+      engine,
+    );
+    expect(started.status).toBe(201);
+    const { id, size, parts } = await started.json<{
+      id: string;
+      size: number;
+      parts: number;
+    }>();
+    expect([size, parts]).toEqual([PART + 4, 2]);
+    expect(r.tenant.reserved).toEqual([PART + 1, PART + 4]);
+    // Each part is the length the size makes it, and there are as many as it makes.
+    const put = async (n: number, bytes: number): Promise<Response> =>
+      await imports(
+        claim,
+        `acme/${r.name}/${id}/parts/${String(n)}`,
+        { method: "PUT", body: new Uint8Array(bytes), length: bytes },
+        engine,
+      );
+    const short = await put(2, 3);
+    expect(short.status).toBe(400);
+    expect(await short.text()).toContain("part 2 of this import is 4 bytes");
+    const third = await put(3, 4);
+    expect(third.status).toBe(400);
+    expect(await third.text()).toContain("this import has 2 parts");
+    const last = await put(2, 4);
+    expect(last.status).toBe(200);
+    await last.body?.cancel();
+    // Abandoned, it counts until it goes; then its reservation is released.
+    expect(r.tenant.settles).toEqual([]);
+    await drain(r.repoId);
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
+    expect(r.tenant.settles).toEqual([
+      {
+        id: "import:" + id,
+        reservationId: "res-" + String(r.repoId),
+        bytes: 0,
+      },
+    ]);
+  });
+
+  it("hands an import's reservation to its first complete's receive", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const { engine } = importEngine((req) =>
+      bundled(req, [{ ref: "refs/heads/main", oid: A }]),
+    );
+    const { id } = await (
+      await imports(claim, `acme/${r.name}`, sized(4), engine)
+    ).json<{ id: string }>();
+    const bytes = encoder.encode("PACK");
+    const part = await (
+      await imports(
+        claim,
+        `acme/${r.name}/${id}/parts/1`,
+        { method: "PUT", body: bytes, length: bytes.byteLength },
+        engine,
+      )
+    ).json<{ partNumber: number; etag: string }>();
+    const done = await imports(
+      claim,
+      `acme/${r.name}/${id}/complete`,
+      { method: "POST", body: JSON.stringify({ parts: [part] }) },
+      engine,
+    );
+    expect(done.status, await done.clone().text()).toBe(200);
+    await done.body?.cancel();
+    // One reservation, the start's: the receive settled it, and nothing released it twice.
+    expect(r.tenant.reserved).toEqual([4]);
+    await drain(r.repoId);
+    expect(r.tenant.settles.map((x) => x.id)).not.toContain("import:" + id);
   });
 
   it("holds at most MAX_OPEN_IMPORTS open, and refuses more than 5,000 updates before the engine", async () => {
@@ -3982,21 +4088,11 @@ describe("RepoService /imports", () => {
     const { engine, calls } = importEngine((req) => bundled(req, []));
     const ids: string[] = [];
     for (let i = 0; i < MAX_OPEN_IMPORTS; i += 1) {
-      const res = await imports(
-        claim,
-        `acme/${r.name}`,
-        { method: "POST" },
-        engine,
-      );
+      const res = await imports(claim, `acme/${r.name}`, sized(4), engine);
       expect(res.status).toBe(201);
       ids.push((await res.json<{ id: string }>()).id);
     }
-    const fifth = await imports(
-      claim,
-      `acme/${r.name}`,
-      { method: "POST" },
-      engine,
-    );
+    const fifth = await imports(claim, `acme/${r.name}`, sized(4), engine);
     expect(fifth.status).toBe(409);
     expect(await fifth.text()).toContain(
       `at most ${String(MAX_OPEN_IMPORTS)} imports open`,
@@ -4038,7 +4134,7 @@ describe("RepoService /imports", () => {
       bundled(req, [], { error: "missing objects", stored: false }),
     );
     const { id } = await (
-      await imports(claim, `acme/${r.name}`, { method: "POST" }, engine)
+      await imports(claim, `acme/${r.name}`, sized(4), engine)
     ).json<{ id: string }>();
     const bytes = encoder.encode("PACK");
     const part = await (
@@ -4073,7 +4169,7 @@ describe("RepoService /imports", () => {
     const claim = await importClaim(OWNER);
     const { engine } = importEngine((req) => bundled(req, []));
     const { id } = await (
-      await imports(claim, `acme/${r.name}`, { method: "POST" }, engine)
+      await imports(claim, `acme/${r.name}`, sized(4), engine)
     ).json<{ id: string }>();
     await drain(r.repoId);
     expect(
