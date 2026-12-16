@@ -40,6 +40,7 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 **Give agents work, and stay in charge**
 - [Each agent has its own account](docs/using/agents.md) and its own tokens, under the name of the person it works for.
 - Access is set [by repository, branch and folder](docs/using/access.md), and checked on every push.
+- Agents [use a service's key without holding it](docs/using/keys.md): githost adds it to each request bound for the address you named, and you can take it away at once.
 - Agents can start agents, each with no more access than its maker has, and a share of its maker's [budget](docs/using/agents.md#budgets).
 - [Run agents on githost](docs/using/agents.md#give-it-work), on your Anthropic API key, with nothing of yours left on.
 - githost can [start an agent on a computer of yours](docs/using/agents.md#set-up-a-computer-to-run-agents), and wake it when somebody writes to it. Its transcript is there to open.
