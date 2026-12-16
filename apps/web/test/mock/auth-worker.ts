@@ -447,6 +447,7 @@ function agents(): {
             creatorId: AGENT + 5,
             depth: 2,
             children: 0,
+            mayStart: true,
             goal: "acceptance/atlas#3",
           },
           {
@@ -454,6 +455,7 @@ function agents(): {
             creatorId: AGENT + 5,
             depth: 2,
             children: 0,
+            mayStart: true,
             goal: null,
           },
         ],
