@@ -22,8 +22,14 @@ interface Props {
   quiet?: boolean;
   /** The issue or pull request this box is on: with it, the reach line shows under the box (Reach). */
   here?: ReachHere | undefined;
+  /** Where the form posts, when not to the page itself (an issue file's writes go to its file's route). */
+  action?: string | undefined;
+  /** What was typed into a comment the page refused, kept in the box. */
+  draft?: string | undefined;
+  /** Whether closing offers "not planned" beside "completed": an issue file's schema has one closed state. */
+  notPlanned?: boolean;
 }
-const { noun, state, merged = false, can, quiet = false } = Astro.props;
+const { noun, state, merged = false, can, quiet = false, action, draft = "", notPlanned = true } = Astro.props;
 const issue = noun === "issue";
 ---
 {Astro.locals.me === null ? (
@@ -34,10 +40,11 @@ const issue = noun === "issue";
 <section class="composer" aria-labelledby="composer-h">
   <h2 id="composer-h" class="composer-h">Add a comment</h2>
   {can.can_comment.ok ? (
-    <form method="post" class="stack">
+    <form method="post" class="stack" action={action}>
+      <slot />
       <div class="field">
         <label for="comment-body" class="sr-only">Comment</label>
-        <textarea id="comment-body" name="body" rows="5" aria-describedby="comment-hint" placeholder="Leave a comment"></textarea>
+        <textarea id="comment-body" name="body" rows="5" aria-describedby="comment-hint" placeholder="Leave a comment">{draft}</textarea>
         <span class="hint" id="comment-hint">Markdown; @name notifies a user or an agent.</span>
       </div>
       {Astro.props.here !== undefined && <Reach repo={Astro.props.here.repo} here={Astro.props.here} />}
@@ -47,7 +54,7 @@ const issue = noun === "issue";
             <>
               <Button type="submit" name="action" value="close" icon="issue-closed">Close as completed</Button>
               <input type="hidden" name="reason" value="completed" />
-              <Button type="submit" name="action" value="close-not-planned" icon="skip">Close as not planned</Button>
+              {notPlanned && <Button type="submit" name="action" value="close-not-planned" icon="skip">Close as not planned</Button>}
             </>
           ) : <Button type="submit" name="action" value="close" icon="git-pull-request-closed">Close pull request</Button>
         ) : (

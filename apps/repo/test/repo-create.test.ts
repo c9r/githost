@@ -103,6 +103,7 @@ function fakeTenant(): FakeTenant {
       teamIds: async () => [],
       expandTeams: async () => ({ members: [], next: null }),
       owns: async () => false,
+      issueTypes: async () => [],
     },
   };
   return t;

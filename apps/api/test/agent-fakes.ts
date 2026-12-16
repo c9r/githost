@@ -13,6 +13,23 @@ const BUDGET_STATE = {
 /** auth's budget and creator routes at an agent's Account. */
 function agentAccount(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0];
+  if (path === "/usage/goals" && s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        goals: [
+          {
+            goal: "acceptance/pin#3",
+            microUsd: 1_250_000,
+            firstAt: Date.UTC(2026, 11, 14),
+            lastAt: Date.UTC(2026, 11, 15),
+          },
+        ],
+        others: 0,
+        notSaid: 500_000,
+        total: 1_750_000,
+      },
+    };
   if (path === "/usage/days" && s.method === "GET")
     return {
       status: 200,
@@ -55,9 +72,15 @@ function agentAccount(s: Sent): Answer | undefined {
             budget: 5_000_000,
             spent: 0,
             allotted: 0,
+            before: null,
           },
         ],
         next: 9,
+        funded: [
+          { by: 101, part: 3_000_000 },
+          { by: null, part: 2_000_000 },
+        ],
+        spendsFrom: 101,
       },
     };
   if (path === "/budget" && s.method === "PUT")

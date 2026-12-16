@@ -120,6 +120,7 @@ const ports: Repo.Ports = {
     teamIds: () => Promise.resolve([]),
     expandTeams: () => Promise.resolve({ members: [], next: null }),
     owns: async () => false,
+    issueTypes: async () => [],
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     removeStatus: () => Promise.resolve(),
     markAnswered: () => Promise.resolve(),

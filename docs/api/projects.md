@@ -8,8 +8,7 @@ order: 14
 
 Any repository can say where it stands in ordinary files, and githost reads each file because it's
 there, the way GitHub reads `.github/`. There's nothing to set up: a folder holding a `STATUS.md` or
-a `PLAN.md` is a project, an `issues/` folder in a project holds its issues, and a `decisions/` folder
-its decisions. A repository with none of these files reads as empty, with every part null or `[]`.
+a `PLAN.md` is a project, and an `issues/` folder in a project holds its issues. A repository with none of these files reads as empty, with every part null or `[]`.
 
 **By convention**, then overridden. These are the places githost reads, and what each is called by
 default:
@@ -18,7 +17,6 @@ default:
 status: STATUS.md        # a project's status file name (or a list, tried in order)
 plan: PLAN.md            # its plan file name (or a list), the same way
 issues: issues           # each project's issue folder: any *.md under <project>/issues/ is an issue
-decisions: decisions     # each project's decision folder
 branch: project/{name}   # a project's branch; {name} is its own directory's name
 ```
 
@@ -84,7 +82,7 @@ most), whatever the repository's size. One project's page: `path` is its directo
 `path` the route is the list above. 404 when `path` names no project. Its answer is the `ProjectPage` below. The status
 document comes as Markdown.
 Every list in it is capped, so its size is bounded whatever the project: sub-projects 100 (`GET
-…/projects?under=` pages the rest), activity 30, notes 20, "For you" 50, decisions and issues by
+…/projects?under=` pages the rest), activity 30, notes 20, "For you" 50, and issues by
 their own caps (below).
 
 ## `POST /api/repos/:owner/:repo/projects`
@@ -121,7 +119,7 @@ type Project = {
 type ProjectPage = Omit<Record, "branches" | "branches_total" | "branches_truncated">;
 type Record = {
   config: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null;
-            issues: string | null; decisions: string | null };  // the places read: the convention, overridden by .githost/config (issues, decisions: the folder, slashes trimmed; null where turned off)
+            issues: string | null; decisions: string | null };  // the places read: the convention, overridden by .githost/config (issues: the folder, slashes trimmed; null where turned off; decisions: left from decision files, which githost no longer offers)
   config_error: string | null;
   config_warnings: string[];
   pending: boolean;            // true while a pass is due and hasn't run (everything else is empty), and while a summary from before activity rows had `project` is computed again
@@ -147,7 +145,7 @@ type Record = {
   activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first; `activity_more` (a project page) says it has more, in its git log. `project`: the deepest project holding all its work, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
-  decisions: Decisions | null;   // the page's project and below; null where `decisions: []` turns them off (see "Decisions")
+  decisions: unknown | null;     // left from decision files, which githost no longer offers: don't rely on it
   issues: { for_you: AssignedIssue[]; for_you_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null where `issues: []` turns them off (see the board)
 };
 ```

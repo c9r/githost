@@ -208,6 +208,10 @@ async function issuesOf(
       closedAt: shut?.at ?? null,
       closedBy: shut === null ? null : actorOf(shut.author),
       mergedAt: null,
+      // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
+      parent: null,
+      subIssues: { total: 0, completed: 0 },
+      type: null,
       version: r.oid ?? "0",
       file: {
         path: r.path,

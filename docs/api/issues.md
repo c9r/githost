@@ -126,10 +126,9 @@ version too):
   the edit isn't lost silently. A merge that settles it clears the mark.
 
 A file never touched on the other side shows as it is. Each card names the branch it was read
-from (`branch`; null for the default branch). The root's issues, and every decision, are always
-read from the default branch: a decision is answered there, so that's where it's asked. A comment
-is read with its issue. When the branch is deleted, the board goes back to the default branch's
-folder.
+from (`branch`; null for the default branch). The root's issues are always read from the default
+branch. A comment is read with its issue. When the branch is deleted, the board goes back to the
+default branch's folder.
 
 **Where a write goes.** To the branch the file was read from: a move, an edit, a comment or a
 checklist item made an issue is one commit there, judged by that branch's protection and the
@@ -143,9 +142,9 @@ computes anyway, plus a read of the folder at each of the three commits. A push 
 branched folder's tree the same on both sides reads nothing more. A folder too large to read
 within the pass's budget rebuilds in pages, like any other.
 
-**A folder's README.** A `README.md` (any case) in an issue folder, or a decision folder, describes
-the folder. It's never a card or a decision. The board's `description` is the page's own issue
-folder's README: its markdown (at most 16 KiB), the file's path, and the branch it was read from.
+**A folder's README.** A `README.md` (any case) in an issue folder describes the folder. It's
+never a card. The board's `description` is the page's own issue folder's README: its markdown (at
+most 16 KiB), the file's path, and the branch it was read from.
 
 **Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
 project and below: `assignees` names them (case aside, and a leading `@` allowed), and their state
@@ -223,8 +222,6 @@ commit may be on either side, and the walk starts from both.
   front matter, body) is unchanged.
 - **Otherwise** the time is `null`: unknown, never guessed, and never the tip's. A reader shows
   no time, and the file's git log has it.
-
-A decision's `updated` is still the time of the pass that last read it.
 
 ### Value counts: `GET /api/repos/:owner/:repo/issues/counts[?project=<path>]`
 
@@ -309,6 +306,31 @@ child reads `found: false` with `moved_to`, and the renamed issue offers them as
 from the index as it stood before the push, so the push that adds or changes it shows the new key
 from the next push on (and from the next push after an index rebuild).
 
+**Sub-issues.** A database issue's parent and children are GitHub's sub-issues, in GitHub's REST
+and GraphQL shapes: `GET …/issues/:n/sub_issues` (in their order), `POST …/sub_issues
+{sub_issue_id, replace_parent?}`, `DELETE …/sub_issue {sub_issue_id}`, `PATCH
+…/sub_issues/priority {sub_issue_id, after_id | before_id}` and `GET …/issues/:n/parent`, each
+write answering the parent; an issue carries `sub_issues_summary` (total, completed, percent) and
+`parent_issue_url`, and GraphQL's `Issue.parent`, `subIssues` and `subIssuesSummary` answer from
+one read. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
+most 100 sub-issues under a parent, 8 levels deep, one parent each (`replace_parent` moves one), no
+loop, and never a pull request. Writing them takes triage. A sub-issue is in the same repository as
+its parent: an `id` names an issue only within its repository. An issue file's parent is its front
+matter's, as above, and it is no sub-issue.
+
+**Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
+(anyone it answers, since a public repository's issues show theirs), and for its owners `POST`,
+`PUT /orgs/{org}/issue-types/{id}` (replaced whole) and `DELETE`, with the body `{name, is_enabled,
+description?, color?}` and GitHub's eight colors. A new organization starts with Task, Bug and
+Feature; it keeps at most 25, names unique regardless of case. An issue carries one as `type` (the
+type's object, or null), set by name with `type` on `POST …/issues` and `PATCH …/issues/{n}` (null
+takes it off; triage; a pull request has none; an unknown or disabled name is 422), and listed with
+`?type=` (a name, `none` or `*`). Setting, changing and removing one are the timeline's
+`issue_type_added`, `issue_type_changed` and `issue_type_removed`. A person's repositories have no
+types, as on GitHub. Each repository holds a copy of its owner's list and reads it again at most a
+minute after it changes, so a rename or a deletion shows within a minute; an issue whose type was
+deleted has none.
+
 **Due dates.** `due:` (the schema's due key) is the date someone needs the work by: an ISO
 calendar date, `2026-12-20`. Anything else reads as no date. A milestone is a parent with a
 `due`. An issue answers `due` (null without one) and `past_due`: open, and its date is before
@@ -333,19 +355,14 @@ changed with what the index held, and tells the users and agents it concerns. Th
 (`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
 that pushed, or `githost` when several did between two passes:
 
-| Who                                                                      | When                                                             | Reason                    | Facets                                                                          |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------- |
-| An assignee                                                              | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                                                    |
-| The assignees                                                            | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count)                        |
-| Each login or `@org/team` the body or a comment file names               | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                                            |
-| Each assignee's confirmer                                                | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                                       |
-| Each assignee's confirmer                                                | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                                         |
-| Each login a decision file's `for:` names                                | named while it's undecided, or no longer (dropped, or decided)   | `decision`                | their own `asked`, 1 or 0                                                       |
-| Each login `for:` names                                                  | the decision's text changed while it asks them                   | `decision`                | the subject's `body` (a digest)                                                 |
-| The decision's asker (who pushed the file), and everyone told its answer | `decided:` or `because:` was set, changed or removed             | `answer`                  | their own `answer`; the subject's `state`, and `through` (the app it came from) |
-| The decision's asker                                                     | someone else's feedback grew its "## Feedback"                   | `comment`                 | their own `feedback` (the commit)                                               |
-| The person a connected app answered as                                   | the app set `decided` as them; taken back, it's withdrawn        | `decision`                | their own `answered` (the answer)                                               |
-| A card's assignees                                                       | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                                         |
+| Who                                                        | When                                                             | Reason                    | Facets                                                   |
+| ---------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
+| An assignee                                                | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                             |
+| The assignees                                              | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count) |
+| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                     |
+| Each assignee's confirmer                                  | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                |
+| Each assignee's confirmer                                  | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                  |
+| A card's assignees                                         | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                  |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps

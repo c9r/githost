@@ -161,6 +161,8 @@ describe("issues: promoting a checklist item", () => {
     expect(out.types).toEqual([
       "issues.opened",
       "issues.opened",
+      // The new issue's subscribers hear it was named from the item's issue.
+      "issues.cross_referenced",
       "issues.edited",
     ]);
     expect(out.refused).toEqual([403, 422, 422]);

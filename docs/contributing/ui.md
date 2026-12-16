@@ -80,7 +80,7 @@ each page shows what's there, with a blank slate that says how it starts when no
   filters are in the URL too.
 - `/projects/<path>`: a project's board, the same page at its scope. `/projects/<path>/overview` is
   its status, plan, sub-projects and latest changes; the root's is the Overview.
-- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue. `<path>` leaves out the root's `issues/` folder (`@githost/lib/record-page`), as a decision's page leaves out `decisions/`; a root file's address is one segment, which `[n].astro` hands to the file's page.
+- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue. `<path>` leaves out the root's `issues/` folder (`@githost/lib/record-page`); a root file's address is one segment, which `[n].astro` hands to the file's page.
 - `/record`, `/record/<path>`, `/board` and `/board/<path>` answer 301 to where they are now.
 
 `/projects/<path>/overview` is always an overview, and `/projects/<path>/board` (the older board
@@ -318,7 +318,7 @@ unfinished, and is a thing to compose in the rollout.
 | ------------------------------------------------------------ | --------------------------------------------------------------------------- |
 | `--bg-page`                                                  | the ground under everything (`html`)                                        |
 | `--bg-canvas`                                                | sheets: cards, Boxes, the conversation, forms, inputs, secondary buttons    |
-| `--bg-subtle`                                                | a sheet's head or a quieter region in it (box headers, the decision's head) |
+| `--bg-subtle`                                                | a sheet's head or a quieter region in it (box headers)                      |
 | `--bg-inset`                                                 | below the sheet: code, diffs' gutters                                       |
 | `--bg-overlay`                                               | menus and popovers (with `--shadow-overlay`)                                |
 | `--bg-chrome`, `--bg-header`                                 | the app header; the repository band                                         |
@@ -459,7 +459,7 @@ descent), and a fixed height over a short line rides the words to the top. The g
 font's own metrics, and flags one more than 1.5px off. Layout is in CSS pixels, so what it reads at
 1x holds at 2x and 3x.
 
-**One h1.** A page has one h1, its subject: the pull request, the issue, the file, the decision, or
+**One h1.** A page has one h1, its subject: the pull request, the issue, the file, or
 the repository itself on its front page and its folders. The repository header is a heading only there (RepoHeader's
 `primary`); elsewhere its name is a link. Markdown shown inside a page with its own subject (a
 README, a status, release notes) goes through `nested()` (lib/nest.ts): its headings keep their

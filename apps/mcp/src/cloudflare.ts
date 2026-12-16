@@ -33,6 +33,8 @@ interface McpEnv {
   readonly AnonLimiter: RateLimit;
   /** Each verified credential, by its hash. */
   readonly CredentialLimiter: RateLimit;
+  /** Credentials checked per IP address: a request whose credential no isolate has a seal for (config/resources.ts verifyLimiter). */
+  readonly VerifyLimiter: RateLimit;
 
   /** mcp's own Ed25519 ring (secrets.md): the service claims it signs. */
   readonly SERVICE_KEYS: string;
@@ -81,6 +83,7 @@ interface McpBindings {
   readonly directory: D1Like;
   readonly AnonLimiter: McpLimiter;
   readonly CredentialLimiter: McpLimiter;
+  readonly VerifyLimiter: McpLimiter;
   readonly SERVICE_KEYS: string;
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   readonly SERVICE_PUBLIC_KEYS: string;

@@ -141,6 +141,7 @@ function recordFile(
     mentions: [],
     // A file's commenters are told below, a page at a time: its tells are capped (TELL_MAX).
     participants: [],
+    unsubscribed: new Set(),
     // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
     teamMentions: [],
     named: null,
@@ -374,6 +375,12 @@ type Pass =
   | { readonly kind: "team"; readonly members: readonly number[] }
   | { readonly kind: "participants"; readonly after: number };
 
+/** Whether the event closes its item: the last its subscribers hear while it's closed. */
+const isClosing = (type: Events.Type): boolean =>
+  type === "issues.closed" ||
+  type === "pulls.closed" ||
+  type === "pulls.merged";
+
 /** An issue's or a pull request's event to whom `pass` tells. */
 function deliver(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -397,22 +404,30 @@ function deliver(
         : [];
   const only: Inbox.Reason | null =
     pass.kind === "team" ? "team_mention" : null;
+  // Its subscribers hear it while it's open, and hear it close (subscriptions stop there).
   const page =
-    pass.kind !== "team" && NotifyRecipients.heardByParticipants(event.type)
-      ? IssuesSql.selectParticipants(
+    pass.kind !== "team" &&
+    NotifyRecipients.heardByParticipants(event.type) &&
+    (row.state === "open" || isClosing(event.type))
+      ? IssuesSql.selectSubscribers(
           sql,
           number,
           pass.kind === "participants" ? pass.after : 0,
           Notify.PARTICIPANT_PAGE,
         )
       : [];
+  const assignees = IssuesSql.selectAssignees(sql, number);
   const input: NotifyRecipients.Input = {
     type: event.type,
     actorId: event.actor?.accountId ?? null,
     authorId: row.authorId,
-    assignees: IssuesSql.selectAssignees(sql, number),
+    assignees,
     mentions: mentionsOf(event),
     participants: page,
+    unsubscribed: IssuesSql.selectUnsubscribed(sql, number, [
+      row.authorId,
+      ...assignees,
+    ]),
     teamMentions,
     named,
     told,
@@ -425,7 +440,7 @@ function deliver(
       : null;
   const last = page.at(-1);
   if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
-    enqueueParticipantPage(sql, { seq: event.seq, after: last });
+    enqueueParticipantPage(sql, { seq: event.seq, after: last.accountId });
   const isPull = row.isPull !== 0;
   const base: Inbox.Delivery = {
     event: "r" + String(entity.repoId) + "." + String(event.seq),

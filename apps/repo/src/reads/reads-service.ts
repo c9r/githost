@@ -91,10 +91,13 @@ const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 };
 
-/** The reader the claims act on: its principal and its seal, verbatim. */
+/**
+ * The reader the claims act on: its principal and its seal, verbatim. A connector reads as its
+ * person, whose id it carries; each Tenant ranks the seal itself, so it reaches no further there.
+ */
 interface Reader {
   readonly id: number;
-  /** An agent's home is its owner's Tenant; a person's, their own. */
+  /** An agent's home is its owner's Tenant; a person's or a connector's, the person's own. */
   readonly home: number;
   readonly seal: string;
 }
@@ -108,13 +111,15 @@ function readerOf(
   const acting = claims.acting;
   if (
     acting.kind !== "on" ||
-    (acting.claims.kind !== "user" && acting.claims.kind !== "agent")
+    (acting.claims.kind !== "user" &&
+      acting.claims.kind !== "agent" &&
+      acting.claims.kind !== "connector")
   )
     throw new HttpError({
       status: 401,
       type: "unauthenticated",
       message:
-        "The merged reads are a reader's: on a person's or an agent's seal",
+        "The merged reads are a reader's: on a person's, an agent's or a connector's seal",
     });
   const p = acting.claims;
   return {

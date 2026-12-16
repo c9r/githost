@@ -35,6 +35,12 @@ function nullableStr(v: unknown, field: string): string | null | undefined {
   return v === null ? null : optStr(v, field);
 }
 
+/** An issue type by name or id, null for none; undefined when absent. */
+function typeRefOf(v: unknown): Issues.TypeRef | null | undefined {
+  if (typeof v === "number") return id(v, "type");
+  return nullableStr(v, "type");
+}
+
 /** Main's caps on collab strings (gateway issues/http.ts str): past one, 422 before anything is stored. */
 const MAX_TEXT = 65_536;
 const MAX_PATH = 4096;
@@ -263,6 +269,7 @@ function parseIssueOpen(body: unknown): {
       labels: optStrs(b["labels"], "labels"),
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),
+      type: typeRefOf(b["type"]),
     },
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
     teams: teamSlugs(b),
@@ -288,6 +295,7 @@ function parseIssuePatch(body: unknown): {
       labels: optStrs(b["labels"], "labels"),
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),
+      type: typeRefOf(b["type"]),
     },
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
     teams: teamSlugs(b),
@@ -313,16 +321,33 @@ function parsePromotion(body: unknown): {
 }
 
 /** POST /issues/:n/cross-references: the source as another Repo sends it (issues-xref.ts). */
+/** The longest sentence a cross-reference carries (issues-xref.ts MAX_SENTENCE). */
+const MAX_SENTENCE = 300;
+
 function parseCrossReference(body: unknown): CrossRefsPort.Source {
   const b = record(body);
-  const title = str(b["title"], "title");
-  if (title.length > Issues.MAX_TITLE)
-    contract("title is at most " + String(Issues.MAX_TITLE) + " characters");
   return {
     repoId: id(b["repoId"], "repoId"),
     number: id(b["number"], "number"),
-    title,
     isPull: bool(b["isPull"], "isPull"),
+    said:
+      b["said"] === undefined || b["said"] === null
+        ? undefined
+        : parseSaid(b["said"]),
+  };
+}
+
+/** A public source's words (absent from a private one's). */
+function parseSaid(v: unknown): CrossRefsPort.Said {
+  const s = record(v);
+  const title = str(s["title"], "said.title");
+  if (title.length > Issues.MAX_TITLE)
+    contract(
+      "said.title is at most " + String(Issues.MAX_TITLE) + " characters",
+    );
+  return {
+    title,
+    sentence: str(s["sentence"], "said.sentence").slice(0, MAX_SENTENCE),
   };
 }
 
@@ -358,6 +383,30 @@ function parseLabelNames(body: unknown): string[] {
 
 function parseAccounts(body: unknown): number[] {
   return ids(record(body)["assignees"], "assignees");
+}
+
+/** POST /issues/:n/sub_issues: {sub_issue_id, replace_parent?}, GitHub's own body. */
+function parseSubIssueAdd(body: unknown): Issues.SubIssueAdd {
+  const b = record(body);
+  return {
+    subIssue: id(b["sub_issue_id"], "sub_issue_id"),
+    replaceParent: optBool(b["replace_parent"], "replace_parent") ?? false,
+  };
+}
+
+/** DELETE /issues/:n/sub_issue: {sub_issue_id}. */
+function parseSubIssueId(body: unknown): number {
+  return id(record(body)["sub_issue_id"], "sub_issue_id");
+}
+
+/** PATCH /issues/:n/sub_issues/priority: {sub_issue_id, after_id | before_id}, exactly one of the two. */
+function parseSubIssueMove(body: unknown): Issues.SubIssueMove {
+  const b = record(body);
+  const after = optId(b["after_id"], "after_id");
+  const before = optId(b["before_id"], "before_id");
+  if ((after === undefined) === (before === undefined))
+    return contract("give one of after_id and before_id");
+  return { subIssue: id(b["sub_issue_id"], "sub_issue_id"), after, before };
 }
 
 function parseReaction(body: unknown): Issues.Reaction {
@@ -444,6 +493,7 @@ function parseIssueQuery(url: URL): Issues.Query {
         : milestone === "none" || milestone === "any"
           ? milestone
           : id(Number(milestone), "milestone"),
+    type: q.get("type") ?? undefined,
     since: queryInt(url, "since"),
     sort: queryOneOf(url, "sort", ["created", "updated", "comments"]),
     direction: queryOneOf(url, "direction", ["asc", "desc"]),
@@ -463,7 +513,24 @@ function parseLinkNumbers(url: URL): number[] {
 }
 
 export type { Body };
+
+/** PUT …/subscription's body: {subscribed: boolean}. */
+function parseSubscribed(body: unknown): boolean {
+  const on: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "subscribed")
+      : undefined;
+  if (typeof on !== "boolean")
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "subscribed is true or false",
+    });
+  return on;
+}
+
 export {
+  parseSubscribed,
   MAX_TEXT,
   MAX_PATH,
   MAX_NAME,
@@ -503,6 +570,9 @@ export {
   parseText,
   parseLabelNames,
   parseAccounts,
+  parseSubIssueAdd,
+  parseSubIssueId,
+  parseSubIssueMove,
   parseReaction,
   reactionParam,
   parseLabelSave,
