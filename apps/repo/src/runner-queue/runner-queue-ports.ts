@@ -2,6 +2,7 @@
 // for a `container` runner, and the Tenant read an owner check may need (an org's owners). Each is one subrequest; a route makes at most one
 // (runner-queue-routes.ts).
 import type { Env } from "../cloudflare.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as Ctx from "./runner-queue-context.ts";
@@ -116,6 +117,21 @@ function portsFromEnv(env: Env): Ctx.Ports {
           { ids },
         )
       ).owners;
+    },
+    async admitMinutes(tenantId) {
+      try {
+        await TenantClient.admitMinutes(
+          await tenantAccess(env, tenantId, "admit", null),
+          { tenantId },
+        );
+        return null;
+      } catch (error) {
+        if (error instanceof HttpError && error.type === "over-limit")
+          return error.message;
+        // No answer: what's used is still charged, so the container isn't held up for it.
+        console.error("runner-queue admit minutes", tenantId, error);
+        return null;
+      }
     },
     async chargeMinutes(tenantId, body) {
       await TenantClient.chargeCi(
