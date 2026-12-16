@@ -47,14 +47,44 @@ const FOLLOW_LINE_BYTES = 2 << 20;
 /** A pack's trailer: the SHA-1 of what came before it. */
 const TRAILER_BYTES = 20;
 
+/** A clone's flight's parts: `flights/<repo>/<hash>`, the engine's FLIGHT_PATH. */
+export function flightPrefix(repo: string, hash: string): string {
+  return `flights/${repo}/${hash}`;
+}
+
+/** The two shapes a follow's parts may have, each under `repo`'s own name. */
+const FLIGHT_HASH = /^[0-9a-f]{64}$/;
+const COVER_NAME =
+  /^cover-[0-9]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Whether `prefix` names parts of `repo`'s own: its flight's, `flights/<repo>/<64 hex>`, or a
+ * cover's, `<repo>/cover-<ms>-<uuid>`. An authority boundary: a follow reads only what this says.
+ */
+export function ownPrefix(repo: string, prefix: string): boolean {
+  const flight = `flights/${repo}/`;
+  if (prefix.startsWith(flight))
+    return FLIGHT_HASH.test(prefix.slice(flight.length));
+  const cover = `${repo}/`;
+  return (
+    prefix.startsWith(cover) && COVER_NAME.test(prefix.slice(cover.length))
+  );
+}
+
 /** Why a followed pack was cut short: said to git on band 3. */
 export class FollowError extends Error {}
 
 export interface Follow {
   /** The packs bucket: parts are read from it, nothing written. */
   bucket: Pick<R2Bucket, "get">;
-  /** The repository's storage key (`r7`): its flights are under `flights/<repo>/`. */
+  /** The repository's storage key (`r7`): whose objects the follow may read, and nothing else. */
   repo: string;
+  /**
+   * Where the pack's parts are, `<prefix>/<n>`: a clone's flight, `flights/<repo>/<hash>`
+   * (flightPrefix), or a cover built as one, `<repo>/cover-<ms>-<uuid>` (cover-flight.md). Checked
+   * as the repository's own before any read (ownPrefix): a wait line can't point a follow elsewhere.
+   */
+  prefix: string;
   plan: FlightPlan;
   /** Open the follow from part `from`: the engine's NDJSON events, or "unknown". */
   open: (from: number) => Promise<CfReadableStream<Uint8Array> | "unknown">;
@@ -172,7 +202,11 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
   const sleep =
     f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const until = now() + FOLLOW_CAP_MS;
-  const key = (n: number): string => `flights/${f.repo}/${f.plan.hash}/${n}`;
+  if (!ownPrefix(f.repo, f.prefix))
+    throw new FollowError(
+      `the pack's parts aren't this repository's (${f.prefix})`,
+    );
+  const key = (n: number): string => `${f.prefix}/${n}`;
   /** The highest part seen stored, in order. */
   let stored = -1;
   let end: End | undefined;
@@ -412,7 +446,7 @@ async function opened(
       : new Lines(events, FOLLOW_LINE_BYTES);
   } catch (e) {
     console.log(
-      `follow ${f.repo}/${f.plan.hash}: open from ${String(from)} failed: ${e instanceof Error ? e.message : String(e)}`,
+      `follow ${f.prefix}: open from ${String(from)} failed: ${e instanceof Error ? e.message : String(e)}`,
     );
     return "cut";
   }

@@ -67,7 +67,7 @@ import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
 import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
 import { answer, answerAfter, type Part } from "./git-answer.ts";
-import { followAnswer } from "./follow.ts";
+import { flightPrefix, followAnswer } from "./follow.ts";
 import { HEAD_CALLS } from "@githost/engine/flights";
 import { Lines, LINES } from "./git-lines.ts";
 import {
@@ -264,7 +264,13 @@ async function built(
   return [
     ...lines,
     followAnswer(
-      { bucket: env.packs, repo, plan: r.flight, open },
+      {
+        bucket: env.packs,
+        repo,
+        prefix: flightPrefix(repo, r.flight.hash),
+        plan: r.flight,
+        open,
+      },
       {
         progress: (text) => line({ progress: text }),
         pack: line({ pack: true }),

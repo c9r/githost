@@ -5,7 +5,7 @@ import type { ReadableStream as CfReadableStream } from "@cloudflare/workers-typ
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { FlightPlan } from "@githost/engine/contract";
 import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
-import { followAnswer, followPack } from "../src/git/follow.ts";
+import { followAnswer, followPack, ownPrefix } from "../src/git/follow.ts";
 
 const encoder = new TextEncoder();
 
@@ -102,6 +102,7 @@ describe("followPack", () => {
       followPack({
         bucket: env.packs,
         repo: f.repo,
+        prefix: `flights/${f.repo}/${f.plan.hash}`,
         plan: f.plan,
         sleep: soon,
         open: async (from) => {
@@ -128,6 +129,7 @@ describe("followPack", () => {
       followPack({
         bucket: env.packs,
         repo: f.repo,
+        prefix: `flights/${f.repo}/${f.plan.hash}`,
         plan: f.plan,
         sleep: soon,
         open: async (from) => {
@@ -154,6 +156,7 @@ describe("followPack", () => {
         followPack({
           bucket: env.packs,
           repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
           plan: f.plan,
           sleep: soon,
           open: async () => {
@@ -172,6 +175,7 @@ describe("followPack", () => {
       followPack({
         bucket: env.packs,
         repo: f.repo,
+        prefix: `flights/${f.repo}/${f.plan.hash}`,
         plan: f.plan,
         sleep: soon,
         open: async () => "unknown",
@@ -185,6 +189,7 @@ describe("followPack", () => {
         followPack({
           bucket: env.packs,
           repo: gone.repo,
+          prefix: `flights/${gone.repo}/${gone.plan.hash}`,
           plan: gone.plan,
           sleep: soon,
           open: async () => "unknown",
@@ -208,6 +213,7 @@ describe("followPack", () => {
       followPack({
         bucket,
         repo: f.repo,
+        prefix: `flights/${f.repo}/${f.plan.hash}`,
         plan: { ...f.plan, count: 22 },
         sleep: soon,
         open: async () => {
@@ -236,6 +242,7 @@ describe("followPack", () => {
         followPack({
           bucket,
           repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
           plan: { ...f.plan, count: 22 },
           sleep: soon,
           open: async () => "unknown",
@@ -254,6 +261,7 @@ describe("followPack", () => {
         followPack({
           bucket: env.packs,
           repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
           plan: f.plan,
           sleep: soon,
           open: async () => events(lines),
@@ -303,6 +311,7 @@ describe("followPack", () => {
         followPack({
           bucket: env.packs,
           repo: "r1",
+          prefix: `flights/r1/${plan.hash}`,
           plan,
           sleep: soon,
           open: async () => events([{}, { inline, total: 30, trailer: t }]),
@@ -326,6 +335,7 @@ describe("followAnswer", () => {
         {
           bucket: env.packs,
           repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
           plan: f.plan,
           sleep: soon,
           open: async () =>
@@ -362,6 +372,7 @@ describe("followAnswer", () => {
       {
         bucket: env.packs,
         repo: f.repo,
+        prefix: `flights/${f.repo}/${f.plan.hash}`,
         plan: f.plan,
         sleep: soon,
         open: async () =>
@@ -396,6 +407,7 @@ describe("followAnswer", () => {
         {
           bucket: env.packs,
           repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
           plan: f.plan,
           sleep: soon,
           open: async () =>
@@ -411,5 +423,56 @@ describe("followAnswer", () => {
     );
     expect(new TextDecoder("latin1").decode(out.slice(0, 5))).toBe("PACK:");
     expect(out.slice(5)).toEqual(f.pack);
+  });
+});
+
+describe("ownPrefix", () => {
+  const hash = "a".repeat(64);
+  const cover = "cover-1797465600000-0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b";
+
+  it("takes the repository's own flight and its own cover", () => {
+    expect(ownPrefix("r7", `flights/r7/${hash}`)).toBe(true);
+    expect(ownPrefix("r7", `r7/${cover}`)).toBe(true);
+  });
+
+  it("refuses another repository's parts, however the name is bent", () => {
+    for (const prefix of [
+      `flights/r70/${hash}`,
+      `flights/r8/${hash}`,
+      `r70/${cover}`,
+      `r8/${cover}`,
+      `flights/r7/../r8/${hash}`,
+      `flights/r7/${hash}/../../r8/${hash}`,
+      `r7/${cover}/../../r8/${cover}`,
+      `flights/r7/${hash.slice(1)}`,
+      `flights/r7/${"A".repeat(64)}`,
+      `r7/cover-x-0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b`,
+      `r7/r7.pack`,
+      "",
+    ])
+      expect(ownPrefix("r7", prefix), prefix).toBe(false);
+  });
+
+  it("ends a follow pointed elsewhere before any read, on band 3", async () => {
+    const f = await stored(34);
+    let opened = false;
+    const failed = await read(
+      followPack({
+        bucket: env.packs,
+        repo: "r1",
+        prefix: `flights/${f.repo}/${f.plan.hash}`,
+        plan: f.plan,
+        sleep: soon,
+        open: async () => {
+          opened = true;
+          return events([]);
+        },
+      }),
+    ).then(
+      () => "read",
+      (e: unknown) => String(e),
+    );
+    expect(failed).toContain("aren't this repository's");
+    expect(opened).toBe(false);
   });
 });
