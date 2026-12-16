@@ -21,7 +21,7 @@ import * as RepoClient from "@githost/repo/repo-client";
 import { membersWhich } from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
 import { accountNamed, notFound, signedIn } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -118,12 +118,13 @@ async function pageOf(
   owner: Pick<DirectoryAccount, "id" | "login">,
   q: PageQuery,
 ): Promise<Page<DeletedRepoShape>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const page = await deletedRepos(
     deps.directory,
     owner.id,
     deletedKeyOf(q),
     limit,
+    skip,
   );
   return {
     items: page.items.map((r) => shape(owner.login, r)),

@@ -44,6 +44,7 @@ import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
+import type * as Runner from "../runner/runner.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService } from "../sign.ts";
 import type * as Stop from "../stop/stop.ts";
@@ -518,6 +519,7 @@ function refusalOf(error: unknown): unknown {
   switch (error.type) {
     case "revoked":
     case "wrong-owner":
+    case "wrong-agent":
       return new HttpError({
         status: 422,
         type: "no-runner",
@@ -818,8 +820,9 @@ async function startSession(
     resumes = resumable(sql, accountId, body);
   }
   let runner = renewed?.runner ?? resumes?.runner ?? body.runner;
+  let container: Runner.Container | null = null;
   if (runner === null) {
-    runner = await pickRunner(access, agent);
+    ({ id: runner, container } = await pickRunner(access, agent, by.id));
     // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
     // and nothing has been recorded yet, so nothing is left live.
     agent = requireRunnable(context);
@@ -910,7 +913,12 @@ async function startSession(
     await RunnerQueueClient.enqueue(
       queue,
       { runnerId: runner },
-      { spec, agentId: accountId, ownerId: agent.ownerId },
+      {
+        spec,
+        agentId: accountId,
+        ownerId: agent.ownerId,
+        ...(container === null ? {} : { container }),
+      },
     );
   } catch (error) {
     const why =
@@ -973,11 +981,18 @@ const busy = (): HttpError =>
     message: "This agent has a live session: stop or renew it",
   });
 
-/** The owner's pick of a runner for this agent's start (1 call): 422 when it has none. */
+/**
+ * The owner's pick of a runner for this agent's start (1 call): its container, or one of the owner's
+ * computers; 422, with what to do about it, when there's neither.
+ */
 async function pickRunner(
   access: Account.ContextAccess,
   agent: Account.BotDef,
-): Promise<string> {
+  by: number,
+): Promise<{
+  readonly id: string;
+  readonly container: Runner.Container | null;
+}> {
   const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
@@ -989,15 +1004,16 @@ async function pickRunner(
   const picked = await RunnerClient.pickRunner(
     { AccountDomain: context.env.AccountDomain, token },
     { accountId: agent.ownerId },
-    { agentId: agent.accountId, runner: null },
+    { agentId: agent.accountId, by, runner: null },
   );
   if (!picked.picked)
     throw new HttpError({
       status: 422,
       type: "no-runner",
-      message: "This agent's owner has no runner: register one (POST /runners)",
+      message:
+        "There's nowhere to run this agent. Its owner can add a Claude API key, and githost runs it in a container, or register a computer to run it on (githostd register)",
     });
-  return picked.id;
+  return { id: picked.id, container: picked.container };
 }
 
 /**

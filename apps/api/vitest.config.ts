@@ -31,6 +31,7 @@ export default defineConfig({
           PRINCIPAL_PUBLIC_KEYS: TEST_PRINCIPAL_PUBLIC_KEYS,
           SERVICE_PUBLIC_KEYS: TEST_SERVICE_PUBLIC_KEYS,
           PUBLIC_ORIGIN: "http://localhost:7800",
+          MCP_ORIGIN: "http://mcp.localhost:7800",
           VAPID_PUBLIC_KEY: "",
         },
       },

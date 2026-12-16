@@ -100,6 +100,7 @@ function runnerWorld(): FakeWorld {
               sessions: [],
               folders: [],
               jobs: [],
+              openJobs: 0,
               jobsPrunedBefore: null,
             },
           }
@@ -2910,6 +2911,51 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  // The Claude key (claude-key-ops.ts).
+  ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
+    (
+      [
+        ["/api/v3/user/claude-key", "/api/v3/user/claude-key"],
+        ["/api/v3/orgs/:org/claude-key", "/api/v3/orgs/acceptance/claude-key"],
+      ] as const
+    ).map(([route, path]): Case => ({
+      method,
+      route,
+      name: "a Claude key's call",
+      exact: false,
+      async run() {
+        const w = fakeWorld({
+          account: (s) =>
+            s.path !== "/claude-key"
+              ? undefined
+              : method === "DELETE"
+                ? { status: 204, body: null }
+                : { status: 200, body: { key: { addedBy: 101, addedAt: 0 } } },
+        });
+        await call(w, method, path, {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(method === "PUT" ? { body: { key: "sk-ant-stand-in" } } : {}),
+        });
+        return w;
+      },
+    })),
+  ),
+  {
+    method: "POST",
+    route: "/api/runner/claude",
+    name: "a container's claim that doesn't verify",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        account: () => ({ status: 401, body: { message: "no" } }),
+      });
+      await call(w, "POST", "/api/runner/claude", {
+        auth: "Bearer v2.forged.signature",
+        headers: { "x-githost-owner": "9" },
+      });
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3836,6 +3882,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "GET /api/runner": 3,
+      "POST /api/runner/claude": 2,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,

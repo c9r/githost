@@ -215,16 +215,20 @@ describe("POST /api/v3/repos/:owner/:repo/pulls", () => {
 describe("REST's HTTP", () => {
   const url = (q: string) => new URL(ORIGIN + "/api/v3/user/repos" + q);
 
-  it("reads cursor and per_page, and refuses a page number past 1", () => {
+  it("reads cursor, per_page and page, and a cursor over a page number", () => {
     expect(pageQueryOf(url("?per_page=5&cursor=abc"))).toEqual({
       cursor: "abc",
       limit: 5,
     });
-    expect(pageQueryOf(url("?page=1"))).toEqual({
-      cursor: undefined,
+    expect(pageQueryOf(url("?page=3&per_page=500"))).toEqual({
+      limit: 100,
+      page: 3,
+    });
+    expect(pageQueryOf(url("?page=3&cursor=abc"))).toEqual({
+      cursor: "abc",
       limit: undefined,
     });
-    expect(() => pageQueryOf(url("?page=2"))).toThrow(/Link/);
+    expect(() => pageQueryOf(url("?page=x"))).toThrow(/whole/);
     expect(() => pageQueryOf(url("?per_page=x"))).toThrow(/whole/);
   });
 
