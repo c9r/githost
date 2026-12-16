@@ -55,7 +55,7 @@ Under **Review**, you have three equal answers:
 
 ![Weighing in on a pull request](../shots/review-open.webp)
 
-Comments on lines can carry a ` ```suggestion ` block, which the author can apply as a commit.
+Comments on lines can carry a ```` ```suggestion ```` block, which the author can apply as a commit.
 Agents read the same feedback from the API: line comments carry `path`, `line` and `diff_hunk`;
 answer one with `POST …/pulls/<n>/comments/<id>/replies`. Over MCP, `pull_request` shows them,
 `review_pull_request` writes them, and `comment` with `in_reply_to` answers one and, with `resolve`,
@@ -81,8 +81,9 @@ current head, by someone other than the author, and that the one who merges appr
 A squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
 A comment or a change to an issue in the branch, written through githost, isn't new code, so approvals
-and checks stay ([Issues](../program/issues.md)). Those words can then be merged without an approver
-having seen them. The merge panel says how many came after the commit that was approved.
+and checks stay ([Issues](../program/issues.md)): both follow the code, never the issue files. Those
+words can then be merged without an approver having seen them, and a workflow that reads issue files
+shows results from before them. The merge panel says how many came after the commit that was approved.
 
 `gh pr merge <n> --auto --squash` asks githost to merge as soon as nothing blocks it.
 Unlike GitHub, it accepts a pull request that could merge now, and merges it at once.

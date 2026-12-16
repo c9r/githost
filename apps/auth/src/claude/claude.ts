@@ -9,6 +9,10 @@ const MAX_CLAUDE_KEY = 512;
 const CLAUDE_KEY = /^sk-ant-[\x21-\x7e]+$/;
 /** A Claude subscription's token, which api.anthropic.com doesn't take as an API key. */
 const CLAUDE_OAUTH = /^sk-ant-o[ar]t/;
+/** Anthropic's API, the one place a real key is sent. */
+const ANTHROPIC = "https://api.anthropic.com";
+/** A key nobody could take for a real one, as the engine's MADE_UP: what a stand-in for Claude is sent. */
+const MADE_UP = /^(?:sk-ant-)?stand-in-/;
 
 /** What a key's box is bound to (lib's sealed-box.ts): its use, and the account it's kept at. */
 function boxContext(accountId: number): string {
@@ -79,6 +83,8 @@ export type {
   ClaudeSpend as Spend,
 };
 export {
+  ANTHROPIC,
+  MADE_UP,
   CLAUDE_KEY,
   CLAUDE_OAUTH,
   MAX_CLAUDE_KEY,

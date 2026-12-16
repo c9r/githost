@@ -113,6 +113,8 @@ interface HeadPush {
   readonly forced: boolean;
   /** One commit that changes no code (Refs.Write.standsFor): the pulls follow it, and nothing starts over. */
   readonly quiet?: boolean | undefined;
+  /** The push's act. */
+  readonly act: Acts.Def;
 }
 
 export type {

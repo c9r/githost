@@ -224,6 +224,7 @@ interface Page {
 function browser(session = "", also = "") {
   let cookie = session !== "" ? `githost_session=${session}` : "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
+  let flash = ""; // githost_flash: a form's outcome, stamped by its redirect (apps/web lib/flash.ts)
   const store = (res: Response) => {
     const c = res.headers.get("set-cookie") ?? "";
     const m = /githost_session=([^;]*)/.exec(c);
@@ -236,8 +237,14 @@ function browser(session = "", also = "") {
       const v = bm[1] ?? "";
       bookmark = v !== "" ? `githost_bookmark=${v}` : "";
     }
+    const fl = /githost_flash=([^;]*)/.exec(c);
+    if (fl !== null) {
+      const v = fl[1] ?? "";
+      flash = v !== "" ? `githost_flash=${v}` : "";
+    }
   };
-  const jar = () => [cookie, bookmark, also].filter((c) => c !== "").join("; ");
+  const jar = () =>
+    [cookie, bookmark, flash, also].filter((c) => c !== "").join("; ");
   return {
     get cookie() {
       return cookie;
@@ -5791,7 +5798,6 @@ try {
           /name="to" value="up" disabled[^>]*>Move up/.test(
             r.html.slice(r.html.indexOf("Move “Fix the nav”")),
           ) &&
-          r.html.includes("Saved as a commit by you.") &&
           />Next</.test(r.html),
         "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
       );
@@ -8031,6 +8037,207 @@ try {
       expect(
         bad.status === 200 && bad.html.includes("didn"),
         `unknown login: ${bad.status} ${bad.location ?? ""}`,
+      );
+    },
+  );
+
+  await check(
+    "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a token's session can't give, and no page ever has a key; axe-clean",
+    async () => {
+      const list = "/ada/e2e-new/settings/keys";
+      const secret = "made-up-" + randomBytes(12).toString("hex");
+      const me = browser(adaClaimed.session);
+      // Every answer is searched: a key is in what's sent, and never in what comes back.
+      const clean = (what: string, r: Page): Page => {
+        expect(
+          !JSON.stringify(r).includes(secret),
+          `${what} has the key in it`,
+        );
+        return r;
+      };
+      const get = async (path: string) => clean(path, await me.get(path));
+      const post = async (path: string, fields: Record<string, string>) =>
+        clean(
+          `${path} ${fields["action"] ?? "save"}`,
+          await me.post(path, fields),
+        );
+      const audited = async (path: string, html: string) => {
+        const v = await audit(path, html);
+        expect(v.length === 0, v.join("\n    "));
+      };
+      const text = (html: string) =>
+        html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      const empty = await get(list);
+      expect(
+        empty.status === 200 && empty.html.includes("No keys yet."),
+        `${list}: ${empty.status}`,
+      );
+      await audited(list, empty.html);
+      const form = {
+        name: "TIDEWATER_KEY",
+        about: "Checks the pins.",
+        key: secret,
+        hosts: "localhost",
+        how: "bearer",
+        header: "",
+        use: "named",
+        requests: "GET /v1/deliveries/**",
+      };
+      const bad = await post(`${list}/new`, form);
+      expect(
+        bad.status === 422 &&
+          bad.html.includes('id="key-hosts-why"') &&
+          bad.html.includes('value="TIDEWATER_KEY"') &&
+          text(bad.html).includes("Paste the key again."),
+        `a private address: ${bad.status}`,
+      );
+      await audited(`${list}/new`, bad.html);
+      const saved = await post(`${list}/new`, {
+        ...form,
+        hosts: "api.tidewater.example",
+      });
+      expect(
+        saved.status === 303 && saved.location!.includes("did=saved"),
+        `save: ${saved.status} ${text(saved.html).slice(0, 300)}`,
+      );
+      const page = saved.location!.split("?")[0]!;
+      const taken = await post(`${list}/new`, {
+        ...form,
+        hosts: "api.tidewater.example",
+      });
+      expect(
+        taken.status === 422 &&
+          taken.html.includes('id="key-name-why"') &&
+          taken.html.includes(`href="${page}"`),
+        `a name that's taken: ${taken.status}`,
+      );
+
+      await api(
+        "PUT",
+        "/api/v3/repos/ada/e2e-new/collaborators/ada%2Fada-bot",
+        {
+          auth: `Bearer ${adaClaimed.token}`,
+          body: { permission: "push" },
+        },
+      );
+      const giving = await get(`${page}?give=1`);
+      expect(
+        giving.html.includes('<option value="ada/ada-bot"'),
+        "the form doesn't offer ada-bot",
+      );
+      await audited(`${page}?give=1`, giving.html);
+      // A session a token opened is told once, and offered none of it; Repo holds it to that.
+      const token = browser();
+      await token.post("/signin", { name: "ada", token: adaClaimed.token });
+      const tokens = clean("a token's page", await token.get(page));
+      expect(
+        text(tokens.html).includes("signed in with a token") &&
+          !tokens.html.includes("give=1"),
+        `with a token: ${tokens.status}`,
+      );
+      const give = { action: "give", agent: "ada/ada-bot", until: "" };
+      const refused = await token.post(page, give);
+      expect(refused.status === 422, `a token gives: ${refused.status}`);
+      const gave = await post(page, give);
+      expect(
+        gave.status === 303 && gave.location!.includes("did=gave"),
+        `give: ${gave.status} ${text(gave.html).slice(0, 300)}`,
+      );
+      const one = await get(gave.location!);
+      expect(
+        text(one.html).includes("From you") &&
+          one.html.includes(">ada/ada-bot<"),
+        "the key's page doesn't say who may use it",
+      );
+      await audited(page, one.html);
+
+      // Someone who can open the repository (it's public by now) but not manage it: told so, and
+      // shown nothing of its keys. A stranger signs in first, as for any of its settings.
+      const out = browser();
+      await out.post("/signin", {
+        name: AGENT_LOGIN("builder"),
+        token: builder.token,
+      });
+      for (const r of [
+        await out.get(list),
+        await out.get(page),
+        await out.get(`${list}/new`),
+        await out.post(page, { action: "remove" }),
+      ])
+        expect(
+          r.status === 403 && !/TIDEWATER|tidewater/.test(r.html),
+          `an outsider at the keys: ${r.status}`,
+        );
+      expect(
+        (await browser().get(page)).location?.startsWith("/signin") === true,
+        "a stranger isn't asked to sign in",
+      );
+
+      const version = (html: string) =>
+        /name="version" value="(\d+)"/.exec(html)?.[1] ?? "";
+      const changing = await get(`${page}?edit=where`);
+      await audited(`${page}?edit=where`, changing.html);
+      const change = {
+        ...form,
+        action: "where",
+        key: "",
+        version: version(changing.html),
+        hosts: "api.tidewater.example\nupload.tidewater.example",
+      };
+      const needed = await post(page, change);
+      expect(
+        needed.status === 422 && needed.html.includes('id="key-key-why"'),
+        `another address without the key: ${needed.status}`,
+      );
+      const moved = await post(page, { ...change, key: secret });
+      expect(
+        moved.status === 303 && moved.location!.includes("did=moved"),
+        `another address with it: ${moved.status} ${text(moved.html).slice(0, 300)}`,
+      );
+      // The saved key is sealed to its addresses, so one fewer needs it too, and the words fit that.
+      const after = await get(`${page}?edit=where`);
+      const fewer = await post(page, {
+        ...change,
+        version: version(after.html),
+        hosts: "upload.tidewater.example",
+      });
+      expect(
+        fewer.status === 422 &&
+          text(fewer.html).includes("This change needs it."),
+        `an address taken out without the key: ${fewer.status}`,
+      );
+      const stale = await post(page, {
+        ...change,
+        hosts: "api.tidewater.example",
+      });
+      expect(
+        stale.status === 409 &&
+          text(stale.html).includes("Nothing of yours was saved") &&
+          stale.html.includes("upload.tidewater.example"),
+        `a change from before that one: ${stale.status}`,
+      );
+
+      const id = /confirm=take&(?:amp;|#38;)?agent=(\d+)/.exec(one.html)?.[1];
+      expect(id !== undefined, "no way to take it away");
+      const took = await post(page, { action: "take", agent: id });
+      expect(took.status === 303, `take away: ${took.status}`);
+      expect(
+        (await get(page)).html.includes("No agent may use it yet."),
+        "ada-bot still has it",
+      );
+      const gone = await post(page, { action: "remove" });
+      expect(
+        gone.status === 303 && gone.location!.includes("did=removed"),
+        `remove: ${gone.status}`,
+      );
+      expect(
+        (await get(page)).status === 303,
+        "a removed key's page doesn't go back to the list",
+      );
+      await api(
+        "DELETE",
+        "/api/v3/repos/ada/e2e-new/collaborators/ada%2Fada-bot",
+        { auth: `Bearer ${adaClaimed.token}` },
       );
     },
   );

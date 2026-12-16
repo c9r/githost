@@ -17,7 +17,8 @@
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
 //      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
-//      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>)
+//      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>, which sends
+//      everything to <host>/mcp)
 //   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
 //
@@ -635,7 +636,7 @@ for (const w of WORKERS) {
   secretsByRole.set(w.role, secrets);
   const vars: Record<string, string> = {};
   for (const name of Object.keys(r.vars)) {
-    if (name === "MCP_ORIGIN") continue; // the config derives it from mcp's host
+    if (name === "MCP_ORIGIN") continue; // the config derives it from the instance's host
     const k = keyFor(keys, w.role, name);
     if (k !== undefined) vars[name] = k;
     else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
@@ -652,7 +653,7 @@ for (const w of WORKERS) {
   for (const p of secretProblems(r, new Set(Object.keys(secrets))))
     problems.push(`${workerName(w.role)}: ${p}`);
   for (const [name, declared] of Object.entries(r.vars)) {
-    if (name === "MCP_ORIGIN" && HOSTS.mcp !== undefined) continue;
+    if (name === "MCP_ORIGIN") continue;
     const value = vars[name] ?? declared;
     if (/\/\/(localhost|127\.|\[::1\])/.test(value))
       problems.push(`${workerName(w.role)}: ${name} is ${value}`);

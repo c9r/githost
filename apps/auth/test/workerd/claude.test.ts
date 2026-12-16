@@ -21,7 +21,7 @@ import {
 } from "./replay.ts";
 
 /** A stand-in, never a real key. */
-const KEY = "sk-ant-api03-a-stand-in-for-tests";
+const KEY = "sk-ant-stand-in-a-for-tests";
 
 async function world(): Promise<void> {
   await makeWorld(SESSION_FIXTURES.start);
@@ -137,6 +137,37 @@ describe("a Claude key", () => {
       (await call("person", await seal("person"), "PUT", "/claude-key", {}))
         .status,
     ).toBe(422);
+  });
+
+  it("is checked with Anthropic as it's given, and kept only when Anthropic takes it", async () => {
+    await world();
+    const refused = await give("person", "person", "sk-ant-stand-in-refused");
+    expect(refused.status).toBe(422);
+    expect(refused.body).toEqual({
+      type: "key-refused",
+      message: "key: Anthropic refused it: invalid x-api-key",
+    });
+    const away = await give("person", "person", "sk-ant-stand-in-away");
+    expect(away.status).toBe(503);
+    expect(field(away.body, "type")).toBe("anthropic-away");
+    const subscription = await give(
+      "person",
+      "person",
+      "sk-ant-oat01-stand-in",
+    );
+    expect(field(subscription.body, "type")).toBe("subscription-token");
+    // A stand-in for Claude is never sent a key that could be real.
+    const real = await give("person", "person", "sk-ant-api03-looks-real");
+    expect(real.status).toBe(422);
+    expect(real.text).toContain("stand-in");
+    const read = await call(
+      "person",
+      await seal("person"),
+      "GET",
+      "/claude-key",
+    );
+    expect(field(read.body, "key")).toBeNull();
+    expect((await give("person", "person")).status).toBe(200);
   });
 
   it("is the person's own, and an organization's owners'", async () => {
