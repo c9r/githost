@@ -36,6 +36,10 @@ interface Who {
   name: string;
   token: string;
 }
+/** The first administrator, and the session they signed in to (SEED_ADMIN_SESSION's, with SEED_ADMIN_TOKEN). */
+interface FirstAdmin extends Who {
+  session: string | null;
+}
 /** `v`, or a loud failure naming what the host didn't give us. */
 function must<T>(v: T | undefined, what: string): T {
   if (v === undefined) throw new Error(`${what}: missing`);
@@ -164,7 +168,7 @@ const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
  * the setup's ADMIN_CLAIM code. Or, given SEED_ADMIN_TOKEN and SEED_ADMIN_SESSION (the value of their
  * githost_session cookie), an administrator already claimed (login SEED_ADMIN, "ines" by default).
  */
-async function firstAdmin(): Promise<Who> {
+async function firstAdmin(): Promise<FirstAdmin> {
   const name = process.env.SEED_ADMIN ?? "ines";
   const given = process.env.SEED_ADMIN_TOKEN ?? "";
   if (given !== "") {
@@ -172,7 +176,7 @@ async function firstAdmin(): Promise<Who> {
       process.env.SEED_ADMIN_SESSION,
       "SEED_ADMIN_SESSION (with SEED_ADMIN_TOKEN)",
     );
-    return { name, token: given };
+    return { name, token: given, session: adminSession };
   }
   const code = must(
     process.env.ADMIN_CLAIM,
@@ -180,7 +184,7 @@ async function firstAdmin(): Promise<Who> {
   );
   const claimed = await claimFirstAdminSession(BASE, code, name);
   adminSession = claimed.session;
-  return { name, token: claimed.token };
+  return { name, token: claimed.token, session: claimed.session };
 }
 /**
  * A person, made by the administrator, and a full token to act as them. Only the account itself
@@ -2089,6 +2093,7 @@ writeFileSync(
     {
       human: human.name,
       token: human.token,
+      session: human.session,
       reviews: byTopic,
       issues: {
         diacritics: i1.number,

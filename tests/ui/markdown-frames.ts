@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { signIn } from "../../scripts/demo-served.ts";
 import { capture } from "./capture.ts";
 
 function arg(name: string, fallback?: string): string {
@@ -98,13 +99,7 @@ async function publish(): Promise<{ repo: string; session: string }> {
   authed.username = agent.name;
   authed.password = agent.token;
   git("push", "-q", authed.href, "main");
-  const s = await fetch(`${BASE}/api/session`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: agent.name, token: agent.token }),
-  });
-  if (!s.ok) throw new Error(`session: ${s.status} ${await s.text()}`);
-  const { session } = (await s.json()) as { session: string };
+  const session = await signIn(BASE, agent.name, agent.token);
   return { repo, session };
 }
 

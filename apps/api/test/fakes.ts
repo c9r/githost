@@ -1854,6 +1854,54 @@ async function fakeTenant(
           })),
       },
     };
+  // What an agent said, was told and pushed (timeline-ops.ts): mona/scout's, one of each.
+  if (s.path.startsWith("/timeline")) {
+    const agentId = 2 ** 40 + 1025;
+    const at = Date.UTC(2026, 11, 3);
+    return {
+      status: 200,
+      body: {
+        events: [
+          {
+            id: "m7",
+            at: at + 2,
+            agentId,
+            kind: "message",
+            direction: "received",
+            fromId: 1,
+            fromKind: "user",
+            toId: agentId,
+            toKind: "agent",
+            text: "Move the carriers first.",
+            session: null,
+          },
+          {
+            id: "p501.9",
+            at: at + 1,
+            agentId,
+            kind: "push",
+            repoId: 501,
+            ref: "refs/heads/carriers",
+            before: null,
+            after: "a".repeat(40),
+          },
+          // A repository the caller doesn't read: left out.
+          {
+            id: "p999.1",
+            at,
+            agentId,
+            kind: "push",
+            repoId: 999999,
+            ref: "refs/heads/secret",
+            before: null,
+            after: "b".repeat(40),
+          },
+        ],
+        next: null,
+        retainedSince: 0,
+      },
+    };
+  }
   // What agents said they were on (statuses-ops.ts): mona/scout's one status.
   if (s.path.startsWith("/statuses")) {
     const said = {

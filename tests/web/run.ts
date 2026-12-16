@@ -145,6 +145,10 @@ async function check(name: string, fn: () => void | Promise<void>) {
     console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
+/** Whether a page shows `text`, in its markup or as read: a name set as code inside a sentence still reads as the sentence. */
+function shows(html: string, text: string): boolean {
+  return html.includes(text) || html.replace(/<[^>]+>/g, "").includes(text);
+}
 function expect(c: boolean, msg: string): asserts c {
   if (!c) throw new Error(msg);
 }
@@ -1270,14 +1274,15 @@ jobs:
         "This pull request",
         "In the merge queue",
         "Remove from queue",
-        "View the main queue",
+        "View main's queue",
       ],
     ],
     [
       `/acceptance/mq/pull/${mqPulls[1]?.number ?? 0}`,
-      ["Ready for the merge queue", "Merge when ready"],
+      // Ready, so it joins the queue now: no auto-merge to wait on.
+      ["Ready for the merge queue", "Add to merge queue"],
     ],
-    ["/acceptance/mq/pulls", ["View the main queue"]],
+    ["/acceptance/mq/pulls", ["View main's queue"]],
     [
       "/acceptance/atlas/tags",
       [
@@ -1397,11 +1402,11 @@ jobs:
       const r = await until(
         () => b.get(path),
         // Only missing text can be the index catching up; any other status fails at once.
-        (x) => x.status !== 200 || texts.every((t) => x.html.includes(t)),
+        (x) => x.status !== 200 || texts.every((t) => shows(x.html, t)),
         path,
       ).catch(() => b.get(path));
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
-      for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
+      for (const t of texts) expect(shows(r.html, t), `missing "${t}"`);
       expect(
         !new RegExp(`${String.fromCharCode(27)}|\\[1;31m`).test(r.html),
         "a terminal escape reached the page",
@@ -3619,7 +3624,7 @@ jobs:
   );
 
   await check(
-    "merge queue: Merge when ready and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
+    "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       const [q1, q2] = mqPulls.map((p) => `/acceptance/mq/pull/${p.number}`);
       if (q1 === undefined || q2 === undefined)
@@ -3632,7 +3637,7 @@ jobs:
       );
       let page = await b.get(r.location!);
       expect(
-        page.html.includes("in line for main") &&
+        shows(page.html, "in line for main") &&
           page.html.includes("Remove from queue"),
         "queued state not shown",
       );
@@ -3677,8 +3682,8 @@ jobs:
       page = await b.get(q2);
       expect(
         page.html.includes("removed this from the merge queue") &&
-          page.html.includes("Merge when ready"),
-        "the removal isn't in the timeline, or Merge when ready isn't offered again",
+          page.html.includes("Add to merge queue"),
+        "the removal isn't in the timeline, or Add to merge queue isn't offered again",
       );
       const v2 = await audit(q2, page.html);
       expect(v2.length === 0, v2.join("\n    "));
