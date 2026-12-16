@@ -8,6 +8,7 @@
 // - anything else (shallow, a filter, depth, too many packs, a fork pull's run, a want that's no
 //   ref's, kept tip's or pull request's) is the engine's upload-pack, which serves a want by id only
 //   when something in the repository reaches it (packs/readable-ops.ts).
+import { FLIGHT_MAX_BYTES, followable } from "@githost/engine/flights";
 import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
@@ -111,15 +112,16 @@ async function planFetch(
       };
     }
     // None: one is asked for, so the clones after this one stream it. A caller that takes lines
-    // waits for it, told how it goes; any other has the engine build this one, as before.
-    const jobId = CoverOps.ask(context, now);
+    // waits for a rest beside a base, a fetch's work, told how it goes; for a base, or with any
+    // other caller, the engine builds this one, as before.
+    const asked = CoverOps.ask(context, now);
     clonePath(
-      `${jobId !== undefined && canWait ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
+      `${asked?.waits === true && canWait ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
     );
-    if (jobId !== undefined && canWait)
+    if (asked?.waits === true && canWait)
       return {
         wait: {
-          jobId,
+          jobId: asked.jobId,
           stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         },
       };
@@ -168,6 +170,20 @@ async function planFetch(
       )?.oid,
   );
   if ("error" in deepenNot) return { error: deepenNot.error };
+  // A whole clone the engine builds goes to R2 as a flight's parts, at most FLIGHT_MAX_BYTES
+  // (clone-via-r2.md): one past it is refused here, at once, rather than at its 40th part. The
+  // packs the build reads are the estimate: a clone's pack holds what they do, its deltas reused. A fetch
+  // with haves, a shallow one or a filtered one sends less than they hold, so only the engine knows.
+  if (complete && head.haves.length === 0) {
+    const bytes = packsFor(context, head.wants, packs).reduce(
+      (n, p) => n + p.bytes,
+      0,
+    );
+    if (!followable(bytes))
+      return {
+        error: `githost: a whole clone of this repository would be about ${(bytes / 2 ** 30).toFixed(1)} GiB, past the ${String(FLIGHT_MAX_BYTES / 2 ** 30)} GiB githost streams in one clone; clone with --depth or --filter, then fetch the rest`,
+      };
+  }
   const engine: UploadPackHead = {
     ...(await grant()),
     tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
