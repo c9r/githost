@@ -63,6 +63,8 @@ type Knobs = {
   resumeCopy?: boolean;
   failStart?: boolean;
   skipMcp?: boolean;
+  /** A resumed session writes nothing to its conversation: it has yet to begin a turn. */
+  resumeQuiet?: boolean;
   /**
    * The shared daemon's environment, which `claude --bg` sessions take theirs from: whoever first
    * started the daemon (another agent's session, on the owner's second run). Only the settings'
@@ -388,6 +390,7 @@ async function session(id: string): Promise<void> {
   if (row === undefined) return;
   const tp = transcriptPath(row);
   const line = (o: object): void => {
+    if (row.runs > 1 && knobs.resumeQuiet === true) return;
     appendFileSync(
       tp,
       JSON.stringify({

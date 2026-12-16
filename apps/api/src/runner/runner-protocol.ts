@@ -7,7 +7,7 @@
 //   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
 //   POST /api/runner/sessions/:id/state {state: running|asleep, why?}   why: its last turn failed
-//   POST /api/runner/report {sessions, folders, disk_free} → {stop, unknown}
+//   POST /api/runner/report {sessions, folders, disk_free, budgets} → {stop, unknown}
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
@@ -303,6 +303,7 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
       return { agent, bytes };
     }),
     disk_free: typeof diskFree === "number" ? diskFree : undefined,
+    budgets: b["budgets"] === true,
   };
 }
 

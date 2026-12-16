@@ -330,6 +330,22 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "DELETE /runners/:id":
         return await RunnerDomain.deleteRunner(access, params["id"] ?? "");
+      case "GET /runners/:id/allowed":
+        return await RunnerDomain.getAllowed(access, params["id"] ?? "");
+      case "PUT /runners/:id/allowed/:accountId":
+        return await RunnerDomain.changeAllowed(
+          access,
+          params["id"] ?? "",
+          params["accountId"] ?? "",
+          "added",
+        );
+      case "DELETE /runners/:id/allowed/:accountId":
+        return await RunnerDomain.changeAllowed(
+          access,
+          params["id"] ?? "",
+          params["accountId"] ?? "",
+          "removed",
+        );
       case "POST /runner/verify":
         return await RunnerDomain.postVerify(access);
       case "POST /runner/container":

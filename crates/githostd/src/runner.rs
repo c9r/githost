@@ -48,6 +48,9 @@ pub struct Session {
     /// When the runner last started or woke it, until the session's MCP asks for its token.
     #[serde(default)]
     pub launched_at: Option<i64>,
+    /// When the runner last woke it, 0 if it hasn't.
+    #[serde(default)]
+    pub woken: i64,
     /// Transcript bytes githost has.
     #[serde(default)]
     pub transcript_offset: u64,
@@ -65,6 +68,11 @@ pub struct Session {
     /// paths, so this session's credentials are written there.
     #[serde(default)]
     pub files_of: Option<String>,
+    /// It was launched with githost's plugin, so its budget holds. What a resume brings back is what
+    /// the session was launched with, so a `plugin_dir` set since doesn't reach it. False when the
+    /// runner can't tell (a session taken back from githost).
+    #[serde(default)]
+    pub plugin: bool,
 }
 
 fn yes() -> bool {
@@ -81,6 +89,9 @@ pub struct EndedFolder {
     /// paths however many sessions continue it, so each has to write its own there.
     #[serde(default)]
     pub files_of: Option<String>,
+    /// Its last session was launched with githost's plugin (`Session::plugin`).
+    #[serde(default)]
+    pub plugin: bool,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -768,6 +779,13 @@ impl Runner {
         {
             env.insert(k, v.into());
         }
+        // What the runner was told to pass on (pass_env): in a container, the stand-ins for the agent's
+        // saved keys. Set here too, not only in the daemon's environment, which may be another's.
+        for k in &self.cfg.pass_env {
+            if let Ok(v) = std::env::var(k) {
+                env.insert(k.clone(), v.into());
+            }
+        }
         let mut sandbox = json!({
             "enabled": true,
             "filesystem": {
@@ -962,6 +980,49 @@ impl Runner {
         Ok(())
     }
 
+    /// Can this runner keep a budget, and if not, why? Only githost's plugin, inside the session,
+    /// reports what an agent spends and stops it when that's all it has. Claude Code starts without a
+    /// plugin it can't find, and a relative path would be looked for in each agent's folder.
+    fn budget_plugin(&self) -> Res<()> {
+        let Some(d) = &self.cfg.plugin_dir else {
+            return Err("this runner's config.json has no `plugin_dir`".into());
+        };
+        let not = |what: &str| {
+            Err(format!(
+                "this runner's `plugin_dir`, {}, {what}",
+                d.display()
+            ))
+        };
+        if !d.is_absolute() {
+            return not("isn't an absolute path");
+        }
+        let Ok(raw) = std::fs::read(d.join(".claude-plugin/plugin.json")) else {
+            return not("has no plugin in it");
+        };
+        let v: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_default();
+        if v["name"] != "githost" {
+            return not("isn't githost's plugin");
+        }
+        Ok(())
+    }
+
+    /// Without the plugin a budget would look like one and hold nothing, so an agent with one
+    /// doesn't run here. githost refuses a start or a renew itself once this runner has reported
+    /// that it can't keep budgets (`report`); this is for what it can't have known.
+    fn check_budget(&self, job: &Job) -> Res<()> {
+        if !job.agent.budget {
+            return Ok(());
+        }
+        let login = &job.agent.login;
+        self.budget_plugin().map_err(|why| {
+            format!(
+                "{login} has a budget, and nothing here would count what it spends or stop it: {why}. \
+                 Set `plugin_dir` to githost's plugin (plugins/githost in githost's repository) and \
+                 restart githostd"
+            )
+        })
+    }
+
     // ---- jobs ----
 
     /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
@@ -1022,6 +1083,7 @@ impl Runner {
                 job.agent.login, other.session
             ));
         }
+        self.check_budget(job)?;
         self.at_capacity()?;
         self.check_disk()?;
         let workdir = folder_for(&self.root(), &job.agent.login)?;
@@ -1041,10 +1103,12 @@ impl Runner {
             unheard: None,
             started: now(),
             launched_at: Some(now()),
+            woken: 0,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
             files_of: None,
+            plugin: self.budget_plugin().is_ok(),
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         // Capacity is checked again as the slot is taken: other agents' starts run alongside.
@@ -1083,6 +1147,7 @@ impl Runner {
                             at: now(),
                             kept: true,
                             files_of: None,
+                            plugin: false,
                         }),
                     );
                 });
@@ -1164,6 +1229,16 @@ impl Runner {
         let Ok(workdir) = folder.canonicalize() else {
             return fresh("its folder was reclaimed".into());
         };
+        self.check_budget(job)?;
+        let ended_with = (self.state.lock().unwrap().ended)
+            .get(&job.agent.login)
+            .is_some_and(|f| f.plugin);
+        let plugin = self.resumes_with_plugin(ended_with);
+        if job.agent.budget && !plugin {
+            return fresh(
+                "it has a budget, and its last session was started without githost's plugin".into(),
+            );
+        }
         self.at_capacity()?;
         self.check_disk()?;
         let files_of = self
@@ -1187,10 +1262,12 @@ impl Runner {
             unheard: None,
             started: now(),
             launched_at: Some(now()),
+            woken: 0,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
             files_of: files_of.or(job.resumes.clone()),
+            plugin,
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
@@ -1238,6 +1315,12 @@ impl Runner {
         }
     }
 
+    /// Whether a session resumed now has githost's plugin: it was launched with it, or the flags are
+    /// given again.
+    fn resumes_with_plugin(&self, launched_with: bool) -> bool {
+        (launched_with || self.cfg.resume_repeats_flags) && self.budget_plugin().is_ok()
+    }
+
     fn wake(&self, job: &Job) -> Res<serde_json::Value> {
         let session = job.session.clone().ok_or("a wake job needs a session")?;
         let Some(s) = self.state.lock().unwrap().sessions.get(&session).cloned() else {
@@ -1265,6 +1348,15 @@ impl Runner {
             return Ok(
                 json!({ "ok": true, "native_id": s.native.session_id, "already": "running" }),
             );
+        }
+        self.check_budget(job)?;
+        let plugin = self.resumes_with_plugin(s.plugin);
+        if job.agent.budget && !plugin {
+            return Err(format!(
+                "{} has a budget, and its session wasn't started with githost's plugin, so nothing \
+                 would count what it spends or stop it. Renew it: a new session starts with the plugin",
+                job.agent.login
+            ));
         }
         self.at_capacity()?;
         self.check_disk()?;
@@ -1295,6 +1387,8 @@ impl Runner {
                 x.native = native.clone();
                 x.state = "running".into();
                 x.launched_at = Some(now());
+                x.woken = now();
+                x.plugin = plugin;
             }
         });
         let _ = self.api.state(&session, "running", None);
@@ -1436,6 +1530,7 @@ impl Runner {
                     at: now(),
                     kept: all_kept,
                     files_of: Some(s.files_of.clone().unwrap_or(s.session.clone())),
+                    plugin: s.plugin,
                 },
             );
         });
@@ -1574,8 +1669,19 @@ impl Runner {
                         self.with_state(|st| {
                             if let Some(x) = st.sessions.get_mut(&s.session) {
                                 x.launched_at = None;
+                                x.plugin = false;
                             }
                         });
+                        // Nothing would keep its budget: stopped now, asleep at the next tick, and
+                        // not woken again (`wake`), which tells whoever made it.
+                        if s.agent.budget
+                            && let Err(e) = self.claude.stop(&s.native, &env)
+                        {
+                            record(
+                                &self.home,
+                                json!({ "warning": format!("stopping session {}, which has a budget and no plugin: {e}", s.session) }),
+                            );
+                        }
                     }
                 }
             }
@@ -1678,7 +1784,7 @@ impl Runner {
                 ));
             }
         }
-        let body = json!({ "sessions": sessions, "folders": folders, "disk_free": disk::free(&self.root()), "capacity": self.cfg.capacity, "warnings": warnings });
+        let body = json!({ "sessions": sessions, "folders": folders, "disk_free": disk::free(&self.root()), "capacity": self.cfg.capacity, "warnings": warnings, "budgets": self.budget_plugin().is_ok() });
         match self.api.report(&body) {
             Ok(a) => {
                 for sid in a.stop {
@@ -1723,7 +1829,7 @@ impl Runner {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let last = wrote.max(s.launched_at.unwrap_or(0)).max(s.started);
+        let last = wrote.max(s.woken).max(s.started);
         now() - last
     }
 
@@ -1917,10 +2023,12 @@ impl Runner {
                 unheard: None,
                 started: now(),
                 launched_at: None,
+                woken: 0,
                 transcript_offset: 0,
                 transcripts: true,
                 transcript_base: 0,
                 files_of: None,
+                plugin: false,
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(

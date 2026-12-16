@@ -253,9 +253,13 @@ async function commit(
   edits: readonly Commits.Edit[],
   /** The tip the write was planned at: a branch moved since is a 409. */
   expect?: Repo.Oid,
-  /** A `pushed` hook's own write, by its name (Commits.Request.hook). */
-  hook?: string,
 ): Promise<Commits.Committed> {
+  // An issue, a comment or a question, and no push: it runs nothing, and the checks and approvals of
+  // the code under it stand. Judged by what it writes, here, where githost makes the commit.
+  const noCode = RecordOps.changesNoCode(
+    access.context.sql,
+    edits.map((e) => e.path),
+  );
   return CommitsOps.commitFiles(
     access,
     {
@@ -271,9 +275,9 @@ async function commit(
       edits,
       ...(expect === undefined ? {} : { expect }),
       ...(answer.few === true ? { few: true } : {}),
-      ...(answer.behalf === true
-        ? { as: "issue" as const, role: answer.role }
-        : {}),
+      ...(noCode ? { noCode: true as const } : {}),
+      ...(noCode || answer.behalf === true ? { as: "issue" as const } : {}),
+      ...(answer.behalf === true ? { role: answer.role } : {}),
     },
   );
 }
@@ -434,8 +438,8 @@ function planIssue(
 }
 
 /**
- * POST /record/comments: a comment file beside issue file `issue`, as the caller. `hook`: a
- * register.ts's hook's comment (pushhooks-actor.ts), which sets off no hook and wakes no agent.
+ * POST /record/comments: a comment file beside issue file `issue`, as the caller. A
+ * register.ts's hook's (pushhooks-effects.ts) sets off no hook and wakes no agent.
  */
 async function comment(
   access: Repo.ContextAccess,

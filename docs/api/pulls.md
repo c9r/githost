@@ -114,8 +114,9 @@ action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest",
 the actor is left out).
 
 **Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
-the repository is the organization's and the writer is its member (so a CI job's own token tells none). It counts in an issue's or a pull
-request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
+the repository is the organization's and the writer is its member (so a CI job's own token tells
+none). Where the owner has an agent of that name, `@owner/name` is the agent, as its link shows. It
+counts in an issue's or a pull request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
 submitted. An edited body tells only the teams it adds, and an edited comment tells no one. Everyone
 on a team is told: the first 100 people with the write, the rest within moments.
 
@@ -124,7 +125,7 @@ as `@owner/name`. A review and its line comments share one limit of 10 teams. A 
 still posted, and the answer says who wasn't told: REST in `x-githost-not-told` (the first 50 of
 their logins, comma-separated), MCP and the web in words. GraphQL doesn't say. A review also tells at
 most 50 people by name in all, and no answer says who was past that yet. Submitting a pending review
-reports its summary's names, and not its line comments'.
+reports the names in its summary and its line comments together.
 
 ### Issues
 
@@ -454,8 +455,9 @@ A pull request enters the queue in one of two ways:
 Either way, the pull request must satisfy the rest of the rule first, including the required
 checks at its head.
 
-**Leaving.** GraphQL's `dequeuePullRequest` takes it out, as does the pull request's page; the enqueuer,
-the author, or anyone who may merge can do this. REST has no route for it yet.
+**Leaving.** `DELETE /pulls/:number/queue` takes it out and answers 204, whether or not it was in the
+queue, as do GraphQL's `dequeuePullRequest` and the pull request's page. The enqueuer, the author, or
+anyone who may merge can do this.
 
 **Reading the queue.**
 

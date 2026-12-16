@@ -421,6 +421,51 @@ describe("an account's runners", () => {
       (await call("org", stranger, "DELETE", "/runners/" + id, null)).status,
     ).toBe(403);
   });
+
+  it("at an organization: whoever registered a computer adds to its list, whatever their role; an owner only removes", async () => {
+    await world();
+    await runInDurableObject(
+      env.TenantDomain.getByName("t" + String(ACCOUNTS.org)),
+      async (_instance, state) => {
+        await state.storage.put("members", [ACCOUNTS.stranger]);
+      },
+    );
+    // Registered by someone who's a member now, not an owner.
+    await inAccount("org", (context) => {
+      RunnerSql.insert(context.sql, {
+        accountId: ACCOUNTS.org,
+        id: "0123456789abcdef",
+        name: "rack",
+        kind: "local",
+        capacity: 4,
+        hash: "h-rack",
+        agentId: null,
+        createdBy: ACCOUNTS.stranger,
+        createdAt: Date.now(),
+      });
+    });
+    const path = "/runners/0123456789abcdef/allowed/" + String(ACCOUNTS.agent);
+    expect(
+      (await call("org", await seal("person"), "PUT", path, null)).status,
+    ).toBe(403);
+    const added = await call("org", await seal("stranger"), "PUT", path, null);
+    expect(added.status).toBe(200);
+    expect(added.body).toMatchObject({
+      allowed: [{ allowedId: ACCOUNTS.agent }],
+    });
+    expect(
+      (await call("org", await seal("stranger"), "DELETE", path, null)).body,
+    ).toMatchObject({ allowed: [] });
+    await call("org", await seal("stranger"), "PUT", path, null);
+    const removed = await call(
+      "org",
+      await seal("person"),
+      "DELETE",
+      path,
+      null,
+    );
+    expect(removed.body).toMatchObject({ allowed: [] });
+  });
 });
 
 describe("pick", () => {
@@ -500,6 +545,116 @@ describe("pick", () => {
     );
     expect((await pick(b.id)).body).toEqual({ picked: false, why: "none" });
     expect((await pick(null)).body).toMatchObject({ id: a.id });
+  });
+
+  /** The pick for the agent, started by `by`. */
+  async function pickBy(by: number, runner: string | null) {
+    return await call(
+      "person",
+      await serviceSeal("auth", "session", { for: ACCOUNTS.agent }),
+      "POST",
+      "/runners/pick",
+      { agentId: ACCOUNTS.agent, by, runner },
+    );
+  }
+
+  const allowed = async (
+    as: FixtureAccount,
+    method: "GET" | "PUT" | "DELETE",
+    id: string,
+    who?: number,
+  ) =>
+    await call(
+      "person",
+      await seal(as),
+      method,
+      "/runners/" +
+        id +
+        "/allowed" +
+        (who === undefined ? "" : "/" + String(who)),
+      null,
+    );
+
+  it("takes on a computer only whoever registered it and those on its list, named or not", async () => {
+    await world();
+    const a = await register("person", "person", "a");
+    await standing(a.id, 1000, 0);
+    const other = ACCOUNTS.agent;
+    // The agent starting another, say: not on the list.
+    const refused = (await pickBy(other, a.id)).body;
+    expect(refused).toMatchObject({ picked: false, why: "not-allowed" });
+    expect(refused).toMatchObject({ name: "a", owner: "mona" });
+    expect((await pickBy(other, null)).body).toMatchObject({
+      why: "not-allowed",
+    });
+    expect((await pickBy(ACCOUNTS.person, a.id)).body).toMatchObject({
+      picked: true,
+      id: a.id,
+    });
+
+    const added = await allowed("person", "PUT", a.id, other);
+    expect(added.status).toBe(200);
+    expect(added.body).toMatchObject({
+      createdBy: ACCOUNTS.person,
+      allowed: [{ allowedId: other, addedBy: ACCOUNTS.person }],
+    });
+    // Adding twice changes nothing.
+    await allowed("person", "PUT", a.id, other);
+    expect(
+      field((await allowed("person", "GET", a.id)).body, "allowed"),
+    ).toHaveLength(1);
+    expect((await pickBy(other, a.id)).body).toMatchObject({ picked: true });
+    expect((await pickBy(other, null)).body).toMatchObject({ id: a.id });
+
+    // Off the list, it's refused again; each change is kept.
+    expect((await allowed("person", "DELETE", a.id, other)).status).toBe(200);
+    expect((await pickBy(other, a.id)).body).toMatchObject({
+      why: "not-allowed",
+    });
+    const changes = await inAccount("person", (context) =>
+      context.sql
+        .exec(
+          "SELECT allowedId, change, changedBy, through FROM RunnerAllowedChange ORDER BY seq",
+        )
+        .toArray(),
+    );
+    expect(changes).toEqual([
+      {
+        allowedId: other,
+        change: "added",
+        changedBy: ACCOUNTS.person,
+        through: "session",
+      },
+      {
+        allowedId: other,
+        change: "removed",
+        changedBy: ACCOUNTS.person,
+        through: "session",
+      },
+    ]);
+  });
+
+  it("lets only the person change their computer's list, and not for whoever registered it", async () => {
+    await world();
+    const a = await register("person", "person", "a");
+    for (const method of ["GET", "PUT", "DELETE"] as const)
+      expect(
+        (
+          await allowed(
+            "stranger",
+            method,
+            a.id,
+            method === "GET" ? undefined : ACCOUNTS.stranger,
+          )
+        ).status,
+        method,
+      ).toBe(403);
+    expect((await allowed("person", "PUT", a.id, ACCOUNTS.person)).status).toBe(
+      422,
+    );
+    expect(
+      (await allowed("person", "PUT", "nope", ACCOUNTS.agent)).status,
+    ).toBe(404);
   });
 
   it("refuses a caller acting for another agent than the body's", async () => {

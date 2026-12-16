@@ -6,6 +6,8 @@ import { fakeWorld, type Answer, type Sent } from "./fakes.ts";
 import { call } from "./http.ts";
 
 const ID = "0123456789abcdef";
+/** mona/scout, in the fake directory. */
+const SCOUT = 2 ** 40 + 1025;
 const VIEW = {
   id: ID,
   name: "box",
@@ -32,6 +34,17 @@ function account(s: Sent): Answer | undefined {
     return { status: 200, body: { ...VIEW, capacity: 2 } };
   if (s.path === "/runners/" + ID && s.method === "DELETE")
     return { status: 204, body: null };
+  if (s.path.startsWith("/runners/" + ID + "/allowed"))
+    return {
+      status: 200,
+      body: {
+        createdBy: 101,
+        allowed:
+          s.method === "PUT"
+            ? [{ allowedId: SCOUT, addedBy: 101, addedAt: 1000 }]
+            : [],
+      },
+    };
   return undefined;
 }
 
@@ -111,6 +124,46 @@ describe("REST v3 runners", () => {
       ["account", "DELETE", "/runners/" + ID],
       ["runner-queue", "POST", "/revoke"],
     ]);
+  });
+
+  it("says who may start agents on a computer, and adds and removes a person or an agent by login", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const base = "/api/v3/user/runners/" + ID + "/allowed";
+    const list = await call(w, "GET", base, { auth });
+    expect(list.body).toEqual({ registered_by: "mona", allowed: [] });
+    for (const path of [base + "/mona/scout", base + "/mona%2Fscout"]) {
+      const added = await call(w, "PUT", path, { auth });
+      expect(added.status, path).toBe(200);
+      expect(added.body).toEqual({
+        registered_by: "mona",
+        allowed: [
+          {
+            login: "mona/scout",
+            added_by: "mona",
+            added_at: "1970-01-01T00:00:01Z",
+          },
+        ],
+      });
+    }
+    const n = w.sent.length;
+    expect(
+      (await call(w, "DELETE", base + "/mona/scout", { auth })).status,
+    ).toBe(200);
+    expect(
+      w.sent
+        .slice(n)
+        .filter((s) => s.to === "account" && s.path !== "/rate/charge"),
+    ).toMatchObject([
+      {
+        method: "DELETE",
+        path: "/runners/" + ID + "/allowed/" + String(SCOUT),
+      },
+    ]);
+    expect((await call(w, "PUT", base + "/nobody/here", { auth })).status).toBe(
+      404,
+    );
+    expect((await call(w, "POST", base + "/mona", { auth })).status).toBe(405);
   });
 
   it("refuses the anonymous, a malformed id and a missing org before auth", async () => {
