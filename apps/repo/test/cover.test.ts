@@ -595,7 +595,7 @@ describe("a clone's cover", () => {
     }
   });
 
-  it("tells a waiting clone why when the engine couldn't build the rest", async () => {
+  it("tells a waiting clone why the rest wasn't built, and has the engine build its pack", async () => {
     await messy(954, []);
     await built(954, (await asked(954)).jobId, 20, 2000);
     const res = await fetchPlan(954, cloneHead(954), true);
@@ -606,13 +606,12 @@ describe("a clone's cover", () => {
       (c) => CoverSql.selectCoverBuilding(c.sql, "rest")?.jobId ?? "",
     );
     await finish(954, jobId, { ok: false, error: "out of disk" });
-    let line = await next();
-    while (typeof line === "object" && line !== null && "progress" in line)
-      line = await next();
-    expect(line).toEqual({
-      error:
-        "githost: the pack for this clone couldn't be built (engine: out of disk); try again",
-    });
+    // The engine builds this clone's pack instead, under the negotiation already sent.
+    const { said, line } = await pastProgress(next);
+    expect(said.at(-1)).toBe(
+      "githost: the clone pack couldn't be built (engine: out of disk); building this clone's pack instead",
+    );
+    expect(line).toMatchObject({ engine: {}, affinity: "r954" });
     await inRepo(954, (c) => {
       expect(CoverSql.selectCoverByJob(c.sql, jobId)?.state).toBe("failed");
       expect(
@@ -623,7 +622,7 @@ describe("a clone's cover", () => {
     });
   });
 
-  it("drops every cover, ready or building, when told to, and the waiting clone is told to try again", async () => {
+  it("drops every cover, ready or building, when told to, and the waiting clone gets the engine's pack", async () => {
     await messy(955, []);
     const { base, rest } = await baseAndRest(955);
     // A ref moves away, so the next clone waits on a second rest while the base is still ready.
@@ -657,25 +656,34 @@ describe("a clone's cover", () => {
       );
     });
     // The dropped build's late report is refused. With no base, the waiting clone can't be served
-    // stored packs soon, and is told to try again; a new base is asked for.
+    // stored packs soon, and the engine builds its pack; a new base is asked for.
     await finish(955, building.jobId, {
       ok: true,
       kind: "cover",
       value: { key: building.key, objects: 5, bytes: 150 },
     });
-    let line = await next();
-    while (typeof line === "object" && line !== null && "progress" in line)
-      line = await next();
-    expect(line).toEqual({
-      error:
-        "githost: this repository changed faster than a pack for its clones was built; try again",
-    });
+    const { said, line } = await pastProgress(next);
+    expect(said.at(-1)).toMatch(/building this clone's pack instead$/);
+    expect(line).toMatchObject({ engine: {}, affinity: "r955" });
     await inRepo(955, (c) => {
       expect(CoverSql.selectCoverReady(c.sql, "rest")).toBeUndefined();
       expect(CoverSql.selectCoverBuilding(c.sql, "base")?.kind).toBe("base");
     });
   });
 });
+
+/** A waiting clone's lines past its progress: what the progress said, and the line after. */
+async function pastProgress(
+  next: () => Promise<unknown>,
+): Promise<{ said: string[]; line: unknown }> {
+  const said: string[] = [];
+  for (;;) {
+    const line = await next();
+    if (typeof line !== "object" || line === null || !("progress" in line))
+      return { said, line };
+    said.push(String(line.progress));
+  }
+}
 
 const encoder = new TextEncoder();
 
