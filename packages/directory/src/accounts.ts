@@ -41,8 +41,7 @@ function underCap(a: AccountDef): { sql: string; params: unknown[] } {
   if (a.maxByCreator === undefined || a.creatorId === undefined)
     return { sql: "1", params: [] };
   return {
-    sql:
-      "(SELECT count(*) FROM accounts WHERE creator_id = ? AND type = ? AND retired_at IS NULL) < ?",
+    sql: "(SELECT count(*) FROM accounts WHERE creator_id = ? AND type = ? AND retired_at IS NULL) < ?",
     params: [a.creatorId, a.type, a.maxByCreator],
   };
 }
