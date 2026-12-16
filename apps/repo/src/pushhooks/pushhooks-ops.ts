@@ -113,9 +113,10 @@ function recorded(
   now: number,
 ): void {
   if (event.actor === null || event.actor.accountId <= 0) return;
-  const { ref } = event.payload;
-  // Saved work starts nothing (refs.ts isEnded), as it starts no build.
-  if (typeof ref === "string" && isEnded(ref)) return;
+  const { ref, as } = event.payload;
+  // Saved work starts nothing (refs.ts isEnded), as it starts no build; nor does an issue or a
+  // comment githost wrote as a commit (Refs.Write.as), which isn't a push.
+  if (as === "issue" || (typeof ref === "string" && isEnded(ref))) return;
   const happened = WebhooksOps.githubEvents(event);
   if (happened.length === 0) return;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;

@@ -57,6 +57,7 @@ import {
 import { CONCLUSIONS } from "../ci/ci-jobs-ops.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import * as CiSql from "../ci/ci-sql.ts";
+import * as Words from "../events/words.ts";
 import type * as Ci from "../ci/ci.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import type * as Events from "../events/events.ts";
@@ -71,6 +72,7 @@ import * as ReleasesSql from "../releases/releases-sql.ts";
 import type * as Releases from "../releases/releases.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
 
 /** Engine reads a push's body makes, at most: its commits, then the head commit when they lack it. */
 const PUSH_READS = 2;
@@ -377,12 +379,23 @@ function detail(
   }
 }
 
-/** An edit's old values: its own `changes`, or the base branch a pull moved from. */
-function changesIn(ev: Events.Val): unknown {
+/**
+ * An edit's old values: its own `changes`, with the body it replaced read from the version it kept
+ * (events/words.ts), or the base branch a pull moved from.
+ */
+function changesIn(sql: SqlStorage, ev: Events.Val): unknown {
   const from = ev.type === "pulls.base_changed" && text(ev.payload, "from");
   return typeof from === "string"
     ? { base: { ref: { from: from.replace(/^refs\/heads\//, "") } } }
-    : changesOf(ev);
+    : editIn(sql, ev);
+}
+
+function editIn(sql: SqlStorage, ev: Events.Val): unknown {
+  const changes = changesOf(ev);
+  if (changes?.body === undefined) return changes;
+  const from = Words.replacedBody(sql, ev);
+  const { body: _, ...rest } = changes;
+  return from === undefined ? rest : { ...rest, body: { from } };
 }
 
 function issues(
@@ -400,7 +413,7 @@ function issues(
   const issue = issueAsOf(row, action, ev.at);
   const more = detail(context, action, ev.payload);
   return (s) => ({
-    ...issuesPayload(action, issueShape(s, issue), changesIn(ev)),
+    ...issuesPayload(action, issueShape(s, issue), changesIn(context.sql, ev)),
     ...more(s),
   });
 }
@@ -429,7 +442,7 @@ function issueComment(
       action,
       commentShape(s, comment),
       issueShape(s, issue, mergedAt),
-      changesIn(ev),
+      changesIn(sql, ev),
     );
 }
 
@@ -443,7 +456,12 @@ function pullRequest(
   if (pull === null) return () => null;
   const more = detail(access.context, action, ev.payload);
   return (s) => ({
-    ...pullRequestPayload(action, number, pull(s), changesIn(ev)),
+    ...pullRequestPayload(
+      action,
+      number,
+      pull(s),
+      changesIn(access.context.sql, ev),
+    ),
     ...more(s),
   });
 }
@@ -471,7 +489,7 @@ function review(
   const submitted = VERDICTS.find(
     (v) => action === "submitted" && v === ev.payload["state"],
   );
-  const changes = changesIn(ev);
+  const changes = changesIn(sql, ev);
   return (s) => {
     const shape = reviewShape(s, {
       ...found,
@@ -508,7 +526,7 @@ function reviewComment(
       action,
       reviewCommentShape(s, comment),
       pull(s),
-      changesIn(ev),
+      changesIn(sql, ev),
     );
 }
 

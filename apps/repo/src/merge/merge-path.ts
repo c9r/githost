@@ -528,6 +528,8 @@ function apply(
       },
       reason: "merge",
       session: null,
+      // What the pull changes is inside the merger's paths (mergePull's check).
+      accepted: true,
     };
     // Judged by a registration another write has replaced since: go again.
     if (hooks !== null && !PushHooksOps.judgedByCurrent(sql, hooks))
@@ -799,6 +801,8 @@ async function queueGroup(
           agent: String(by),
           cut: null,
           merged: null,
+          // Its base reaches it at the landing; dropped before, nothing does.
+          stray: [out.oid],
         },
         PacksSql.UNCOUNTED,
         at,
@@ -905,6 +909,8 @@ function queueApplyLand(
     act: { ...acting.act, login: login ?? acting.act.login },
     reason: "queue",
     session: null,
+    // Inside the enqueuer's paths: queuePrepareLand.
+    accepted: true,
   };
   const [result] = RefsOps.apply(
     access,
@@ -977,6 +983,8 @@ function queueWriteRefs(
       reason: "queue",
       session: null,
       chain: [],
+      // A group holds what its enqueuer could merge, checked as it was enqueued.
+      accepted: true,
       // No pull request's head: the queue's refs alone.
       countsAs: null,
     },

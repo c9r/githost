@@ -1279,6 +1279,59 @@ describe("delivery bodies are GitHub's", () => {
     expect(at(deleted?.body, "action")).toBe("deleted");
   });
 
+  it("an edit says what it replaced, whatever was edited", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      const c = IssuesOps.commentOn(
+        access,
+        acting(WRITER),
+        { number: 1, body: "Here too", mentions: [] },
+        3000,
+      );
+      const now = Date.now();
+      IssuesOps.editComment(
+        access,
+        acting(WRITER),
+        { commentId: c.commentId, body: "Here as well", mentions: [] },
+        now,
+      );
+      IssuesOps.editIssue(
+        access,
+        acting(ADMIN),
+        {
+          number: 1,
+          patch: { title: "It still breaks", body: "Very badly" },
+          mentions: [],
+        },
+        now,
+      );
+      const review = PullsOps.submitReview(
+        access,
+        acting(ADMIN),
+        2,
+        { event: "COMMENT", body: "Looks close" },
+        now,
+      );
+      PullsOps.editReview(
+        access,
+        acting(ADMIN),
+        2,
+        review.reviewId,
+        "Looks done",
+        now,
+      );
+    });
+    expect(
+      ds
+        .filter((d) => at(d.body, "action") === "edited")
+        .map((d) => [d.event, at(d.body, "changes")]),
+    ).toEqual([
+      ["issue_comment", { body: { from: "Here too" } }],
+      ["issues", { title: { from: "It breaks" }, body: { from: "Badly" } }],
+      ["pull_request_review", { body: { from: "Looks close" } }],
+    ]);
+  });
+
   it("pull_request: the pull, its fork named in the same read, one closed for a merge", async () => {
     const made = await conversation();
     const ds = await delivered(made, (access) => {

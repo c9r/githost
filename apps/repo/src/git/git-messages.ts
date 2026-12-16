@@ -161,6 +161,7 @@ function scopes(v: unknown): PathScope[] {
   return list(v, "scopes", (s, at) => ({
     source: str(s.source, at + ".source"),
     paths: strings(s.paths, at + ".paths"),
+    ...(s.except === true ? { except: true } : {}),
   }));
 }
 
@@ -219,6 +220,11 @@ function protects(v: unknown): ProtectCheck[] {
   });
 }
 
+function excusal(v: unknown, at: string): { base: string; path: string } {
+  if (!isRecord(v)) return contract(at + " must be an object");
+  return { base: str(v.base, at + ".base"), path: str(v.path, at + ".path") };
+}
+
 function outsides(v: unknown): PathsOutside[] {
   return list(v, "outcome.outside", (p, at) => ({
     ref: str(p.ref, at + ".ref"),
@@ -229,6 +235,9 @@ function outsides(v: unknown): PathsOutside[] {
     ...(p.unknown === undefined
       ? {}
       : { unknown: bool(p.unknown, at + ".unknown") }),
+    ...(p.excused === undefined
+      ? {}
+      : { excused: excusal(p.excused, at + ".excused") }),
   }));
 }
 
@@ -336,6 +345,7 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     bypass: strings(body.bypass, "bypass"),
     scopes: scopes(body.scopes),
     admin: bool(body.admin, "admin"),
+    choosesDefault: bool(body.choosesDefault, "choosesDefault"),
     countsAs: Reach.countsAsOf(body.countsAs),
     outcome: outcome(body.outcome),
     hooks: parseVerdict(body.hooks),

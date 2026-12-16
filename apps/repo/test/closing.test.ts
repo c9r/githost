@@ -18,7 +18,9 @@ import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import type * as Refs from "../src/refs/refs.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
@@ -283,23 +285,33 @@ describe("closes #n", () => {
           },
           code: "export default () => {};",
         },
-        "octo",
+        {
+          act: actOf(PERSON, null, { login: "octo" }),
+          ref: "refs/heads/main",
+          old: ZERO,
+          new: A,
+          pull: null,
+        },
         T0,
       );
       move(access, PERSON, "refs/heads/main", ZERO, A);
       move(access, PERSON, "refs/heads/main", A, B);
       await drain(access);
-      move(access, PERSON, "refs/heads/main", B, C, null, "say");
+      move(access, PERSON, "refs/heads/main", B, C, null, { hook: "say" });
       await drain(access);
       return {
         states: [one, two].map((n) => IssuesSql.selectRow(sql, n)?.state),
         heard: sql
-          .exec<{ event: string; standing: string; actor: number }>(
-            "SELECT e.type AS event, q.payload ->> '$.standing' AS standing, e.actor_id AS actor " +
+          .exec<{ event: string; act: number; actor: number }>(
+            "SELECT e.type AS event, q.payload ->> '$.act' AS act, e.actor_id AS actor " +
               "FROM actor_queue q JOIN repo_events e ON e.seq = q.payload ->> '$.seq' " +
               "WHERE q.type = 'pushhooks/event'",
           )
-          .toArray(),
+          .toArray()
+          .map(({ act, ...e }) => ({
+            ...e,
+            standing: Acts.standingOf(ActsSql.select(sql, act), false),
+          })),
       };
     });
     expect(out.states).toEqual(["closed", "open"]);
@@ -331,6 +343,68 @@ describe("closes #n", () => {
       { actor_id: PERSON, old: A, new: D },
     ]);
     expect(out.steps).toBe(3);
+  });
+
+  it("closes nothing by the words of an issue or a comment githost wrote, alone or between two pushes", async () => {
+    const calls: LogParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const aimed = issue(plain, "Aimed at");
+      const fixed = issue(plain, "Fixed");
+      const access = withLog(
+        plain,
+        chain([
+          commitOf(D, "Fixes #" + String(fixed)),
+          commitOf(C, "Open Fixes #" + String(aimed)),
+          commitOf(B, "Work"),
+          commitOf(A, "Start"),
+        ]),
+        calls,
+      );
+      const opened = (old: string, oid: string): void => {
+        const write: Refs.Write = {
+          act: actOf(OTHER),
+          reason: "push",
+          session: null,
+          as: "issue",
+        };
+        access.context.storage.transactionSync(() => {
+          RefsOps.apply(
+            access,
+            [{ name: "refs/heads/main", old, new: oid }],
+            write,
+            T0,
+            true,
+          );
+          ProvenanceSql.recordCommits(access.context.sql, [oid], write, 1, T0);
+        });
+      };
+      const states = () =>
+        [aimed, fixed].map(
+          (n) => IssuesSql.selectRow(access.context.sql, n)?.state,
+        );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, B);
+      await drain(access);
+      opened(B, C);
+      const armed = queued(access).filter(
+        (m) => m.type === "issues/closes",
+      ).length;
+      await drain(access);
+      const alone = states();
+      // Back to before both, then all three with nothing read between: one range over the issue's commit.
+      move(access, PERSON, "refs/heads/main", C, A);
+      await drain(access);
+      calls.length = 0;
+      move(access, PERSON, "refs/heads/main", A, B);
+      opened(B, C);
+      move(access, PERSON, "refs/heads/main", C, D);
+      await drain(access);
+      return { armed, alone, after: states() };
+    });
+    expect(out.armed).toBe(0);
+    expect(out.alone).toEqual(["open", "open"]);
+    expect(calls).toEqual([{ start: [D], hide: [A], limit: 100 }]);
+    expect(out.after).toEqual(["open", "closed"]);
   });
 
   it("pages a long push a hundred commits at a time", async () => {
@@ -498,6 +572,66 @@ describe("closes #n", () => {
     ]);
     expect(out.kept).toBe(true);
     expect(out.dropped).toBe(true);
+  });
+
+  it("says which commit mentioned an issue it didn't close, once, and not on the pull request it merged", async () => {
+    const out = await withCollab(async (plain) => {
+      const named = issue(plain, "Named");
+      const closed = issue(plain, "Closed");
+      const pull = PullsOps.openPull(
+        plain,
+        acting(PERSON, "write"),
+        {
+          create: {
+            title: "Fix it",
+            head: { ref: "fix", oid: D, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      PullsSql.update(plain.context.sql, {
+        number: pull,
+        merged: {
+          at: T0,
+          by: { accountId: OWNER, ownerId: null },
+          oid: C,
+          method: "squash",
+        },
+      });
+      const access = withLog(
+        plain,
+        chain([
+          commitOf(C, `Fix it (#${String(pull)}), after #${String(named)}`),
+          commitOf(B, `See #${String(named)}; fixes #${String(closed)}`),
+        ]),
+        [],
+      );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, C);
+      await drain(access);
+      // The same commits read again add nothing.
+      move(access, PERSON, "refs/heads/main", A, C);
+      await drain(access);
+      const { sql, entity } = access.context;
+      return [named, closed, pull].map((n) =>
+        IssuesSql.selectEvents(sql, entity.repoId, n, 0, 100).items.flatMap(
+          (e) =>
+            e.data.event === "referenced"
+              ? [[e.actor?.accountId, e.data.commitOid]]
+              : [],
+        ),
+      );
+    });
+    expect(out).toEqual([
+      [
+        [PERSON, B],
+        [OWNER, C],
+      ],
+      [],
+      [],
+    ]);
   });
 
   it("closes at most fifty references a message names, and at most a hundred a step, carrying the rest", async () => {

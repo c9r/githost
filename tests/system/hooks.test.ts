@@ -124,7 +124,7 @@ async function git(
 /** A clone of `repo` as `who`. */
 async function clone(repo: string, who: Agent): Promise<string> {
   const dir = join(tmp, `${repo}-${who.name}`);
-  const url = `${base.replace("//", `//${who.name}:${who.token}@`)}/${repo}.git`;
+  const url = `${base.replace("//", `//${who.name}:${who.token}@`)}/acceptance/${repo}.git`;
   const r = await git(tmp, "clone", "-q", url, dir);
   ok(r.ok, r.said);
   return dir;
@@ -253,7 +253,7 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
     });
     ok(pushed.ok, pushed.said);
     const comment = await commentOn("notes", pull, /Decisions on main changed/);
-    strictEqual(field(comment, "user", "login"), "ana");
+    strictEqual(field(comment, "user", "login"), "acceptance-agents/ana");
     match(
       String(field(comment, "body")),
       /^<sub>register\.ts's hook decisionsChanged, on cy's push<\/sub>/,
@@ -292,7 +292,7 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
       labels: ["bug"],
     });
     const comment = await commentOn("tracker", issue, /steps to reproduce/);
-    strictEqual(field(comment, "user", "login"), "ana");
+    strictEqual(field(comment, "user", "login"), "acceptance-agents/ana");
     match(String(field(comment, "body")), /hook needsSteps, when cy labeled/);
 
     const cys = await clone("tracker", cy);

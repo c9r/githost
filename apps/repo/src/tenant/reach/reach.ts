@@ -96,19 +96,49 @@ interface AgentGrant {
   readonly expiresAt: number | null;
 }
 
+/**
+ * An agent's stop, while one stands: when, and the login of who stopped it. Delivered with its grant,
+ * for whatever acts for the agent on its home's word and not on a seal, which carries its own.
+ */
+interface AgentStop {
+  readonly at: number;
+  readonly by: string;
+}
+
 /** A grant as /reach/role answers it: with its version. */
 type RoleGrant = AgentGrant & { readonly version: number };
 
 /**
- * `GET /reach/grants/:accountId`: an agent homed here, its grant's version and the grant (null:
- * unrestricted). 404 for any other account, and for an agent whose grant hasn't been delivered:
+ * `GET /reach/grants/:accountId`: an agent homed here, its grant's version, the grant (null:
+ * unrestricted) and its stop (null: none). 404 for any other account, and for an agent whose grant hasn't been delivered:
  * the caller refuses it (fail closed).
  */
 interface GrantAnswer {
   readonly accountId: number;
   readonly version: number;
   readonly grant: AgentGrant | null;
+  readonly stopped: AgentStop | null;
 }
+
+/** `GET /reach/key-standing`: may an agent use a repository's keys now (reach-keys-ops.ts). */
+interface KeyQuery {
+  readonly repoId: number;
+  readonly accountId: number;
+  /** The agent's owner, whose Tenant is its home. */
+  readonly homeId: number;
+}
+
+/** Cut off, itself or an agent above it; or without access to the repository. */
+type KeyRefusal = "agent" | "repository";
+
+type KeyStanding =
+  | { readonly may: true }
+  | { readonly may: false; readonly why: KeyRefusal };
+
+/** `GET /reach/key-grant`, at the agent's home: its half of that, with who is above it. */
+type KeyGrant =
+  | { readonly may: true; readonly chain: readonly number[] }
+  | { readonly may: false; readonly why: KeyRefusal };
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
 interface WhichBody {
@@ -536,6 +566,16 @@ interface GrantsAnswer {
   readonly next: number | null;
 }
 
+/** `GET /reach/repos/:repoId/shut-out`: the agents kept out of a repository, for its export. */
+interface ShutOutAnswer {
+  readonly accountIds: readonly number[];
+  /** The last account's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
+/** `PUT /reach/restore/:repoId/:accountId`: a grant as it was, or a null role for an agent shut out. */
+type RestorePut = GrantPut | { readonly role: null };
+
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
   readonly teams: readonly (Team & { readonly role: Role })[];
@@ -582,6 +622,10 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  KeyGrant,
+  KeyQuery,
+  KeyRefusal,
+  KeyStanding,
   TeamRepo,
   TeamReposAnswer,
   MembersQuery,
@@ -607,6 +651,7 @@ export type {
   RoleAnswer,
   GrantScope,
   AgentGrant,
+  AgentStop,
   GrantAnswer,
   RoleGrant,
   WhichBody,
@@ -625,6 +670,8 @@ export type {
   Team,
   GrantPut,
   GrantsAnswer,
+  RestorePut,
+  ShutOutAnswer,
   GrantChange,
   InvitationKind,
   InvitationAsk,

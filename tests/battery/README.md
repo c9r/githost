@@ -76,7 +76,7 @@ line is the total.
 | `BATTERY_SKIP_LARGE`       | unset                                    | `1` skips the large-repo phase.                                                                                                              |
 | `BATTERY_PHASES`           | unset                                    | Only these phases, comma-separated by name (e.g. `large,import` to time the import); setup always runs.                                      |
 | `BATTERY_FLOWS`            | `real` with `--serve`, else `acceptance` | How the host is set up: `real` flows (below) or `/acceptance`.                                                                               |
-| `BATTERY_ADMIN_TOKEN`      | unset                                    | Real flows without `--serve`: a site administrator's API token on that host.                                                                 |
+| `BATTERY_ADMIN_SESSION`    | unset                                    | Real flows without `--serve`: a site administrator's `githost_session` there.                                                           |
 | `BATTERY_SERVE_SCRIPT`     | `serve:system`                           | The pnpm script `--serve` starts.                                                                                                            |
 | `BATTERY_STRICT`           | `1` with `--serve`, else unset           | `1`: the host enforces the 100 MB request cap, so the single large push is skipped and the large repository arrives by import; `0`: push it. |
 | `BATTERY_CONCURRENCY`      | `5`                                      | Writers in the concurrency phase.                                                                                                            |
@@ -89,7 +89,7 @@ Real flows (the default with `--serve`) drive the host as a stranger and an oper
 call `/acceptance`. With `--serve` the battery starts a mock IdP (`tests/signin/claim.ts`), passes its settings and a
 fresh `ADMIN_CLAIM` to serve, and claims the first site administrator through it. That
 administrator makes the owner, and a person of its own for each agent (`POST /api/v3/admin/users`),
-with a one-time sign-in link for each (`POST /api/admin/signin/links`). Each person signs in by it
+with a one-time sign-in link for each (`POST /api/admin/signin/links`, on the administrator's signed-in session). Each person signs in by it
 through the mock IdP and mints their own full token (only the account itself may), then makes their
 agent (`POST /api/v3/user/agents`; its login is `p-<name>/<name>`). An agent never exceeds the people
 above it: its role in a repository is the lowest over it and its person. So the owner makes private

@@ -1,6 +1,7 @@
 // The refs aspect's types: a repository's refs, the commands a push, merge or commit runs against
 // them, and their results. The compare-and-swap runs inside the caller's transactionSync, with the
 // pack row (plat-pack's receive) or the merge's commit, so refs never point at objects not listed.
+import type { Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** The all-zero id: a ref that doesn't exist (as `old`, a create; as `new`, a delete). */
@@ -114,8 +115,18 @@ interface RefWrite {
   readonly countsAs: Reach.CountsAs | null;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
+  /**
+   * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
+   * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
+   */
+  readonly choosesDefault?: boolean | undefined;
   /** A register.ts's hook's own write, by its name (pushhooks-effects.ts): it sets off no hook. */
   readonly hook?: string | undefined;
+  /**
+   * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
+   * commit; nothing that reacts to a push does (push workflows, `push` hooks).
+  readonly as?: "issue" | undefined;
+   */
 }
 
 /**
@@ -188,6 +199,20 @@ interface KeptExpired {
 /** DELETE /refs/kept's and /refs/kept/:seq's answer (202): how many kept tips it removes. */
 interface KeptRemoved {
   readonly removed: number;
+}
+
+/**
+ * A removal of kept tips before they expired: one (its ref and when it was replaced), or every one
+ * kept then (both null). Never the tips' ids.
+ */
+interface KeptRemoval {
+  readonly id: number;
+  readonly ref: string | null;
+  readonly replacedAt: Repo.Millis | null;
+  readonly removed: number;
+  /** null: a site administrator's. */
+  readonly by: Repo.Actor | null;
+  readonly at: Repo.Millis;
 }
 
 /** What a restore did: the ref and the tip it points at now. */
@@ -269,6 +294,7 @@ export type {
   KeptRestore,
   KeptRestored,
   KeptExpired,
+  KeptRemoval,
   KeptRemoved,
   RefDeleted as Deleted,
 };

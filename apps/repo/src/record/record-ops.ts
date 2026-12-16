@@ -25,6 +25,7 @@ import type {
   CodeRecordPlaces,
   CodeRecordProject,
 } from "@githost/engine/contract";
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as NotifyState from "../notify/notify-state.ts";
 import * as Queue from "@githost/lib/queue";
@@ -47,14 +48,14 @@ import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordSchema from "./record-schema.ts";
-import type { Role } from "../repo/actions.ts";
+import { rank, type Role } from "../repo/actions.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as Record_ from "./record.ts";
 
 const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
-/** An armed mark older than this lost its message: arming again replaces it. */
+/** An armed mark older than this may have lost its message: arming again looks for it. */
 const ARM_STALE_MS = 60_000;
 
 type Tips = [string, string][];
@@ -63,12 +64,15 @@ type PresentFile = Exclude<CodeRecordFile, { deleted: true }>;
 
 // ---- keeping it current ----
 
-/** Arm record/compute at `due` unless one is armed (a mark older than ARM_STALE_MS lost its message). */
+/**
+ * Arm record/compute at `due` unless one is armed. Past ARM_STALE_MS its message was lost, or waits
+ * in a queue that's behind: ensure tells which, and queues another only for one that's gone.
+ */
 function arm(sql: SqlStorage, due: number, now: number): void {
   const armed = RecordSql.metaGet(sql, "armed");
   if (armed !== undefined && Number(armed) > now - ARM_STALE_MS) return;
   RecordSql.metaSet(sql, "armed", String(due));
-  QueueSql.enqueue(
+  QueueSql.ensure(
     sql,
     { type: "record/compute" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
@@ -279,6 +283,7 @@ function shape(
     body: {
       config: configOf(parsed),
       transcriptDays: transcriptDaysOf(parsed),
+      marked: raw.config.tree !== null,
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
@@ -1580,7 +1585,16 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
           raw.githost === true ? namesOf(sql, raw.issues, next, schemaOf) : [],
         );
   const who = people.who;
+  const workers = new Set(
+    raw === null
+      ? []
+      : emailsOf(raw).flatMap((email) => {
+          const { accountId } = who({ name: "", email });
+          return accountId !== null && isAgentId(accountId) ? [accountId] : [];
+        }),
+  );
   context.storage.transactionSync(() => {
+    RecordSql.putWorkers(sql, [...workers], now);
     if (raw === null || raw.githost !== true) {
       // No branches, or no default branch: nothing to read. Kept as a row, so a read isn't pending.
       RecordSql.putSummary(sql, false, null, g, now);
@@ -1941,6 +1955,7 @@ function summary(
         : { ...here.project, below: RecordSql.countBelow(sql, project) },
     projects: children.items,
     projectsTotal: children.total,
+    workers: RecordSql.selectWorkers(sql),
     projectActivity: projectActivity.slice(0, Record_.PAGE_ACTIVITY),
     activityMore: projectActivity.length > Record_.PAGE_ACTIVITY,
     decisions:
@@ -1980,6 +1995,7 @@ function projects(
     next:
       rows.length > Record_.PROJECTS_PAGE ? (items.at(-1)?.path ?? null) : null,
     truncated: stored?.projectsTruncated ?? false,
+    workers: RecordSql.selectWorkers(sql),
     pending: row === undefined,
   };
 }
@@ -2014,6 +2030,8 @@ function conversation(
   access: Repo.ContextAccess,
   path: string,
   role: Role,
+  /** They hold a role here somebody gave them, rather than reading what's public. */
+  inside = false,
 ): Record_.Conversation {
   const { sql } = access.context;
   armOwed(sql);
@@ -2043,14 +2061,22 @@ function conversation(
     ...(r.kind === "issue"
       ? familyOf(sql, r)
       : { parent: null, children: null, schema: null }),
-    viewer: viewerOf(role),
+    viewer: viewerOf(role, inside && r.kind === "issue"),
   };
 }
 
-/** Every record write is a commit on the default branch: contents:write, whichever it is. */
-function viewerOf(role: Role): Record_.ConversationViewer {
-  const write = role === "write" || role === "maintain" || role === "admin";
-  return { admin: role === "admin", write, comment: write, triage: write };
+/**
+ * Every record write is a commit: contents:write. On an issue, githost also
+ * commits for someone with a role here who can't (RecordNumbers.writerOf).
+ */
+function viewerOf(role: Role, has: boolean): Record_.ConversationViewer {
+  const write = rank(role) >= rank("write");
+  return {
+    admin: role === "admin",
+    write,
+    comment: write || has,
+    triage: write || (has && rank(role) >= rank("triage")),
+  };
 }
 
 /** The keys `project`'s effective schema reads its issues by; the defaults without a pass. */
@@ -2210,6 +2236,45 @@ function issuesFolderOf(sql: SqlStorage): string | null {
   return (JSON.parse(row.body) as Record_.Stored).config.issues;
 }
 
+/**
+ * Whether a new issue here belongs in a file: the repository has a `.githost/` directory, and its
+ * config doesn't turn issue files off. That directory is the owner's yes. Without it this is an
+ * ordinary repository, and an `issues/` folder of its own means nothing to a new issue.
+ */
+function keepsIssueFiles(sql: SqlStorage): boolean {
+  if (issuesFolderOf(sql) === null) return false;
+  const row = RecordSql.selectSummary(sql);
+  return (
+    row !== undefined &&
+    (JSON.parse(row.body) as Record_.Stored).marked === true
+  );
+}
+
+/**
+ * The decisions folder githost files questions in, for those who can't push: null without a
+ * `.githost/` directory (as for issues), or where the config turns decisions off.
+ */
+function questionsFolderOf(sql: SqlStorage): string | null {
+  const row = RecordSql.selectSummary(sql);
+  if (row === undefined || row.githost === 0) return null;
+  const stored = JSON.parse(row.body) as Record_.Stored;
+  return stored.marked === true ? stored.config.decisions : null;
+}
+
+/** Whether `path` is in `folder` of the root or of a project the record has (the engine's project_of). */
+function inProjectFolder(
+  sql: SqlStorage,
+  path: string,
+  folder: string,
+): boolean {
+  if (path.startsWith(folder + "/")) return true;
+  const between = "/" + folder + "/";
+  for (let i = path.indexOf(between); i > 0; i = path.indexOf(between, i + 1))
+    if (RecordSql.selectProject(sql, path.slice(0, i)) !== undefined)
+      return true;
+  return false;
+}
+
 /** GET /record/board: 404 for a project the record doesn't have. */
 function board(
   access: Repo.ContextAccess,
@@ -2218,8 +2283,10 @@ function board(
   now: number,
   /** A view's query, and the viewer's login for `@me`. */
   view: { readonly q: string; readonly me: string | undefined } | null = null,
-  /** Whether the viewer may write a path on the default branch; null when they can't write. */
-  writes: ((path: string) => boolean) | null = null,
+  /** Why the viewer can't move a card; null when they move none. */
+  writes: RecordBoard.Writes | null = null,
+  /** Whether they may push a path on the default branch. */
+  pushes: ((path: string) => boolean) | null = null,
 ): Record_.Board {
   const { sql } = access.context;
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
@@ -2236,6 +2303,7 @@ function board(
     now,
     view,
     writes,
+    pushes,
   );
   // Pending while the index is behind the default branch's tip too, not only while it rebuilds: a
   // page drawn straight after a commit (a card moved) shows what that commit wrote until the index
@@ -2310,6 +2378,9 @@ function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
 }
 
 export {
+  inProjectFolder,
+  keepsIssueFiles,
+  questionsFolderOf,
   issueKeysOf,
   assigneesOf,
   quietPaths,

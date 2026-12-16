@@ -262,6 +262,7 @@ async function postReceive(
       bypass: s.bypass,
       scopes: s.scopes,
       admin: s.admin,
+      choosesDefault: s.choosesDefault,
       countsAs: s.countsAs,
       outcome:
         engineAnswer === STALLED
