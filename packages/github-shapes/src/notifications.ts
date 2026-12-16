@@ -30,6 +30,24 @@ export type ChangeFacts =
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
   | {
+      readonly kind: "answered";
+      readonly choice: string | null;
+      readonly was: string | null;
+      readonly words: string | null;
+      readonly byId: number | null;
+      readonly belief: boolean;
+    }
+  | {
+      readonly kind: "told";
+      readonly choice: string;
+      readonly words: string | null;
+      readonly byId: number | null;
+      readonly belief: boolean;
+      readonly number: number | null;
+      readonly repo: string | null;
+      readonly why: string;
+    }
+  | {
       readonly kind: "head";
       readonly from: string;
       readonly to: string;
@@ -231,6 +249,73 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
   return s.url.startsWith("/") ? origin + s.url : s.url;
 }
 
+/** A decision file's page, where its answer and who has been told of it are. */
+const decisionPage = (origin: string, repo: string, path: string): string =>
+  origin +
+  "/" +
+  repo +
+  "/decisions/" +
+  path.split("/").map(encodeURIComponent).join("/");
+
+/** Asking for the telling as plainly as the finding: an agent that finds the work and says so only to whoever answered has told nobody it's about (program projects/brand/front/takeover-trial.md). */
+const PASS_ON =
+  "tell each one yourself with `tell_about_decision`. It carries the answer in the words above, and they won't hear it otherwise: telling whoever answered, or writing it in your own work, doesn't reach them.";
+
+/**
+ * What an answer asks of the agent that asked: in its line, and in what `record_reported_decision`
+ * answers the agent that wrote it down, whom nothing else tells. The person may only have agreed, so
+ * the agent judges whether it changes anything.
+ */
+export const ANSWER_REQUEST =
+  "If this changes anything, could you do two things? Find what else was built on the old understanding: merged code, open pull requests, branches, and work other agents have under way, including work that doesn't mention it. And " +
+  PASS_ON +
+  " Then say with `reply_to_decision`, in a sentence or two of your own, where you looked and what you haven't looked at.";
+
+/** What an answer asks of whoever hears it, in its line (docs/api/mcp.md "Deliveries"). */
+function requestOf(items: readonly ChangeFacts[]): string {
+  const back = items.some((c) => c.kind === "answered" && c.choice === null);
+  if (back)
+    return "That's open again. Everyone who was told the answer hears this too.";
+  const passedOn = items.some((c) => c.kind === "told");
+  return passedOn
+    ? "If it does change your work, change it, and say so on your pull request if you have one. If others built on your work, " +
+        PASS_ON +
+        " Then say what you're doing with `reply_to_decision`, in your own words."
+    : ANSWER_REQUEST;
+}
+
+/** The answers a line carries: the person's words and an agent's reason apart, each with its name. */
+function answersOf(t: LineFacts, from: string | undefined, s: DeliveryShaping) {
+  return (t.change?.items ?? []).flatMap((c) => {
+    if (c.kind !== "answered" && c.kind !== "told") return [];
+    const by = c.byId === null ? undefined : s.people(c.byId)?.login;
+    return [
+      {
+        /** null: taken back, and the question is open again. */
+        answer: c.choice,
+        /** The answer you last heard, when this one replaces it. */
+        ...(c.kind === "answered" && c.was !== null ? { was: c.was } : {}),
+        /** Their reason, as they wrote it. */
+        ...(c.words === null ? {} : { words: c.words }),
+        ...(by === undefined ? {} : { by }),
+        /** The subject's title is something an agent was assuming, and `answer` is what they say to it. */
+        ...(c.belief ? { to: "assumption" as const } : {}),
+        /** Passed on: which work it may reach, and why, in the words of whoever passed it on. */
+        ...(c.kind === "told"
+          ? {
+              passed_on: {
+                ...(from === undefined ? {} : { by: from }),
+                ...(c.number === null ? {} : { number: c.number }),
+                ...(c.repo === null ? {} : { repo: c.repo }),
+                why: c.why,
+              },
+            }
+          : {}),
+      },
+    ];
+  });
+}
+
 /** One subject in a delivery: a pointer, not the content; a message's is its sender and text. */
 function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
   const by = (t.change?.by ?? []).flatMap((id) => s.people(id)?.login ?? []);
@@ -240,23 +325,35 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
     repository: null,
     people: s.people,
   });
+  const answers = answersOf(t, actor?.login, s);
+  const { path } = t.subject;
+  const isDecision =
+    path !== undefined && (t.reason === "decision" || answers.length > 0);
   return {
     thread: String(t.threadId),
     reason: t.reason,
     subject: {
-      type: LINE_TYPES[t.subject.type] ?? t.subject.type.toLowerCase(),
+      type: isDecision
+        ? "decision"
+        : (LINE_TYPES[t.subject.type] ?? t.subject.type.toLowerCase()),
       /** "" for a subject with no repository: a goal, a message. */
       repo,
       ...(t.subject.number === undefined ? {} : { number: t.subject.number }),
       ...(t.subject.path === undefined ? {} : { path: t.subject.path }),
       title: t.subject.title,
-      url: pageOf(s.origin, repo, t.subject),
+      url: isDecision
+        ? decisionPage(s.origin, repo, path)
+        : pageOf(s.origin, repo, t.subject),
     },
     /** The net change since the agent last read the subject. */
     change:
       words === ""
         ? t.reason.replace(/_/g, " ")
         : words + (by.length === 0 ? "" : " by " + by.join(", ")),
+    /** An answer to what you asked, or one that may reach your work, and what's asked of you. */
+    ...(answers.length === 0
+      ? {}
+      : { answers, request: requestOf(t.change?.items ?? []) }),
     /** How its commenter asked to be heard: `now`, or `send`, at the agent's next pause. */
     ...(t.reach === null ? {} : { reach: t.reach }),
     ...(t.watch === null
@@ -465,6 +562,8 @@ function whyOf(s: SummaryFacts): string {
     }
     case "decision":
       return "Decision needed";
+    case "answer":
+      return "An answer for you";
     case "next":
       return "You're next";
     case "goal_closed":
@@ -521,6 +620,17 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "new feedback";
+    case "answered":
+      return c.choice === null
+        ? "the answer was taken back"
+        : "answered: " + c.choice;
+    case "told":
+      return (
+        "may reach " +
+        (c.number === null ? "your work" : "#" + String(c.number)) +
+        ": " +
+        c.choice
+      );
     case "head":
       return c.commits === undefined
         ? "new commits"

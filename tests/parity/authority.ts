@@ -805,7 +805,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1965",
       check:
         "Grants given at repository creation may name only agents the creator or the owner owns (threat review H6); others must be invited.",
-      system: "apps/repo/src/repo/repo-messages.ts:341",
+      system: "apps/repo/src/repo/repo-messages.ts:346",
       anchor: "function parseCreate(body: unknown): RepoCreate {",
       status: "different",
       how: "The system's create body takes no grants or collaborators at all; every grant goes through invitations afterwards, so no one can be added directly at creation.",
@@ -3204,7 +3204,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/inbox.ts:1110",
       check: "GET /notifications?wait holds at most WAIT_MAX_S (50) seconds.",
-      system: "packages/rest/src/notifications.ts:409",
+      system: "packages/rest/src/notifications.ts:415",
       anchor: "export const WAIT_MAX_S = 50;",
       status: "same",
       how: "The front holds the wait on the Inbox's hibernating channel (repo/inbox waitForDelivery); api refuses a longer one with 422.",
@@ -3348,7 +3348,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2468",
       check:
         "readersOf (notify consumer, inbox, forks): notification recipients are filtered to those who read the repository (public: all; else rank > 0 or site admin).",
-      system: "apps/repo/src/inbox/slots/slots-ops.ts:861",
+      system: "apps/repo/src/inbox/slots/slots-ops.ts:918",
       anchor:
         "const answer = await context.ports.tenant.roles(turn.tenantId, {",
       status: "different",
@@ -3472,7 +3472,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:348",
       check:
         "The index keeps a repository description at most MAX_REPO_DESCRIPTION 350 characters (sliced).",
-      system: "apps/repo/src/repo/repo-messages.ts:194",
+      system: "apps/repo/src/repo/repo-messages.ts:199",
       anchor: "const MAX_DESCRIPTION = 350;",
       status: "different",
       how: "The repository refuses a description over 350 characters at the write (422), so no longer one reaches the Tenant.",
@@ -3521,7 +3521,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: "apps/repo/src/repo/repo-messages.ts:352",
+      system: "apps/repo/src/repo/repo-messages.ts:357",
       anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
@@ -4101,7 +4101,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/v3-repos.ts:167",
       check: "PATCH repo: description at most 350 characters.",
-      system: "apps/repo/src/repo/repo-messages.ts:201",
+      system: "apps/repo/src/repo/repo-messages.ts:206",
       anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
       status: "same",
       how: "",
@@ -4773,7 +4773,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:268",
       check:
         "PATCH and DELETE /issues/comments/:id (database comments): only the comment's author or a caller with issues:triage.",
-      system: "apps/repo/src/issues/issues-ops.ts:1050",
+      system: "apps/repo/src/issues/issues-ops.ts:1054",
       anchor:
         'if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))',
       status: "same",
@@ -4798,7 +4798,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1540",
       check:
         "DELETE …/reactions/:reaction: only the reaction's own author (or a site admin) may remove it.",
-      system: "apps/repo/src/issues/issues-ops.ts:1130",
+      system: "apps/repo/src/issues/issues-ops.ts:1134",
       anchor: "acting.actor.accountId,",
       status: "different",
       how: "The system deletes by (subject, caller's account id, content), so a caller can only ever remove their own reaction; no site-admin override. As strong.",
@@ -4929,7 +4929,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1644",
       check:
         'Label color must be 6 hex digits; label names are unique (422 "label already exists").',
-      system: "apps/repo/src/issues/issues-ops.ts:1258",
+      system: "apps/repo/src/issues/issues-ops.ts:1262",
       anchor: 'conflict("a label named " + name + " exists");',
       status: "same",
       how: "",
@@ -4953,7 +4953,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1383",
+      system: "apps/repo/src/issues/issues-ops.ts:1387",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
@@ -8179,7 +8179,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:189",
       check:
         "The tools a caller may list and call depend on its credential: an agent/person token gets AGENT_TOOLS + SUPERVISOR_TOOLS; a connector only CONNECTOR_TOOLS, plus VIEW_TOOLS when its client draws views; tools/call of any other name is 'unknown tool' (mcp.ts:479-489).",
-      system: "apps/mcp/src/tools/tools.ts:160",
+      system: "apps/mcp/src/tools/tools.ts:164",
       anchor:
         "function toolsFor(connector: boolean, views: boolean): readonly Tool[] {",
       status: "same",
@@ -8373,7 +8373,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2909",
       check:
         "MCP `issues / issue` acts as the caller through GET /api/repos/:repo/conversations (and one conversation, tools.ts:2858), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:155",
+      system: "apps/mcp/src/tools/issue-tools.ts:159",
       anchor: 'name: "issues",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8613,7 +8613,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1631",
       check:
         "MCP `decision` acts as the caller through GET /api/repos/:repo/decisions/:path, so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/decision-tools.ts:152",
+      system: "apps/mcp/src/tools/decision-tools.ts:161",
       anchor: "RecordClient.readRecordFile(collab(ctx, token), repoId, path)",
       status: "same",
       how: "decision reads the file from the Repo's GET /record/file as the caller (S(mcp, collab)), so the route's contents:read is the tool's; a file that isn't a decision answers 404. viewer.can_decide is the gateway's rule as web's page keeps it: asked by for: (an administrator when it names nobody, from the record's viewer.admin) and able to write.",
@@ -8673,7 +8673,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1908",
       check:
         "MCP `decide` (agent) and the connector's `decide` (tools.ts:3353) first read the decision and refuse unless its viewer.can_decide is true (the decision asks the caller and the caller can write), so the tool, the page and `decision` agree; only then is decided: committed against the blob read (409 on change).",
-      system: "apps/mcp/src/tools/decision-tools.ts:458",
+      system: "apps/mcp/src/tools/decision-tools.ts:555",
       anchor: "if (!viewer.can_decide) {",
       status: "same",
       how: "decide reads the decision first and refuses (403, with not_asked or no_write) unless viewer.can_decide, before anything is written; then it reads the file's text and blob (S(mcp, code)) and commits decided: through POST /commits against that blob as the caller, so a concurrent change is refused (409). record_reported_decision skips the asked check, as main's did.",
@@ -8685,7 +8685,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1672",
       check:
         "Decision-writing tools (ask_decision, decide, record_reported_decision) refuse a path that isn't a relative .md file or has empty/./.. segments, and an option/answer that is empty, multi-line or over 200 chars (choiceError, tools.ts:1664).",
-      system: "apps/mcp/src/tools/decision-tools.ts:88",
+      system: "apps/mcp/src/tools/decision-tools.ts:97",
       anchor: "function decisionPathError(path: string): string | null {",
       status: "same",
       how: "The three decision-writing tools refuse a path that isn't a relative .md file or has empty, . or .. segments, and an option or answer that is empty, multi-line or over 200 characters (choiceError), before anything is sent.",
@@ -8697,7 +8697,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1749",
       check:
         "ask_decision refuses options outside 2..20 or not distinct, a recommend not among the options, `for` entries that aren't logins (tools.ts:1770), and `means` keys that aren't options (tools.ts:1781); decide refuses an answer not among the file's options (tools.ts:1954).",
-      system: "apps/mcp/src/tools/decision-tools.ts:237",
+      system: "apps/mcp/src/tools/decision-tools.ts:323",
       anchor: "function askedFile(",
       status: "same",
       how: "ask_decision refuses options outside 2..20 or not distinct, a recommend not among them, for entries that aren't logins, and means keys that aren't options; decide and record_reported_decision refuse an answer not among the file's options.",

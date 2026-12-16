@@ -189,6 +189,7 @@ async function repository(
           refused: [],
         }),
         removeStatus: () => Promise.resolve(),
+        markAnswered: () => Promise.resolve(),
         unlist: async () => {},
         usage: () =>
           Promise.resolve({

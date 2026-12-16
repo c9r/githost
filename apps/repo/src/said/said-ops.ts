@@ -44,6 +44,18 @@ function keep(
   return { visibility: context.entity.visibility };
 }
 
+/** `GET /statuses/:homeId/:statusId`, once issues:read is allowed. */
+function get(access: Repo.ContextAccess, ref: Said.Ref): Said.Val {
+  const said = SaidSql.select(access.context.sql, ref);
+  if (said === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such status here",
+    });
+  return said;
+}
+
 /** `DELETE /statuses/:homeId/:statusId` by a caller here: judged, removed at the home (1), then here. */
 async function remove(
   access: Repo.ContextAccess,
@@ -52,13 +64,7 @@ async function remove(
 ): Promise<void> {
   const acting = actingOf(access, await can(access, "issues:write"));
   const { context } = access;
-  const said = SaidSql.select(context.sql, ref);
-  if (said === undefined)
-    throw new HttpError({
-      status: 404,
-      type: "not-found",
-      message: "No such status here",
-    });
+  const said = get(access, ref);
   const by = acting.actor.accountId;
   if (by !== said.agentId && rank(acting.role) < rank("triage"))
     throw new HttpError({
@@ -75,6 +81,25 @@ async function remove(
       ...removed,
     });
   SaidSql.remove(context.sql, ref, said.agentId, removed);
+}
+
+/**
+ * One of a status's guesses has an answer, or none any more: `answer` is this repository's own, or
+ * from its agent's home when `elsewhere` holds it. Nothing where the status isn't here, or is another
+ * agent's. Local.
+ */
+function answered(
+  context: Repo.Context,
+  ref: Said.Ref,
+  guess: { readonly agentId: number; readonly n: number },
+  answer: Pick<Said.Answered, "at" | "path" | "byId"> | null,
+  elsewhere: boolean,
+): void {
+  const said = SaidSql.select(context.sql, ref);
+  if (said === undefined || said.agentId !== guess.agentId) return;
+  context.storage.transactionSync(() => {
+    SaidSql.markAnswered(context.sql, said, guess.n, answer, elsewhere);
+  });
 }
 
 /** `GET /statuses/issues`, once the caller may read them. An issue file may hold a number. */
@@ -104,4 +129,4 @@ function issues(
   ];
 }
 
-export { issues, keep, remove };
+export { answered, get, issues, keep, remove };

@@ -1375,6 +1375,15 @@ class TenantDomain extends DurableObject<Env> {
             limitParam(url, Status.MAX_PAGE),
           ),
         );
+      case "PUT /statuses/:id/answered": {
+        const body = await readObject(request);
+        await StatusOps.answeredFrom(
+          access.context,
+          param(params, "id"),
+          StatusOps.parseAnswered(body),
+        );
+        return noContent();
+      }
       case "GET /statuses/latest":
         return json(
           StatusOps.latest(

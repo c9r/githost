@@ -223,7 +223,36 @@ function collab(ctx: ToolContext, token: string): CollabAccess {
 }
 
 export type { Resolved };
+/** Guesses someone answered: here, what a status says of them (status.ts and said.ts). */
+interface Answered {
+  readonly answered: readonly {
+    readonly n: number;
+    readonly at: number;
+    /** Where the answer is here; null when it's in another repository, absent from the agent's home. */
+    readonly path?: string | null | undefined;
+  }[];
+}
+
+/**
+ * The guesses someone answered, as the agent put them, with the decision file where the answer is
+ * when it's in the repository the status named. An agent that says one again hasn't read it yet.
+ */
+const answeredOf = (s: Answered & { readonly assuming: readonly string[] }) =>
+  s.answered.length === 0
+    ? {}
+    : {
+        answered: s.answered.map((a) => ({
+          assuming: s.assuming[a.n - 1],
+          at: iso(a.at),
+          ...(a.path === null || a.path === undefined
+            ? {}
+            : { decision: a.path }),
+        })),
+      };
+
+export type { Answered };
 export {
+  answeredOf,
   UNREAD,
   COLLAB_PURPOSE,
   EDIT,

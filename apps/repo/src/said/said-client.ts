@@ -107,6 +107,22 @@ async function listSaid(
   ).json<Said.List>();
 }
 
+/** `GET /statuses/:homeId/:statusId`: one; 404 when it isn't here. */
+async function getSaid(
+  access: CollabAccess,
+  repoId: number,
+  ref: Said.Ref,
+): Promise<Said.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/statuses/" + seg(ref.homeId) + "/" + seg(ref.statusId),
+    )
+  ).json<Said.Val>();
+}
+
 /**
  * `GET /statuses/issues`: the titles of the issues statuses named, and whether each is open, as they
  * stand now; at most Said.MAX_ISSUES, and one that isn't there is left out.
@@ -158,7 +174,25 @@ async function removeSaidFromHome(
   );
 }
 
+/** `PUT …/answered` from the agent's home (S(repo, status)): another repository answered a guess. */
+async function answeredSaidFromHome(
+  access: CollabAccess,
+  repoId: number,
+  ref: Said.Ref,
+  from: Said.AnsweredFrom,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "PUT",
+    "/statuses/" + seg(ref.homeId) + "/" + seg(ref.statusId) + "/answered",
+    from,
+  );
+}
+
 export {
+  answeredSaidFromHome as answeredFromHome,
+  getSaid as get,
   issuesSaid as issues,
   keepSaid as keep,
   listSaid as list,

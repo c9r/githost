@@ -143,6 +143,7 @@ function fakes(
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
         removeStatus: () => Promise.resolve(),
+        markAnswered: () => Promise.resolve(),
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
         },

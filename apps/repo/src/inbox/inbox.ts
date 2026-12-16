@@ -83,6 +83,8 @@ type Reason =
   | "next"
   | "goal_closed"
   | "decision"
+  // A question you asked was answered, or an answer may reach your work (answers-ops.ts).
+  | "answer"
   | "goal"
   | "message"
   | "budget";
@@ -128,6 +130,29 @@ type Change =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  // The answer to a question you asked, in its giver's own words; `choice` null: taken back.
+  | {
+      readonly kind: "answered";
+      readonly choice: string | null;
+      /** The answer the agent last heard, when this one replaces it. */
+      readonly was: string | null;
+      readonly words: string | null;
+      readonly byId: number | null;
+      /** It answers something the agent was assuming, not a question it asked. */
+      readonly belief: boolean;
+    }
+  // An answer that may reach your work: the same, and why, in the words of whoever passed it on.
+  | {
+      readonly kind: "told";
+      readonly choice: string;
+      readonly words: string | null;
+      readonly byId: number | null;
+      readonly belief: boolean;
+      readonly number: number | null;
+      /** The repository `number` is in, when it isn't the answer's. */
+      readonly repo: string | null;
+      readonly why: string;
+    }
   | {
       readonly kind: "head";
       readonly from: string;

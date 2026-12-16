@@ -96,6 +96,15 @@ const idsOf = (
     s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
   );
 
+/** Its guesses someone answered, and the decision file when it's in the repository the status named. */
+const answeredOut = (
+  answered: readonly {
+    readonly n: number;
+    readonly at: number;
+    readonly path?: string | null | undefined;
+  }[],
+) => answered.map((a) => ({ n: a.n, at: iso(a.at), decision: a.path ?? null }));
+
 /** A status as REST answers it. */
 function statusOut(
   s: TenantClient.Status.Val,
@@ -119,6 +128,7 @@ function statusOut(
               : { path: s.issue.path }),
           },
     assuming: s.assuming,
+    answered: answeredOut(s.answered),
     ...removedOut(s.removed, login),
   };
 }
@@ -391,6 +401,7 @@ async function getRepoStatuses(
     text: s.text,
     issue: s.issue,
     assuming: s.assuming,
+    answered: answeredOut(s.answered),
     ...removedOut(s.removed, login),
   });
   return json(

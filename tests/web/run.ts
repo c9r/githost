@@ -5424,7 +5424,8 @@ try {
             r.html,
           ) &&
           r.html.includes("The tiles are warm.") &&
-          r.html.indexOf("The tiles are warm.") < r.html.indexOf("Options") &&
+          r.html.indexOf("The tiles are warm.") <
+            r.html.indexOf(">Your answer</h2>") &&
           />For </.test(r.html),
         "the question, its context under the title, the recommendation, a button per option saying what it means",
       );

@@ -61,6 +61,8 @@ import {
   decide,
   decision,
   recordReportedDecision,
+  tellAboutDecision,
+  replyToDecision,
 } from "./decision-tools.ts";
 import {
   showDecision,
@@ -99,6 +101,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   askDecision,
   decide,
   recordReportedDecision,
+  tellAboutDecision,
+  replyToDecision,
   pullRequest,
   pullFiles,
   openPullRequest,
