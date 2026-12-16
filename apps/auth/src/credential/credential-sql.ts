@@ -11,6 +11,7 @@ import migration0005 from "../../migrations/credential/0005-token-runner.sql";
 import migration0006 from "../../migrations/credential/0006-ending.sql";
 import migration0007 from "../../migrations/credential/0007-made-with.sql";
 import migration0008 from "../../migrations/credential/0008-audit.sql";
+import migration0009 from "../../migrations/credential/0009-browser.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Caps from "../caps/caps.ts";
 import * as Credential from "./credential.ts";
@@ -41,6 +42,7 @@ const credentialMigrations: readonly Migration[] = [
   },
   // After the audit log's own tables (the Domain's list has them first).
   { aspect: "credential", version: 8, name: "audit", sql: migration0008 },
+  { aspect: "credential", version: 9, name: "browser", sql: migration0009 },
 ];
 
 const TOKEN_COLUMNS =
@@ -514,6 +516,123 @@ function selectSessionToken(
     .toArray()[0];
 }
 
+const BROWSER_COLUMNS = "accountId, hash, session, next, createdAt, expiresAt";
+
+/** Expired browser codes or sessions one insert deletes, at most. */
+const PRUNE_BROWSER = 20;
+
+/** The browser tables: a sign-in code's, or a browser session's. */
+type BrowserTable = "BrowserCode" | "BrowserSession";
+
+/** Keep a browser code's or session's hash; a few expired ones go first. */
+function insertBrowser(
+  sql: SqlStorage,
+  table: BrowserTable,
+  row: Credential.BrowserVal,
+): void {
+  sql
+    .exec(
+      "DELETE FROM " +
+        table +
+        " WHERE accountId = ? AND hash IN (SELECT hash FROM " +
+        table +
+        " WHERE accountId = ? AND expiresAt <= ? LIMIT ?)",
+      row.accountId,
+      row.accountId,
+      row.createdAt,
+      PRUNE_BROWSER,
+    )
+    .toArray();
+  sql
+    .exec(
+      "INSERT INTO " +
+        table +
+        " (" +
+        BROWSER_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?, ?)",
+      row.accountId,
+      row.hash,
+      row.session,
+      row.next,
+      row.createdAt,
+      row.expiresAt,
+    )
+    .toArray();
+}
+
+/** A browser session by its hash, expired or not; undefined when none has it. */
+function selectBrowserSession(
+  sql: SqlStorage,
+  accountId: number,
+  hash: string,
+): Credential.BrowserVal | undefined {
+  return sql
+    .exec<Credential.BrowserVal>(
+      "SELECT " +
+        BROWSER_COLUMNS +
+        " FROM BrowserSession WHERE accountId = ? AND hash = ?",
+      accountId,
+      hash,
+    )
+    .toArray()[0];
+}
+
+/**
+ * Take a sign-in code by its hash: deleted as it's read, in the one statement, so it's used once
+ * however many ask at once. Expired or not; undefined when none has it (used, or never made).
+ */
+function takeBrowserCode(
+  sql: SqlStorage,
+  accountId: number,
+  hash: string,
+): Credential.BrowserVal | undefined {
+  return sql
+    .exec<Credential.BrowserVal>(
+      "DELETE FROM BrowserCode WHERE accountId = ? AND hash = ? RETURNING " +
+        BROWSER_COLUMNS,
+      accountId,
+      hash,
+    )
+    .toArray()[0];
+}
+
+/** End a session's browser sessions and codes at once (its stop, a sign-out). How many went. */
+function deleteBrowserOf(
+  sql: SqlStorage,
+  accountId: number,
+  session: string,
+): number {
+  let n = 0;
+  for (const table of ["BrowserCode", "BrowserSession"] as const)
+    n += sql
+      .exec(
+        "DELETE FROM " +
+          table +
+          " WHERE accountId = ? AND session = ? RETURNING hash",
+        accountId,
+        session,
+      )
+      .toArray().length;
+  return n;
+}
+
+/** One browser session by its hash, ended now (a sign-out from the browser). */
+function deleteBrowserSession(
+  sql: SqlStorage,
+  accountId: number,
+  hash: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM BrowserSession WHERE accountId = ? AND hash = ? RETURNING hash",
+        accountId,
+        hash,
+      )
+      .toArray().length > 0
+  );
+}
+
 export type { TokenPage as Page, CredentialRetentionVal as RetentionVal };
 export {
   credentialMigrations as migrations,
@@ -541,6 +660,11 @@ export {
   selectNextEndedDue as nextEndedDue,
   insertSessionToken,
   selectSessionToken,
+  insertBrowser,
+  selectBrowserSession,
+  takeBrowserCode,
+  deleteBrowserOf,
+  deleteBrowserSession,
   MAX_LIVE_TOKENS,
   ENDED_TOKEN_KEEP_MS,
   RETENTION_PAGE,
