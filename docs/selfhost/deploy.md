@@ -210,7 +210,7 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 
 Eight Workers, `<prefix>-web`, `-api`, `-mcp`, `-git`, `-auth`, `-repo`, `-hooks` and `-engine`.
 `web` answers at `<host>` and `www.<host>`, `api` at `api.<host>`, and `mcp` at `<host>/mcp`.
-`mcp.<host>` sends whoever comes there on to `<host>/mcp`.
+`mcp.<host>/mcp` answers too, for clients set up with that address.
 [ARCHITECTURE.md](../../ARCHITECTURE.md#the-eight-workers) says what each does and who may call whom.
 Beside them:
 
