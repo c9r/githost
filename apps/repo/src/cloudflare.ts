@@ -77,6 +77,8 @@ interface RepoEnv {
   readonly VAPID_SUBJECT: string;
   /** The documented operator setting: push service origins beyond the browser vendors' (comma-separated). */
   readonly PUSH_ORIGINS?: string | undefined;
+  /** Every host the instance answers on, comma-separated (config/worker-config.ts ownHostsOf). */
+  readonly OWN_HOSTS?: string | undefined;
   /**
    * R2's S3 API, so import parts go straight to the packs bucket by presigned URL
    * (@githost/lib/presign): the account's endpoint and the bucket's name, as vars; an API token's
