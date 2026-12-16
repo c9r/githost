@@ -172,7 +172,7 @@ async function removeKept(
     if (kept === undefined || (name !== undefined && keptName(kept) !== name))
       return notKept();
     RefsSql.deleteKept(sql, seq);
-    ReclaimOps.markReclaim(sql, now);
+    ReclaimOps.askReclaim(sql, now);
   });
 }
 
