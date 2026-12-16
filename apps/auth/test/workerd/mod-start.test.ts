@@ -10,7 +10,13 @@ import * as Money from "./money.ts";
 import * as ModStartQueue from "../../src/session/mod-start-queue.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { makeWorld, principalSeal, sentTo, storeRunner } from "./replay.ts";
+import {
+  makeWorld,
+  principalSeal,
+  sentTo,
+  serviceSeal,
+  storeRunner,
+} from "./replay.ts";
 
 const AGENT = ACCOUNTS.agent;
 /** The repository the hook ran in, as the message names it; its answers land at `r<REPO>`. */
@@ -188,6 +194,44 @@ describe("a mod's start", () => {
       },
     ]);
     expect(await jobs()).toEqual([]);
+  });
+
+  it("asks the budget above that it spends from, and is refused when that's spent or there's no limit", async () => {
+    await world();
+    // It has spent with no limit: refused.
+    await inAccount(AGENT, (context) => {
+      Money.spent(context, 100_000);
+    });
+    await ModStartQueue.modStartOne(env, message());
+    // It spends from an agent's above it, which has nothing left.
+    const HOLDER = 1_099_511_720_001;
+    await Money.holder(HOLDER, 5_000_000);
+    await inAccount(HOLDER, (context) => {
+      Money.spent(context, 5_000_000);
+    });
+    await inAccount(AGENT, (context) => {
+      Money.spendsFrom(context, HOLDER);
+    });
+    await ModStartQueue.modStartOne(env, message({ key: "r977.6" }));
+    expect(await answers()).toEqual([
+      {
+        key: "r977.5",
+        session: null,
+        why: "mona/scout has no budget, and a mod starts only an agent with one",
+      },
+      {
+        key: "r977.6",
+        session: null,
+        why: "mona/scout has no budget of its own, and the budget above it that it spends from is spent: fund that one, or give mona/scout a budget of its own",
+      },
+    ]);
+    expect(await jobs()).toEqual([]);
+    // Given more, the mod starts it.
+    await inAccount(HOLDER, (context) => {
+      Money.given(context, 5_000_000);
+    });
+    await ModStartQueue.modStartOne(env, message({ key: "r977.7" }));
+    expect((await answers())[2]).toMatchObject({ key: "r977.7", why: null });
   });
 
   it("starts nothing beside a live session", async () => {
