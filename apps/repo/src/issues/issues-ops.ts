@@ -172,7 +172,6 @@ function emit(
       payload,
       mentions,
       teamMentions,
-      countsAs: acting?.countsAs ?? null,
     },
     now,
     { act: actIdOf(access.context.sql, acting) },
@@ -985,6 +984,8 @@ interface CommentPost {
   readonly waits?: boolean;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
   readonly teamMentions?: Notify.TeamMentions | undefined;
+  /** An account told what the comment says another way (answers-ops.ts): not told of the comment. */
+  readonly heard?: Repo.AccountId | undefined;
 }
 
 /** POST /issues/:n/comments. A locked conversation takes comments only from write access up. */
@@ -1043,6 +1044,7 @@ function commentOn(
           : told === undefined
             ? {}
             : { reach: told }),
+        ...(post.heard === undefined ? {} : { heard: post.heard }),
       },
       now,
       post.mentions,

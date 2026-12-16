@@ -366,7 +366,7 @@ class AccountDomain extends DurableObject<Env> {
       case "DELETE /claude-key":
         return await ClaudeDomain.deleteKey(access);
       case "POST /claude/spend":
-        return ClaudeDomain.postSpend(access);
+        return await ClaudeDomain.postSpend(access);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
@@ -428,6 +428,8 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "POST /session/usage":
         return await UsageDomain.postUsage(access, request);
+      case "POST /usage/claude":
+        return await UsageDomain.postClaude(access, request);
       case "GET /usage/days":
         return UsageDomain.getDays(access, url);
       case "GET /budget":

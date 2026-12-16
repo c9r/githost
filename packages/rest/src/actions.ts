@@ -39,6 +39,7 @@ export const BOUNDS = {
   getRun: 3,
   listRunJobs: 2,
   rerunRun: 2,
+  rerunJob: 2,
   cancelRun: 2,
   approveRun: 2,
 } as const;
@@ -314,12 +315,26 @@ export async function rerunRun(
 ): Promise<void> {
   const id = idOf(runId);
   const d = await repoNamed(deps, owner, name);
-  await repoRerun(
-    deps.collab,
-    d.id,
-    id,
-    failedOnly ? { kind: "failed" } : { kind: "all" },
-  );
+  await repoRerun(deps.collab, d.id, {
+    kind: failedOnly ? "failed" : "all",
+    runId: id,
+  });
+}
+
+/**
+ * `POST /repos/:owner/:repo/actions/jobs/:job_id/rerun`: a new attempt of the run that runs this job
+ * and the jobs that need it; the rest are carried over. Only a job of the run's latest attempt.
+ * Calls: the repository (1), the Repo's (1; actions:write).
+ */
+export async function rerunJob(
+  deps: Deps,
+  owner: string,
+  name: string,
+  jobId: string,
+): Promise<void> {
+  const id = idOf(jobId);
+  const d = await repoNamed(deps, owner, name);
+  await repoRerun(deps.collab, d.id, { kind: "job", jobId: id });
 }
 
 /**
