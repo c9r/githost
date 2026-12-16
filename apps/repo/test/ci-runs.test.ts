@@ -516,15 +516,33 @@ describe("stopping", () => {
     });
     expect(startedKeys(w)).toEqual(["a", "b"]);
     // Only what a machine was asked for is charged: a and b, each as long as it lasted, a minute at
-    // least. c and d ended with a start stamped on them, and never ran.
+    // least. b never reported a start, so it has none, as GitHub shows it, and counts from when its
+    // machine was asked for. c and d never ran.
     const minutesOf = async (id: number): Promise<number> => {
       const job = await withAccess(w, (x) =>
         CiRunsSql.selectJob(x.context.sql, w.repoId, id),
       );
-      if (job?.startedAt == null || job.completedAt == null)
-        throw new Error("a job that ran has a start and an end");
-      return Math.max(1, Math.ceil((job.completedAt - job.startedAt) / MINUTE));
+      const sent = await withAccess(
+        w,
+        (x) =>
+          x.context.sql
+            .exec<{ sentAt: number | null }>(
+              "SELECT sent_at AS sentAt FROM ci_job_plans WHERE job_id = ?",
+              id,
+            )
+            .one().sentAt,
+      );
+      const from = job?.startedAt ?? sent ?? undefined;
+      const to = job?.completedAt ?? undefined;
+      if (from === undefined || to === undefined)
+        throw new Error("a job a machine was asked for has a start and an end");
+      return Math.max(1, Math.ceil((to - from) / MINUTE));
     };
+    const bId = await idOf(w, "b");
+    const b = await withAccess(w, (x) =>
+      CiRunsSql.selectJob(x.context.sql, w.repoId, bId),
+    );
+    expect(b?.startedAt).toBeNull();
     await sendCharges(w);
     expect(w.charges.map((c) => c.seconds)).toEqual([
       ((await minutesOf(a)) + (await minutesOf(await idOf(w, "b")))) * 60,
