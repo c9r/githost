@@ -4,6 +4,7 @@
 // runner, so this is where the two disagreeing about the wire shows.
 import { match, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +12,12 @@ import { createInterface } from "node:readline";
 import { after, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { servePort } from "../port.ts";
+import { claimFirstAdmin, claimIdp } from "../signin/claim.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const TOKEN = "t";
+const CODE = randomBytes(32).toString("base64url");
+const OWNER = "ada";
 const WAIT_MS = 120_000;
 const tmp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "system-ci-"));
 const run = promisify(execFile);
@@ -45,6 +49,8 @@ interface Served {
 /** serve:system, ready and its runner listening; jobs run unisolated only when `unisolated`. */
 async function serve(unisolated: boolean): Promise<Served> {
   const port = await servePort("");
+  const base = `http://127.0.0.1:${String(port)}`;
+  const idp = await claimIdp(base, [OWNER]);
   const child: ChildProcess = spawn(
     process.execPath,
     ["scripts/serve-system.ts"],
@@ -54,6 +60,8 @@ async function serve(unisolated: boolean): Promise<Served> {
         ...process.env,
         PORT: String(port),
         ACCEPTANCE_TOKEN: TOKEN,
+        ADMIN_CLAIM: CODE,
+        ...idp.env,
         GITHOST_RUNNER_ALLOW_UNISOLATED: unisolated ? "1" : "",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -79,9 +87,10 @@ async function serve(unisolated: boolean): Promise<Served> {
     `serve exited before its runner listened:\n${log.slice(-40).join("\n")}`,
   );
   return {
-    base: `http://127.0.0.1:${String(port)}`,
+    base,
     log,
     stop: async () => {
+      await idp.close();
       if (child.exitCode !== null) return;
       const exited = new Promise((r) => child.on("exit", r));
       child.kill("SIGTERM");
@@ -259,6 +268,7 @@ void describe("CI on serve:system, the real runner", () => {
 
   void it("runs a fork pull's workflow on its own commit, checked out shallow, whole and by its token", async () => {
     const served = serving[0] ?? (await started(true));
+    const token = await claimFirstAdmin(served.base, CODE, OWNER);
     const ask = async (
       method: string,
       path: string,
@@ -268,7 +278,7 @@ void describe("CI on serve:system, the real runner", () => {
       const res = await fetch(served.base + path, {
         method,
         headers: {
-          Authorization: `Bearer ${TOKEN}`,
+          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -280,13 +290,10 @@ void describe("CI on serve:system, the real runner", () => {
     const git = async (cwd: string, ...args: string[]): Promise<string> =>
       (await run("git", args, { cwd, env: GIT_ENV, timeout: WAIT_MS })).stdout;
     const withToken = (full: string) =>
-      `${served.base.replace("://", `://x:${TOKEN}@`)}/${full}.git`;
+      `${served.base.replace("://", `://x:${token}@`)}/${full}.git`;
 
-    const me = String(
-      field(JSON.parse(await ask("GET", "/api/v3/user", 200)), "login"),
-    );
-    const base = `${me}/ci-base`;
-    const fork = `${me}/ci-fork`;
+    const base = `${OWNER}/ci-base`;
+    const fork = `${OWNER}/ci-fork`;
     await ask("POST", "/api/v3/user/repos", 201, {
       name: "ci-base",
       private: true,
@@ -309,7 +316,7 @@ void describe("CI on serve:system, the real runner", () => {
     const sha = (await git(work, "rev-parse", "HEAD")).trim();
     await ask("POST", `/api/v3/repos/${base}/pulls`, 201, {
       title: "From a fork",
-      head: `${me}:from-fork`,
+      head: `${OWNER}:from-fork`,
       head_repo: fork,
       base: "main",
     });
