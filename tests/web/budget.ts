@@ -151,7 +151,6 @@ export const CEILINGS: Record<string, number> = {
   // The shell's 2, then the sealed request's view; an answer that's refused, then shows it again (+1).
   "connect.astro": 4,
   "organizations/new.astro": 4, // making one: the organization, then its base role, plus the shell's 2
-  // The deleted repositories: the shell's 2, your account, the list; a restore instead of the list.
   // Sign-in (src/signin/): the shell's 2, then the instance's settings (and a form's one write).
   "settings/instance/sign-in.astro": 5,
   // The shell's 2, the person's identities, the enabled providers.
