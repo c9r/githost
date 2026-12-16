@@ -60,6 +60,15 @@ import type * as ExportClient from "@githost/repo/export-client";
 import type * as Forks from "@githost/repo/forks";
 import type * as ImportsClient from "@githost/repo/imports-client";
 import type * as Reads from "@githost/repo/reads";
+import type {
+  Feed,
+  Places,
+  Reach,
+  Timeline,
+  Views,
+  teamGrantBySlug,
+} from "@githost/repo/tenant";
+import type * as Session from "@githost/auth/session";
 import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -1270,6 +1279,45 @@ function ownerIdOf(owner: unknown): number {
   return typeof id === "number" ? id : 0;
 }
 
+/** A member's role as asked: an owner, or a member for anything else. */
+const memberRoleOf = (v: unknown): Reach.MemberRole =>
+  v === "owner" ? "owner" : "member";
+
+/** A repository role as asked, or read for anything else. */
+function repoRoleOf(v: unknown): Reach.Role {
+  return v === "triage" || v === "write" || v === "maintain" || v === "admin"
+    ? v
+    : "read";
+}
+
+/** A grant's limit (refs or paths) as asked: `kept` when left out, null lifting it. */
+function limitOf(
+  v: unknown,
+  kept: readonly string[] | null,
+): readonly string[] | null {
+  if (v === undefined) return kept;
+  return Array.isArray(v) ? v.filter((e) => typeof e === "string") : null;
+}
+
+/** POST /reach/invitations's answer to `asked`: invitation 12, made by mona. */
+function invitationOf(asked: unknown): Reach.Invitation {
+  const repoId = field(asked, "repoId");
+  const inviteeId = field(asked, "inviteeId");
+  const role = field(asked, "role");
+  return {
+    kind: field(asked, "kind") === "org" ? "org" : "repo",
+    repoId: typeof repoId === "number" ? repoId : null,
+    inviteeId: typeof inviteeId === "number" ? inviteeId : 0,
+    role: role === "owner" || role === "member" ? role : repoRoleOf(role),
+    refs: limitOf(field(asked, "refs"), null),
+    paths: limitOf(field(asked, "paths"), null),
+    inviteId: 12,
+    invitedBy: 101,
+    createdAt: 1_700_000_000_000,
+    expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+  };
+}
+
 /** What a fake answers for a route it doesn't have. */
 const NOT_FOUND: Answer = { status: 404, body: { message: "Not Found" } };
 
@@ -1941,7 +1989,10 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
   if (s.method === "POST" && s.path === "/reach/members/which") {
     const ids = field(s.body, "ids");
     return Array.isArray(ids) && ids.includes(102)
-      ? { status: 200, body: { members: [102], owners: [] } }
+      ? {
+          status: 200,
+          body: { members: [102], owners: [] } satisfies Reach.WhichAnswer,
+        }
       : NOT_FOUND;
   }
   if (s.method === "GET" && s.path.startsWith("/reach/members?"))
@@ -1952,7 +2003,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: null,
         cursor: null,
         total: 1,
-      },
+      } satisfies Reach.MembersAnswer,
     };
   const restored = /^\/reach\/members\/(\d+)\/restore$/.exec(s.path);
   if (s.method === "PUT" && restored !== null)
@@ -1960,9 +2011,9 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
       status: 200,
       body: {
         accountId: Number(restored[1]),
-        role: field(s.body, "role"),
+        role: memberRoleOf(field(s.body, "role")),
         state: "active",
-      },
+      } satisfies Reach.Member,
     };
   if (s.method === "GET" && s.path.startsWith("/reach/teams?"))
     return {
@@ -1971,7 +2022,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         teams: [{ teamId: 7, slug: "core", name: "Core", members: 1 }],
         next: null,
         total: 1,
-      },
+      } satisfies Reach.TeamsAnswer,
     };
   if (s.method === "POST" && s.path === "/reach/teams/which") {
     const slugs = field(s.body, "slugs");
@@ -1984,7 +2035,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
           (Array.isArray(ids) && ids.includes(7))
             ? [{ slug: "core", teamId: 7, name: "Core" }]
             : [],
-      },
+      } satisfies Reach.TeamsWhichAnswer,
     };
   }
   if (s.method === "POST" && s.path === "/reach/teams")
@@ -1992,10 +2043,10 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
       status: 201,
       body: {
         teamId: 8,
-        slug: field(s.body, "slug"),
-        name: field(s.body, "name"),
+        slug: textOf(field(s.body, "slug")),
+        name: textOf(field(s.body, "name")),
         members: 0,
-      },
+      } satisfies Reach.Team,
     };
   // GitHub's PUT /orgs/:org/memberships/:username: an invitation for someone not yet a member.
   const put = /^\/reach\/members\/(\d+)$/.exec(s.path);
@@ -2004,9 +2055,9 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
       status: 200,
       body: {
         accountId: Number(put[1]),
-        role: field(s.body, "role"),
+        role: memberRoleOf(field(s.body, "role")),
         state: "pending",
-      },
+      } satisfies Reach.Member,
     };
   if (s.method === "GET" && s.path.startsWith("/reach/team-slugs/core/repos"))
     return {
@@ -2026,10 +2077,16 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
           },
         ],
         next: 501,
-      },
+      } satisfies Reach.TeamReposAnswer,
     };
   if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
-    return { status: 200, body: { accountIds: [101], next: null } };
+    return {
+      status: 200,
+      body: {
+        accountIds: [101],
+        next: null,
+      } satisfies Reach.TeamMembersAnswer,
+    };
   if (s.method === "DELETE" && s.path === "/reach/teams/7")
     return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.
@@ -2076,6 +2133,7 @@ async function fakeTenant(
             lastPushAt: Date.UTC(2026, 11, 2),
             repos: 2,
             shared: [],
+            sharedMore: false,
             // Asleep after a failed turn, with Claude Code's words.
             now: {
               session: "s-1",
@@ -2086,7 +2144,7 @@ async function fakeTenant(
               at: Date.UTC(2026, 11, 3),
             },
           })),
-      },
+      } satisfies Feed.AgentsAnswer,
     };
   // What an agent said, was told, pushed and had done to it (timeline-ops.ts): mona/scout's, one of each.
   if (s.path.startsWith("/timeline")) {
@@ -2147,7 +2205,7 @@ async function fakeTenant(
         ],
         next: null,
         retainedSince: 0,
-      },
+      } satisfies Timeline.Page,
     };
   }
   // What agents said they were on (statuses-ops.ts): mona/scout's one status.
@@ -2224,7 +2282,7 @@ async function fakeTenant(
         body: {
           team: { teamId: 3, slug: "core", name: "Core", members: 2 },
           role: "write",
-        },
+        } satisfies Awaited<ReturnType<typeof teamGrantBySlug>>,
       };
     return { status: 204, body: null };
   }
@@ -2235,7 +2293,10 @@ async function fakeTenant(
   )
     return {
       status: 200,
-      body: { accountIds: [SCOUT_ID, 2 ** 40 + 999_999], next: null },
+      body: {
+        accountIds: [SCOUT_ID, 2 ** 40 + 999_999],
+        next: null,
+      } satisfies Reach.ShutOutAnswer,
     };
   // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
   const direct = /^\/reach\/repos\/\d+\/grants(\?.*)?$/.exec(s.path);
@@ -2248,7 +2309,7 @@ async function fakeTenant(
               { accountId: 101, role: "admin", refs: null, paths: null },
             ],
             next: null,
-          },
+          } satisfies Reach.GrantsAnswer,
         }
       : {
           status: 200,
@@ -2263,7 +2324,7 @@ async function fakeTenant(
               { accountId: 9999, role: "read", refs: null, paths: null },
             ],
             next: 9999,
-          },
+          } satisfies Reach.GrantsAnswer,
         };
   // A repository's teams, two to the page: core (write), then docs (read).
   const teams = /^\/reach\/repos\/\d+\/teams(\?.*)?$/.exec(s.path);
@@ -2283,7 +2344,7 @@ async function fakeTenant(
               },
             ],
             next: null,
-          },
+          } satisfies Reach.RepoTeamsAnswer,
         }
       : {
           status: 200,
@@ -2298,7 +2359,7 @@ async function fakeTenant(
               },
             ],
             next: 3,
-          },
+          } satisfies Reach.RepoTeamsAnswer,
         };
   }
   const grant = /^\/reach\/access\/\d+\/(\d+)$/.exec(s.path);
@@ -2317,10 +2378,13 @@ async function fakeTenant(
           status: 200,
           // One already granted holds a limit on refs, which a change leaving it out keeps.
           body: {
-            refs: granted.includes(id) ? ["refs/heads/bot/**"] : null,
-            paths: null,
-            ...(s.body as object),
-          },
+            role: repoRoleOf(field(s.body, "role")),
+            refs: limitOf(
+              field(s.body, "refs"),
+              granted.includes(id) ? ["refs/heads/bot/**"] : null,
+            ),
+            paths: limitOf(field(s.body, "paths"), null),
+          } satisfies Reach.GrantPut,
         };
   }
   if (s.method === "DELETE" && grant !== null)
@@ -2336,13 +2400,7 @@ async function fakeTenant(
   if (s.method === "POST" && s.path === "/reach/invitations")
     return {
       status: 201,
-      body: {
-        ...(s.body as object),
-        inviteId: 12,
-        invitedBy: 101,
-        createdAt: 1_700_000_000_000,
-        expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
-      },
+      body: invitationOf(s.body) satisfies Reach.Invitation,
     };
   // The person's received invitations at their home, and the inviting Tenant's accept and decline.
   if (s.method === "GET" && s.path.startsWith("/views/invitations"))
@@ -2379,17 +2437,20 @@ async function fakeTenant(
           },
         ],
         cursor: null,
-      },
+      } satisfies Views.ReceivedAnswer,
     };
   // The orgs the person's home reads from: acceptance, as a member.
   if (s.method === "GET" && s.path === "/views/sources")
     return {
       status: 200,
-      body: { sources: [{ sourceId: 1, role: "member", lastSeq: 0 }] },
+      body: {
+        sources: [{ sourceId: 1, sig: null, epoch: 0, role: "member" }],
+        total: 1,
+      } satisfies Views.SourcesAnswer,
     };
   // A Tenant's open invitations: the org's to hubot, and pin's (501) to hubot.
   if (s.method === "GET" && s.path.startsWith("/reach/invitations?")) {
-    const all = [
+    const all: Reach.InvitationListed[] = [
       {
         inviteId: 13,
         kind: "org",
@@ -2424,21 +2485,23 @@ async function fakeTenant(
         invitations: all.filter((i) => kind === null || i.kind === kind),
         more: false,
         omitted: false,
-      },
+      } satisfies Reach.InvitationsAnswer,
     };
   }
   if (s.method === "POST" && s.path === "/reach/invitations/13/accept")
     return {
       status: 200,
-      body: { accountId: 102, role: "owner", state: "active" },
+      body: {
+        accountId: 102,
+        role: "owner",
+        state: "active",
+      } satisfies Reach.Member,
     };
   if (s.method === "DELETE" && s.path === "/reach/invitations/13")
     return { status: 204, body: null };
+  // A repository invitation accepted: the grant is made, and there is no membership to answer.
   if (s.method === "POST" && s.path === "/reach/invitations/12/accept")
-    return {
-      status: 200,
-      body: { accountId: 102, role: "member", state: "active" },
-    };
+    return { status: 204, body: null };
   if (s.method === "DELETE" && s.path === "/reach/invitations/12")
     return { status: 204, body: null };
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
@@ -2555,7 +2618,7 @@ const CHECKED = {
 
 /** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
 /** A payer's places as its Tenant answers them. */
-const PLACES_STATE = {
+const PLACES_STATE: Places.State = {
   job: { places: 20, taken: 3, waiting: 1 },
   session: { places: 20, taken: 0, waiting: 0 },
 };
@@ -4276,7 +4339,7 @@ interface FakeReach {
   } | null;
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
-  readonly roles: Readonly<Record<number, string>>;
+  readonly roles: Readonly<Record<number, Reach.Role>>;
   /** The branches a direct grant keeps an account's writes to; one not named has no limit. */
   readonly refs?: Readonly<Record<number, readonly string[]>> | undefined;
   /** What scout's own grant limits it to; undefined: nothing. */
@@ -4317,7 +4380,7 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       session: reach.session,
       exhausted: reach.exhausted,
       manage: viewer === 101,
-    },
+    } satisfies Session.Reach,
   };
 }
 
@@ -4326,7 +4389,12 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
  * mona (101) is its only member, an owner, and on its one team, core (3); anyone else is outside
  * and gets the 404 requireInside answers. undefined for any other call.
  */
-const ORG_TEAM = { teamId: 3, slug: "core", name: "Core", members: 1 };
+const ORG_TEAM: Reach.Team = {
+  teamId: 3,
+  slug: "core",
+  name: "Core",
+  members: 1,
+};
 
 async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
   const [path, search] = s.path.split("?");
@@ -4349,7 +4417,10 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
     const asked = Array.isArray(ids) ? ids : [];
     return {
       status: 200,
-      body: { members: [], owners: asked.filter((x) => x === 101) },
+      body: {
+        members: [],
+        owners: asked.filter((x) => x === 101),
+      } satisfies Reach.WhichAnswer,
     };
   }
   if (bySlug !== null) {
@@ -4360,11 +4431,17 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
       body: {
         team: ORG_TEAM,
         onTeam: account === null ? null : account === "101",
-      },
+      } satisfies Reach.TeamNamedAnswer,
     };
   }
   return teamMembers?.[1] === String(ORG_TEAM.teamId)
-    ? { status: 200, body: { accountIds: [101], next: null } }
+    ? {
+        status: 200,
+        body: {
+          accountIds: [101],
+          next: null,
+        } satisfies Reach.TeamMembersAnswer,
+      }
     : NOT_FOUND;
 }
 
@@ -4390,7 +4467,7 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
           },
         ];
   });
-  return { status: 200, body: { roles } };
+  return { status: 200, body: { roles } satisfies Reach.RolesAnswer };
 }
 
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
