@@ -182,9 +182,10 @@ fn disk_note(folder: &Path) -> String {
         .collect();
     format!(
         "\n\nYour container's disk is nearly full: {} free of {}. When it fills, every command fails. \
-         Free space first: a clone you no longer need can go, and a clone of a repository whose history \
-         was rewritten keeps the old history until you run `git reflog expire --expire=now --all && git \
-         gc --prune=now` in it. Or ask whoever started you for a bigger size. Biggest in your folder: {}.",
+         Free space first: a clone you no longer need can go (push what's unpushed, then delete it and clone \
+         afresh if you need it); old history in a clone is kept by its reflog and remote-tracking branches \
+         until `git fetch --prune origin && git reflog expire --expire=now --all && git gc --prune=now`. \
+         Or ask whoever started you for a bigger size. Biggest in your folder: {}.",
         disk::gib(free),
         disk::gib(total),
         if list.is_empty() {
