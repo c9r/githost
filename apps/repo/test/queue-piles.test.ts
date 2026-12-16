@@ -7,9 +7,13 @@ import { describe, expect, it } from "vitest";
 import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
+import * as RefsActor from "../src/refs/refs-actor.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as CommitsOps from "../src/search/commits-ops.ts";
 import * as SearchOps from "../src/search/search-ops.ts";
+import { withCollab } from "./fixtures/collab-world.ts";
 
 const HOUR_MS = 3_600_000;
 
@@ -73,6 +77,75 @@ describe("work asked for while it waits", () => {
       SearchOps.markIndex(sql, at - HOUR_MS);
       expect(waiting(sql, "packs/reclaim")).toEqual([at - HOUR_MS]);
       expect(waiting(sql, "packs/index")).toEqual([at - HOUR_MS]);
+    });
+  });
+
+  it("comes back for a pass it was brought ahead of", async () => {
+    await withCollab(async ({ context }) => {
+      const { sql } = context;
+      sql.exec("DELETE FROM actor_queue");
+      const later = Date.now() + HOUR_MS;
+      const due = (type: string): number[] => {
+        const at = waiting(sql, type);
+        sql.exec("DELETE FROM actor_queue WHERE type = ?", type);
+        return at;
+      };
+      // An ask joined the message while a step ran, and the step's own next is due later: the message
+      // runs now, with nothing to do yet, and is all there was to run then.
+      sql.exec(
+        "INSERT OR REPLACE INTO kept_expiry (id, due) VALUES (1, ?)",
+        later,
+      );
+      await RefsActor.receive({ context }, { type: "refs/expire-kept" });
+      expect(due("refs/expire-kept")).toEqual([later]);
+      for (const [work, type, run] of [
+        ["reclaim", "packs/reclaim", ReclaimOps.reclaim],
+        ["index", "packs/index", SearchOps.index],
+        ["commits", "packs/commits", CommitsOps.walk],
+      ] as const) {
+        PacksSql.setWork(sql, work, later);
+        await run(context);
+        expect(due(type)).toEqual([later]);
+      }
+    });
+  });
+
+  it("keeps a person's place when reclaim runs early", async () => {
+    await withCollab(async ({ context }) => {
+      const { sql } = context;
+      ReclaimOps.askReclaim(sql, Date.now());
+      // The step that took the ask failed to start, and is tried again later.
+      PacksSql.setWork(sql, "reclaim", Date.now() + HOUR_MS);
+      sql.exec("DELETE FROM actor_queue");
+      await ReclaimOps.reclaim(context);
+      expect(
+        sql
+          .exec<{ type: string; priority: number }>(
+            "SELECT type, priority FROM actor_queue",
+          )
+          .toArray(),
+      ).toEqual([
+        { type: "packs/reclaim", priority: Queue.PRIORITY_FOREGROUND },
+      ]);
+    });
+  });
+
+  it("doesn't join one that threw", async () => {
+    await withSql("queue-piles-held", (sql) => {
+      const now = Date.now() + HOUR_MS;
+      const ask = () =>
+        QueueSql.ensure(
+          sql,
+          { type: "test/a" },
+          { priority: 1, scheduled: now },
+        );
+      ask();
+      const claimed = QueueSql.claim(sql, now);
+      if (claimed === undefined) throw new Error("nothing claimed");
+      QueueSql.release(sql, claimed, { heldUntil: now + 1, ran: true });
+      ask();
+      ask();
+      expect(waiting(sql, "test/a")).toEqual([now, now]);
     });
   });
 

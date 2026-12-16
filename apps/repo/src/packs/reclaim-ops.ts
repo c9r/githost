@@ -147,6 +147,14 @@ function markReclaim(sql: SqlStorage, at: number): void {
   const due = PacksSql.selectWork(sql, "reclaim");
   if (due !== undefined && due <= at) return;
   PacksSql.setWork(sql, "reclaim", at);
+  stepAt(sql, at);
+}
+
+/**
+ * Have a packs/reclaim run by `at`. One waiting is brought forward, so a step can run before its mark
+ * is due (the mark moved later since): it queues itself here for then, or nothing would come back.
+ */
+function stepAt(sql: SqlStorage, at: number): void {
   QueueSql.ensure<ReclaimMessage>(
     sql,
     { type: "packs/reclaim" },
@@ -274,7 +282,11 @@ const newKey = (repoId: number, now: number): string =>
 async function reclaim(context: Repo.Context): Promise<void> {
   const { sql } = context;
   const wanted = PacksSql.selectWork(sql, "reclaim");
-  if (wanted === undefined || wanted > Date.now()) return;
+  if (wanted === undefined) return;
+  if (wanted > Date.now()) {
+    stepAt(sql, wanted);
+    return;
+  }
   // Before the copy: a running rewrite's swap reads the roots it was started with.
   if (PacksSql.selectJobRunning(sql)) return;
   if (context.entity.state === "live") await copyRoots(context);
@@ -282,7 +294,11 @@ async function reclaim(context: Repo.Context): Promise<void> {
   // Decided again: a check may have been asked for, or the repository deleted, during the copy.
   const started = context.storage.transactionSync(() => {
     const due = PacksSql.selectWork(sql, "reclaim");
-    if (due === undefined || due > now) return undefined;
+    if (due === undefined) return undefined;
+    if (due > now) {
+      stepAt(sql, due);
+      return undefined;
+    }
     // One job at a time: its swap sends this again (afterJob).
     if (PacksSql.selectJobRunning(sql)) return undefined;
     PacksSql.clearWork(sql, "reclaim");
