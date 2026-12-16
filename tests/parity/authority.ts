@@ -1861,7 +1861,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:355",
       check:
         "Uploads (release assets) are refused when they'd take storage past the plan's refusal point.",
-      system: "apps/repo/src/releases/releases-ops.ts:715",
+      system: "apps/repo/src/releases/releases-ops.ts:732",
       anchor:
         "const held = await context.ports.tenant.reserve(repo.tenantId, {",
       status: "same",
@@ -1885,7 +1885,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:368",
       check:
         "A new CI dispatch is refused once the month's CI minutes are past the plan's refusal point.",
-      system: "apps/repo/src/ci/ci-dispatch-ops.ts:468",
+      system: "apps/repo/src/ci/ci-dispatch-ops.ts:521",
       anchor:
         "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
       status: "same",
@@ -3108,7 +3108,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:855",
+      system: "apps/repo/src/inbox/inbox-domain.ts:871",
       anchor: "...DecisionsSql.list(",
       status: "same",
       how: "",
@@ -3132,7 +3132,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:784",
+      system: "apps/repo/src/inbox/inbox-domain.ts:800",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3664,7 +3664,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:925",
+      system: "apps/repo/src/inbox/inbox-domain.ts:941",
       anchor: "watches.filter((w) => reaches(scope, w.repoId)),",
       status: "same",
       how: "",
@@ -3676,7 +3676,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1006",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1022",
       anchor: "mutes.filter((m) => muteShown(scope, m)),",
       status: "same",
       how: "",

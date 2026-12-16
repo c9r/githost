@@ -121,8 +121,10 @@ pub struct Triggers {
     pub workflow_dispatch: Option<Dispatch>,
     /// `merge_group`: `types` (only checks_requested) and branch filters on the queue's base branch.
     pub merge_group: Option<PrFilter>,
+    /// `release`: its `types`, or None for every type (GitHub's default).
+    pub release: Option<Option<Vec<String>>>,
     /// Events the runner doesn't judge: githost starts the ones for the default branch itself
-    /// (schedule, issues, issue_comment), and the rest (release, ...) are accepted and start nothing.
+    /// (schedule, issues, issue_comment), and the rest (workflow_run, ...) are accepted and start nothing.
     pub ignored: Vec<String>,
 }
 
@@ -257,14 +259,17 @@ impl Step {
     }
 }
 
-/// Events GitHub defines besides the ones judged here (push, pull_request, merge_group and
+/// GitHub's `release` activity types.
+pub const RELEASE_TYPES: &[&str] = &["published", "unpublished", "created", "edited", "deleted", "prereleased", "released"];
+
+/// Events GitHub defines besides the ones judged here (push, pull_request, merge_group, release and
 /// workflow_dispatch), accepted so existing workflows parse. githost starts schedule, issues and
 /// issue_comment itself; the rest never fire.
 const GITHUB_EVENTS: &[&str] = &[
     "branch_protection_rule", "check_run", "check_suite", "create", "delete", "deployment", "deployment_status",
     "discussion", "discussion_comment", "fork", "gollum", "image_version", "issue_comment", "issues", "label",
     "milestone", "page_build", "public", "pull_request_review", "pull_request_review_comment",
-    "pull_request_target", "registry_package", "release", "repository_dispatch", "schedule", "status", "watch",
+    "pull_request_target", "registry_package", "repository_dispatch", "schedule", "status", "watch",
     "workflow_call", "workflow_run",
 ];
 
@@ -576,6 +581,30 @@ impl P {
                 self.check_filter(line, name, &f.refs);
                 t.merge_group = Some(f);
             }
+            "release" => {
+                let mut types = None;
+                if let Some(c) = cfg {
+                    for (k, v) in self.map(c, "on.release") {
+                        if k.key() != "types" {
+                            self.err(k.line, format!("unknown key on.release.{} (allowed: types)", k.key()));
+                            continue;
+                        }
+                        // Left empty (`types:`), it's GitHub's default: every type.
+                        if v.is_null() {
+                            continue;
+                        }
+                        let ts = self.strings(v, "on.release.types");
+                        if ts.is_empty() {
+                            self.err(v.line, "on.release.types: empty, so nothing would start it (leave types out for every type)");
+                        }
+                        if let Some(bad) = ts.iter().find(|t| !RELEASE_TYPES.contains(&t.as_str())) {
+                            self.err(v.line, format!("on.release.types: {bad:?} isn't a release type (allowed: {})", RELEASE_TYPES.join(", ")));
+                        }
+                        types = Some(ts);
+                    }
+                }
+                t.release = Some(types);
+            }
             "workflow_dispatch" => {
                 let mut d = Dispatch::default();
                 if let Some(c) = cfg {
@@ -594,7 +623,7 @@ impl P {
                 t.workflow_dispatch = Some(d);
             }
             other if GITHUB_EVENTS.contains(&other) => t.ignored.push(other.to_string()),
-            other => self.err(line, format!("unknown event {other:?} in on: (githost runs push, pull_request, merge_group and workflow_dispatch)")),
+            other => self.err(line, format!("unknown event {other:?} in on: (githost runs push, pull_request, merge_group, release and workflow_dispatch)")),
         }
     }
 

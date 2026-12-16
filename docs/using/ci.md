@@ -178,7 +178,14 @@ even by YAML 1.1 tools that make it `true`.
   [Schedules and issues](#schedules-and-issues).
 - **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
   requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
-- **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
+- **release**: `types` (every one by default): `created`, `published`, `released`,
+  `prereleased`, `edited`, `unpublished`, `deleted`. The run is at the commit the release's tag
+  names, with the workflow files of that commit, as on GitHub: `GITHUB_REF` is `refs/tags/<tag>`.
+  Publishing is `published` and then `released`, or `prereleased` for a prerelease, so a workflow
+  with no `types` runs once for each; name the one you want. A draft's `created`, `edited` and
+  `deleted` start nothing, and a release whose tag doesn't exist yet starts nothing.
+  `github.event` is the body GitHub's webhook has, assets included.
+- **Other GitHub events** (`workflow_run`, `pull_request_target`, `workflow_call`, ...)
   are accepted so existing files parse, and don't start anything yet. The workflow's page under **Actions** names the ones its file asks
   for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
 
