@@ -10,6 +10,8 @@ import type * as KeyPlace from "@githost/lib/key-place";
 import type * as KnownKeys from "@githost/lib/known-keys";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type { Env } from "../cloudflare.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
+import type { Shared } from "./shared.ts";
 
 /** Most keys one repository keeps, as GitHub's secrets. */
 const MAX_KEYS = 100;
@@ -199,6 +201,8 @@ interface KeysContext {
   readonly storage: DurableObjectStorage;
   readonly sql: SqlStorage;
   readonly ref: KeysRef;
+  /** The questions to a Tenant about an agent that are being asked now, one for all who wait. */
+  readonly standings: Shared<Reach.KeyStanding>;
 }
 
 interface KeysContextAccess {

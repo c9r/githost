@@ -313,20 +313,27 @@ async function tenantAccess(
   };
 }
 
-/** What the repository's payer's Tenant says the agent may do here now (1, and at most 1 more there). */
-const standing = async (
+/**
+ * What the repository's payer's Tenant says the agent may do here now (1, and at most 1 more there). Asked
+ * after this call and never before it, though once for every request of the agent's that waits (shared.ts).
+ */
+const standing = (
   context: Keys.Context,
   tenantId: number,
   user: { readonly agentId: number; readonly ownerId: number },
 ): Promise<Reach.KeyStanding> =>
-  await TenantClient.keyStanding(
-    await tenantAccess(context, user.agentId),
-    { tenantId },
-    {
-      repoId: context.ref.repoId,
-      accountId: user.agentId,
-      homeId: user.ownerId,
-    },
+  context.standings.get(
+    [tenantId, user.agentId, user.ownerId].join("/"),
+    async () =>
+      await TenantClient.keyStanding(
+        await tenantAccess(context, user.agentId),
+        { tenantId },
+        {
+          repoId: context.ref.repoId,
+          accountId: user.agentId,
+          homeId: user.ownerId,
+        },
+      ),
   );
 
 /** What giving a key to such an agent is refused with. */

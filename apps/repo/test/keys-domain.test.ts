@@ -908,6 +908,48 @@ describe("the list", () => {
   });
 });
 
+describe("a burst of requests", () => {
+  it("all go through, and none that begins after the agent is cut off, stopped or loses the key", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId);
+    const cuts: readonly ((agent: Agent) => Promise<unknown>)[] = [
+      (agent) => setGrant(agent, NO_GRANT),
+      (agent) => setGrant(agent, null, { at: 1, by: "p4701" }),
+      (agent) =>
+        ok(
+          asPerson(
+            repoId,
+            "DELETE",
+            "/keys/" + String(key.number) + "/users/" + String(agent.id),
+          ),
+        ),
+    ];
+    for (const cut of cuts) {
+      const agent = await makeAgent(repoId);
+      await ok(give(repoId, key, agent));
+      const before = await Promise.all(
+        Array.from({ length: 40 }, () => use(key, agent)),
+      );
+      expect(before.every((a) => a.may)).toBe(true);
+      // Some are in flight as it's cut off, and may go either way. None begun after it may.
+      let over = false;
+      const during = Array.from({ length: 10 }, async () => {
+        const answers: { began: boolean; may: boolean }[] = [];
+        for (let i = 0; i < 12; i++) {
+          const began = over;
+          answers.push({ began, may: (await use(key, agent)).may });
+        }
+        return answers;
+      });
+      await cut(agent);
+      over = true;
+      const after = (await Promise.all(during)).flat();
+      expect(after.some((a) => a.began)).toBe(true);
+      expect(after.filter((a) => a.began && a.may)).toEqual([]);
+    }
+  });
+});
+
 describe("what an agent has", () => {
   it("is told to the engine as its container starts: the key's name, where it goes and its kind, never the key", async () => {
     const repoId = await makeRepo();

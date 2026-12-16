@@ -17,6 +17,8 @@ import * as KeysOps from "./keys-ops.ts";
 import * as KeysParse from "./keys-parse.ts";
 import { KEYS_ROUTES } from "./keys-routes.ts";
 import * as KeysSql from "./keys-sql.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
+import { Shared } from "./shared.ts";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -27,6 +29,8 @@ const json = (body: unknown, status = 200): Response =>
 const noContent = (): Response => new Response(null, { status: 204 });
 
 class KeysDomain extends DurableObject<Env> {
+  private readonly standings = new Shared<Reach.KeyStanding>();
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
   }
@@ -80,6 +84,7 @@ class KeysDomain extends DurableObject<Env> {
         storage: this.ctx.storage,
         sql: this.ctx.storage.sql,
         ref: this.home(),
+        standings: this.standings,
       },
       opened,
     };
