@@ -69,6 +69,8 @@ interface DispatchDef extends DispatchRef {
   readonly actorId: Repo.AccountId | null;
   /** That actor's owner, for an agent. */
   readonly actorOwnerId: Repo.AccountId | null;
+  /** Whose act its runs are, for register.ts's hooks. A fork's is a stranger's, whoever started it. */
+  readonly standing: Events.Standing;
 }
 
 type DispatchState = "pending" | "sent" | "refused" | "failed" | "cancelled";
@@ -89,6 +91,7 @@ type DispatchRow = {
   readonly body: string;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
+  readonly standing: Events.Standing;
   readonly state: DispatchState;
   readonly tries: number;
   readonly nextAt: number | null;

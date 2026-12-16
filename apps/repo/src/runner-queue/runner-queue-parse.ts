@@ -142,7 +142,14 @@ function specOf(v: unknown): JobSpec {
     return contract("spec.transcripts may only be false");
   return {
     kind: v.kind,
-    agent: { login: a.login, name: a.name, email: a.email },
+    agent: {
+      login: a.login,
+      name: a.name,
+      email: a.email,
+      // A job kept without it is taken as an agent with one, rather than not read at all: a job
+      // that can't be read would hold up those behind it.
+      budget: a.budget !== false,
+    },
     session: v.session,
     ends: optStr(v, "ends"),
     resumes: optStr(v, "resumes"),
@@ -171,8 +178,12 @@ function containerOf(v: unknown): ContainerDef | undefined {
 function parseEnqueue(body: Json): EnqueueBody {
   if (!isInt(body.agentId)) return contract("agentId must be an id");
   if (!isInt(body.ownerId)) return contract("ownerId must be an id");
+  const spec = specOf(body.spec);
+  const agent = isObject(body.spec) ? body.spec.agent : undefined;
+  if (!isObject(agent) || typeof agent.budget !== "boolean")
+    return contract("spec.agent.budget must say whether it has one");
   return {
-    spec: specOf(body.spec),
+    spec,
     agentId: body.agentId,
     ownerId: body.ownerId,
     container: containerOf(body.container),
@@ -318,6 +329,8 @@ function parseReport(body: Json): Report {
       return { agent: f.agent, bytes: f.bytes };
     }),
     disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
+    // Not said is no: a budget nothing keeps is worse than a refusal.
+    budgets: body.budgets === true,
   };
 }
 

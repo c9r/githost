@@ -213,6 +213,7 @@ const agent: RunnerQueue.JobAgent = {
   login: "mona-agent",
   name: "mona-agent",
   email: "mona-agent@agents.githost.test",
+  budget: false,
 };
 
 /** Wipe a queue and give it fresh fakes, before anything else touches it. */
@@ -293,7 +294,7 @@ const start = (
 ): RunnerQueue.EnqueueBody => ({
   spec: {
     kind: "start",
-    agent: { login, name: login, email: login + "@x.test" },
+    agent: { login, name: login, email: login + "@x.test", budget: false },
     session: sessionId,
   },
   agentId,
@@ -365,7 +366,12 @@ describe("jobs", () => {
     await ok(RN1, "POST", "/jobs", session("session"), {
       spec: {
         kind: "stop",
-        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
         session: "a-1",
       },
       agentId: 901,
@@ -663,6 +669,93 @@ describe("the outbox", () => {
     ]);
     await drain();
     expect(f.sent).toHaveLength(2);
+  });
+});
+
+describe("a runner that can't keep a budget", () => {
+  const agentWith = (budget: boolean) => ({
+    login: "ann",
+    name: "ann",
+    email: "ann@x.test",
+    budget,
+  });
+  const report = (budgets?: boolean): Promise<unknown> =>
+    ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [],
+      folders: [],
+      budgets,
+    });
+  const open = (id: string, budget: boolean) =>
+    call(RN1, "POST", "/jobs", session("session"), {
+      spec: { kind: "start", agent: agentWith(budget), session: id },
+      agentId: 901,
+      ownerId: A.person,
+    });
+
+  it("is refused a start at once, and takes it once it can", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    await report(false);
+    const refused = await open("a-1", true);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ type: "no-plugin" });
+    // Saying nothing is saying it can't.
+    await report();
+    expect((await open("a-1", true)).status).toBe(409);
+    await report(true);
+    expect((await open("a-1", true)).status).toBe(201);
+  });
+
+  it("runs an agent with no budget, and a renew it refuses leaves the old session running", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    await report(false);
+    expect((await open("a-1", false)).status).toBe(201);
+    const job = await take();
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+    });
+    const renew = await call(RN1, "POST", "/jobs", session("session"), {
+      spec: {
+        kind: "fresh",
+        agent: agentWith(true),
+        session: "a-2",
+        ends: "a-1",
+      },
+      agentId: 901,
+      ownerId: A.person,
+    });
+    expect(await renew.json()).toMatchObject({ type: "no-plugin" });
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      sessions: [{ id: "a-1", state: "running" }],
+    });
+  });
+
+  it("a job kept without saying is read as an agent with a budget; one sent without is refused", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const silent = { login: "ann", name: "ann", email: "ann@x.test" };
+    const sent = await call(RN1, "POST", "/jobs", session("session"), {
+      spec: { kind: "start", agent: silent, session: "a-1" },
+      agentId: 901,
+      ownerId: A.person,
+    });
+    expect(sent.status).toBe(400);
+    expect((await open("a-1", false)).status).toBe(201);
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE jobs SET spec = json_remove(spec, '$.agent.budget') RETURNING job_id",
+          )
+          .toArray();
+      },
+    );
+    expect(await ok(RN1, "POST", "/jobs/take", runnerSeal)).toMatchObject({
+      job: { agent: { login: "ann", budget: true } },
+    });
   });
 });
 
@@ -1010,7 +1103,12 @@ describe("a container runner", () => {
       ...firstJob("c-1"),
       spec: {
         kind: "stop",
-        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
         session: "c-1",
       },
     });
@@ -1028,7 +1126,12 @@ describe("a container runner", () => {
       ...firstJob("c-1"),
       spec: {
         kind: "stop",
-        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
         session: "c-1",
       },
     });
@@ -1059,7 +1162,12 @@ describe("a container runner", () => {
       ...firstJob("c-1"),
       spec: {
         kind: "stop",
-        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
         session: "c-1",
       },
     });

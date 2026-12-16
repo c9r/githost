@@ -160,7 +160,8 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   access), or `null` when its chain takes nothing away. Each link's role is read live, so a
   change to an ancestor's role, or their leaving the organization, applies at the agent's next
   request, as everywhere. `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
-  agent's capped role (the one it acts with) and the same `limited_by`. **Listings show reach,
+  agent's capped role (the one it acts with), the same `limited_by`, and `limits`: the branches and
+  paths its writes are kept to, by its own grant or a link of its chain. **Listings show reach,
   not the cap:** an agent's repository lists (`/user/repos`, search's scope) show
   what its own roles reach; the cap applies when it acts, with a `403` naming whom it's limited by.
   CI's approval for a fork's pull request caps an agent author the same way (its ancestors'
