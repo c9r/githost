@@ -1286,10 +1286,26 @@ impl Runner {
         } else {
             self.git_as(s)
         };
+        // One wake at a time (a stop can come while a start is waking them), and each clone's fetch
+        // alongside the others': a wake waits on the slowest, not on all of them in turn.
+        static WAKING: Mutex<()> = Mutex::new(());
+        let _one = WAKING.lock().unwrap_or_else(|e| e.into_inner());
+        let woken: Vec<(PathBuf, Res<()>, Duration)> = std::thread::scope(|scope| {
+            let env = &env;
+            let all: Vec<_> = waiting
+                .into_iter()
+                .map(|g| {
+                    scope.spawn(move || {
+                        let began = Instant::now();
+                        let r = crate::clones::wake(&g, env);
+                        (g, r, began.elapsed())
+                    })
+                })
+                .collect();
+            all.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
         let mut note = String::new();
-        for g in waiting {
-            let began = Instant::now();
-            let r = crate::clones::wake(&g, &env);
+        for (g, r, took) in woken {
             let repo = g.parent().unwrap_or(&g).display().to_string();
             eprintln!(
                 "githostd: {repo}: {} ({} ms)",
@@ -1297,13 +1313,13 @@ impl Runner {
                     Ok(()) => "its objects are back".to_string(),
                     Err(e) => format!("its objects couldn't be put back: {e}"),
                 },
-                began.elapsed().as_millis()
+                took.as_millis()
             );
             record(
                 &self.home,
                 match r {
                     Ok(()) => {
-                        json!({ "session": s.session, "woke": repo, "ms": began.elapsed().as_millis() as u64 })
+                        json!({ "session": s.session, "woke": repo, "ms": took.as_millis() as u64 })
                     }
                     Err(e) => {
                         note += &crate::clones::still_waiting(&g, &e);
@@ -1725,6 +1741,12 @@ impl Runner {
                     now: now(),
                     limits: ended::Limits::default(),
                 };
+                // A clone still without its objects (the container came up for this stop, with no
+                // session to wake them) has nothing to push until they're back.
+                let waiting = self.wake_clones(&s);
+                if !waiting.is_empty() {
+                    eprintln!("githostd: ending {session}:{waiting}");
+                }
                 for repo in ended::find_repos(&s.workdir) {
                     let k = ended::keep(&s.workdir, &repo, &ctx, &self.git_http);
                     all_kept &= k.result == "kept" || k.result == "nothing";
