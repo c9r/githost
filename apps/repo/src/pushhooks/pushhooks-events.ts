@@ -213,7 +213,14 @@ async function workOf(
   const found =
     all.size === 0
       ? { groups: [], more: false }
-      : OverlapOps.workOn(context, moved.ref, [...all], actor, PUSHED_WORK);
+      : OverlapOps.workOn(
+          context,
+          moved.ref,
+          [...all],
+          actor,
+          PUSHED_WORK,
+          Date.now(),
+        );
   const ids = [
     ...new Set(
       found.groups.flatMap((g) => (g.agentId === null ? [] : [g.agentId])),

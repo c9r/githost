@@ -1064,7 +1064,7 @@ const WORK_REFS = 2 * PUSH_REFS;
  * The other active work changing any of `paths`, which a push to `ref` by `actor` changed (a `push`
  * hook's `e.work`, pushhooks-events.ts): one group per other ref, newest push first, ≤ `refs` of
  * them, each with the shared paths read. Left out, as pushLines leaves them out: refs that aren't
- * live, refs whose rows on these paths are all `actor`'s own (land.ts lands from the lander's own
+ * live or open work at `now` (openWork: no push in OPEN_MS and no open pull request), refs whose rows on these paths are all `actor`'s own (land.ts lands from the lander's own
  * branch, which overlaps the landing whole), and, for a push to anything but the default branch,
  * its own line of work. A pull request into the default branch is exactly who should hear the
  * default branch moved under it, so there it counts. `more`: there was work past what was read
@@ -1078,6 +1078,7 @@ function workOn(
   paths: readonly string[],
   actor: Repo.Actor | null,
   refs: number,
+  now: number,
 ): { readonly groups: Overlap.Group[]; readonly more: boolean } {
   const { sql } = context;
   const asked = [...new Set(paths)];
@@ -1107,8 +1108,13 @@ function workOn(
   // WORK_REFS in all; past that, there may be more.
   if (newestFirst.length > WORK_REFS) more = true;
   const groups: Overlap.Group[] = [];
-  for (const { other, mine } of newestFirst.slice(0, WORK_REFS)) {
-    if (sameLine(other) || !live(context, other)) continue;
+  for (const { other, mine, at } of newestFirst.slice(0, WORK_REFS)) {
+    if (
+      sameLine(other) ||
+      !live(context, other) ||
+      !openWork(context, other, at, now)
+    )
+      continue;
     if (actor !== null && mine.every((r) => r.agentId === actor.accountId))
       continue;
     if (groups.length >= refs) {

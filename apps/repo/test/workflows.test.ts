@@ -2177,6 +2177,8 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
     });
   };
 
+  /** Pushes within the week, so the work is open (Overlap.OPEN_MS). */
+  const NOW = Date.now() - 60_000;
   /** Branches that exist here, each at `oid`. */
   const branches = (w: World, names: readonly string[]): void => {
     for (const name of names)
@@ -2245,12 +2247,12 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
         "refs/heads/flow",
       ]);
       const n = pull(w);
-      rows(w, "refs/heads/feat", ["src/a.ts", "src/c.ts"], FIXER, 100);
-      rows(w, "refs/heads/ren", ["src/old.ts"], WRITER, 200);
-      rows(w, "refs/heads/flow", ["src/a.ts"], WRITER, 300);
+      rows(w, "refs/heads/feat", ["src/a.ts", "src/c.ts"], FIXER, NOW + 100);
+      rows(w, "refs/heads/ren", ["src/old.ts"], WRITER, NOW + 200);
+      rows(w, "refs/heads/flow", ["src/a.ts"], WRITER, NOW + 300);
       // ada's own branch, which a landing from it overlaps whole, and a branch since deleted.
-      rows(w, "refs/heads/mine", ["src/a.ts"], ADMIN, 400);
-      rows(w, "refs/heads/gone", ["src/a.ts"], WRITER, 500);
+      rows(w, "refs/heads/mine", ["src/a.ts"], ADMIN, NOW + 400);
+      rows(w, "refs/heads/gone", ["src/a.ts"], WRITER, NOW + 500);
       w.changed.refs = [
         {
           ref: "refs/heads/main",
@@ -2313,7 +2315,7 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
       await react(w);
       const before = { runs: runs(w), calls: w.log.splice(0) };
       branches(w, ["refs/heads/wide"]);
-      rows(w, "refs/heads/wide", paths, WRITER, 100);
+      rows(w, "refs/heads/wide", paths, WRITER, NOW + 100);
       push(w, ADMIN);
       await react(w);
       return { before, after: runs(w)[0]?.message };

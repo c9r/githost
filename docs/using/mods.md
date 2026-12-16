@@ -166,8 +166,8 @@ an issue, `"issues.labeled"` that one.
   `by` is the login of whoever last pushed it; `paths` are the paths it shares with this push, sorted,
   at most 20, and `more` counts the rest; `pushed_at` is when it was last pushed. `e.work_truncated`
   is true when there was more work than this. It's the work githost's overlap notices know: branches
-  here other than the default, and open pull requests' heads, pushed in the last 30 days, each
-  measured against the default branch or its pull request's base. Left out are the pushed branch
+  here other than the default, and open pull requests' heads, each pushed in the last week or with
+  a pull request still open, each measured against the default branch or its pull request's base. Left out are the pushed branch
   itself, branches deleted and pull requests closed, and work whose shared paths only the pusher
   pushed, such as the branch a change was landed from. On a branch other than the default, so is its
   own line of work: a pull request into it, or the branch its pull request goes into. On the default
