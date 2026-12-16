@@ -5440,11 +5440,32 @@ describe("the feed and reviews, as a reader sees them", () => {
         subject: { kind: "issue", id: "9" },
         title: "Carriers drop on retry",
       }),
+      // A comment and a review are about the issue or pull request they're on, not their own ids.
+      event(5, 1.5, "issues.comment_created", {
+        subject: { kind: "issue-comment", id: "41" },
+        payload: { issue: 9, isPull: false },
+      }),
+      event(6, 1.2, "issues.comment_created", {
+        subject: { kind: "issue-comment", id: "42" },
+        payload: { issue: 3, isPull: true },
+      }),
+      event(7, 1, "pulls.review_submitted", {
+        subject: { kind: "review", id: "1" },
+        payload: { pull: 3, state: "APPROVED" },
+      }),
+      // githost noticed it, under the agent's name: not something the agent did.
+      event(8, 0.5, "overlap.found", {
+        subject: { kind: "ref", id: "refs/heads/carriers" },
+        payload: { ref: "refs/heads/carriers", otherRef: "refs/heads/queue" },
+      }),
     ]);
     const since = await ok(home, "GET", "/statuses/since", agent);
     expect(since).toMatchObject({
       own: { id: said, text: "Moving the carriers" },
       acted: [
+        { kind: "pulls.review_submitted", subject: { kind: "pull", id: "3" } },
+        { kind: "issues.comment_created", subject: { kind: "pull", id: "3" } },
+        { kind: "issues.comment_created", subject: { kind: "issue", id: "9" } },
         {
           kind: "issues.opened",
           repoId: REPOS.personRepo,

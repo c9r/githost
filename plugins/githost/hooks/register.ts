@@ -1033,7 +1033,18 @@ const UNPRICED_HELPERS = 3;
 /** Dollars to the millionth, as githost counts them. */
 const micros = (n: number): number => Math.round(n * 1e6) / 1e6;
 
-const dollars = (n: number): string => "$" + Math.max(0, n).toFixed(2);
+/** A budget as it was set: to the cent, or as much finer as it was given ($0.097, never "$0.10"). */
+export const asSet = (n: number): string => {
+  const whole = Math.max(0, Math.round(n * 1e6));
+  return whole % 10_000 === 0
+    ? "$" + (whole / 1e6).toFixed(2)
+    : "$" + (whole / 1e6).toFixed(6).replace(/0+$/, "");
+};
+
+/** What's spent or left, rounded down to the cent: the words never claim more than is there. */
+export const down = (n: number): string =>
+  "$" +
+  (Math.floor(Math.max(0, Math.round(n * 1e6)) / 10_000) / 100).toFixed(2);
 
 /** What a refused request answers in the model's place. */
 export const UNKNOWN =
@@ -1046,7 +1057,7 @@ export const HELPER_STOPPED =
 /** Said once as the end nears, while there's still enough left to act on it. */
 export function renderLow(b: Budget, left: number): string {
   return [
-    `githost budget: about ${dollars(left)} of your ${dollars(b.budget)} is left, a few more steps. Helpers have been stopped to keep it for you.`,
+    `githost budget: about ${down(left)} of your ${asSet(b.budget)} is left, a few more steps. Helpers have been stopped to keep it for you.`,
     "Save your work now: commit and push what you have, finished or not, say where it stands where the next person will look, and end your turn.",
     "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept.",
   ].join("\n");
@@ -1270,6 +1281,8 @@ export interface Done {
   kind: string;
   ref: string | undefined;
   number: number | undefined;
+  /** The number is a pull request's: a comment on one is an issues.* kind. */
+  pull: boolean;
   title: string | undefined;
   head: string | undefined;
 }
@@ -1314,12 +1327,19 @@ export function parseSince(x: unknown): Since | undefined {
       typeof d.kind !== "string"
     )
       continue;
+    // A push to a branch or a tag is work; one to another ref (land.ts's refs/land/lock) is plumbing.
+    if (
+      d.kind === "refs.pushed" &&
+      !(typeof d.ref === "string" && /^refs\/(heads|tags)\//.test(d.ref))
+    )
+      continue;
     since.push({
       at: d.at,
       repo: d.repo,
       kind: d.kind,
       ref: typeof d.ref === "string" ? d.ref : undefined,
       number: typeof d.number === "number" ? d.number : undefined,
+      pull: d.pull === true || d.kind.startsWith("pulls."),
       title: typeof d.title === "string" ? d.title : undefined,
       head: typeof d.head === "string" ? d.head : undefined,
     });
@@ -1346,7 +1366,7 @@ function doneLine(d: Done): string {
   const where =
     d.number === undefined
       ? d.repo
-      : `${d.kind.startsWith("pulls.") ? "pull request" : "issue"} ${d.repo}#${String(d.number)}`;
+      : `${d.pull === true ? "pull request" : "issue"} ${d.repo}#${String(d.number)}`;
   const title = d.title === undefined ? "" : ` "${flat(d.title, 80)}"`;
   return `- ${doneVerb(d.kind)} ${where}${title}`;
 }
