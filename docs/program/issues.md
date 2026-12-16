@@ -88,6 +88,8 @@ as you push, so they cost the same however many issues there are.
 - **Table:** a row for each issue, grouped, sorted and with the fields you choose.
 - **Roadmap:** a bar for each issue, from its `start` to its `due`.
 
+![Every project's board in a repository, in swimlanes by assignee](../shots/board.webp)
+
 **Finding what you want.** **Mine** shows the issues assigned to you. The filter box takes words from the
 title and `key:value`, for any key in the issues' front matter:
 

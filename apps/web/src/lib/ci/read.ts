@@ -66,7 +66,13 @@ function userOf(who: People, id: number): CiUser {
 
 /** A workflow as the Actions nav lists it. */
 export function workflowOf(w: Ci.WorkflowVal): CiWorkflow {
-  return { id: w.workflowId, name: w.name, path: w.path };
+  return {
+    id: w.workflowId,
+    name: w.name,
+    path: w.path,
+    can_start: w.canStart,
+    unsupported_events: w.unsupportedEvents,
+  };
 }
 
 /** repo's run as the pages draw it. */

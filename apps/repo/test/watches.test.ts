@@ -12,6 +12,7 @@ import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as AuditActs from "../src/audit/audit-acts.ts";
 import * as RepoOps from "../src/repo/repo-ops.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as Watches from "../src/watches/watches.ts";
@@ -349,7 +350,7 @@ describe("watches: a purged repository", () => {
         (outbox(access).get(who) ?? [])
           .filter((e) => e.type === "inbox/watch-delete")
           .map((e) => e.watch);
-      context.storage.transactionSync(() => {
+      AuditActs.byNobody(context, { now: T0 }, () => {
         RepoSql.setState(context.sql, "deleted", T0);
         RepoSql.insertDeletion(
           context.sql,
@@ -360,7 +361,7 @@ describe("watches: a purged repository", () => {
       // Deleted, still restorable: the watches stay, and so do their copies.
       expect(deletes(PERSON)).toEqual([]);
       expect(
-        context.storage.transactionSync(() =>
+        AuditActs.byNobody(context, { now: T0 + 2 }, () =>
           RepoOps.beginPurge(context, null, T0 + 2),
         ),
       ).toBe(true);
