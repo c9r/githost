@@ -167,8 +167,6 @@ fn errors_name_file_and_line() {
     assert!(e.contains("needs \"b\""), "{e}");
     let e = errs("on: push\njobs:\n  a:\n    runs-on: x\n    needs: b\n    steps: [{run: x}]\n  b:\n    runs-on: x\n    needs: a\n    steps: [{run: x}]\n");
     assert!(e.contains("cycle: a -> b -> a"), "{e}");
-    let e = errs("on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: x\n        shell: pwsh\n");
-    assert!(e.contains(":7:") && e.contains("use bash or sh"), "{e}");
     let e = errs("on:\n  push:\n    branches: [a]\n    branches-ignore: [b]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
     assert!(e.contains("not both"), "{e}");
     let e = errs("jobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");

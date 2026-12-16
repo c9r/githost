@@ -1,6 +1,6 @@
 ---
 title: Running a program
-description: How a program runs from a repository on githost — status, plans, issues, decisions and evals, as one practice.
+description: How a program runs from a repository on githost: status, plans, issues, decisions and evals, as one practice.
 order: 1
 ---
 

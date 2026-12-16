@@ -658,3 +658,68 @@ describe("decisions: a merge", () => {
     expect(out.missing.status).toBe(404);
   });
 });
+
+describe("decisions: a pull's base", () => {
+  it("reopens an approved merge decision when the base changes, so its auto-merge no longer holds", async () => {
+    const out = await withCollab((plain) => {
+      const access = withSettings(plain, { allowAutoMerge: true });
+      const n = openPull(access);
+      const asked = DecisionsOps.ask(
+        access,
+        writer(OWNER),
+        { kind: "merge", subject: n, askedOf: PERSON, question: null },
+        T0,
+      );
+      DecisionsOps.act(
+        access,
+        writer(PERSON),
+        asked.id,
+        { action: "approve" },
+        T0 + 1,
+      );
+      MergeQueueOps.pullEdited(
+        access,
+        MergeQueuePath.unwiredPath,
+        n,
+        { baseBy: PERSON },
+        "dev",
+        T0 + 2,
+      );
+      return {
+        state: DecisionsSql.select(access.context.sql, asked.id)?.state,
+        holds: DecisionsOps.autoMergeHolds(access, n),
+      };
+    });
+    expect(out).toEqual({ state: "open", holds: false });
+  });
+
+  it("refuses a review decision's approval by someone held to other branches, and keeps their feedback as a comment", async () => {
+    const out = await withCollab((access) => {
+      const n = openPull(access);
+      const held: Issues.Acting = onBranches(writer(PERSON), [["dev"]]);
+      DecisionsOps.askReview(access, writer(OWNER), n, PERSON, T0);
+      const asked = only(access, n);
+      const approve = thrown(() =>
+        DecisionsOps.act(access, held, asked.id, { action: "approve" }, T0 + 1),
+      ).status;
+      DecisionsOps.act(
+        access,
+        held,
+        asked.id,
+        { action: "feedback", note: "Split it." },
+        T0 + 2,
+      );
+      return {
+        approve,
+        reviews: PullsSql.selectReviews(
+          access.context.sql,
+          1001,
+          n,
+          0,
+          10,
+        ).items.map((r) => r.state),
+      };
+    });
+    expect(out).toEqual({ approve: 403, reviews: ["COMMENTED"] });
+  });
+});

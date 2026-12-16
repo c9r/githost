@@ -10,17 +10,18 @@ import type * as Tenant from "../tenant/tenant.ts";
 import type * as Ctx from "./inbox-context.ts";
 import { sendWebPush } from "./push/webpush.ts";
 
-/** repo's service claim for one Tenant route (`authorize`), for `forId` (or a signed-out caller). */
+/** repo's service claim for one Tenant route (`authorize`, or `members`), for `forId` (or a signed-out caller). */
 async function tenantAccess(
   env: Env,
   ref: Tenant.Ref,
   forId: number | null,
+  purpose: "authorize" | "members" = "authorize",
 ): Promise<Tenant.DomainAccess> {
   const token = await mintRepoSeal(env.SERVICE_KEYS, {
     sub:
       forId === null
-        ? { kind: "service", purpose: "authorize", anonymous: true }
-        : { kind: "service", purpose: "authorize", for: forId },
+        ? { kind: "service", purpose, anonymous: true }
+        : { kind: "service", purpose, for: forId },
     rid: crypto.randomUUID(),
   });
   return { TenantDomain: env.TenantDomain, token };
@@ -38,16 +39,14 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
       },
     },
     tenant: {
-      async grantVersion(homeId, accountId) {
+      async grant(homeId, accountId) {
         const home: Tenant.Ref = { tenantId: homeId };
         try {
-          return (
-            await TenantClient.grant(
-              await tenantAccess(env, home, accountId),
-              home,
-              accountId,
-            )
-          ).version;
+          return await TenantClient.grant(
+            await tenantAccess(env, home, accountId),
+            home,
+            accountId,
+          );
         } catch (error) {
           // No grant at the agent's home: refused, never read as unrestricted (fail closed).
           if (error instanceof HttpError && error.status === 404) noGrant();
@@ -61,6 +60,16 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
           ref,
           body,
         );
+      },
+      async standing(orgId, personId) {
+        const ref: Tenant.Ref = { tenantId: orgId };
+        const which = await TenantClient.membersWhich(
+          await tenantAccess(env, ref, personId, "members"),
+          ref,
+          { ids: [personId] },
+        );
+        if (which.owners.includes(personId)) return "owner";
+        return which.members.includes(personId) ? "member" : null;
       },
     },
   };

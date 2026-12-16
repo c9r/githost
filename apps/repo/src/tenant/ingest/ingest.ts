@@ -4,6 +4,7 @@
 // answers how far it has applied, or where to resend from when the batch doesn't follow on. The
 // sender's retention never prunes an event the Tenant hasn't acked.
 
+import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Reviews from "../reviews/reviews.ts";
@@ -72,7 +73,7 @@ interface AccountRevokedEvent extends StreamEventBase {
   readonly accountId: number;
 }
 
-/** An agent retired (retire's hand-back follows). Applied as a no-op for now, never refused. */
+/** An agent retired (retire's hand-back follows): no list names it as its maker's. Never refused. */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
   readonly accountId: number;
@@ -208,6 +209,16 @@ interface RepoRemovedEvent extends StreamEventBase {
   readonly repoId: number;
 }
 
+/**
+ * A push took back tags of the repository (deleted, or forced elsewhere) that have no event of their
+ * own, since a push of many tags records none: the feed's earlier events about its tags leave out
+ * their ids for a reader who can't write there.
+ */
+interface RepoTagsReplacedEvent extends StreamEventBase {
+  readonly type: "repo/tags-replaced";
+  readonly repoId: number;
+}
+
 /** Something that happened in a repository, for the feed: its kind and payload are the Repo's. */
 interface FeedEvent extends StreamEventBase {
   readonly type: "feed/event";
@@ -232,6 +243,20 @@ interface FeedEvent extends StreamEventBase {
 interface FeedSubject {
   readonly kind: string;
   readonly id: string;
+}
+
+/**
+ * A comment's or review's opening words as they stand, after an edit, a delete (then empty) or a
+ * restore: they replace those on the feed row that posted it, here and in its author's activity.
+ */
+interface FeedRewordedEvent extends StreamEventBase {
+  readonly type: "feed/reworded";
+  readonly repoId: number;
+  readonly subject: FeedSubject;
+  readonly authorId: number;
+  /** The authoring agent's home, where its activity is copied; null for a person. */
+  readonly authorHome: number | null;
+  readonly excerpt: Excerpt;
 }
 
 interface ReviewUpsertEvent extends StreamEventBase {
@@ -264,7 +289,9 @@ type RepoEvent =
   | RepoLabelEvent
   | RepoDeletedEvent
   | RepoRemovedEvent
+  | RepoTagsReplacedEvent
   | FeedEvent
+  | FeedRewordedEvent
   | ReviewUpsertEvent
   | ReviewRemovedEvent;
 
@@ -311,7 +338,9 @@ export type {
   RepoLabelEvent,
   RepoDeletedEvent,
   RepoRemovedEvent,
+  RepoTagsReplacedEvent,
   FeedEvent,
+  FeedRewordedEvent,
   FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,

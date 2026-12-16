@@ -6,6 +6,7 @@ import type {
   CodeActions,
   Granted,
 } from "@githost/engine/contract";
+import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import migration0006 from "../migrations/pulls/0006-verdicts.sql";
 import migration0007 from "../migrations/pulls/0007-thread-count.sql";
@@ -340,6 +341,48 @@ describe("pulls: reviews", () => {
       { before: B, after: C, revision: 2 },
       { event: "head_ref_force_pushed", before: C, after: D, revision: 3 },
     ]);
+  });
+
+  it("takes a verdict on the maker's pull request only from an agent given a role of its own, and keeps whom each counts as", async () => {
+    const LEAD = 2 ** 40 + 1;
+    const lead = { accountId: LEAD, login: "ines/lead" };
+    const worker = (id: number, roleFrom: typeof lead | null): Issues.Acting =>
+      withAct(acting(id, "write", OWNER), { chain: [LEAD, OWNER], roleFrom });
+    const out = await withCollab((access) => {
+      const n = PullsOps.openPull(
+        access,
+        acting(LEAD, "write", OWNER),
+        {
+          create: {
+            title: "Wrap the header",
+            head: { ref: "feature", oid: B, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      const approve = (by: Issues.Acting) =>
+        PullsOps.submitReview(access, by, n, { event: "APPROVE" }, T0 + 1);
+      const allowed = (by: Issues.Acting) =>
+        PullsOps.readPullPage(access, by, n, {}).viewer.pull.approve.allowed;
+      const unassigned = worker(LEAD + 1, lead);
+      const reviewer = worker(LEAD + 2, null);
+      return {
+        allowed: [allowed(unassigned), allowed(reviewer)],
+        refused: thrown(() => approve(unassigned)),
+        state: approve(reviewer).state,
+        kept: PullsSql.selectVerdicts(access.context.sql, n).map((v) => [
+          v.authorId,
+          v.countsAs,
+        ]),
+      };
+    });
+    expect(out.allowed).toEqual([false, true]);
+    expect(out.refused.status).toBe(422);
+    expect(out.refused.message).toContain("your review counts as ines/lead's");
+    expect(out.state).toBe("APPROVED");
+    expect(out.kept).toEqual([[LEAD + 2, null]]);
   });
 
   it("decides on approval, waits on a merger, and dismisses the approval when the head moves", async () => {
@@ -1270,7 +1313,7 @@ describe("pulls: a line comment's diff hunk", () => {
       const asked: Engine.Params[] = [];
       const access = withEngine(plain, asked, () => [
         { diffHunk: "@@ -1 +1,2 @@\n a\n+b", position: 2 },
-        null,
+        { diffHunk: "@@ -99 +99 @@\n-c", position: 1 },
       ]);
       const comments = await withHunks(
         access,
@@ -1291,7 +1334,35 @@ describe("pulls: a line comment's diff hunk", () => {
         ],
       },
     ]);
-    expect(out.hunks).toEqual(["@@ -1 +1,2 @@\n a\n+b", undefined, undefined]);
+    expect(out.hunks).toEqual([
+      "@@ -1 +1,2 @@\n a\n+b",
+      undefined,
+      "@@ -99 +99 @@\n-c",
+    ]);
+  });
+
+  it("refuses a line the diff doesn't have, naming it", async () => {
+    const refused = await withCollab((plain) => {
+      const n = open(plain).number;
+      const access = withEngine(plain, [], () => [
+        { diffHunk: "@@", position: 1 },
+        null,
+      ]);
+      return withHunks(
+        access,
+        n,
+        [line(), line({ path: "b.ts", line: 99, side: "LEFT" })],
+        null,
+      ).then(
+        () => null,
+        (e: unknown) =>
+          e instanceof HttpError ? [e.status, e.message] : [String(e)],
+      );
+    });
+    expect(refused).toEqual([
+      422,
+      "b.ts line 99 of the old side isn't in this pull request's diff: comment on a line the diff shows",
+    ]);
   });
 
   it("is left out when the engine fails or the head moves meanwhile, and the comment still stands", async () => {
@@ -1602,7 +1673,7 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
         access,
         Path.domainPath,
         n,
-        { draft: true, baseChanged: false },
+        { draft: true },
         "main",
         T0 + 1,
       );
@@ -1855,7 +1926,8 @@ describe("pulls: reach on reviews and line comments", () => {
       const excerpts = (type: string) =>
         sql
           .exec<{ payload: string }>(
-            "SELECT payload FROM repo_events WHERE type = ? ORDER BY seq",
+            "SELECT json_extract(event, '$.payload') AS payload FROM replication_out " +
+              "WHERE json_extract(event, '$.kind') = ? ORDER BY seq",
             type,
           )
           .toArray()

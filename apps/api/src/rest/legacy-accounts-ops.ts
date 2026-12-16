@@ -374,11 +374,7 @@ async function postPrincipal(call: RestCall): Promise<Response> {
     accountsByLoginsQuery([owner]),
   ] as const);
   const o = found[0];
-  if (
-    o === undefined ||
-    (o.type !== "User" && o.type !== "Organization") ||
-    o.retired_at !== null
-  )
+  if (o === undefined || o.retired_at !== null)
     return fail(422, "owner must be a user or organization");
   const rebuild = rebuildOf(v["restore"]);
   const body: Agents.RebuildBody = {

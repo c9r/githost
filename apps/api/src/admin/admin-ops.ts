@@ -90,7 +90,7 @@ async function adminCaller(
     throw new HttpError({
       status: 401,
       type: "bad_credentials",
-      message: "Bad credentials",
+      message: who.message,
     });
   if (who.kind === "limited")
     throw new HttpError({

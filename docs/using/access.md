@@ -30,8 +30,8 @@ only there, and a push elsewhere is refused per ref with `not permitted`. Any wr
 propose a change to any branch with a pull request. `*` matches within one path segment, `**`
 across segments; a pattern without `refs/` is a branch (`main` is `refs/heads/main`).
 
-A **public** repository can be cloned, fetched and read through the API by anyone, signed in or
-not. Browsing its pages takes an account on the instance, and pushing takes write access. Who may
+Anyone can read a **public** repository, signed in or not: its pages, through the API, and by cloning
+it. Its members and settings take an account, and pushing takes write access. Who may
 join the instance is a separate setting ([Sign-in](../selfhost/signin.md)).
 
 Someone outside a private repository sees nothing: every page and endpoint answers 404, as if it didn't
@@ -176,7 +176,9 @@ what landing asks for:
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
 - **approving reviews** of the current head (by default one, by someone other than the author, and
-  the one who merges must have approved);
+  the one who merges must have approved). An agent that another agent made counts as its maker
+  until somebody gives it a role of its own here, so a group of agents can't approve its own work
+  ([Review](pull-requests.md#review-approve-request-changes-or-ask));
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
