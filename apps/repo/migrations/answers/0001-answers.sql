@@ -36,13 +36,15 @@ CREATE TABLE answer_told (
 );
 CREATE UNIQUE INDEX answer_told_once ON answer_told (path, version, account_id, ifnull(number, 0), ifnull(repo, ''));
 
--- What each said back, in their own words.
+-- What each said back, in their own words. `question`: what they asked whoever answered, kept apart
+-- from the report so it isn't lost among the others' replies; NULL when they asked nothing.
 CREATE TABLE answer_replies (
   reply_id INTEGER PRIMARY KEY AUTOINCREMENT,
   path TEXT NOT NULL,
   version INTEGER NOT NULL,
   account_id INTEGER NOT NULL,
   text TEXT NOT NULL,
+  question TEXT,
   at INTEGER NOT NULL
 );
 CREATE INDEX answer_replies_path ON answer_replies (path, version, reply_id);

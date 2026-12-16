@@ -170,6 +170,11 @@ through which app. Below it, **Who this was sent to** lists everyone the answer 
 was told about and by whom, and what each said back. Someone who hasn't replied yet is shown as just
 that. The list is as far as you can see: work in a repository you can't read isn't on it, nor what was said back about it, and
 everybody's page says so. For a retired agent it says nobody is there to tell.
+Each reply reaches whoever gave the answer, in their inbox, where the replies to one answer gather
+in one thread. A reply can ask them something apart from its report. Those questions are listed
+above everything else on the page, and come first in the inbox, so they aren't lost among the replies
+that only report. A reply from someone told about work in a repository whoever answered may not be
+able to read is kept on the page but not sent.
 Whoever could decide it can **Take it back**: the decision is open again, everyone who was told the
 answer is told that, and the file keeps a line under `## Feedback` that it was answered and taken back.
 

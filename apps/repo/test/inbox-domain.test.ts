@@ -2126,6 +2126,49 @@ describe("taking without the channel, and a narrowed token", () => {
     ]);
   });
 
+  it("gathers replies to an answer in one thread, the one that asks something first", async () => {
+    const name = await fresh("person");
+    const subject = {
+      type: "File" as const,
+      path: "decisions/pause.md",
+      title: "Pausing ends an outage",
+      url: "/mona/kiosk/decisions/decisions/pause.md",
+    };
+    const reply = (id: number, text: string, question: string | null) =>
+      delivery(1, {
+        event: "r" + String(id),
+        reason: "reply",
+        subject,
+        state: {
+          v: id,
+          now: {
+            ["replied:" + String(id)]: JSON.stringify({
+              byId: A.agent,
+              text,
+              question,
+            }),
+          },
+          was: { ["replied:" + String(id)]: "" },
+        },
+      });
+    await deliver(name, reply(1, "I told joss about #5.", null));
+    await deliver(
+      name,
+      reply(2, "I fixed #4.", "Should the monthly totals change too?"),
+    );
+    await settle(name);
+    const { threads } = await threadsOf(name, "person");
+    expect(threads).toHaveLength(1);
+    expect(threads[0]?.reason).toBe("reply");
+    expect(threads[0]?.change?.items.map((c) => c.kind)).toEqual([
+      "replied",
+      "replied",
+    ]);
+    expect(threads[0]?.change?.text).toBe(
+      'asks you: "Should the monthly totals change too?", replied: "I told joss about #5."',
+    );
+  });
+
   it("keeps a waiting answer when its repository is muted, and lets nothing else named like one through", async () => {
     const name = await fresh("agent");
     const done = { what: "closed", how: "", askedAt: 0, why: "then merge #3" };

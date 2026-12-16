@@ -240,7 +240,7 @@ const crumbs = [
       {belief !== null && (decided === undefined ? <Guess agent={belief} text={d.title} id="decision-h" /> : (
         <>
           <PageHeader title={decided} id="decision-h" />
-          <p class="dc-guess"><Who name={belief} kind="agent" saidFor={Astro.locals.me?.name} size={16} /> was assuming: <Belief text={d.title} /></p>
+          <p class="dc-guess"><Who name={belief} kind="agent" saidFor={Astro.locals.me?.name} size={16} /> was assuming: <Belief text={d.title} answered /></p>
         </>
       ))}
       {/* The system's page top: the title first, its state and who it's for on the line under it, as on a pull request. */}

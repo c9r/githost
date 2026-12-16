@@ -225,10 +225,12 @@ type ReplyRow = {
   readonly replyId: number;
   readonly accountId: number;
   readonly text: string;
+  readonly question: string | null;
   readonly at: number;
 };
 
-const REPLY_COLUMNS = "reply_id AS replyId, account_id AS accountId, text, at";
+const REPLY_COLUMNS =
+  "reply_id AS replyId, account_id AS accountId, text, question, at";
 
 /** What was said back to this version, in order. */
 function selectReplies(
@@ -267,18 +269,20 @@ function insertReply(
   reply: {
     readonly accountId: Repo.AccountId;
     readonly text: string;
+    readonly question: string | null;
     readonly at: Repo.Millis;
   },
 ): Answers.ReplyVal {
   return sql
     .exec<ReplyRow>(
-      "INSERT INTO answer_replies (path, version, account_id, text, at) VALUES (?, ?, ?, ?, ?) " +
-        "RETURNING " +
+      "INSERT INTO answer_replies (path, version, account_id, text, question, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?) RETURNING " +
         REPLY_COLUMNS,
       answer.path,
       answer.version,
       reply.accountId,
       reply.text,
+      reply.question,
       reply.at,
     )
     .one();

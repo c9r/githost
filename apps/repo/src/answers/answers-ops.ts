@@ -544,11 +544,14 @@ function tell(
         "telling others of an answer needs write access, or to have been told of it",
       );
     const accountId = targetOf(sql, input);
-    if (accountId === acting.actor.accountId)
+    // Your own pull request or issue gets the comment, so whoever opens it sees the answer there; you
+    // have the answer already, so nothing is sent. Naming only yourself names no work.
+    const own = accountId === acting.actor.accountId;
+    if (own && input.number === null)
       refuse(
         422,
         "validation",
-        "that's your own work: say what you're doing about it in your reply",
+        "that's you: name your own pull request or issue by its number, or say what you're doing about it in your reply",
       );
     // An agent told by name hears it, but whoever opens its pull request wouldn't: nothing there would
     // say so, and it would still read as ready. So an open one is named, or said not to be the work.
@@ -605,6 +608,7 @@ function tell(
         now,
       );
     if (target.gone) return { how: "gone", ...answer };
+    if (own) return { how: "told", ...answer };
     RecordEvent.event(
       context,
       {
@@ -667,11 +671,57 @@ function reply(
       );
     if (AnswersSql.countReplies(sql, d.answer) >= Answers.REPLIES_MAX)
       refuse(409, "conflict", "this answer has all the replies it can hold");
-    return AnswersSql.insertReply(sql, d.answer, {
+    const replied = AnswersSql.insertReply(sql, d.answer, {
       accountId: acting.actor.accountId,
       text: input.text,
+      question: input.question,
       at: now,
     });
+    // It's said to whoever gave the answer, so it reaches them: one thread for the decision, where
+    // the replies to it gather. Not when the replier was told of work in another repository: the page
+    // hides that reply from anyone who can't read there (Answers.seenBy), and this can't check.
+    const giver = d.answer.byId;
+    const elsewhere = AnswersSql.selectTold(
+      sql,
+      d.answer,
+      Answers.TOLD_MAX,
+    ).some((t) => t.accountId === acting.actor.accountId && t.repo !== null);
+    if (giver !== null && giver !== acting.actor.accountId && !elsewhere)
+      RecordEvent.event(
+        context,
+        {
+          type: "answers.replied",
+          actor: acting.actor,
+          subject: { kind: "file", id: input.path },
+          payload: {
+            path: input.path,
+            title: d.row.title,
+            number: null,
+            tell: [
+              {
+                accountId: giver,
+                reason: "reply",
+                reach: mayWrite(acting) ? "now" : "send",
+              },
+            ],
+            own: {
+              [String(giver)]: NotifyState.payloadOf(
+                NotifyState.facet(
+                  "replied:" + String(replied.replyId),
+                  "",
+                  JSON.stringify({
+                    byId: acting.actor.accountId,
+                    text: replied.text,
+                    question: replied.question,
+                  }),
+                ),
+              ),
+            },
+          },
+        },
+        now,
+      );
+    return replied;
   });
 }
 

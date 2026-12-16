@@ -89,11 +89,21 @@ export interface Line {
   answers: Answer[];
   /** What githost asks of the agent about them. */
   request: string;
+  /** Said back about an answer the agent gave, those that ask it something first. */
+  replies: Reply[];
   /**
    * How the commenter asked to be heard (a mention's reach): "now", or "send", for the agent's
    * next pause. Undefined: no choice was made.
    */
   reach: "now" | "send" | undefined;
+}
+
+/** Said back about an answer the agent gave, in its writer's words. */
+export interface Reply {
+  by: string;
+  text: string;
+  /** What it asks the agent, apart from the rest. */
+  question: string | undefined;
 }
 
 /** A person's answer: their choice and reason, and, passed on, why another agent thinks it reaches here. */
@@ -186,6 +196,20 @@ function parseLine(x: unknown): Line | undefined {
       ? x.answers.flatMap((a) => parseAnswer(a) ?? [])
       : [],
     request: str(x, "request") ?? "",
+    replies: Array.isArray(x.replies)
+      ? x.replies.flatMap((r) => {
+          const text = isObj(r) ? str(r, "text") : undefined;
+          return isObj(r) && text !== undefined
+            ? [
+                {
+                  by: str(r, "by") ?? "someone",
+                  text,
+                  question: str(r, "question"),
+                },
+              ]
+            : [];
+        })
+      : [],
     reach: x.reach === "now" || x.reach === "send" ? x.reach : undefined,
   };
 }
@@ -279,6 +303,7 @@ const WHY: Record<string, string> = {
   ci_activity: "your CI run",
   decision: "asks you to decide",
   answer: "an answer for you",
+  reply: "replies to your answer",
   watch: "your watch",
   watch_done: "you asked to be told",
   next: "you're next",
@@ -419,6 +444,18 @@ export function renderLine(l: Line): string {
       `- ${subjectRef(l.subject)}:`,
       ...l.answers.flatMap(renderAnswer),
       ...(l.request === "" ? [] : [`  ${flat(l.request, MAX_WORDS)}`]),
+      `  Read: ${readAt(l)}`,
+    ].join("\n");
+  if (l.replies.length > 0)
+    return [
+      `- ${subjectRef(l.subject)}: ${why(l.reason)}:`,
+      ...l.replies.flatMap((r) => [
+        ...(r.question === undefined
+          ? []
+          : [`  ${flat(r.by, 80)} asks you: ${flat(r.question, MAX_WORDS)}`]),
+        `  ${flat(r.by, 80)} replied:`,
+        `  > ${flat(r.text, MAX_WORDS)}`,
+      ]),
       `  Read: ${readAt(l)}`,
     ].join("\n");
   // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.

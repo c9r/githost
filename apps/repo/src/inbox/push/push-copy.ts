@@ -6,6 +6,7 @@
 import type { Push } from "../inbox-context.ts";
 import type * as Inbox from "../inbox.ts";
 import type { Settled } from "../slots/slots-ops.ts";
+import { repliesSummary } from "@githost/github-shapes/notifications";
 
 const TITLE_MAX = 40;
 const BODY_MAX = 140;
@@ -79,6 +80,8 @@ function whyOf(s: Settled): string {
       return "Message";
     case "watch_done":
       return "You asked to be told";
+    case "reply":
+      return "Replies to your answer";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -137,6 +140,9 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
         ": " +
         c.choice
       );
+    case "replied":
+      // Said for them all together, in bodyOf.
+      return undefined;
     case "recorded":
       return undefined;
     case "through":
@@ -177,6 +183,7 @@ function globWords(glob: string): string {
 
 /** "You were mentioned · 3 new comments". */
 function bodyOf(s: Settled): string {
+  const replies = repliesSummary(s.change.items);
   const said = s.change.items
     .filter(
       (c) =>
@@ -186,8 +193,9 @@ function bodyOf(s: Settled): string {
     .map((c) => phraseOf(c, s.reason))
     .filter((p): p is string => p !== undefined)
     .slice(0, 2);
+  const all = replies === undefined ? said : [replies, ...said].slice(0, 2);
   return cut(
-    [whyOf(s), ...(said.length > 0 ? [said.join(", ")] : [])].join(" · "),
+    [whyOf(s), ...(all.length > 0 ? [all.join(", ")] : [])].join(" · "),
     BODY_MAX,
   );
 }

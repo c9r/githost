@@ -52,6 +52,7 @@ const REASONS: readonly Inbox.Reason[] = [
   "goal_closed",
   "decision",
   "answer",
+  "reply",
   "goal",
   "message",
   "budget",
@@ -235,6 +236,15 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     case "answered":
     case "told":
       return answerOf(v.kind, v);
+    case "replied":
+      return isInt(v.byId) && isStr(v.text) && isStrOrNull(v.question)
+        ? {
+            kind: "replied",
+            byId: v.byId,
+            text: v.text,
+            question: v.question,
+          }
+        : undefined;
     case "recorded":
       return isStr(v.to) ? { kind: "recorded", to: v.to } : undefined;
     case "through":
