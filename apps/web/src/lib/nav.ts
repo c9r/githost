@@ -521,8 +521,7 @@ export function repoSettingsNav(
       label: "Keys",
       icon: "key",
       href: repoSettingsPath(repo, "keys"),
-      enabled:
-        detail !== undefined && viewerCan(detail, "secrets:write"),
+      enabled: detail !== undefined && viewerCan(detail, "secrets:write"),
     },
   ];
   return all.filter((l) => l.enabled);
