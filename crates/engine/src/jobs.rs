@@ -38,6 +38,11 @@ pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// Whether a job of `repo` is running.
+pub(crate) fn running(repo: &str) -> bool {
+    jobs().lock().unwrap_or_else(|e| e.into_inner()).iter().any(|((r, _), s)| r == repo && matches!(s, State::Running))
+}
+
 /// Forget ended jobs past KEPT_FOR, and the oldest past KEPT.
 fn prune(map: &mut HashMap<(String, String), State>) {
     map.retain(|_, s| !matches!(s, State::Ended { at, .. } if at.elapsed() > KEPT_FOR));
