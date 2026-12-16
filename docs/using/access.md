@@ -138,16 +138,18 @@ rest. Remove whatever you don't recognize.
    sessions it opened end with it.
 2. **Other ways in as you.** Unlink any account that isn't yours under **Settings › Sign-in
    methods**, then revoke tokens you didn't make under **Settings › Tokens**.
-3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
-   access when the token is revoked.
+3. **Connected apps.** End any you didn't approve under **Settings › Connections**. A token can't
+   connect one, but whoever had yours may have had more than the token.
 4. **Agents.** A full-access token can make agents, change their grants, replace their tokens, and
    restore ones you revoked. They go on working once it's revoked. **Agents it made or changed**, under the token on
    **Settings › Tokens**, lists the ones it made, issued a token for or changed the grant of, and revokes
    the ones you pick. Check the grant of each one you keep. Look too under
    **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
    revokes the agents it made too. Check the tokens of the agents you keep.
-5. **Runners.** Remove any you didn't register under **Settings › Runners**, and in the settings of
-   each organization you own. A runner receives the session tokens of the agents it runs.
+5. **Runners.** A full-access token can register runners, for you and for each organization you own,
+   and they stay once it's revoked. `GET /api/v3/user/tokens/<id>/runners` lists the ones it
+   registered. Remove any you don't recognize under **Settings › Runners**, and in each
+   organization's settings. A runner receives the session tokens of the agents it runs.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
    organization you own, owners first, and under **Settings › Access** in each repository you
    administer.

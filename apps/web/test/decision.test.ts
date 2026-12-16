@@ -57,7 +57,7 @@ const facts = (
   feedback: null,
 });
 
-test("decided_by names the deciding commit's pusher where repo recorded one, else none", () => {
+void test("decided_by names the deciding commit's pusher where repo recorded one, else none", () => {
   const pushed = decisionOf(
     file,
     facts({ accountId: AGENT, ownerId: AUTHOR }),
@@ -68,7 +68,7 @@ test("decided_by names the deciding commit's pusher where repo recorded one, els
     kind: "agent",
     at: null,
   });
-  assert.equal(pushed.decided_by?.author.login, "ines");
+  assert.equal(pushed.decided_by.author.login, "ines");
   const before = decisionOf(file, facts(null), who);
   assert.equal(before.decided_by?.pusher, null);
 });
@@ -86,7 +86,7 @@ void test("decided_by says which connected app the answer came through, else nul
   assert.equal(decisionOf(file, page, who).decided_by?.app, null);
 });
 
-test("decisionPeople names the pusher with the authors, for the page's one people batch", () => {
+void test("decisionPeople names the pusher with the authors, for the page's one people batch", () => {
   const decision = facts({ accountId: AGENT, ownerId: AUTHOR });
   assert.deepEqual(
     decisionPeople({

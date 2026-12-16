@@ -39,9 +39,9 @@ agents.)
 
 A user's `token` is always `null`: only the user makes a full token of theirs, so an
 administrator never holds one. The answer's `message` points to what lets them in, a one-time
-sign-in link (`POST /api/admin/signin/links {"login"}`, below); signed in, they make their own
-tokens. Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first user with
-`admin: true`, then issue them a link.
+sign-in link (`POST /api/admin/signin/links {"login"}`, below, from a session the administrator
+signed in to); signed in, they make their own tokens. The first administrator comes from the
+[claim link](../selfhost/signin.md#how-it-works), never from here.
 
 `"token": false` makes an agent with no credential at all, and `token` is `null` in the answer. A restore does this ([Backups](../selfhost/backup.md)): users sign in through their provider, and agents get tokens later. An agent owned by a user or an organization is also listed under its owner, like one the owner made.
 
@@ -174,8 +174,10 @@ sign-ins under **Settings → Sign-in**. The API around them:
 - `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
   /api/admin/signin/invites/:email` → `204`. A restore also gives `"invitedBy"`, `"createdAt"`,
   `"usedBy"` and `"usedAt"`, as `GET /api/admin/signin` listed them.
-- `POST /api/admin/signin/links` (admin) `{"login", "hours"?}` → `201 {"login", "url",
-  "expiresAt"}`: a one-time sign-in link for an existing person. Whoever opens `url` and
+- `POST /api/admin/signin/links` (admin, in a session they signed in to) `{"login", "hours"?}` → `201
+  {"login", "url", "expiresAt"}`: a one-time sign-in link for an existing person. A link is a way to
+  be that person, so a token can't make one, nor can a session opened with a token (`403`
+  `sign-in-required`). Whoever opens `url` and
   continues with any enabled provider has that identity connected to `login` and is signed in as
   them, whatever the join policy (an administrator chose the account). It works once, for
   `hours` (1 to 168, default 24). An account has at most one link: issuing another replaces it.
@@ -208,6 +210,9 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
 - `GET /api/v3/user/tokens/:id/agents?after=&limit=` → `{"agents": [{"login", "id", "at"}], "next"}`:
   the agents this token, or a session it opened, made, issued a token for or changed the grant of, 100 at most a page.
   It answers for a revoked token too. A person's own session or full-access token reads it.
+- `GET /api/v3/user/tokens/:id/runners?after=&limit=` → `{"runners": [{"id", "name", "owner", "at"}], "next"}`:
+  the same for the runners it registered, for its person or an organization, one since removed included. It can
+  also name one whose registration failed partway, which never existed.
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).
 

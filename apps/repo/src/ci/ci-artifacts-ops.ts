@@ -53,15 +53,15 @@ function artifactKey(repoId: number, artifactId: number): string {
   return "ci/" + storageKey(repoId) + "/artifacts/" + String(artifactId);
 }
 
-/** ci/expire-artifacts: retire the artifacts past their expiry, queued for each one's. */
+/** ci/expire-artifacts: retire the artifacts past their expiry. One waits, for the next to expire. */
 interface ExpireArtifactsMessage {
   readonly type: "ci/expire-artifacts";
 }
 
-/** Queue ci/expire-artifacts at `at`, in the caller's transaction. */
+/** Have ci/expire-artifacts run by `at`, in the caller's transaction. */
 function enqueueExpiry(context: Repo.Context, at: number): void {
   const message: ExpireArtifactsMessage = { type: "ci/expire-artifacts" };
-  QueueSql.enqueue(context.sql, message, {
+  QueueSql.ensure(context.sql, message, {
     priority: Queue.PRIORITY_BACKGROUND,
     scheduled: at,
   });
@@ -636,9 +636,11 @@ function expireArtifacts(context: Repo.Context, now: number): boolean {
       due.map((a) => artifactKey(a.repoId, a.artifactId)),
       now,
     );
-    // A full batch: there may be more due, so the next step runs at once.
-    if (due.length === EXPIRE_BATCH) enqueueExpiry(context, now);
-    return due.length === EXPIRE_BATCH;
+    // A full batch: there may be more due, so the next step runs at once. Else when the next expires.
+    const full = due.length === EXPIRE_BATCH;
+    const next = full ? now : ArtifactsSql.selectNextExpiry(context.sql);
+    if (next !== null) enqueueExpiry(context, next);
+    return full;
   });
 }
 

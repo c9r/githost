@@ -533,7 +533,7 @@ function newIssueOf(
     if (x === undefined || x === null) return undefined;
     if (!Array.isArray(x) || !x.every((n) => typeof n === "string"))
       throw invalid(k + " must be a list of names");
-    return x as string[];
+    return x;
   };
   const title = (str("title") ?? "").trim();
   if (title === "") throw invalid("title cannot be blank");

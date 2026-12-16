@@ -24,16 +24,20 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       bash git git-lfs openssh-client ca-certificates curl wget gnupg jq \
       build-essential pkg-config libssl-dev python3 python3-dev python3-pip python3-venv \
-      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata bubblewrap \
- && rm -rf /var/lib/apt/lists/* \
+      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata bubblewrap sudo \
  && mkdir -p /data && chmod 0711 /data
 # Node runs JavaScript actions, and is the job's own until a setup action installs another. 24 is
 # what GitHub's runners run them with.
 COPY --from=node /usr/local/bin/ /usr/local/bin/
 COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
-# A job isn't root here yet (one container for each job will let it be): say so, where the shell
-# would only say the command isn't there.
-RUN printf '%s\n' '#!/bin/sh' 'echo "sudo: a job cannot become root on githost yet, so this command did not run: $*" >&2' 'exit 1' > /usr/local/bin/sudo \
+# Who a job is in a container of its own (GITHOST_RUNNER_ISOLATION=job): GitHub's `runner`, with its id,
+# who may sudo without a password, and where setup actions put tools. The package lists stay, because
+# workflows install packages without updating them first. /home/runner is the runner's to make
+# (exec.rs, RUNNER_HOME). A job that shares its container can't sudo, and is told so.
+RUN useradd --uid 1001 --user-group --no-create-home --home-dir /home/runner --shell /bin/bash runner \
+ && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner && chmod 0440 /etc/sudoers.d/runner \
+ && install -d -o runner -g runner /opt/hostedtoolcache \
+ && printf '%s\n' '#!/bin/sh' '[ "$(id -un 2>/dev/null)" = runner ] && exec /usr/bin/sudo "$@"' 'echo "sudo: this job shares its container, so it cannot become root, and this command did not run: $*" >&2' 'exit 1' > /usr/local/bin/sudo \
  && chmod 0755 /usr/local/bin/sudo
 # GitHub's CLI, as on GitHub's runners: the version and checksums tests/gh/fetch-gh.ts pins, which is
 # the one the host is tested against. Move both together.

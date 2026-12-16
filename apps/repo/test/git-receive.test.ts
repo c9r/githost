@@ -783,7 +783,7 @@ describe("RepoService POST /git/receive", () => {
           {
             text: expect.stringMatching(
               /^New clones, and anyone with a SHA, can still get the old commits until \w+ \d+, \d{4}\. An administrator can remove them now$/,
-            ),
+            ) as unknown,
             path: "/log",
           },
         ],
@@ -2961,7 +2961,7 @@ describe("pushed reactions", () => {
                 role: "read" as const,
               })),
           }),
-        } as typeof ports.tenant,
+        },
         inbox: {
           deliver: async (a, b) => {
             for (const e of b.events)
@@ -3007,7 +3007,7 @@ describe("pushed reactions", () => {
     await drain(r.repoId);
     expect(pushedCalls).toEqual([
       expect.objectContaining({
-        pusher: expect.objectContaining({ name: "acme" }),
+        pusher: expect.objectContaining({ name: "acme" }) as unknown,
         ref: MAIN,
         hooks: [0],
       }),
@@ -3178,7 +3178,9 @@ describe("a stopped agent's push", () => {
         ref,
       ).toMatchObject({
         report: {
-          refs: [{ ref, error: expect.stringContaining("was stopped") }],
+          refs: [
+            { ref, error: expect.stringContaining("was stopped") as unknown },
+          ],
         },
       });
     expect(await started(r.repoId)).toEqual([]);

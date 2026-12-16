@@ -23,7 +23,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { claimFirstAdmin, signInByLink } from "../tests/signin/claim.ts";
+import { claimFirstAdminSession, signInByLink } from "../tests/signin/claim.ts";
 const BASE = process.env.BASE!,
   // Absolute: git runs with it as its working directory, and clones into paths under it.
   WORK = resolve(process.argv[2]!);
@@ -62,6 +62,8 @@ mkdirSync(WORK, { recursive: true });
 const people = new Map<string, Who>();
 /** The seed's site administrator, set once firstAdmin answers: api's caller unless one is named. */
 let admin: Who = { name: "", token: "" };
+/** Their signed-in session, which a sign-in link takes (never a token); set with `admin`. */
+let adminSession = "";
 async function api<T = Resp>(
   method: string,
   path: string,
@@ -159,18 +161,26 @@ const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
 /**
  * The instance's first site administrator, ines, who leads the story: claimed as an operator claims
  * a fresh instance (tests/signin/claim.ts), with the OIDC provider scripts/demo-system.ts serves and
- * the setup's ADMIN_CLAIM code. Or, given SEED_ADMIN_TOKEN, an administrator already claimed
- * (login SEED_ADMIN, "ines" by default).
+ * the setup's ADMIN_CLAIM code. Or, given SEED_ADMIN_TOKEN and SEED_ADMIN_SESSION (the value of their
+ * githost_session cookie), an administrator already claimed (login SEED_ADMIN, "ines" by default).
  */
 async function firstAdmin(): Promise<Who> {
   const name = process.env.SEED_ADMIN ?? "ines";
   const given = process.env.SEED_ADMIN_TOKEN ?? "";
-  if (given !== "") return { name, token: given };
+  if (given !== "") {
+    adminSession = must(
+      process.env.SEED_ADMIN_SESSION,
+      "SEED_ADMIN_SESSION (with SEED_ADMIN_TOKEN)",
+    );
+    return { name, token: given };
+  }
   const code = must(
     process.env.ADMIN_CLAIM,
     "ADMIN_CLAIM (or SEED_ADMIN_TOKEN)",
   );
-  return { name, token: await claimFirstAdmin(BASE, code, name) };
+  const claimed = await claimFirstAdminSession(BASE, code, name);
+  adminSession = claimed.session;
+  return { name, token: claimed.token };
 }
 /**
  * A person, made by the administrator, and a full token to act as them. Only the account itself
@@ -180,7 +190,12 @@ async function firstAdmin(): Promise<Who> {
  */
 async function person(login: string, name: string): Promise<Who> {
   await api("POST", "/api/v3/admin/users", { login, name });
-  const { url } = await api("POST", "/api/admin/signin/links", { login });
+  const { url } = await api(
+    "POST",
+    "/api/admin/signin/links",
+    { login },
+    adminSession,
+  );
   const { token } = await signInByLink(BASE, url, login, login);
   const who = { name: login, token };
   people.set(login, who);

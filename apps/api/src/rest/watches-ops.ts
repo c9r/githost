@@ -95,7 +95,7 @@ function watchDefOf(body: Readonly<Record<string, unknown>>): {
       type: "validation",
       message: "ref is a branch name or a full ref",
     });
-  return { ref, paths: given as string[] };
+  return { ref, paths: given };
 }
 
 /**
@@ -153,6 +153,7 @@ async function overlaps(
     const v = q.get(k);
     return v === null || v === "" ? undefined : v;
   };
+  const path = (q.get("path") ?? "").replace(/^\/+|\/+$/g, "");
   const per = Number(q.get("per_page") ?? Number.NaN);
   const list = await Overlaps.listOverlaps(
     await depsOf(call, READ_METER),
@@ -160,7 +161,7 @@ async function overlaps(
     name,
     {
       ref: given("ref"),
-      path: given("path")?.replace(/^\/+|\/+$/g, "") || undefined,
+      path: path === "" ? undefined : path,
       perPage: Number.isFinite(per) && per >= 1 ? per : 50,
     },
   );
