@@ -149,10 +149,11 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
-        // Lines: a clone waits only for a rest beside a base, a fetch's work, built in seconds
-        // (cover-ops.ts). With no base, RepoDomain has the engine build it while one is asked for:
-        // a repository pushed to faster than a whole-history pack is built would never be served.
-        Accept: LINES,
+        // No `accept: LINES` yet: a clone with no base and rest ready has the engine build it while
+        // they're asked for (cover-ops.ts), rather than waiting on them. A wait that ends with a rest
+        // failed or superseded ends in an error line, and a busy repository's rests aren't measured
+        // yet; lines come back once such a wait falls back to the engine instead. The relay stays
+        // (waited).
       },
       body: JSON.stringify(head),
     },

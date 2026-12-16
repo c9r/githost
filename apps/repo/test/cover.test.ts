@@ -765,7 +765,7 @@ async function building(
 }
 
 describe("RepoService, a clone with no cover ready", () => {
-  it("has the engine build it while a base is asked for, waits for a rest beside the base, then streams both", async () => {
+  it("has the engine build it while a base, then a rest, is asked for, then streams both", async () => {
     await messy(971, []);
     const concats: ConcatRequest[] = [];
     const engine = concatOnly(concats);
@@ -784,30 +784,33 @@ describe("RepoService, a clone with no cover ready", () => {
         },
       },
     };
-    // No base: a whole history's work, which a repository pushed to faster than it's built would
-    // never be served by, so the engine builds this clone's pack, as before covers.
-    const first = answerReader(await relayed(971, withUpload));
-    expect(await first.line()).toEqual({ engine: { bytes: 0, sideband: 0 } });
-    expect(await first.line()).toEqual({ pack: true });
-    expect(await first.rest()).toBe("the engine's clone");
-    expect(uploads).toHaveLength(1);
-    expect(concats).toEqual([]);
+    // RepoService asks for no lines: a clone never waits on a cover, so with no base and rest
+    // ready the engine builds this one, as before covers, while they're asked for.
+    const engineBuilt = async (): Promise<void> => {
+      const answer = answerReader(await relayed(971, withUpload));
+      expect(await answer.line()).toEqual({
+        engine: { bytes: 0, sideband: 0 },
+      });
+      expect(await answer.line()).toEqual({ pack: true });
+      expect(await answer.rest()).toBe("the engine's clone");
+    };
+    await engineBuilt();
     const base = await building(971, "base");
     await built(971, base.jobId, 20, 2000);
-    // The base built: the next clone is negotiated at once and waits for its rest, relayed.
-    const next = answerReader(await relayed(971, withUpload));
-    expect(await next.line()).toEqual({ stream: NEGOTIATED });
+    await engineBuilt();
     const rest = await building(971, "rest");
     await built(971, rest.jobId, 5, 150);
-    let line = await next.line();
-    while (typeof line === "object" && line !== null && "progress" in line)
-      line = await next.line();
-    expect(line).toEqual({
+    expect(uploads).toHaveLength(2);
+    expect(concats).toEqual([]);
+    // Both built: the next clone streams them, with their length.
+    const next = answerReader(await relayed(971, withUpload));
+    expect(await next.line()).toEqual({ stream: NEGOTIATED });
+    expect(await next.line()).toEqual({
       pack: true,
       bytes: 12 + (2000 - 32) + (150 - 32) + 20,
     });
     expect(await next.rest()).toBe("PACK the cover");
     expect(concats.map((c) => c.packs)).toEqual([[base.key, rest.key]]);
-    expect(uploads).toHaveLength(1);
+    expect(uploads).toHaveLength(2);
   });
 });
