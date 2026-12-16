@@ -23,6 +23,7 @@ import * as PullsOps from "../pulls/pulls-ops.ts";
 import { MAX_TRACKING } from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import { recorded } from "../repo/acting.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { allows, can, canAsCaller, canStill, subjectOf } from "../repo/can.ts";
@@ -114,6 +115,7 @@ async function snapshot(
   const subject = subjectOf(access);
   return context.storage.transactionSync(() => {
     const entity = context.entity;
+    const first = ForksSql.selectNetwork(context.sql) === undefined;
     const networkId = ForksSql.setNetwork(context.sql, entity.repoId);
     ForksSql.insertFork(context.sql, {
       repoId: req.fork.repoId,
@@ -138,6 +140,7 @@ async function snapshot(
         },
       },
       now,
+      { act: ActsSql.put(context.sql, answer.act) },
     );
     const page: Forks.RefsPage = req.defaultBranchOnly
       ? defaultOnly(context.sql, entity.defaultBranch)

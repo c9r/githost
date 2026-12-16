@@ -19,7 +19,7 @@ async function post(
   access: NetworkAccess,
   networkId: number,
   path: "/borrow" | "/release",
-  holding: Network.Holding,
+  body: Network.Holding,
 ): Promise<DomainResponse> {
   const response = await fetchDomain(
     access.NetworkDomain.getByName(Network.networkName(networkId)),
@@ -30,7 +30,7 @@ async function post(
         ...formatAuthorization(access.token),
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(holding),
+      body: JSON.stringify(body),
     },
   );
   if (!response.ok) throw await fromHttpErrorResponse(response);
@@ -57,5 +57,4 @@ async function release(
   return await response.json<Network.Released>();
 }
 
-export type { NetworkAccess };
 export { borrow, release };

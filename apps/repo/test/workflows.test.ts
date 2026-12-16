@@ -18,19 +18,27 @@ import type { HookChanges } from "@githost/engine/contract";
 import type { HooksService } from "@githost/hooks/client";
 import { sandboxRuntime } from "@githost/hooks/sandbox";
 import type { SandboxEventInput } from "@githost/hooks/types";
-import { EVENTS, ISSUE_ACTIONS } from "@githost/hooks/types";
+import { EVENTS } from "@githost/hooks/types";
 import type { Account } from "@githost/github-shapes/users";
-import { webhookEvents } from "@githost/github-shapes/webhooks";
+import { WEBHOOK_EVENTS } from "@githost/github-shapes/webhooks";
+import type * as Events from "../src/events/events.ts";
+import * as RecordEvent from "../src/events/record.ts";
 import type { Sub } from "@githost/lib/claims";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
-import { checkRegistered } from "../src/pushhooks/pushhooks-check.ts";
+import { applyAspectMigrations } from "@githost/lib/migrate";
+import {
+  checkRegistered,
+  registrationProblem,
+} from "../src/pushhooks/pushhooks-check.ts";
+import * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
 import * as PushHooksEvents from "../src/pushhooks/pushhooks-events.ts";
+import { routePushHooks } from "../src/pushhooks/pushhooks-http.ts";
 import * as PushHooksLanding from "../src/pushhooks/pushhooks-landing.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
-import type { Landing } from "../src/pushhooks/pushhooks.ts";
+import type { Landing, Listing } from "../src/pushhooks/pushhooks.ts";
 import * as PushHooksWrite from "../src/pushhooks/pushhooks-write.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -97,6 +105,8 @@ interface World {
   readonly asked: Readonly<Record<string, unknown>>[];
   /** What a branch holds in `.githost/`, as the engine's push-hooks answers it. */
   readonly githost: { here: HookChanges["githost"] };
+  /** What a push changed, as the engine's push-hooks answers it. */
+  readonly changed: { refs: NonNullable<HookChanges["refs"]> };
 }
 
 let nextRepo = 8_100;
@@ -145,6 +155,7 @@ async function inWorld<T>(
       const names = { down: false };
       const asked: Readonly<Record<string, unknown>>[] = [];
       const githost: World["githost"] = { here: undefined };
+      const changed: World["changed"] = { refs: [] };
       const hooks: HooksService = {
         fetch: async (url, init) => {
           log.push("leaf");
@@ -155,13 +166,16 @@ async function inWorld<T>(
               json: async () => ({
                 ran: true,
                 ms: 1,
-                result: await sandboxRuntime().register({ register }),
+                result: await sandboxRuntime(EVENTS).register({ register }),
               }),
             };
-          const body = JSON.parse(init.body) as {
+          const { input } = JSON.parse(init.body) as {
             readonly input: SandboxEventInput;
           };
-          const result = await sandboxRuntime().event({ register }, body.input);
+          const result = await sandboxRuntime(EVENTS).event(
+            { register },
+            input,
+          );
           return {
             ok: true,
             status: 200,
@@ -209,7 +223,6 @@ async function inWorld<T>(
                 epoch: 1,
                 refs: [],
                 paths: [],
-                hooks: false,
                 countsAs: null,
                 grantVersion: 0,
                 grant: null,
@@ -245,7 +258,10 @@ async function inWorld<T>(
               if (action === "push-hooks")
                 return {
                   ok: true as const,
-                  value: { refs: [], githost: githost.here } as A,
+                  value: {
+                    refs: changed.refs,
+                    githost: githost.here,
+                  } as A,
                 };
               return { ok: false as const, status: 503, message: "down" };
             },
@@ -259,6 +275,7 @@ async function inWorld<T>(
         names,
         asked,
         githost,
+        changed,
       });
     },
   );
@@ -307,7 +324,9 @@ async function land(
   register: Register,
   landing: Landing = LANDED,
 ): Promise<void> {
-  const hooks = checkRegistered(await sandboxRuntime().register({ register }));
+  const hooks = checkRegistered(
+    await sandboxRuntime(EVENTS).register({ register }),
+  );
   if ("error" in hooks) throw new Error(hooks.error);
   const { sql } = w.access.context;
   PushHooksSql.writeRegistration(
@@ -354,14 +373,62 @@ const queued = (w: World, type: string): PushHooksEvents.EventMessage[] =>
     .toArray()
     .map((r) => JSON.parse(r.payload) as PushHooksEvents.EventMessage);
 
-/** Run every reaction queued so far. */
-async function react(w: World): Promise<void> {
-  const all = queued(w, "pushhooks/event");
-  w.access.context.sql.exec(
-    "DELETE FROM actor_queue WHERE type = 'pushhooks/event'",
-  );
-  for (const m of all) await PushHooksEvents.receiveEvent(w.access, m);
+/** Take the messages of `type` off the queue. */
+function take<T>(w: World, type: string): T[] {
+  const { sql } = w.access.context;
+  const all = sql
+    .exec<{ payload: string }>(
+      "SELECT payload FROM actor_queue WHERE type = ? ORDER BY messageId",
+      type,
+    )
+    .toArray()
+    .map((r) => JSON.parse(r.payload) as T);
+  sql.exec("DELETE FROM actor_queue WHERE type = ?", type);
+  return all;
 }
+
+/** Run every reaction queued so far, and then what the hooks asked for. */
+async function react(w: World): Promise<void> {
+  for (const m of take<PushHooksEvents.EventMessage>(w, "pushhooks/event"))
+    await PushHooksEvents.receiveEvent(w.access, m);
+  for (const m of take<PushHooksEffects.EffectsMessage>(w, "pushhooks/effects"))
+    await PushHooksEffects.receiveEffects(w.access, m);
+}
+
+/** Something happened here, as its write records it. */
+function happen(
+  w: World,
+  type: Events.Type,
+  subject: Events.Subject,
+  payload: Events.Def["payload"] = {},
+  by: number = WRITER,
+  standing: Events.Standing = "writer",
+): void {
+  RecordEvent.event(
+    w.access.context,
+    { type, actor: { accountId: by, ownerId: null }, subject, payload },
+    Date.now(),
+    byOf(w.access.context.sql, standing, { accountId: by, ownerId: null }),
+  );
+}
+
+/** main moved from OLD to NEW, pushed by `by`. */
+const push = (
+  w: World,
+  by: number,
+  more: { readonly ref?: string; readonly old?: string } = {},
+  standing?: Events.Standing,
+): void => {
+  const ref = more.ref ?? "refs/heads/main";
+  happen(
+    w,
+    "refs.pushed",
+    { kind: "ref", id: ref },
+    { ref, old: more.old ?? OLD, new: NEW, forced: false, reason: "push" },
+    by,
+    standing,
+  );
+};
 
 const comments = (w: World): { by: number | null; body: string }[] =>
   w.access.context.sql
@@ -371,7 +438,7 @@ const comments = (w: World): { by: number | null; body: string }[] =>
     .toArray();
 
 const runs = (w: World) =>
-  PushHooksSql.selectRuns(w.access.context.sql, 50, null).map((r) => ({
+  PushHooksSql.selectRuns(w.access.context.sql, 100, null, true).map((r) => ({
     hook: r.hook,
     event: r.event,
     outcome: r.outcome,
@@ -406,7 +473,7 @@ describe("a hook on an issue", () => {
         message: null,
         cause: {
           event: "issues.labeled",
-          subject: { kind: "issue", number: 1 },
+          subject: { type: "issue", id: "1" },
           by: { accountId: WRITER, login: "wren" },
         },
       },
@@ -414,6 +481,38 @@ describe("a hook on an issue", () => {
     // The payload's names, the leaf, whoever it writes as.
     expect(got.calls).toEqual(["names", "leaf", "role 44"]);
     expect(got.again).toEqual([]);
+  });
+
+  it("after a push comments as whoever landed register.ts, never as whoever pushed", async () => {
+    const onPush: Register = (on) => {
+      on("push", function thanks($: Dollar) {
+        $.comment({ issue: 1 }, "Landed");
+      });
+    };
+    const got = await inWorld(onPush, async (w) => {
+      // wren's code; ada, an admin, only pushes.
+      await land(w, onPush, landedBy(WRITER));
+      bug(w, WRITER);
+      push(w, ADMIN);
+      await react(w);
+      const first = comments(w);
+      // And only while wren may: ada's own access lends the code nothing.
+      w.roles.delete(WRITER);
+      push(w, ADMIN);
+      await react(w);
+      return { first, after: comments(w).length, runs: runs(w) };
+    });
+    expect(got.first).toEqual([
+      {
+        by: WRITER,
+        body: "<sub>register.ts's hook thanks, on ada's push</sub>\n\nLanded",
+      },
+    ]);
+    expect(got.after).toBe(1);
+    expect(got.runs[0]).toMatchObject({ hook: "thanks", outcome: "threw" });
+    expect(got.runs[0]?.message).toContain(
+      "wren landed register.ts and may not",
+    );
   });
 
   it("hears every action with `issues`, and what it logs is its run's message", async () => {
@@ -550,6 +649,42 @@ describe("a hook on an issue", () => {
     expect(got).toEqual([0, 1]);
   });
 
+  it("isn't set off by the check or status a CI job makes, which is no account's", async () => {
+    const any: Register = (on) => {
+      on("check_run", { from: "anyone" }, function check() {});
+      on("status", { from: "anyone" }, function status() {});
+    };
+    const got = await inWorld(any, async (w) => {
+      await land(w, any);
+      const made = (actor: Events.Def["actor"]): number => {
+        const record = (
+          type: Events.Type,
+          subject: Events.Subject,
+          payload: Events.Def["payload"],
+        ): number =>
+          RecordEvent.event(
+            w.access.context,
+            { type, actor, subject, payload },
+            Date.now(),
+            byOf(w.access.context.sql, "writer"),
+          );
+        record(
+          "checks.completed",
+          { kind: "check", id: "1" },
+          { name: "build", headOid: HEAD, conclusion: "success" },
+        );
+        record(
+          "statuses.created",
+          { kind: "status", id: "1" },
+          { oid: HEAD, context: "build", state: "success" },
+        );
+        return queued(w, "pushhooks/event").length;
+      };
+      return [made(null), made({ accountId: WRITER, ownerId: null })];
+    });
+    expect(got).toEqual([0, 2]);
+  });
+
   it("never sets another off with its comment", async () => {
     const got = await inWorld(onBug, async (w) => {
       await land(w, onBug);
@@ -652,24 +787,25 @@ describe("what register.ts may write", () => {
   it("is said to whoever lands it with a credential that can't comment", async () => {
     const { act } = token({ contents: "write" });
     const notes = await Promise.all(
-      [onBug, ((on) => on("push", function p() {})) satisfies Register].map(
-        async (register) => {
-          const hooks = checkRegistered(
-            await sandboxRuntime().register({ register }),
-          );
-          if ("error" in hooks) throw new Error(hooks.error);
-          const reg = {
-            tree: "c".repeat(40),
-            bundle: BUNDLE,
-            hooks: hooks.map((h) => ({ ...h, module: "register.ts" })),
-            builtins: { "keep-comments": null },
-          };
-          return [
-            PushHooksLanding.landingNote(reg, carried),
-            PushHooksLanding.landingNote(reg, LANDED.carried),
-          ];
-        },
-      ),
+      [
+        onBug,
+        ((on) => on("pre-receive", function p() {})) satisfies Register,
+      ].map(async (register) => {
+        const hooks = checkRegistered(
+          await sandboxRuntime(EVENTS).register({ register }),
+        );
+        if ("error" in hooks) throw new Error(hooks.error);
+        const reg = {
+          tree: "c".repeat(40),
+          bundle: BUNDLE,
+          hooks: hooks.map((h) => ({ ...h, module: "register.ts" })),
+          builtins: { "keep-comments": null },
+        };
+        return [
+          PushHooksLanding.landingNote(reg, act),
+          PushHooksLanding.landingNote(reg, LANDED.act),
+        ];
+      }),
     );
     expect(notes).toEqual([
       [expect.stringContaining("without issues: write"), null],
@@ -806,20 +942,12 @@ describe("making another branch the default", () => {
 });
 
 describe("an event's name", () => {
-  it("is GitHub's, for each thing that happens to an issue, in the sandbox too", async () => {
-    for (const action of ISSUE_ACTIONS)
-      expect(
-        webhookEvents({
-          type: "issues." + action,
-          subject: { kind: "issue", id: "1" },
-          payload: {},
-        }),
-      ).toEqual([{ event: "issues", action }]);
+  it("is accepted for every event, and every action of one", async () => {
     const every: Register = (on) => {
       for (const e of EVENTS) on(e, { name: e }, () => {});
     };
     const got = checkRegistered(
-      await sandboxRuntime().register({ register: every }),
+      await sandboxRuntime(EVENTS).register({ register: every }),
     );
     expect("error" in got ? got.error : got.map((h) => h.event)).toEqual([
       ...EVENTS,
@@ -828,7 +956,7 @@ describe("an event's name", () => {
 
   it("says what a matcher for it can have", async () => {
     const said = async (register: Register) =>
-      checkRegistered(await sandboxRuntime().register({ register }));
+      checkRegistered(await sandboxRuntime(EVENTS).register({ register }));
     expect(
       await said((on) => {
         on("issues.labelled", () => {});
@@ -850,5 +978,473 @@ describe("an event's name", () => {
     ).toMatchObject({
       error: expect.stringContaining('from: "anyone"') as unknown,
     });
+  });
+});
+
+/** One of the repository's events for each of GitHub's, as its write records it. */
+const HAPPENINGS: readonly (readonly [
+  Events.Type,
+  Events.SubjectKind,
+  Events.Def["payload"],
+])[] = (() => {
+  const each = (
+    aspect: string,
+    kind: Events.SubjectKind,
+    actions: readonly string[],
+    payload: Events.Def["payload"] = {},
+  ) =>
+    actions.map(
+      (a) => [`${aspect}.${a}` as Events.Type, kind, payload] as const,
+    );
+  const ref = "refs/heads/new";
+  const conversation = WEBHOOK_EVENTS.issues;
+  return [
+    ["refs.pushed", "ref", { ref, old: ZERO_OID, new: NEW }],
+    ["refs.pushed", "ref", { ref, old: NEW, new: ZERO_OID }],
+    ["repo.forked", "repo", {}],
+    ["statuses.created", "status", { oid: NEW }],
+    ...each("issues", "issue", conversation),
+    ...each("issues", "issue-comment", [
+      "comment_created",
+      "comment_edited",
+      "comment_deleted",
+    ]),
+    ...each("pulls", "pull", [
+      ...conversation,
+      "ready_for_review",
+      "converted_to_draft",
+      "review_requested",
+      "review_request_removed",
+      "auto_merge_enabled",
+      "auto_merge_disabled",
+      "synchronized",
+    ]),
+    ...each("merge_queue", "pull", ["added", "removed"]),
+    ...each("pulls", "review", ["review_submitted", "review_edited"]),
+    ...each("pulls", "pull", ["review_dismissed"]),
+    ...each("pulls", "review-comment", [
+      "review_comment_created",
+      "review_comment_edited",
+      "review_comment_deleted",
+      "thread_resolved",
+      "thread_unresolved",
+    ]),
+    ...each("releases", "release", WEBHOOK_EVENTS.release),
+    ...each("repo", "repo", ["created", "deleted", "transferred", "edited"]),
+    ["repo.edited", "repo", { renamedFrom: "old" }],
+    [
+      "repo.edited",
+      "repo",
+      { visibilityFrom: "private", visibility: "public" },
+    ],
+    [
+      "repo.edited",
+      "repo",
+      { visibilityFrom: "public", visibility: "private" },
+    ],
+    ...each("runs", "run", WEBHOOK_EVENTS.workflow_run),
+    ...each("jobs", "job", WEBHOOK_EVENTS.workflow_job),
+    ...each("suites", "suite", WEBHOOK_EVENTS.check_suite),
+    ...each("checks", "check", WEBHOOK_EVENTS.check_run),
+  ];
+})();
+
+describe("everything a webhook is told", () => {
+  it("reaches a hook, under the same name: an event added for webhooks must be added here", async () => {
+    const all: Register = (on) => {
+      for (const e of Object.keys(WEBHOOK_EVENTS))
+        on(e, { name: e }, ($: Dollar, x: { readonly event: string }) => {
+          $.log(x.event);
+        });
+    };
+    const got = await inWorld(all, async (w) => {
+      await land(w, all);
+      for (const [type, kind, payload] of HAPPENINGS)
+        happen(w, type, { kind, id: "1" }, payload);
+      await react(w);
+      return runs(w).map((r) => [r.event, r.outcome, r.message]);
+    });
+    // Every event without an action, and every action of the rest.
+    const names = Object.entries(WEBHOOK_EVENTS).flatMap(([e, actions]) =>
+      actions.length === 0 ? [e] : actions.map((a) => `${e}.${a}`),
+    );
+    expect(new Set(got.map(([event]) => event))).toEqual(new Set(names));
+    for (const [event, outcome, message] of got)
+      expect([outcome, message]).toEqual([
+        "pass",
+        `${String(event).split(".")[0] ?? ""}: ${String(event)}`,
+      ]);
+  });
+
+  it("says who and what in a comment, whatever it was about", async () => {
+    const says: Register = (on) => {
+      for (const e of ["issue_comment", "pull_request", "create", "push"])
+        on(e, { name: e }, ($: Dollar) => {
+          $.comment({ issue: 1 }, "Noted");
+        });
+    };
+    const got = await inWorld(says, async (w) => {
+      await land(w, says);
+      bug(w, WRITER);
+      IssuesOps.commentOn(
+        w.access,
+        acting(WRITER),
+        { number: 1, body: "Me too", mentions: [] },
+        Date.now(),
+      );
+      push(w, WRITER, { ref: "refs/heads/new", old: ZERO_OID });
+      await react(w);
+      return {
+        said: comments(w)
+          .slice(1)
+          .map((c) => c.body.split("\n")[0]),
+        // Its own comments set nothing off.
+        after: queued(w, "pushhooks/event").length,
+      };
+    });
+    expect(got.said).toEqual([
+      "<sub>register.ts's hook issue_comment, when wren commented on #1</sub>",
+      "<sub>register.ts's hook push, on wren's push</sub>",
+      "<sub>register.ts's hook create, when wren created new</sub>",
+    ]);
+    expect(got.after).toBe(0);
+  });
+});
+
+describe("a file registered before `push` was the webhook's", () => {
+  it("keeps working: a refusing `push` is `pre-receive`, and a `pushed` reaction is `push`", async () => {
+    const got = await inWorld(
+      () => undefined,
+      (w) => {
+        const { storage, sql } = w.access.context;
+        sql.exec("DROP TABLE push_hook_spent");
+        sql.exec("ALTER TABLE push_hook_runs DROP COLUMN draft");
+        sql.exec(
+          "DELETE FROM _migrations WHERE aspect = 'pushhooks' AND version = 4",
+        );
+        PushHooksSql.writeRegistration(
+          sql,
+          {
+            ref: "refs/heads/main",
+            registration: {
+              tree: OLD,
+              bundle: NEW,
+              hooks: [
+                {
+                  module: "register.ts",
+                  name: "freeze",
+                  event: "push",
+                  ref: null,
+                  paths: null,
+                  content: false,
+                  partial: false,
+                  catches: false,
+                  from: null,
+                },
+                {
+                  module: "register.ts",
+                  name: "tell",
+                  // Gone since: only an old registration has it.
+                  event: "pushed" as "push",
+                  ref: null,
+                  paths: null,
+                  content: false,
+                  partial: false,
+                  catches: false,
+                  from: null,
+                },
+              ],
+              builtins: { "keep-comments": null },
+            },
+            code: "export function register() {}",
+          },
+          landedBy(OWNER),
+          1,
+        );
+        applyAspectMigrations(storage, PushHooksSql.migrations);
+        const stored = PushHooksSql.selectRegistration(sql);
+        return Promise.resolve(
+          stored === null
+            ? null
+            : {
+                problem: registrationProblem(stored.registration),
+                events: stored.registration.hooks.map((h) => [h.name, h.event]),
+              },
+        );
+      },
+    );
+    expect(got).toEqual({
+      problem: null,
+      events: [
+        ["freeze", "pre-receive"],
+        ["tell", "push"],
+      ],
+    });
+  });
+});
+
+describe("a push", () => {
+  const onPaths: Register = (on) => {
+    on(
+      "push",
+      { ref: "refs/heads/main", paths: ["docs/**"], content: true },
+      function docs(
+        $: Dollar,
+        e: {
+          readonly after: string;
+          readonly pulls: readonly unknown[];
+          readonly changes: readonly { path: string; new?: string }[];
+        },
+      ) {
+        $.log(
+          e.after.slice(0, 4),
+          e.pulls.length,
+          ...e.changes.map((c) => c.path + "=" + String(c.new)),
+        );
+      },
+    );
+  };
+  const change = (path: string, m: number[]) => ({
+    path,
+    status: "M" as const,
+    m,
+    new: "text",
+  });
+
+  it("is seen by a hook on its branch and paths, with only those changes", async () => {
+    const got = await inWorld(onPaths, async (w) => {
+      await land(w, onPaths);
+      w.changed.refs = [
+        {
+          ref: "refs/heads/main",
+          changes: [change("docs/a.md", [0]), change("src/a.ts", [])],
+        },
+      ];
+      push(w, WRITER);
+      push(w, WRITER, { ref: "refs/heads/side" });
+      const waiting = queued(w, "pushhooks/event").length;
+      await react(w);
+      const heard = runs(w);
+      w.changed.refs = [
+        { ref: "refs/heads/main", changes: [change("src/a.ts", [])] },
+      ];
+      push(w, WRITER);
+      await react(w);
+      return { waiting, heard, after: runs(w).length };
+    });
+    expect(got.waiting).toBe(1);
+    expect(got.heard.map((r) => [r.outcome, r.message, r.cause])).toEqual([
+      ["pass", "docs: 2222 0 docs/a.md=text", undefined],
+    ]);
+    expect(got.after).toBe(1);
+  });
+
+  it("too large to see whole is said, not half shown, unless the hook takes part of one", async () => {
+    const part: Register = (on) => {
+      onPaths(on);
+      on(
+        "push",
+        { paths: ["**"], partial: true },
+        function some($: Dollar, e: { readonly truncated: boolean }) {
+          $.log("truncated", e.truncated);
+        },
+      );
+    };
+    const got = await inWorld(part, async (w) => {
+      await land(w, part);
+      w.changed.refs = [
+        {
+          ref: "refs/heads/main",
+          changes: [change("docs/a.md", [0, 1])],
+          cut: [0, 1],
+        },
+      ];
+      push(w, WRITER);
+      await react(w);
+      return runs(w).map((r) => [r.hook, r.outcome, r.message]);
+    });
+    expect(got).toEqual([
+      ["some", "pass", "some: truncated true"],
+      [
+        "docs",
+        "cut",
+        expect.stringContaining("couldn't see all of this push") as unknown,
+      ],
+    ]);
+  });
+});
+
+describe("a build", () => {
+  const onBuilt: Register = (on) => {
+    on("workflow_job.completed", function built($: Dollar) {
+      $.notify("wren", "done");
+    });
+  };
+  /** Jobs of run 1 that finished, begun by WRITER. */
+  const finish = (w: World, jobs: number, standing: Events.Standing): void => {
+    for (let i = 0; i < jobs; i++)
+      happen(
+        w,
+        "jobs.completed",
+        { kind: "job", id: String(i + 1) },
+        {
+          workflow_job: { id: i + 1, run_id: 1, head_sha: HEAD, name: "test" },
+          sender: { login: "wren" },
+        },
+        WRITER,
+        standing,
+      );
+  };
+  const told = (w: World): string[] =>
+    w.access.context.sql
+      .exec<{ dest: string }>(
+        "SELECT dest FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%done%'",
+      )
+      .toArray()
+      .map((r) => r.dest.split("@")[0] ?? "");
+
+  it("tells whoever began it, which another act of theirs wouldn't", async () => {
+    const got = await inWorld(onBuilt, async (w) => {
+      await land(w, onBuilt);
+      finish(w, 1, "writer");
+      await react(w);
+      return { told: told(w), runs: runs(w) };
+    });
+    expect(got.told).toEqual([`inbox:${String(WRITER)}`]);
+    expect(got.runs[0]?.cause).toEqual({
+      event: "workflow_job.completed",
+      subject: { type: "workflow_job", id: "1" },
+      by: { accountId: WRITER, login: "wren" },
+    });
+  });
+
+  it("of a stranger's code reaches only hooks that hear anyone, and a hook's own reaches none", async () => {
+    const got = await inWorld(onBuilt, async (w) => {
+      await land(w, onBuilt);
+      finish(w, 1, "mod");
+      const mod = queued(w, "pushhooks/event").length;
+      finish(w, 2, "stranger");
+      await react(w);
+      return { mod, told: told(w), runs: runs(w) };
+    });
+    expect(got.mod).toBe(0);
+    expect(got.told).toEqual([]);
+    expect(got.runs).toMatchObject([
+      {
+        outcome: "skipped",
+        message: expect.stringContaining(
+          "runs code from someone who can't write here",
+        ) as unknown,
+      },
+    ]);
+  });
+
+  it("has one limit on what a hook does, over all its jobs", async () => {
+    const got = await inWorld(onBuilt, async (w) => {
+      await land(w, onBuilt);
+      finish(w, 51, "writer");
+      await react(w);
+      return runs(w).map((r) => [r.outcome, r.message]);
+    });
+    expect(got).toHaveLength(51);
+    expect(got.filter(([o]) => o === "pass")).toHaveLength(50);
+    expect(got[0]).toEqual([
+      "threw",
+      expect.stringContaining("at most 50 times about one commit's builds"),
+    ]);
+  });
+});
+
+describe("a draft release", () => {
+  const onRelease: Register = (on) => {
+    on("release", function seen($: Dollar, e: { readonly action: string }) {
+      $.log(e.action);
+    });
+  };
+  const draft = (w: World, is: boolean): void => {
+    happen(
+      w,
+      "releases.created",
+      { kind: "release", id: "1" },
+      { tag: "v1", was: { draft: is } },
+    );
+  };
+  const heard = (lander: number, is: boolean) =>
+    inWorld(onRelease, async (w) => {
+      await land(w, onRelease, landedBy(lander));
+      draft(w, is);
+      await react(w);
+      return runs(w).map((r) => [r.outcome, r.message]);
+    });
+
+  it("is heard only when whoever landed the file may see it", async () => {
+    expect(await heard(WRITER, true)).toEqual([["pass", "seen: created"]]);
+    expect(await heard(STRANGER, true)).toEqual([
+      [
+        "skipped",
+        expect.stringContaining("sam, who landed register.ts, can't"),
+      ],
+    ]);
+    // Published, anyone who reads the repository sees it.
+    expect(await heard(STRANGER, false)).toEqual([["pass", "seen: created"]]);
+  });
+
+  it("has its runs listed only for those who can write, and no tag in its hook's words", async () => {
+    const says: Register = (on) => {
+      on("release", function tell($: Dollar) {
+        $.notify("ada", "look");
+      });
+    };
+    const got = await inWorld(
+      says,
+      async (w) => {
+        await land(w, says);
+        draft(w, true);
+        await react(w);
+        const listed = async (who: number): Promise<number> => {
+          const response = await routePushHooks(
+            {
+              ...w.access,
+              iss: "auth",
+              claims: {
+                kind: "user",
+                id: who,
+                login: PEOPLE.get(who)?.login ?? "",
+                owner: null,
+                chain: [],
+                token: null,
+                grantVersion: null,
+                credential: { kind: "signed-in" },
+                session: null,
+              },
+            },
+            {
+              env,
+              url: new URL("https://repo/push-hooks"),
+              path: "/push-hooks",
+              request: new Request("https://repo/push-hooks"),
+            },
+          );
+          expect(response.status).toBe(200);
+          return (await response.json<Listing>()).runs.length;
+        };
+        return {
+          stranger: await listed(STRANGER),
+          writer: await listed(WRITER),
+          said: w.access.context.sql
+            .exec<{ event: string }>(
+              "SELECT event FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%look%'",
+            )
+            .toArray()
+            .map((r) => r.event),
+        };
+      },
+      "public",
+    );
+    expect(got.stranger).toBe(0);
+    expect(got.writer).toBe(1);
+    expect(got.said).toHaveLength(1);
+    expect(got.said[0]).toContain("when wren created a draft release");
+    expect(got.said[0]).not.toContain("v1");
   });
 });

@@ -118,7 +118,6 @@ function fakes(
               })),
             paths: [],
             // Production's answer for an unrestricted agent (and ignored for a person).
-            hooks: false,
             countsAs: null,
             grantVersion: 0,
             grant: null,
@@ -1904,7 +1903,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
         const made = CiRunsSql.insertRun(
           sql,
           run.repoId,
-          { ...run, workflowId: wf.workflowId },
+          { ...run, workflowId: wf.workflowId, standing: "writer" },
           run.createdAt,
         );
         for (const j of jobs)

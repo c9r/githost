@@ -99,6 +99,7 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    **Without `plugin_dir`, nothing stops an agent at its budget,** and it hears only when it looks. It
    has to be a full path, not one starting with `~`. `permission_mode` is Claude Code's own setting.
    Nobody is there to approve what a session asks to do, so without one that lets it decide, it waits.
+
 4. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
@@ -251,6 +252,7 @@ until the change is in force: it never keeps its old reach in the meantime.
 
   **An agent you run outside githost** is held the same way here, but goes on running where you
   started it. `DELETE /api/v3/users/<login>/stop` lets it work again, with the same tokens.
+
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
   ends at once. Every agent below it is revoked too, typically within a second. If githost
   started it, its session is stopped on that computer too, and work it hadn't pushed stays in its

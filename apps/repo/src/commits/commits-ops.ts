@@ -272,11 +272,16 @@ async function commitFiles(
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
   if (onto === null) {
     const paths = answer.paths.check(
-      ref,
       req.edits.map((e) => e.path),
       true,
     );
-    if (!paths.ok) fail(403, "forbidden", paths.reason);
+    if (!paths.ok)
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: paths.reason,
+        code: "path_limit",
+      });
   }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
   const actor = authorOf(answer);
@@ -402,8 +407,8 @@ async function commitFiles(
         key,
         pack,
       );
-      // Judged as a push of this commit would be: the caller's role and .githost/ grant, the
-      // paths whole (path grants were checked above, so adminOnly is null).
+      // Judged as a push of this commit would be: the caller's role, and the
+      // paths whole.
       const judged =
         onto !== null
           ? null
@@ -412,8 +417,6 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               admin: answer.role === "admin",
-              hooksGranted: answer.paths.hooksGranted,
-              adminOnly: null,
               paths: req.edits.map((e) => e.path),
               pack: key,
             });
@@ -473,9 +476,6 @@ async function commitFiles(
           },
           reason: "push",
           session: null,
-          chain: answer.subject.chain,
-          countsAs: answer.countsAs,
-          refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
           ...(req.as === undefined ? {} : { as: req.as }),
           ...(under === undefined
@@ -568,6 +568,7 @@ async function commitFiles(
             },
           },
           at,
+          { act: ActsSql.put(sql, write.act) },
         );
         return {
           end: "committed",

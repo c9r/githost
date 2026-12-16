@@ -11,6 +11,7 @@ import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 import { servePort } from "../port.ts";
 import {
+  alarmsQuiet,
   countSubrequests,
   describeCount,
   summarizeCount,
@@ -118,8 +119,13 @@ void describe("mcp on serve:system", () => {
     return field(body, "result");
   }
 
-  /** A tool's structured answer; a tool error fails the test with its text. */
+  /**
+   * A tool's structured answer; a tool error fails the test with its text. Each waits for the alarms
+   * the last write set off: workerd counts an overlapping alarm's calls under the request, and the
+   * last test holds every request to its own bound (subrequests.ts).
+   */
   async function tool(name: string, args: unknown): Promise<unknown> {
+    await alarmsQuiet(base);
     const result = await rpc("tools/call", { name, arguments: args });
     ok(field(result, "isError") !== true, name + ": " + JSON.stringify(result));
     return field(result, "structuredContent");
