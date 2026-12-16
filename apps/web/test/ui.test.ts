@@ -2764,6 +2764,10 @@ void describe("server rendering", () => {
     assert.match(typed, /No type/);
     assert.match(typed, /name="type" value="Bug"/);
     assert.match(typed, /Apply type/);
+    // Relationships: no parent yet, and a form to give it one by number.
+    const family = /id="side-parent"[\s\S]*?<\/details>/.exec(page)?.[0] ?? "";
+    assert.match(family, /No parent/);
+    assert.match(family, /name="action" value="parent"/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
     assert.match(
