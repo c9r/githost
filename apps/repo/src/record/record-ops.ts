@@ -2703,7 +2703,13 @@ function list(
       type: "not-found",
       message: `no project at ${project}`,
     });
-  return RecordList.readList(sql, project, issuesFolderOf(sql), now, ask);
+  return RecordList.readList(
+    sql,
+    project,
+    issuesFolderOf(sql) ?? DEFAULT_ISSUES,
+    now,
+    ask,
+  );
 }
 
 /** The issue files at `paths`: each one's title, and whether it's open by its project's schema. */

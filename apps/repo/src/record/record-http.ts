@@ -659,15 +659,23 @@ async function routeRecord(
         (reader.inside && rank(reader.role) >= rank("triage"))
           ? heldOn(access.context)
           : null;
+      const accounts =
+        q.trim() === ""
+          ? new Map<number, string>()
+          : await queryAccounts(access, q, { id, login: me ?? undefined });
       if (url.searchParams.get("layout") === "list") {
         return json(
-          RecordOps.list(access, projectParam(url), Date.now(), {
-            q,
-            me: me ?? undefined,
-            undated: url.searchParams.get("include") === "undated",
-            after: url.searchParams.get("after"),
-            writes,
-          }),
+          await namedList(
+            access.context,
+            RecordOps.list(access, projectParam(url), Date.now(), {
+              q,
+              me: me ?? undefined,
+              undated: url.searchParams.get("include") === "undated",
+              after: url.searchParams.get("after"),
+              writes,
+              accounts,
+            }),
+          ),
         );
       }
       return json(
@@ -683,10 +691,7 @@ async function routeRecord(
               : {
                   q,
                   me: me ?? undefined,
-                  accounts: await queryAccounts(access, q, {
-                    id,
-                    login: me ?? undefined,
-                  }),
+                  accounts,
                 },
             writes,
             answer === null ? null : pushesTo(access.context, answer),
@@ -754,29 +759,50 @@ async function namedCards(
   context: Repo.Context,
   board: Record_.Board,
 ): Promise<Record_.Board> {
-  const ids = [
-    ...new Set(
-      board.columns.flatMap((c) => c.cards.flatMap((k) => k.accounts ?? [])),
-    ),
-  ];
+  const name = await namer(
+    context,
+    board.columns.flatMap((c) => c.cards),
+  );
+  return {
+    ...board,
+    columns: board.columns.map((c) => ({ ...c, cards: c.cards.map(name) })),
+  };
+}
+
+/** A roadmap's list with its numbered issues' assignees named, as namedCards does a board's. */
+async function namedList(
+  context: Repo.Context,
+  list: Record_.BoardList,
+): Promise<Record_.BoardList> {
+  return { ...list, cards: list.cards.map(await namer(context, list.cards)) };
+}
+
+/** Names cards' `accounts` into their `assignees` (one directory read, none when no card has any). */
+async function namer(
+  context: Repo.Context,
+  cards: readonly { readonly accounts?: readonly number[] }[],
+): Promise<
+  <
+    C extends {
+      readonly accounts?: readonly number[];
+      readonly assignees: readonly string[];
+    },
+  >(
+    card: C,
+  ) => Omit<C, "accounts">
+> {
+  const ids = [...new Set(cards.flatMap((k) => k.accounts ?? []))];
   const logins =
     ids.length === 0
       ? new Map<number, string>()
       : await context.ports.directory.logins(ids);
-  return {
-    ...board,
-    columns: board.columns.map((c) => ({
-      ...c,
-      cards: c.cards.map(({ accounts, ...card }) =>
-        accounts === undefined
-          ? card
-          : {
-              ...card,
-              assignees: accounts.flatMap((id) => logins.get(id) ?? []),
-            },
-      ),
-    })),
-  };
+  return ({ accounts, ...card }) =>
+    accounts === undefined
+      ? card
+      : {
+          ...card,
+          assignees: accounts.flatMap((id) => logins.get(id) ?? []),
+        };
 }
 
 function heldOn(context: Repo.Context): RecordBoard.Writes {

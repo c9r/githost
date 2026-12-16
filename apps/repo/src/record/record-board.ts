@@ -262,6 +262,35 @@ interface View {
   readonly accounts?: ReadonlyMap<number, string>;
 }
 
+/**
+ * A card's front matter as a view's query reads it. A numbered issue's place and assignees are kept
+ * on the issue, not in front matter: its column and rank under the schema's keys, and its assignees
+ * by the names the query wrote for their accounts (`#<id>` for one it didn't name).
+ */
+function placedFront(
+  r: {
+    readonly front: string;
+    readonly state0: string | null;
+    readonly rank0: string | null;
+    readonly who0: string | null;
+  },
+  keys: { readonly column: string; readonly order: string },
+  accounts: ReadonlyMap<number, string>,
+): Record<string, unknown> {
+  return {
+    ...frontJson(r.front),
+    ...(r.state0 === null ? {} : { [keys.column]: r.state0 }),
+    ...(r.rank0 === null ? {} : { [keys.order]: r.rank0 }),
+    ...(r.who0 === null
+      ? {}
+      : {
+          assignees: accountsOf(r.who0).map(
+            (id) => accounts.get(id) ?? "#" + String(id),
+          ),
+        }),
+  };
+}
+
 /** Why the viewer can't move the card at a path on a branch (null: the default one), as a sentence; null when they may. */
 type Writes = (path: string, branch: string | null) => string | null;
 
@@ -920,19 +949,7 @@ function gatherQueried(
   });
   const keys = new Set<string>();
   const kept = all.flatMap((r) => {
-    // A numbered issue's place is kept on it, not in front matter: read by the schema's keys here.
-    const front: Record<string, unknown> = {
-      ...frontJson(r.front),
-      ...(r.state0 === null ? {} : { [o.column]: r.state0 }),
-      ...(r.rank0 === null ? {} : { [o.order]: r.rank0 }),
-      ...(r.who0 === null
-        ? {}
-        : {
-            assignees: accountsOf(r.who0).map(
-              (id) => o.accounts.get(id) ?? "#" + String(id),
-            ),
-          }),
-    };
+    const front = placedFront(r, o, o.accounts);
     for (const k of Object.keys(front)) keys.add(k);
     const item = itemOf(r, front, o);
     const raw = item.state;
@@ -1215,6 +1232,9 @@ export {
   BOARD_ALL,
   boardSums,
   itemOf,
+  placedFront,
+  accountsOf,
+  ITEMS_SCAN,
   keyOr,
   strings,
   today,

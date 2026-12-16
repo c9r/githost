@@ -1430,6 +1430,21 @@ describe("record: the board, similar issues, and decision files", () => {
         anyone: whose("has:assignee", new Map()),
         nobody: whose("no:assignee", new Map()),
       };
+      // The roadmap's list: a numbered issue has no dates, so it's among the undated open cards.
+      const listed = (q: string, undated: boolean) =>
+        RecordOps.list(access, "", T0, {
+          q,
+          me: undefined,
+          undated,
+          after: null,
+          writes: () => null,
+          accounts: new Map([[7, "mona"]]),
+        }).cards.map((c) => [c.path, c.number, c.movable, c.accounts]);
+      const list = {
+        dated: listed("", false),
+        undated: listed("", true),
+        mona: listed("assignee:mona", true),
+      };
       // A reopen takes it out of the column it was moved to, as a close does: where its state puts it.
       IssuesSql.update(sql, {
         number: doing,
@@ -1448,6 +1463,7 @@ describe("record: the board, similar issues, and decision files", () => {
         board: lay(board),
         viewed: lay(viewed),
         assigned,
+        list,
         reopened: lay(RecordOps.board(access, "", null, T0)),
       };
     });
@@ -1493,6 +1509,15 @@ describe("record: the board, similar issues, and decision files", () => {
         ["doing", []],
         ["done", [card(shut)]],
       ],
+    });
+    expect(out.list).toEqual({
+      dated: [],
+      undated: [
+        [`#${String(first)}`, first, false, []],
+        [`#${String(later)}`, later, false, [7]],
+        [`#${String(doing)}`, doing, false, [8]],
+      ],
+      mona: [[`#${String(later)}`, later, false, [7]]],
     });
     expect(out.reopened).toEqual([
       ["todo", [card(doing), card(later), card(first)]],
