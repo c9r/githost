@@ -39,8 +39,9 @@ const REPLAYS: readonly Replay[] = [
     purpose: "inbox",
     // GET /notifications' names, the repository by its full name (tools.test.ts has the rest).
     result: {
-      threads: thread.map((t) =>
-        expect.objectContaining({ id: String(t.threadId) }),
+      threads: thread.map(
+        (t): unknown =>
+          expect.objectContaining({ id: String(t.threadId) }) as unknown,
       ),
       next: null,
     },

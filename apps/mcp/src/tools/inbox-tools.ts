@@ -133,7 +133,7 @@ const notifications: Tool = {
     const names = { origin: ctx.links, directory: ctx.directory };
     const shaped = await shapeThreads(names, threads);
     return toolResult(false, {
-      threads: shaped.map(({ repository, subscription_url: _, ...t }) => ({
+      threads: shaped.map(({ repository, ...t }) => ({
         repo: repository?.full_name ?? null,
         ...t,
       })),
