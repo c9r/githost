@@ -1,4 +1,4 @@
-# The engine, CI runner and agent Container images, built for linux/amd64 on every push to main that
+# The engine, CI runner, agent and backup Container images, built for linux/amd64 on every push to main that
 # changes them, and pushed to the Cloudflare account's own registry:
 #
 #   registry.cloudflare.com/<account>/githost-{engine,runner,agent,agent-web}:src-<hash>
@@ -29,6 +29,9 @@ on:
       - ".dockerignore"
       - ".github/workflows/images.yml"
       - "scripts/selfhost/images.ts"
+      - "scripts/backup.Dockerfile"
+      - "scripts/backup*.ts"
+      - "scripts/env.ts"
   workflow_dispatch:
     inputs:
       build:
@@ -61,6 +64,9 @@ jobs:
           - key: agent-web
             dockerfile: crates/githostd/Dockerfile
             target: web
+          # The scheduled backup's Container (the engine Worker's BackupDomain): Node and four scripts.
+          - key: backup
+            dockerfile: scripts/backup.Dockerfile
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_IMAGES_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
