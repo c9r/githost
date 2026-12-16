@@ -46,6 +46,12 @@ interface EngineEnv {
    */
   readonly CLAUDE_KEYS: string;
   /**
+   * What opens the keys people save for their programs, `[{kid, privateJwk}]`: this Worker's alone, used
+   * for one request at a time (index.ts KeyDoor), and what agents' stand-ins are derived from
+   * (agent-keys.ts). Unset: no container gets a key, and none starts any differently.
+   */
+  readonly KEYS_PRIVATE_KEYS?: string | undefined;
+  /**
    * The operator's own Claude sign-in token, for their own account's agents and no one else's, when
    * they run githost for themselves (auth's claude.ts runsOnToken). Never in a container, and never
    * kept by githost for anybody: the operator sets and removes it as this Worker's secret.

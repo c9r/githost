@@ -65,7 +65,7 @@ const ownerAnswer: CanAnswer = {
   act: actOf(OWNER, null, { role: "admin" }),
   on: () => null,
   refs: [],
-  paths: pathGate([], "admin", () => false, false),
+  paths: pathGate([]),
 };
 
 /** A world whose default branch is at `A`, with `files`. */

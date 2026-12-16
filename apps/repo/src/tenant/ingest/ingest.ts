@@ -148,7 +148,7 @@ interface RepoCreatedEvent extends StreamEventBase {
 interface RepoMadeEvent extends StreamEventBase {
   readonly type: "repo/made";
   readonly repoId: number;
-  /** The agent that made it, then its chain's agents: at most 1 + MAX_CHAIN. */
+  /** The agent that made it, then its chain, creator first, up to the person: at most 1 + MAX_CHAIN. */
   readonly makers: readonly number[];
 }
 

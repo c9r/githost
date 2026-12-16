@@ -1332,7 +1332,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward, base_branch: parent-owner:branch}. rest mergeUpstream (≤3). 409 diverged, 422 not a fork or no such branch upstream, 404 no such branch here.",
+      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward|merge, base_branch: parent-owner:branch}. rest mergeUpstream (≤3). 409 when the two conflict, 422 not a fork or no such branch upstream, 404 no such branch here.",
   },
   {
     aspect: "rest",
@@ -1348,9 +1348,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "Releases newest first, drafts only to writers, Link's next on the id: the repository (1), the Repo's GET /releases (1), the people (1) (rest listReleases).",
+      "Releases newest first, drafts only to writers, Link's next on the id: the repository (1), the Repo's GET /releases (1), the people (1), and with Accept: …html+json their notes as body_html (≤3) (rest listReleases).",
   },
   {
     aspect: "rest",
@@ -1366,7 +1366,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/latest",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "The newest published release that's neither a draft nor a prerelease: 3 calls, as a release's read (rest getRelease).",
   },
@@ -1375,7 +1375,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/tags/:tag",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "The release of a tag (slashes as %2F or as segments): 3 calls (rest getRelease).",
   },
@@ -1384,7 +1384,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/:release_id",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "A release; a draft is 404 to readers: the repository (1), the Repo (1), the people (1) (rest getRelease).",
   },
@@ -2514,7 +2514,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{expected_head_oid?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+      "{expected_head_sha?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/queue",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The pull out of its base's merge queue, by its enqueuer, its author or someone who could merge it: rest dequeuePull (≤2). 204, in the queue or not.",
   },
   {
     aspect: "rest",
@@ -3753,6 +3762,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/runners/:runner_id/allowed",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who may start agents on a computer: auth's list (1), the names (1).",
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    aspect: "principals",
+    method,
+    path: "/api/v3/user/runners/:runner_id/allowed/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Let a person or an agent (owner/name) start agents on a computer, or take them off its list: the account's id from the directory (1), auth's change (1), the names (1).",
+  })),
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/orgs/:org/runners",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -3795,6 +3822,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     summary:
       "Remove: auth revokes the credential (1), an org's id from the directory (1), then the RunnerQueue is revoked (1), so it takes nothing more. 204.",
   },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/runners/:runner_id/allowed",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Who may start agents on a computer: auth's list (1), an org's id from the directory (1), the names (1).",
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    aspect: "principals",
+    method,
+    path: "/api/v3/orgs/:org/runners/:runner_id/allowed/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Let a person or an agent (owner/name) start agents on a computer, or take them off its list: the account's id from the directory (1), an org's id (1), auth's change (1), the names (1).",
+  })),
   {
     aspect: "principals",
     method: "GET",
@@ -4179,12 +4224,21 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
 const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
+    method: "GET",
+    path: "/api/runner/keys",
+    accepts: [service(["engine"], "key")],
+    subrequests: 1,
+    summary:
+      "The keys of ?repo=<id> an agent may use now, for its container's stand-ins: {keys: [{key, name, shape, hosts}], more}, from the repository's keys object (1; its own 1). Never a value.",
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/api/runner/keys/use",
     accepts: [service(["engine"], "key")],
     subrequests: 1,
     summary:
-      "May the request an agent's container is about to make carry this saved key now: {key, host, method, path, headers}, to the repository's keys object (1; its own 1). {may: true, box, where} or {may: false, message}.",
+      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order.",
   },
   // A running job's, for that job alone on its report claims: api opens them itself, at no call, and
   // goes to repo. No caller step: the claims are the engine's, not a credential. What decides which

@@ -620,7 +620,7 @@ describe("actingOf", () => {
         act: actOf(accountId, null, { role }),
         on: () => null,
         refs: [],
-        paths: pathGate([], role, () => false, false),
+        paths: pathGate([]),
       });
       return [
         actingOf(access, answer(11, "write")).relation,
@@ -651,7 +651,7 @@ describe("actingOf", () => {
           act: Acts.nobody,
           on: () => null,
           refs: [],
-          paths: pathGate([], "write", () => false, false),
+          paths: pathGate([]),
         });
         return "let through";
       } catch (e) {

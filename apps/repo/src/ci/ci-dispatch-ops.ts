@@ -14,6 +14,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isEnded } from "../refs/refs.ts";
 import { codeGrant } from "../code/code-ops.ts";
+import { headPull } from "./ci-checkout.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Decisions from "../decisions/decisions.ts";
 import type * as Events from "../events/events.ts";
@@ -42,12 +43,13 @@ import { overLimitWords } from "../repo/over-limit.ts";
 
 /**
  * Dispatches planned per step. Each is a Tenant admission, for a fork's pull whether its author
- * writes here, an engine read of its workflow files and a planning call, with one logins read for
- * them all (DISPATCH_COST).
+ * writes here and the loan of its head's packs, an engine read of its workflow files and a planning
+ * call, with one logins read for them all (DISPATCH_COST). Few enough that an alarm has room for a
+ * webhook's send beside them; a full batch arms the next step at once.
  */
-const DISPATCH_BATCH = 3;
+const DISPATCH_BATCH = 2;
 /** The most subrequests a ci/dispatch step makes. */
-const DISPATCH_COST = 1 + DISPATCH_BATCH * 4;
+const DISPATCH_COST = 1 + DISPATCH_BATCH * 5;
 /** A dispatch nothing could plan for this long fails. */
 const DISPATCH_HORIZON_MS = 6 * 3600_000;
 /** What's shown when a commit's workflow files are past what the engine reads. */
@@ -286,6 +288,7 @@ function recordDispatch(
   context: Pick<Repo.Context, "sql">,
   repoId: number,
   event: Events.Def & { readonly seq: number },
+  by: Events.By,
   now: number,
 ): void {
   // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off.
@@ -301,6 +304,7 @@ function recordDispatch(
       body,
       actorId: event.actor.accountId,
       actorOwnerId: event.actor.ownerId,
+      standing: body.pr?.fork === true ? "stranger" : standing,
     },
     now,
     now,
@@ -348,6 +352,7 @@ function groupBuilt(
         body,
         actorId: by.accountId,
         actorOwnerId: by.ownerId,
+        act: by.id,
       },
       now,
       now,
@@ -509,7 +514,7 @@ async function planOne(
   const author = admitted.ok ? forkAuthorOf(sql, d) : null;
   const forkWaits = author !== null && !(await writesHere(access, author));
   const found = await ports.engine.code<Dispatch.Workflows>(
-    await codeGrant(context, null),
+    await codeGrant(context, null, "code", headPull(d.body)),
     "workflows",
     { commit: d.body.sha, ...sinceOf(d.body) },
   );
@@ -743,6 +748,7 @@ function registerRun(
         triggeringActor: actor,
         status: "queued",
         pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+        standing: d.standing,
       },
       now,
     );
@@ -1096,7 +1102,7 @@ function changeOf(
  */
 function insertQueued(
   context: Repo.Context,
-  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId">,
+  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId" | "standing">,
   workflow: { readonly path: string; readonly name: string | null },
   now: number,
 ): Ci.RunVal | undefined {
@@ -1124,6 +1130,7 @@ function insertQueued(
       triggeringActor: actor,
       status: "queued",
       pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+      standing: d.standing,
     },
     now,
   );

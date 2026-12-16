@@ -60,7 +60,7 @@ const ownerAnswer: CanAnswer = {
   act: actOf(OWNER, null, { role: "admin" }),
   on: () => null,
   refs: [],
-  paths: pathGate([], "admin", () => false, false),
+  paths: pathGate([]),
 };
 
 /** The status an op's HttpError carries, or "ok". */

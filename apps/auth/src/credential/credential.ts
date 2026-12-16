@@ -18,6 +18,7 @@
 // so the refusal says nothing about whether a login exists.
 
 import type * as Account from "../account/account.ts";
+import type * as Claims from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Rate from "@githost/lib/ratelimit";
 import type * as Routes from "../routes.ts";
@@ -90,6 +91,9 @@ interface TokenLimits {
   readonly paths: readonly string[] | null;
 }
 
+/** The kind of credential a token's maker presented. */
+type MadeWith = Claims.Credential["kind"];
+
 /** What defines a token. Its id is minted with it, so Def extends Ref. */
 interface TokenDef extends TokenRef, TokenLimits {
   /** The organization whose agents it manages ("agents: write"); null: none. Never a full token's. */
@@ -102,6 +106,10 @@ interface TokenDef extends TokenRef, TokenLimits {
   readonly expiresAt: number | null;
   /** A session's: the personal token whose sign-in opened it; null otherwise. */
   readonly openedBy: string | null;
+  /** Who made it: null for a session, or with no principal. */
+  readonly madeBy: number | null;
+  /** What its maker presented: null with no maker, or for a token from before it was kept. */
+  readonly madeWith: MadeWith | null;
 }
 
 interface TokenVal extends TokenDef {
@@ -128,6 +136,8 @@ type TokenRow = {
   readonly createdAt: number;
   readonly openedBy: string | null;
   readonly agentsOrg: number | null;
+  readonly madeBy: number | null;
+  readonly madeWith: string | null;
 };
 
 /** A stored row that doesn't decode: the row is damaged, never the caller's error. */
@@ -175,6 +185,19 @@ function decodeStrings(column: string, text: string | null): string[] | null {
   return strings;
 }
 
+function decodeMadeWith(text: string | null): MadeWith | null {
+  switch (text) {
+    case null:
+    case "signed-in":
+    case "token":
+    case "session":
+    case "connector":
+      return text;
+    default:
+      throw malformed("madeWith");
+  }
+}
+
 /** A row as a token; a row that doesn't decode throws rather than pass for one. */
 function fromTokenRow(row: TokenRow): TokenVal {
   return {
@@ -184,6 +207,7 @@ function fromTokenRow(row: TokenRow): TokenVal {
     repositories: decodeRepositories(row.repositories),
     refs: decodeStrings("refs", row.refs),
     paths: decodeStrings("paths", row.paths),
+    madeWith: decodeMadeWith(row.madeWith),
   };
 }
 
@@ -423,6 +447,11 @@ interface CredentialFullTokenBody {
   readonly expires: TokenExpiry;
 }
 
+/** POST /tokens' body from auth itself, for a new agent's creator: with what they presented. */
+interface CredentialIssueBody extends CredentialTokenCreateBody {
+  readonly madeWith: MadeWith | null;
+}
+
 /** An agent a token made, issued a token for or changed the grant of, and when it first did. A type, so it is a row. */
 type CredentialTokenAgent = {
   readonly agentId: number;
@@ -570,6 +599,8 @@ export type {
   CredentialSessionOpened as SessionOpened,
   CredentialFullTokenBody as FullTokenBody,
   CredentialTokenCreateBody as TokenCreateBody,
+  CredentialIssueBody as IssueBody,
+  MadeWith,
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
   CredentialTokenAgentBody as TokenAgentBody,

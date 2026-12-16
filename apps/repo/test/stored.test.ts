@@ -38,7 +38,7 @@ async function repo(failures = 0): Promise<{
     webhooks: NO_WEBHOOKS,
     forks: unusedForks,
     jobs: NO_JOBS,
-      planner: NO_PLANNER,
+    planner: NO_PLANNER,
     tenant: {
       roles: () => Promise.reject(new Error("no roles batch here")),
       role: async () => ({
@@ -47,7 +47,6 @@ async function repo(failures = 0): Promise<{
         epoch: 1,
         refs: [],
         paths: [],
-        hooks: false,
         countsAs: null,
         grantVersion: null,
         grant: null,

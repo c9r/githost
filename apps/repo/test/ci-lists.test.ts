@@ -77,6 +77,8 @@ const run = (
   triggeringActor: person,
   status: "queued",
   pulls: [],
+  act: Acts.NOBODY,
+  noSecrets: null,
   ...over,
 });
 
@@ -259,6 +261,37 @@ describe("ci workflows, runs and jobs", () => {
     expect((await page("?status=failure")).total).toBe(0);
     expect((await page("?status=completed")).total).toBe(0);
     expect((await page("")).total).toBe(3);
+  });
+
+  it("is whoever asked for it again's, when a hook began it; a stranger's code stays a stranger's", async () => {
+    const stub = await fresh("ci-runs-foreign");
+    const got = await seed(stub, (sql) => {
+      const { workflowId } = CiRunsSql.registerWorkflow(
+        sql,
+        1,
+        { path: ".githost/workflows/ci.yml", name: "CI" },
+        AT,
+      );
+      return (["mod", "stranger", "writer"] as const).map((standing) => {
+        const { act } = byOf(sql, standing);
+        const { runId } = CiRunsSql.insertRun(
+          sql,
+          1,
+          run(workflowId, { act }),
+          AT,
+        );
+        const again = ActsSql.put(sql, actBy(person, { cause: act }));
+        CiRunsSql.startAttempt(
+          sql,
+          runId,
+          2,
+          { by: person, act: again, noSecrets: null },
+          AT + 1,
+        );
+        return EventsSql.standingOf(sql, CiRunsSql.selectBy(sql, 1, runId));
+      });
+    });
+    expect(got).toEqual(["writer", "stranger", "writer"]);
   });
 
   it("a page filtered by two keys walks at most RUN_WINDOW runs, coming back short with a next", async () => {

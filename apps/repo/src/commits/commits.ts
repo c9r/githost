@@ -33,8 +33,6 @@ interface CommitRequest {
   readonly from?: string | undefined;
   readonly message: string;
   readonly edits: readonly CommitEdit[];
-  /** A `pushed` hook's own commit, by its name: it sets off no `pushed` hook (Refs.Write.hook). */
-  readonly hook?: string | undefined;
   /** An issue or a comment, and not a push (Refs.Write.as). Never a request's own field. */
   readonly as?: "issue" | undefined;
   /** Every path is an issue's or a question's Markdown, as its route checked (Refs.Write.standsFor). */

@@ -162,8 +162,20 @@ describe("ci/dispatch", () => {
           seq: 41,
         };
         state.storage.transactionSync(() => {
-          CiDispatchOps.record(context, context.entity.repoId, event, 1);
-          CiDispatchOps.record(context, context.entity.repoId, event, 2);
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            event,
+            "writer",
+            1,
+          );
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            event,
+            "writer",
+            2,
+          );
         });
       },
     );
@@ -380,12 +392,16 @@ describe("ci/dispatch", () => {
       pr("opened"),
       pr("synchronize"),
       pr("reopened"),
-      {
-        event: "pull_request",
-        sha: B,
-        ref: "refs/pull/2/head",
-        pr: { ...pr("opened").pr, number: 2, fork: true },
-      },
+      // A fork's code is a stranger's to hooks, though a writer opened it.
+      [
+        {
+          event: "pull_request",
+          sha: B,
+          ref: "refs/pull/2/head",
+          pr: { ...pr("opened").pr, number: 2, fork: true },
+        },
+        "stranger",
+      ],
     ]);
   });
 
@@ -394,14 +410,15 @@ describe("ci/dispatch", () => {
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH; i++)
       await pushed(w, "refs/heads/b" + String(i), ZERO, A);
     await step(w);
-    // One logins read and each dispatch's calls; a fork's also reads whether its author writes here.
+    // One logins read and each dispatch's calls; a fork's also reads whether its author writes here,
+    // and borrows its head's packs, one more each (below, "reads a fork pull's commit").
     expect(
       1 +
         w.admits.length +
         w.engineCalls.length +
         w.planned.length +
         CiDispatchOps.DISPATCH_BATCH,
-    ).toBe(CiDispatchOps.DISPATCH_COST);
+    ).toBe(CiDispatchOps.DISPATCH_COST - CiDispatchOps.DISPATCH_BATCH);
     expect(CiDispatchOps.DISPATCH_COST).toBeLessThanOrEqual(
       ALARM_BUDGETS.RepoDomain,
     );
