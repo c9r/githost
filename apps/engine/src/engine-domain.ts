@@ -70,6 +70,7 @@ import {
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
 import { restartAt } from "./restart.ts";
+import { Ingest } from "./ingest.ts";
 import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
 import {
   packKey,
@@ -607,6 +608,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   private go: (() => void) | null = null;
   /** A memory restart held for the jobs running (restart), and its deadline's timer. */
   private restartHeld: ReturnType<typeof setTimeout> | null = null;
+  /** Push bytes since the Container started: memory while a body streams, storage only at a call's start (ingest.ts). */
+  private readonly ingested = new Ingest({
+    get: () => this.ctx.storage.kv.get<number>("ingested"),
+    put: (total) => this.ctx.storage.kv.put("ingested", total),
+  });
 
   constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
@@ -1750,6 +1756,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.jobRecords().length === 0
     )
       this.stop(c);
+    // Past half its memory in push bytes (what earlier pushes streamed in, written now, at this
+    // call's start, since no stream touches storage): the memory restart, which this call waits for.
+    if (c.running && this.ingested.settle() >= restartAfter(this.running()))
+      this.restart(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
     // One start, however many calls arrive while the engine comes up (container-start.ts); a start
@@ -1764,7 +1774,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       res = await c.getTcpPort(PORT).fetch(`http://engine${path}`, {
         method: "POST",
         headers: withLimit(headers, this.running()),
-        body: this.pushBody(path, headers, body, c),
+        body: this.pushBody(path, headers, body),
       });
     } catch (e) {
       // A stop that cut this call (STOP_WAIT_MS passed: an outgrown class, or a key a rotation
@@ -1881,7 +1891,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         // The largest class when the size is unknown.
         const cls = classFor(this.size(), engineClasses(this.env));
         this.ctx.storage.kv.put("instance", cls.instance);
-        this.ctx.storage.kv.put("ingested", 0);
+        this.ingested.reset();
         // Which key this Container's secrets come from, for every call to it while it runs.
         const kid = kidOf(secrets[0]);
         if (kid !== undefined) this.ctx.storage.kv.put("container-kid", kid);
@@ -1907,38 +1917,24 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
   /**
    * A push's body, its bytes counted toward the restart (engine-size.ts `restartAfter`): by its
-   * declared length, else as it passes. Other calls' bodies pass as they are.
+   * declared length, else as it passes, in memory only (ingest.ts): a call that touches storage
+   * while a deploy resets this object is cut, and the next call's start writes the count and
+   * restarts if it's due. Other calls' bodies pass as they are.
    */
   private pushBody(
     path: string,
     headers: Headers,
     body: BodyInit | ReadableStream<Uint8Array> | null,
-    c: Container,
   ): BodyInit | ReadableStream<Uint8Array> | null {
     if (!(body instanceof ReadableStream) || !path.endsWith("/receive-pack"))
       return body;
     const declared = countOf(headers.get("content-length"));
     if (declared !== undefined) {
-      this.ingest(declared, c);
+      this.ingested.add(declared);
       return body;
     }
-    let n = 0;
-    // In 1 MiB slices: the count steps once a chunk, and the body arrives in pieces of about 4 KiB.
-    return counting(sliced(body), (k) => {
-      n += k;
-      // Counted at each MiB, not each chunk: a sync KV write per chunk is wasted work.
-      if (n >= 1 << 20) {
-        this.ingest(n, c);
-        n = 0;
-      }
-    });
-  }
-
-  /** Push bytes taken in since the container started; past half its memory, a stop is wanted. */
-  private ingest(n: number, c: Container): void {
-    const total = (this.ctx.storage.kv.get<number>("ingested") ?? 0) + n;
-    this.ctx.storage.kv.put("ingested", total);
-    if (total >= restartAfter(this.running())) this.restart(c);
+    // In 1 MiB slices: the body arrives in pieces of about 4 KiB, and a step per piece is wasted work.
+    return counting(sliced(body), (k) => this.ingested.add(k));
   }
 
   /**
