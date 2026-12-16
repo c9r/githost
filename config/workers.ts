@@ -139,7 +139,7 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "repo",
     dir: "apps/repo",
     // NetworkDomain, a fork network's ledger, is repo's alone: no other Worker binds it.
-    defines: [...REPO_DOMAINS, "NetworkDomain"],
+    defines: [...REPO_DOMAINS, "NetworkDomain", "KeysDomain"],
     // The visibility beacon (src/repo/beacon.ts).
     cached: ["Beacon"],
     binds: [

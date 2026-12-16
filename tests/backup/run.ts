@@ -20,7 +20,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
-import { claimFirstAdmin, claimIdp } from "../signin/claim.ts";
+import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { PEOPLE, seed } from "./seed.ts";
 import { humanKinds, snapshot } from "./snapshot.ts";
 import { exportRestoreCheck } from "./round-trip.ts";
@@ -54,6 +54,8 @@ function killGroup(c: ChildProcess, sig: NodeJS.Signals): void {
 interface Served {
   readonly base: string;
   readonly admin: string;
+  /** The administrator's signed-in session. */
+  readonly adminSession: string;
   readonly stop: () => Promise<void>;
 }
 
@@ -108,7 +110,11 @@ async function serve(state: string, label: string): Promise<Served> {
     });
   });
   log(`${label}: serving on ${String(port)} after ${since(t0)}`);
-  const admin = await claimFirstAdmin(base, code, ROOT);
+  const { token: admin, session: adminSession } = await claimFirstAdminSession(
+    base,
+    code,
+    ROOT,
+  );
   const stop = (): Promise<void> =>
     new Promise<void>((done) => {
       void idp.close();
@@ -128,7 +134,7 @@ async function serve(state: string, label: string): Promise<Served> {
       });
       killGroup(child, "SIGTERM");
     });
-  return { base, admin, stop };
+  return { base, admin, adminSession, stop };
 }
 
 const failures: string[] = [];
@@ -150,6 +156,7 @@ async function main(): Promise<void> {
     const manifest = await seed({
       base: host.base,
       admin: host.admin,
+      adminSession: host.adminSession,
       acceptance: TOKEN,
       work: join(work, "git"),
     });

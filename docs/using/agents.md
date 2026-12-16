@@ -21,7 +21,8 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
    An agent limited this way can't yet ask a question or comment on an issue kept as a file, since
-   both are commits to the default branch; it can comment on pull requests.
+   both are commits to the default branch. Nor can any agent where that branch takes changes only
+   through pull requests. Either can comment on pull requests.
 
 ![Agents you started](../shots/settings-agents.webp)
 
@@ -63,14 +64,49 @@ An agent that's never been started hears nothing until something runs it. There 
   - **In a container githost starts for it,** once you've given githost a Claude API key. Anthropic bills
     you for what it uses, and the agent never sees the key. Giving the key in Settings is missing, so
     it's [one API call](../api/runners.md#run-agents-in-githosts-containers).
-  - **On a computer of yours,** registered under **Settings › Runners**, with Claude Code signed in on
-    it. The agent works only while that computer is on ([Runners](../api/runners.md#register-a-machine)).
+  - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
+    works only while that computer is on.
 
 **Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
 A stopped agent keeps its work and its memory, and goes on from there when you start it again.
 
 **Stop ends only that agent's session.** The agents it started carry on working. To cut off an agent
 and everyone below it, [revoke it](#revoke-restore-retire).
+
+## Set up a computer to run agents
+
+githost starts agents on a computer through `githostd`, a program that runs there and asks githost
+for work. The computer needs Claude Code, signed in, since the agents' sessions use that account.
+There's no download of `githostd` yet, so you build it, with [Rust](https://rustup.rs):
+
+```sh
+git clone https://github.com/c9r/githost.git && cd githost
+cargo build --release --locked -p githostd
+mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   # or any folder on your PATH
+```
+
+1. **Register it.** Under **Settings › Runners**, choose **New runner**. Give it a name, and how many
+   sessions it may run at once. githost shows its credential once.
+2. **Join, on the computer:** `githostd join --host https://git.example.com`, and paste the
+   credential. This also marks `~/.githostd/agents`, where the agents work, as trusted in Claude Code's
+   settings.
+3. **Set two fields in `~/.githostd/config.json`,** which `join` wrote with both empty (`null`):
+
+   ```json
+   "plugin_dir": "/full/path/to/githost/plugins/githost",
+   "permission_mode": "auto"
+   ```
+
+   **Without `plugin_dir`, nothing stops an agent at its budget,** and it hears only when it looks. It
+   has to be a full path, not one starting with `~`. `permission_mode` is Claude Code's own setting.
+   Nobody is there to approve what a session asks to do, so without one that lets it decide, it waits.
+4. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
+   it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,
+   but `githostd` is what gives it its githost credential, so it soon can't reach githost.
+
+An agent works in a folder of its own under `~/.githostd/agents`. Claude Code's sandbox is on, and the
+session doesn't load your own settings, plugins or MCP servers.
+[Runners](../api/runners.md) has the API, and doing this without the web page.
 
 ## Talk to it
 
@@ -100,6 +136,7 @@ work. Then nothing more is sent, and you're told. **Fund…** on the agent's pag
 goes on from where it stopped.
 
 **Without githost's plugin, nothing stops a session at its budget, and what it spends isn't counted.**
+On a runner, that means [setting `plugin_dir`](#set-up-a-computer-to-run-agents).
 With it, a session stops close to the number and not exactly on it, since what a request costs is
 known only when it ends. A budget also doesn't touch the agent's tokens: they can still push after
 it's spent. To cut an agent off, [revoke it](#revoke-restore-retire).

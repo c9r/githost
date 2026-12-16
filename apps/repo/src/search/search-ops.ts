@@ -55,7 +55,12 @@ function markIndex(sql: SqlStorage, at: number): void {
   const due = PacksSql.selectWork(sql, INDEX);
   if (due !== undefined && due <= at) return;
   PacksSql.setWork(sql, INDEX, at);
-  QueueSql.enqueue<IndexMessage>(
+  stepAt(sql, at);
+}
+
+/** Have a packs/index run by `at`: one brought forward that ran too early comes back by this. */
+function stepAt(sql: SqlStorage, at: number): void {
+  QueueSql.ensure<IndexMessage>(
     sql,
     { type: "packs/index" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
@@ -95,7 +100,7 @@ function ask(
 function afterJob(sql: SqlStorage, now: number): void {
   const due = PacksSql.selectWork(sql, INDEX);
   if (due !== undefined)
-    QueueSql.enqueue<IndexMessage>(
+    QueueSql.ensure<IndexMessage>(
       sql,
       { type: "packs/index" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: Math.max(now, due) },
@@ -112,7 +117,11 @@ async function index(context: Repo.Context): Promise<void> {
   const now = Date.now();
   const started = context.storage.transactionSync(() => {
     const due = PacksSql.selectWork(sql, INDEX);
-    if (due === undefined || due > now) return undefined;
+    if (due === undefined) return undefined;
+    if (due > now) {
+      stepAt(sql, due);
+      return undefined;
+    }
     if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     PacksSql.clearWork(sql, INDEX);

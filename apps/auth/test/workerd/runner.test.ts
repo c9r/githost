@@ -630,7 +630,10 @@ describe("each route's calls, within its row", () => {
     for (const [key, run] of runs) {
       const calls = await counted("org", person, run);
       expect(calls, key).toEqual(tenant);
-      expect(calls.length, key).toBe(ceiling(key));
+      // A registration on a token is one more: its record at the person's Account (org-agents.test).
+      expect(calls.length + (key === "POST /runners" ? 1 : 0), key).toBe(
+        ceiling(key),
+      );
     }
   });
 

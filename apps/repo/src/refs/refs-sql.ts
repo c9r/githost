@@ -185,6 +185,33 @@ function selectFacts(sql: SqlStorage): RefFactsRow {
 }
 
 /**
+ * Whether `oid` has been the tip of a branch or a tag here, so a writer limited to some paths may
+ * start at it: what's in it was checked against whoever put it there. `why` not, in a sentence. Two
+ * seeks (ref_log_new, refs_target).
+ */
+function wasTip(
+  sql: SqlStorage,
+  oid: string,
+): { readonly ok: true } | { readonly ok: false; readonly why: string } {
+  const found = sql
+    .exec(
+      "SELECT 1 FROM ref_log WHERE new = ?1 AND (ref GLOB 'refs/heads/*' OR ref GLOB 'refs/tags/*') " +
+        "UNION ALL SELECT 1 FROM refs WHERE COALESCE(peeled, oid) = ?1 LIMIT 1",
+      oid,
+    )
+    .toArray();
+  return found.length > 0
+    ? { ok: true }
+    : {
+        ok: false,
+        why:
+          "Commit " +
+          oid.slice(0, 7) +
+          " hasn't been the tip of a branch or a tag here, so nobody's access to what's in it was checked.",
+      };
+}
+
+/**
  * Check every command against the refs as they stand, then apply and log each with its agent.
  * Returns one result per command. `atomic` (git's atomic push, and every write but a push): if any
  * is refused, none applies. Otherwise each that passes applies and each refusal is reported alone,
@@ -575,10 +602,9 @@ function expireKept(
 
 /**
  * An administrator's expiry: every kept tip kept at or before `before` goes on the next pass, now,
- * not when the window ends, ahead of background work: someone is waiting. Arms the pass at once (one
- * refs/expire-kept now; a later one queued meanwhile finds its due moved and does nothing). Recorded
- * as `by`'s removal (null: a site administrator's) when there's any to take. → how many kept tips
- * there are now.
+ * not when the window ends. Brings the pass forward to now, ahead of background work: someone is
+ * waiting. Recorded as `by`'s removal (null: a site administrator's) when there's any to take. → how
+ * many kept tips there are now.
  */
 function askExpireKept(
   sql: SqlStorage,
@@ -599,7 +625,7 @@ function askExpireKept(
     now,
     before,
   );
-  QueueSql.enqueue(
+  QueueSql.ensure(
     sql,
     { type: "refs/expire-kept" },
     { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
@@ -730,6 +756,8 @@ export {
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,
+  wasTip,
+  selectPushAct,
   deleteKept,
   keeps,
   insertKeptRemoval,

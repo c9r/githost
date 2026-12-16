@@ -7,7 +7,8 @@ order: 105
 # Connect Claude
 
 You can connect an app such as a Claude chat to githost, so it reads your repositories as you
-(where a program stands, files, history and code) and decides what's asked of you. The app talks to githost's
+(where a program stands, its projects and boards, what's waiting on you) and lets you decide what's
+asked of you. The app talks to githost's
 [MCP server](../api/mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
@@ -70,8 +71,8 @@ you), you can answer in the chat instead of opening githost. It takes an app tha
 interactive views (MCP Apps), such as Claude. Deciding in words isn't there yet: in any other app, open
 the decision's page on githost.
 
-Ask the app "what decisions are waiting on me?" and it shows the decision in the chat itself. You see whether it's open, whom it asks and who asked, the question, and each option
-as a button, the recommended one marked. Past four options, the recommended one shows with
+Ask the app "what decisions are waiting on me?" and it shows the decision in the chat itself. You see
+whether it's open, whom it asks and who asked, the question, and each option as a button, the recommended one marked. Past four options, the recommended one shows with
 **Other options…**. The reasons, and what each option means, are on the pages after it (‹ ›).
 **Feedback**, **Hand to…** and **Open in githost** open the decision's page on githost.
 
@@ -111,5 +112,4 @@ the app.
 - [Decisions](../program/decisions.md): how a program asks someone to choose.
 - [Access control](access.md): tokens for git and the API.
 - [Connecting as yourself in the API](../api/mcp.md#connecting-as-yourself-githost-as-an-oauth-authorization-server):
-  discovery, the client's metadata document, tokens, and `/api/user/connections`, for whoever builds
-  a client.
+  discovery, the client's metadata document and tokens, for whoever builds a client.
