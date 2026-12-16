@@ -1558,6 +1558,9 @@ describe("a stopped agent", () => {
       });
     }
     expect((await as("admin", "DELETE", "/stop")).status).toBe(204);
+    // An owner outside its chain reads its sessions, as it reads and funds its budget.
+    expect((await as("admin", "GET", "/session/list")).status).toBe(200);
+    expect((await as("admin", "GET", "/budget")).status).toBe(200);
     expect((await as("stranger", "PUT", "/stop")).status).toBe(200);
     expect((await as("stranger", "DELETE", "/stop")).status).toBe(204);
 
@@ -1567,6 +1570,7 @@ describe("a stopped agent", () => {
       ["DELETE", "/stop", null],
       ["DELETE", "/session", null],
       ["POST", "/session", startBody()],
+      ["GET", "/session/list", null],
     ] as const)
       expect((await as("stranger", method, path, body)).status, path).toBe(404);
   });

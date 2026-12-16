@@ -1,7 +1,8 @@
 // The caps aspect's types: the fixed caps on what one account makes, whatever its plan, and a site
 // administrator's raises of them for one account (docs/using/limits.md). Each cap is checked where
 // what it counts lives: organizations by auth's directory claim, agents, tokens and runners in this
-// Account, repositories at the account's Tenant (`account/caps` on the stream).
+// Account, repositories at the account's Tenant (`account/caps` on the stream), and the requests an
+// owner's agents share by the owner's Account, which leases them to each agent (ratelimit-ops.ts).
 
 /** The caps, by name. */
 type CapName =
@@ -9,7 +10,8 @@ type CapName =
   | "agents"
   | "tokens"
   | "runners"
-  | "repositories";
+  | "repositories"
+  | "requests";
 
 const CAP_NAMES: readonly CapName[] = [
   "organizations",
@@ -17,6 +19,7 @@ const CAP_NAMES: readonly CapName[] = [
   "tokens",
   "runners",
   "repositories",
+  "requests",
 ];
 
 /** Each cap until an administrator raises it. Repositories' is the Tenant's MAX_REPOSITORIES. */
@@ -26,6 +29,11 @@ const DEFAULTS: Readonly<Record<CapName, number>> = {
   tokens: 500,
   runners: 100,
   repositories: 1_000,
+  /**
+   * API requests an hour that all of an owner's agents share, core and graphql each, beside each
+   * agent's own 5,000: twenty times a person's (ratelimit-ops.ts says why).
+   */
+  requests: 100_000,
 };
 
 /**
@@ -38,6 +46,7 @@ const CEILINGS: Readonly<Record<CapName, number>> = {
   tokens: 5_000,
   runners: 1_000,
   repositories: 100_000,
+  requests: 10_000_000,
 };
 
 /** A change to one cap: who, why and when; `cap` null set it back to the default. */

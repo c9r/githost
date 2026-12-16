@@ -17,10 +17,10 @@
 //
 // Every ring but the engine's is opened and signed only in Workers and Durable Objects, so the waits
 // above cover it: a container only carries seals, whose lifetimes longestLifetime counts. The engine's
-// ring isn't rotated here yet (NOT_YET): its pack container derives its inbound secret and the image
-// proxy's key from the ring's first key when it boots, and keeps them for its life, so a switch would
-// shut out every container started before it until it restarts; and its egress tokens are HMACs
-// that live 6 hours.
+// ring also has what a pack Container derives at its start (its inbound secret and the image proxy's
+// key) and egress tokens, HMACs that live 6 hours (EGRESS_TOKEN_MS). EngineDomain keeps the kid each
+// Container started on and sends it that key's secret while it runs (the old key stays second until
+// retire), and restarts one whose key was retired; retire waits out the egress tokens.
 import { generateKeyPairSync } from "node:crypto";
 import {
   ISSUER_NAMES,
@@ -44,7 +44,7 @@ export interface Rotation {
    * The step is in the key set but no deploy has been confirmed to carry it yet: a run that failed
    * after keeping it, or one still deploying. Its wait starts once a run's end check passes.
    */
-  readonly pending?: boolean;
+  readonly pending: boolean;
   readonly old: string;
   readonly next: string;
 }
@@ -54,11 +54,20 @@ export type RotatingKeySet = KeySet & {
   readonly rotations?: Readonly<Partial<Record<RotatingRing, Rotation>>>;
 };
 
-/** Rings this can't rotate yet, and why (the header says more). */
-const NOT_YET: Partial<Record<RotatingRing, string>> = {
-  engine:
-    "its pack container derives its secrets from the ring's first key when it boots and keeps them, so a switch would shut out every running container; it needs its own path first",
+/** Past its seals, how long a ring's old key may still be needed: the engine's egress tokens (6 h). */
+const EXTRA_RETIRE_MS: Partial<Record<RotatingRing, number>> = {
+  engine: 6 * 3600_000,
 };
+
+/** How long after the switch the old key may be retired. */
+function retireWait(ring: RotatingRing): number {
+  const iss: IssuerName = ring === "principal" ? "auth" : ring;
+  const kind = ring === "principal" ? "principal" : "service";
+  return (
+    Math.max(longestLifetime(iss, kind), EXTRA_RETIRE_MS[ring] ?? 0) +
+    PUBLISH_WAIT_MS
+  );
+}
 
 export function isRotatingRing(name: string): name is RotatingRing {
   return name === "principal" || ISSUER_NAMES.some((n) => n === name);
@@ -199,17 +208,12 @@ export function rotateKey(
   ring: RotatingRing,
   now: number,
 ): { keys: RotatingKeySet; did: string; next: string } {
-  const notYet = NOT_YET[ring];
-  if (notYet !== undefined)
-    throw new Error(`${ring} can't be rotated yet: ${notYet}`);
   const { priv, pub } = ringOf(keys, ring);
   const rotation = keys.rotations?.[ring];
   if (rotation?.pending === true)
     throw new Error(
       `${ring}: its last step (${rotation.step} ${rotation.next}) isn't confirmed deployed yet; run again without --rotate-key to finish that deploy, and its wait starts then`,
     );
-  const iss: IssuerName = ring === "principal" ? "auth" : ring;
-  const kind = ring === "principal" ? "principal" : "service";
   const rotations = (r: Rotation | undefined) => {
     const all: Partial<Record<RotatingRing, Rotation>> = {
       ...keys.rotations,
@@ -256,7 +260,7 @@ export function rotateKey(
       throw new Error(
         `${ring}: ${rotation.next} was published at ${new Date(rotation.at).toISOString()}; switch ${notBefore(at, now)}`,
       );
-    const retireAt = now + longestLifetime(iss, kind) + PUBLISH_WAIT_MS;
+    const retireAt = now + retireWait(ring);
     return {
       keys: {
         ...withRing(
@@ -276,7 +280,7 @@ export function rotateKey(
       next: `retire ${rotation.old} with --rotate-key ${ring}, ${notBefore(retireAt, now)}`,
     };
   }
-  const at = rotation.at + longestLifetime(iss, kind) + PUBLISH_WAIT_MS;
+  const at = rotation.at + retireWait(ring);
   if (now < at)
     throw new Error(
       `${ring}: ${rotation.next} signs since ${new Date(rotation.at).toISOString()}; seals ${rotation.old} made may still be presented, so retire it ${notBefore(at, now)}`,

@@ -277,6 +277,8 @@ class AccountDomain extends DurableObject<Env> {
         return await RateLimitDomain.postCharge(access, request);
       case "POST /rate/late":
         return await RateLimitDomain.postLate(access, request);
+      case "POST /rate/lease":
+        return await RateLimitDomain.postLease(access, request);
       case "GET /rate":
         return await RateLimitDomain.getRate(access);
       case "PUT /rate":

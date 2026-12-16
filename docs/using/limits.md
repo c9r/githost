@@ -1,6 +1,6 @@
 ---
 title: Limits on what one account makes
-description: The most organizations, agents, tokens, runners and repositories one account may have, whatever its plan; how a refusal reads; and how a site administrator raises one for one account.
+description: The most organizations, agents, tokens, runners and repositories one account may have, and how many requests its agents may make together, whatever its plan; how a refusal reads; and how a site administrator raises one for one account.
 order: 105
 ---
 
@@ -18,6 +18,13 @@ limits on what it makes, whatever its plan says. A plan can set a lower limit of
 | Personal tokens | 500 | A person's live personal access tokens. An agent's session tokens and a runner's credentials aren't personal tokens and don't count, and neither does a token that has expired or been revoked. | 5,000 |
 | Runners | 100 | The computers an account has registered as runners. The containers githost runs agents in aren't registered and don't count. | 1,000 |
 | Repositories | 1,000 | The repositories an account owns, with an agent's counted against its owner. A deleted repository stops counting as soon as it's deleted, and counts again if it's restored. A repository transferred in counts. | 100,000 |
+| Requests | 100,000 an hour | The REST requests, and separately the GraphQL points, made by all of an owner's agents together, beside each agent's own 5,000 ([Rate limits](../api/rate-limits.md)). The owner's own requests don't count. Past it, a request is refused 403 in GitHub's rate-limit words, not 422. | 10,000,000 |
+
+Each limit is one account's own, so it bounds what that account makes and nothing further.
+What an organization makes counts against the organization, not against the person who made it.
+So a person at the default of 10 organizations can reach 10 × 1,000 repositories and
+10 × 500 agents through them, besides their own. Read a limit that way when you raise one: raising
+a person's organizations also multiplies what can be made through them.
 
 ## When you reach one
 

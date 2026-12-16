@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1884",
+    system: "apps/auth/src/session/session-ops.ts:1900",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3878,7 +3878,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/ratelimit.ts:71",
     check:
       "Primary limit: 5000 core requests/h per account (shared by all its tokens), charged on every request in the Account DO.",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:141",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:150",
     anchor: ": bucket.used + meter.cost > bucket.limit",
     status: "same",
     how: "[G-rest-46] Same since rate-charge-1 (5ef6d91fa): every authenticated api request, cached seal or not, is charged to the account's core bucket (5,000/h) in the Account Domain (POST /rate/charge).",
@@ -3890,7 +3890,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/ratelimit.ts:218",
     check:
       "Secondary limit: 80 writes/min and 500 writes/h per account, with 429 Retry-After.",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:151",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:182",
     anchor: "minute.count >= perMinute",
     status: "same",
     how: "[G-rest-47] Same since rate-charge-1 (5ef6d91fa): every write is charged with WRITE_METER at the account, 80 a minute and 500 an hour, refused 429 with Retry-After.",
@@ -3914,7 +3914,7 @@ const REST: readonly Row[] = [
     kind: "rate",
     main: "apps/gateway/src/accounts/ratelimit.ts:363",
     check: "Site-admin/owner rate caps on accounts (validCaps)",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:122",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:131",
     anchor: "const caps = capsOf(sql, accountId);",
     status: "same",
     how: "[G-rest-49] Same since rate-charge-1 (5ef6d91fa): caps are validated as main's validCaps (parseCapsChange: positive integers, past the default or the secondary limit a site administrator's only) and read on every charge, cached seal or not.",
@@ -5696,7 +5696,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1476",
+    system: "apps/api/src/service.ts:1490",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",
