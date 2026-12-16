@@ -1,0 +1,64 @@
+---
+/**
+ * Where a key may go, as fields: the address, how the key goes in a request (folded: most services take
+ * `Authorization: Bearer`), and which requests. Used to save a key and to change where one may go.
+ * Nothing here takes or shows a key.
+ */
+import type * as KeyPlace from "@githost/lib/key-place";
+import { headerText, type KeyProblems, type KeyTyped } from "../../lib/keys-form";
+import KeyWhy from "./KeyWhy.astro";
+
+interface Props {
+  typed: KeyTyped;
+  problems: KeyProblems;
+  /** The place it has now, when one is being changed. */
+  held?: KeyPlace.Place | undefined;
+  /** The field to focus: the first with a problem. */
+  focus?: string | undefined;
+}
+const { typed, problems, held, focus } = Astro.props;
+const wrong = (field: "hosts" | "header" | "requests") =>
+  problems[field] === undefined ? {} : { "aria-invalid": "true" as const, ...(focus === field ? { "data-focus-on-load": "" } : {}) };
+const described = (field: "hosts" | "header" | "requests", hint?: string) =>
+  [problems[field] === undefined ? undefined : `key-${field}-why`, hint].filter((x) => x !== undefined).join(" ") || undefined;
+const sentAs =
+  typed.how === "held" && held !== undefined ? held.headers.map(headerText).join(" or ")
+  : typed.how === "header" ? typed.header || "a header of its own"
+  : typed.how === "basic" ? "Basic sign-in"
+  : "Authorization: Bearer";
+---
+<div class="field">
+  <label for="key-hosts">{held ? "Addresses" : "Address"}</label>
+  {held ? (
+    <textarea id="key-hosts" name="hosts" class="mono" rows="2" required spellcheck="false" autocapitalize="off" aria-describedby={described("hosts", "key-hosts-hint")} {...wrong("hosts")}>{typed.hosts}</textarea>
+  ) : (
+    <input id="key-hosts" name="hosts" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="api.example.com" value={typed.hosts} aria-describedby={described("hosts", "key-hosts-hint")} {...wrong("hosts")} />
+  )}
+  <KeyWhy id="key-hosts-why" why={problems.hosts} />
+  <span class="hint" id="key-hosts-hint">{held ? "One on a line. " : ""}githost adds the key on the way there, so programs and agents don’t need it.</span>
+</div>
+<details class="key-more" open={problems.header !== undefined}>
+  <summary><span class="key-shut">Sent as {sentAs}. Change</span><span class="key-open">How it’s sent</span></summary>
+  <fieldset class="key-choice key-how">
+    <legend class="sr-only">How does the service take the key?</legend>
+    {held && held.headers.length > 1 && <label class="key-opt"><input type="radio" name="how" value="held" checked={typed.how === "held"} /><span><b>As it is now</b><span>{held.headers.map(headerText).join(" or ")}</span></span></label>}
+    <label class="key-opt"><input type="radio" name="how" value="bearer" checked={typed.how === "bearer"} /><span><b>Authorization: Bearer</b><span>What most services take.</span></span></label>
+    <label class="key-opt"><input type="radio" name="how" value="basic" checked={typed.how === "basic"} /><span><b>Basic sign-in</b><span>As the user name or the password.</span></span></label>
+    <label class="key-opt"><input type="radio" name="how" value="header" checked={typed.how === "header"} /><span><b>Another header</b><span>With the key and nothing else in it.</span></span></label>
+    <div class="field key-in key-in-header">
+      <label for="key-header">The header’s name</label>
+      <input id="key-header" name="header" type="text" class="mono" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="X-Api-Key" value={typed.header} aria-describedby={described("header")} {...wrong("header")} />
+      <KeyWhy id="key-header-why" why={problems.header} />
+    </div>
+  </fieldset>
+</details>
+<fieldset class="key-choice">
+  <legend>What may it be used for there?</legend>
+  <label class="key-opt"><input type="radio" name="use" value="named" checked={!typed.any} /><span><b>Only these requests</b><span>One on a line. githost stops any other request that uses this key, and says why.</span></span></label>
+  <div class="field key-in key-in-named">
+    <textarea name="requests" class="mono" rows="2" aria-label="Requests it may be used for" spellcheck="false" autocapitalize="off" placeholder="GET /v1/deliveries/**" aria-describedby={described("requests", "key-requests-hint")} {...wrong("requests")}>{typed.requests}</textarea>
+    <KeyWhy id="key-requests-why" why={problems.requests} />
+    <span class="hint" id="key-requests-hint">A method, then a path. <code>*</code> stands for one part of the path, and <code>**</code> at the end for everything after it. Leave out requests that make or show keys.</span>
+  </div>
+  <label class="key-opt"><input type="radio" name="use" value="any" checked={typed.any} /><span><b>Any request</b><span>Whoever uses it can do everything this key can, and may be able to get the key itself. First make a key at the service that can do only what’s needed.</span></span></label>
+</fieldset>

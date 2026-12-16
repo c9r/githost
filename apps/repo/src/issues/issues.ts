@@ -79,19 +79,6 @@ interface IssueActingFacts {
   readonly role: Role | null;
   /** The caller's relation, kept on what they write. */
   readonly relation: IssueAuthorRelation;
-  /** A register.ts's hook did it, as this account: it sets no hook off. */
-  readonly mod?: boolean | undefined;
-  /** An agent's chain as can() answered it, creator first, ending at a person; absent or [] for a person. */
-  readonly chain?: readonly Repo.AccountId[] | undefined;
-  /** can()'s `pushes`: false when a token, job or grant lacks contents:write; absent is unknown. */
-  readonly pushes?: boolean | undefined;
-  /** can()'s `countsAs`: whom a required review counts the caller as; null, itself. */
-  readonly countsAs: Reach.CountsAs | null;
-  /**
-   * can()'s `refs`: the pattern lists that hold the caller to some branches, [] for any. Null where
-   * no can() answered (a ref write's author): they give no verdict.
-   */
-  readonly refs: readonly (readonly string[])[] | null;
 }
 
 interface IssueRef extends Repo.Ref {

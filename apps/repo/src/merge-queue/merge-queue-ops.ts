@@ -1211,6 +1211,8 @@ function pushedHead(
         head: push.after,
         base: row.baseOid,
         forced: push.forced,
+        act: push.act,
+        pastPaths: false,
         changedPaths: [],
         keepApprovals:
           MergeOps.ruleFor(sql, row.baseRef)?.rule.reviews?.dismissStale !==

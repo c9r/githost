@@ -179,5 +179,44 @@ async function spendOf(
     : onlyToAnthropic(githost, { may: true, kind: "key", key });
 }
 
+/**
+ * Whether Anthropic still takes the key (GET /v1/models, which costs nothing), asked as a container
+ * starts: a key withdrawn since it was given refuses the start in Anthropic's words, rather than
+ * starting a container whose every call fails. undefined when it takes the key, or doesn't answer
+ * well, which is no word about the key. Only for an API key, sent only where spendOf allowed it.
+ */
+async function keyRefused(
+  githost: AgentGithost,
+  spend: AgentSpend,
+): Promise<string | undefined> {
+  if (!spend.may || spend.kind !== "key") return undefined;
+  let response: Response;
+  try {
+    response = await githost.send(
+      new Request(githost.claudeApi + "/v1/models?limit=1", {
+        headers: { "x-api-key": spend.key, "anthropic-version": "2023-06-01" },
+        redirect: "manual",
+      }),
+    );
+  } catch {
+    return undefined;
+  }
+  if (response.status !== 401 && response.status !== 403) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  const answer: unknown = await response.json().catch(() => null);
+  const said: unknown = Reflect.get(
+    Object(Reflect.get(Object(answer), "error")),
+    "message",
+  );
+  return (
+    "Anthropic refused this agent's Claude key: " +
+    (typeof said === "string"
+      ? said.split(spend.key).join("[the key]").slice(0, 300)
+      : "give githost another")
+  );
+}
+
 export type { AgentGithost as Githost, AgentOf as Of, AgentSpend as Spend };
-export { boxContext, callAs, claimOf, spendOf };
+export { boxContext, callAs, claimOf, keyRefused, spendOf };
