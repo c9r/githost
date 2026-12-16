@@ -456,11 +456,21 @@ const reportUsage: Tool = {
         { session, turns },
       ),
     );
-    const budget =
-      recorded.budget === null ? null : budgetView(recorded.budget);
-    const exhausted =
-      recorded.budget !== null && recorded.budget.exhaustedAt !== null;
-    const data = { reports: recorded.reports, exhausted, budget };
+    const { lowered } = recorded;
+    const budget = {
+      ...budgetView(recorded.budget),
+      ...(lowered === null
+        ? {}
+        : {
+            lowered_by: loginOf(
+              await namedByIds(ctx.directory, [lowered.by]),
+              lowered.by,
+            ),
+            lowered_at: new Date(lowered.at).toISOString(),
+          }),
+    };
+    const exhausted = recorded.budget.exhaustedAt !== null;
+    const data = { exhausted, budget };
     return exhausted
       ? toolResult(
           false,

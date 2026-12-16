@@ -306,6 +306,31 @@ child reads `found: false` with `moved_to`, and the renamed issue offers them as
 from the index as it stood before the push, so the push that adds or changes it shows the new key
 from the next push on (and from the next push after an index rebuild).
 
+**Sub-issues.** A database issue's parent and children are GitHub's sub-issues, in GitHub's REST
+and GraphQL shapes: `GET …/issues/:n/sub_issues` (in their order), `POST …/sub_issues
+{sub_issue_id, replace_parent?}`, `DELETE …/sub_issue {sub_issue_id}`, `PATCH
+…/sub_issues/priority {sub_issue_id, after_id | before_id}` and `GET …/issues/:n/parent`, each
+write answering the parent; an issue carries `sub_issues_summary` (total, completed, percent) and
+`parent_issue_url`, and GraphQL's `Issue.parent`, `subIssues` and `subIssuesSummary` answer from
+one read. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
+most 100 sub-issues under a parent, 8 levels deep, one parent each (`replace_parent` moves one), no
+loop, and never a pull request. Writing them takes triage. A sub-issue is in the same repository as
+its parent: an `id` names an issue only within its repository. An issue file's parent is its front
+matter's, as above, and it is no sub-issue.
+
+**Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
+(anyone it answers, since a public repository's issues show theirs), and for its owners `POST`,
+`PUT /orgs/{org}/issue-types/{id}` (replaced whole) and `DELETE`, with the body `{name, is_enabled,
+description?, color?}` and GitHub's eight colors. A new organization starts with Task, Bug and
+Feature; it keeps at most 25, names unique regardless of case. An issue carries one as `type` (the
+type's object, or null), set by name with `type` on `POST …/issues` and `PATCH …/issues/{n}` (null
+takes it off; triage; a pull request has none; an unknown or disabled name is 422), and listed with
+`?type=` (a name, `none` or `*`). Setting, changing and removing one are the timeline's
+`issue_type_added`, `issue_type_changed` and `issue_type_removed`. A person's repositories have no
+types, as on GitHub. Each repository holds a copy of its owner's list and reads it again at most a
+minute after it changes, so a rename or a deletion shows within a minute; an issue whose type was
+deleted has none.
+
 **Due dates.** `due:` (the schema's due key) is the date someone needs the work by: an ISO
 calendar date, `2026-12-20`. Anything else reads as no date. A milestone is a parent with a
 `due`. An issue answers `due` (null without one) and `past_due`: open, and its date is before
@@ -330,14 +355,14 @@ changed with what the index held, and tells the users and agents it concerns. Th
 (`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
 that pushed, or `githost` when several did between two passes:
 
-| Who                                                                      | When                                                             | Reason                    | Facets                                                                          |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------- |
-| An assignee                                                              | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                                                    |
-| The assignees                                                            | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count)                        |
-| Each login or `@org/team` the body or a comment file names               | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                                            |
-| Each assignee's confirmer                                                | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                                       |
-| Each assignee's confirmer                                                | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                                         |
-| A card's assignees                                                       | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                                         |
+| Who                                                        | When                                                             | Reason                    | Facets                                                   |
+| ---------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
+| An assignee                                                | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                             |
+| The assignees                                              | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count) |
+| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                     |
+| Each assignee's confirmer                                  | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                |
+| Each assignee's confirmer                                  | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                  |
+| A card's assignees                                         | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                  |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps

@@ -7,7 +7,7 @@ order: 105
 # Connect Claude
 
 You can connect an app such as a Claude chat to githost, so it reads your repositories as you
-(where a program stands, its projects and boards, what's waiting on you). The app talks to githost's
+(where a program stands, its projects and boards, its open questions). The app talks to githost's
 [MCP server](../api/mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
@@ -52,16 +52,21 @@ cancel it.
   | `project`, `board` | One project, its board. |
   | `record` | A file, a folder, the history, or what changed between two branches. |
   | `search` | Words in a repository's files. |
+  | `issue`, `comment` | Read an issue, and answer on it, as you, for everyone working on it. |
+  | `agents`, `agent` | Your agents, how each one's session stands (running, asleep, or stopped and why), and one agent's sessions. |
+  | `statuses`, `timeline` | What your agents said they were on, and what they were told. |
+  | `send`, `receipts` | A message to one of your agents, in its running session or waking it, and whether it was read. Its owner and the people and agents above it can read it too. |
+  | `start_agent` | Starts one of your agents that isn't running again, on its goal or a new one. It never makes an agent. |
 
-  An app that draws views also shows you what needs you, and where a project stands
-  ([Views](../api/mcp.md#views-what-needs-you-and-where-a-project-stands)).
+  An app that draws views also shows you what's open that names you, and where a project stands
+  ([Views](../api/mcp.md#views-whats-open-and-where-a-project-stands)).
 
-  So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
-  app answers from the repository, with links to the pages on githost.
+  So you can ask "where does the field-notes program stand?", "what's open for me?" or "why did
+  builder-7 stop?", answer an agent's question on its issue, or tell it to go on, from the chat. The
+  app links to the pages on githost.
 
-- **It can't change anything yet.** It can't commit files, open pull requests or comment, so you
-  can't answer an agent's question or start an agent from a chat today: do it on githost's page,
-  which the app links to. Its credential works at `/mcp` only: the API and git refuse it, so it can't push or change settings.
+- **It can't change code yet.** It can't commit files, open, review or merge pull requests, make an
+  agent or change its grant or budget: do those on githost's pages, which the app links to. Its credential works at `/mcp` only: the API and git refuse it, so it can't push or change settings.
 - **It stays connected while you use it.** The app refreshes its access by itself. A connection
   ends after 30 days without use, and a year after you made it however it's used. Then connect it
   again from the app.

@@ -12,7 +12,13 @@ import {
   type Account,
   type AccountType,
 } from "@githost/github-shapes/users";
-import { nodeId, parseNodeId, type NodeType } from "@githost/github-shapes/ids";
+import {
+  issueTypeNodeId,
+  nodeId,
+  parseIssueTypeNodeId,
+  parseNodeId,
+  type NodeType,
+} from "@githost/github-shapes/ids";
 import { repoHtmlUrl } from "@githost/github-shapes/repos";
 import { iso } from "@githost/github-shapes/time";
 import type { Principal } from "@githost/lib/claims";
@@ -1156,41 +1162,96 @@ function tailConnection(
   );
 }
 
+/** An issue reached as a parent or a sub-issue: its title and state are in hand, the rest loads when asked. */
+function headNode(
+  ctx: GraphqlContext,
+  scope: GraphqlRepo,
+  head: Issues.Head,
+): IssueNode {
+  return new IssueNode(ctx, scope, head.number, undefined, head);
+}
+
 class IssueNode extends Conversation {
   readonly __typename = "Issue";
   protected readonly kind = "Issue";
   private loaded: Named<Issues.Val> | undefined;
+  /** What a link to it showed, when it was reached as a parent or a sub-issue (the plan's issueHead). */
+  private readonly head: Issues.Head | undefined;
   constructor(
     ctx: GraphqlContext,
     scope: GraphqlRepo,
     number: number,
     loaded: Named<Issues.Val> | undefined,
+    head?: Issues.Head,
   ) {
     super(ctx, scope, number);
     this.loaded = loaded;
+    this.head = head;
   }
   protected async shared(): Promise<Named<Issues.Val>> {
     this.loaded ??= await this.ctx.data.issue(this.scope, this.number);
     return this.loaded;
   }
+  /** Its title and state: from the link it was reached by, else the issue itself. */
+  private async headOf(): Promise<Issues.Head> {
+    return this.head ?? (await this.shared()).value;
+  }
+  /** Its parent and sub-issues (issueFamily). */
+  private family(): Promise<Issues.Family> {
+    return this.ctx.data.family(this.scope, this.number);
+  }
+  override async title(): Promise<string> {
+    return (await this.headOf()).title;
+  }
+  override async closed(): Promise<boolean> {
+    return (await this.headOf()).state === "closed";
+  }
   async state(): Promise<string> {
-    return (await this.shared()).value.state === "closed" ? "CLOSED" : "OPEN";
+    return (await this.headOf()).state === "closed" ? "CLOSED" : "OPEN";
   }
   async stateReason(): Promise<string | null> {
-    const r = (await this.shared()).value.stateReason;
+    const r = (await this.headOf()).stateReason;
     return r === null ? null : r.toUpperCase();
   }
-  issueType(): null {
-    return null;
+  /** Its issue type, as this repository holds its owner's types (issues-types.ts). */
+  async issueType() {
+    const t = (await this.shared()).value.type;
+    return t === null
+      ? null
+      : {
+          id: issueTypeNodeId(this.scope.dir.owner, t.typeId),
+          name: t.name,
+          description: t.description,
+          // GitHub's IssueTypeColor: one of its eight, upper case.
+          color: (t.color ?? "gray").toUpperCase(),
+          isEnabled: t.isEnabled,
+        };
   }
-  parent(): null {
-    return null;
+  /** Its parent, as a link shows it (issueFamily); the rest of it loads only when asked. */
+  async parent(): Promise<IssueNode | null> {
+    const p = (await this.family()).parent;
+    return p === null ? null : headNode(this.ctx, this.scope, p);
   }
-  subIssues(): Connection<never> {
-    return emptyConnection();
+  /** Its sub-issues in their order, as links show them: all of them in the one family read, at most 100. */
+  async subIssues(a: PageArgs): Promise<Connection<IssueNode>> {
+    const all = (await this.family()).subIssues;
+    return pageConnection(
+      { items: all, next: null },
+      cursorAfter(a.after),
+      wanted(a),
+      all.length,
+      (h) => headNode(this.ctx, this.scope, h),
+    );
   }
-  subIssuesSummary() {
-    return { total: 0, completed: 0, percentCompleted: 0 };
+  async subIssuesSummary() {
+    const all = (await this.family()).subIssues;
+    const total = all.length;
+    const completed = all.filter((h) => h.state === "closed").length;
+    return {
+      total,
+      completed,
+      percentCompleted: total === 0 ? 0 : Math.floor((completed * 100) / total),
+    };
   }
   blockedBy(): Connection<never> {
     return emptyConnection();
@@ -2211,6 +2272,7 @@ interface CreateIssueArgs {
   readonly milestoneId: string | null | undefined;
   readonly labelIds: readonly string[] | null | undefined;
   readonly projectIds: readonly string[] | null | undefined;
+  readonly issueTypeId: string | null | undefined;
 }
 interface UpdateIssueArgs {
   readonly id: string;
@@ -2262,6 +2324,19 @@ function commentOf(
   if (!Number.isSafeInteger(commentId) || commentId <= 0)
     throw notFoundNode(id);
   return { scope: n.scope, commentId };
+}
+
+/** An issue type of `scope`'s owner by its node id: its id there, or NOT_FOUND for another owner's. */
+function issueTypeIdOf(scope: GraphqlRepo, id: string): number {
+  const t = parseIssueTypeNodeId(id);
+  if (
+    t === undefined ||
+    t.owner.toLowerCase() !== scope.dir.owner.toLowerCase() ||
+    !Number.isSafeInteger(t.typeId) ||
+    t.typeId <= 0
+  )
+    throw notFoundNode(id);
+  return t.typeId;
 }
 
 const unsupportedIssueFields = (i: {
@@ -2457,6 +2532,7 @@ const rootValue = {
     const labels = (i.labelIds ?? []).map((id) => labelNameOf(ctx, scope, id));
     const assignees = (i.assigneeIds ?? []).map(assigneeIdOf);
     const milestoneId = given(i.milestoneId);
+    const issueTypeId = given(i.issueTypeId);
     const j = await ctx.data
       .createIssue(scope, {
         title: i.title,
@@ -2466,6 +2542,9 @@ const rootValue = {
         ...(milestoneId === undefined
           ? {}
           : { milestone: milestoneNumberOf(ctx, scope, milestoneId) }),
+        ...(issueTypeId === undefined
+          ? {}
+          : { type: issueTypeIdOf(scope, issueTypeId) }),
       })
       .catch(mutationFail("create the issue"));
     return {
@@ -2539,11 +2618,7 @@ const rootValue = {
   async updateIssue({ input: i }: Input<UpdateIssueArgs>, ctx: GraphqlContext) {
     const s = conversationOf(ctx, i.id, ["Issue"]);
     unsupportedIssueFields(i);
-    if (given(i.issueTypeId) !== undefined)
-      throw new GqlFail(
-        "UNPROCESSABLE",
-        "issueTypeId is not supported: githost has no issue types",
-      );
+    const issueTypeId = i.issueTypeId;
     const title = i.title ?? undefined;
     const body = i.body ?? undefined;
     const labelIds = i.labelIds ?? undefined;
@@ -2572,8 +2647,38 @@ const rootValue = {
                   ? null
                   : milestoneNumberOf(ctx, s.scope, milestoneId),
             }),
+        ...(issueTypeId === undefined
+          ? {}
+          : {
+              type:
+                issueTypeId === null
+                  ? null
+                  : issueTypeIdOf(s.scope, issueTypeId),
+            }),
       })
       .catch(mutationFail("update the issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+    };
+  },
+  /** GitHub's updateIssueIssueType: the type set, or taken off with a null id; one PATCH. */
+  async updateIssueIssueType(
+    {
+      input: i,
+    }: Input<{
+      readonly issueId: string;
+      readonly issueTypeId: string | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const typeId = given(i.issueTypeId);
+    const j = await ctx.data
+      .editIssue(s.scope, s.number, {
+        type: typeId === undefined ? null : issueTypeIdOf(s.scope, typeId),
+      })
+      .catch(mutationFail("set the issue's type"));
     return {
       clientMutationId: mutationId(i),
       issue: new IssueNode(ctx, s.scope, s.number, j),

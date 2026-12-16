@@ -1,13 +1,15 @@
-// The show_for_you view: what needs the person, three rows at a time, each linking to its page.
-// "More" asks show_for_you for the next page. build.ts bundles it with views.css and for-you.css.
+// The show_open view: what's open that names the person, three rows at a time, each linking to its
+// page. "More" asks show_open for the next page. build.ts bundles it with views.css and open.css.
 import { connect, type Bridge, type ToolResult } from "./bridge.ts";
 import { el, isRecord, link, said, say, text } from "./view-kit.ts";
 
 const root = document.getElementById("app");
 
 const LABEL: Record<string, string> = {
-  review: "Review",
-  goal_done: "Confirm done",
+  review: "Review requested",
+  assigned: "Assigned",
+  mention: "Mentioned",
+  goal_done: "Goal closed",
 };
 
 function show(host: Bridge, r: ToolResult): void {
@@ -17,7 +19,7 @@ function show(host: Bridge, r: ToolResult): void {
     say(
       root,
       r.isError === true
-        ? said(r, "githost couldn't read what needs you.")
+        ? said(r, "githost couldn't read what's open.")
         : "Nothing to show.",
     );
     return;
@@ -45,7 +47,7 @@ function show(host: Bridge, r: ToolResult): void {
   }
   const parts: HTMLElement[] = [];
   if (list.childElementCount === 0)
-    parts.push(el("p", "muted", "Nothing needs you right now."));
+    parts.push(el("p", "muted", "Nothing open names you."));
   else parts.push(list);
   if (s.more === true) {
     const page = typeof s.page === "number" ? s.page : 1;
@@ -54,7 +56,7 @@ function show(host: Bridge, r: ToolResult): void {
     more.addEventListener("click", () => {
       more.disabled = true;
       void host
-        .callTool("show_for_you", { page: page + 1 })
+        .callTool("show_open", { page: page + 1 })
         .then((n) => show(host, n));
     });
     parts.push(more);
@@ -62,7 +64,7 @@ function show(host: Bridge, r: ToolResult): void {
   root.replaceChildren(...parts);
 }
 
-say(root, "Loading what needs you…");
-void connect("githost-for-you", "1.0.0").then((host) => {
+say(root, "Loading what's open…");
+void connect("githost-open", "1.0.0").then((host) => {
   host.onToolResult = (r) => show(host, r);
 });

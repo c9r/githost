@@ -1449,6 +1449,9 @@ const issue = (
   labels: o.labels ?? [],
   assignees: o.assignees ?? [],
   milestone: null,
+  parent: null,
+  subIssues: { total: 0, completed: 0 },
+  type: null,
   comments: o.comments ?? 0,
   reactions: { total: 0, counts: NO_REACTIONS },
   createdAt: (o.at ?? now) - 24 * H,
@@ -4351,6 +4354,7 @@ const TENANTS: Record<
             repos: 2,
             shared: [{ repoId: 10, name: "ada/notes", role: "writer" }],
             sharedMore: true,
+            now: null,
           },
         ],
       });
