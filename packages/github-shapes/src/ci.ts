@@ -50,6 +50,8 @@ export interface WorkflowFacts {
   readonly path: string;
   readonly name: string;
   readonly state: WorkflowState;
+  readonly canStart: boolean;
+  readonly unsupportedEvents: readonly string[];
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -255,6 +257,9 @@ export function workflowShape(s: Shaping, w: WorkflowFacts) {
     name: w.name,
     path: w.path,
     state: w.state,
+    // Ours: GitHub starts every event it accepts.
+    can_start: w.canStart,
+    unsupported_events: w.unsupportedEvents,
     created_at: iso(w.createdAt),
     updated_at: iso(w.updatedAt),
     url: apiOf(s) + "/actions/workflows/" + w.workflowId,

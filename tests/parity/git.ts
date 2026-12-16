@@ -3212,7 +3212,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:31",
     check:
       'the charge unit is each job\'s run time rounded up to a whole minute (at least 1), excluding carried jobs and the "(runner)" job.',
-    system: "apps/repo/src/ci/ci-runs-sql.ts:689",
+    system: "apps/repo/src/ci/ci-runs-sql.ts:716",
     anchor: "SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000))",
     status: "same",
     how: "[G-ci-101] Same since ci-attempts-1 (a2d5a83ad in f8f82df5c): each job's run time rounded up to a whole minute (at least 1) on its own, jobs carried from an earlier attempt (started before it) and the fork-approval stand-in excluded.",
