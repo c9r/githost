@@ -81,19 +81,18 @@ const tenantAccess = async (
 
 /**
  * Whose people the viewer's /agents shows: their own, or an agent's person's, as main showed an
- * agent its owner's. Null for a stranger. One directory read.
+ * agent its owner's. Null for a stranger. No call for a person; one directory read for an agent.
  */
-export async function viewerOwner(s: Services): Promise<AgentsOwner | null> {
+export async function viewerOwner(
+  s: Services,
+  login: string | undefined,
+): Promise<AgentsOwner | null> {
   const id = s.viewerId;
-  if (id === null) return null;
+  if (id === null || login === undefined) return null;
+  if (!isAgentId(id)) return { id, login };
   s.budget.spend("directory names by id");
-  const named = await namedByIds(await s.directory(), [id]);
-  if (isAgentId(id)) {
-    const a = named.agents.get(id);
-    return a === undefined ? null : { id: a.ownerId, login: a.owner };
-  }
-  const a = named.accounts.get(id);
-  return a === undefined ? null : { id, login: a.login };
+  const a = (await namedByIds(await s.directory(), [id])).agents.get(id);
+  return a === undefined ? null : { id: a.ownerId, login: a.owner };
 }
 
 /** `p`, or null for a refusal to read it (403, 404). */
@@ -370,6 +369,8 @@ function ownAgentRows(
         : {
             repos: shared.shared.map((r) => ({ name: r.name, role: r.role })),
             reposMore: shared.sharedMore,
+            // Everywhere, other owners' repositories too, which this Tenant can't name.
+            reposCount: shared.repos,
           }),
     };
   });

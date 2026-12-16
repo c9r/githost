@@ -4,11 +4,12 @@
 // however many agents there are; the rest are in the order they last spoke.
 //
 // Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
-// pull requests open (3), the people and the repositories they name (2), and what the agents past the
-// index's first page may touch (1, only when there are any), and the words of the newest answers (3, only when
-// there are any). At most 9.
+// pull requests open (3), the people and the repositories those and the latest events name (2), what
+// the agents past the index's first page may touch (1, only when there are any), and the words of the
+// newest answers (3, only when there are any). At most 9. The caller reads the events (1).
 import * as Tenant from "@githost/repo/tenant";
-import type { Principal } from "../api";
+import type { GitEvent, Principal } from "../api";
+import { eventIds, eventRows, type MergedEvent } from "../events/read";
 import { issuePath, pullPath, repoPath } from "../format";
 import { decisionHref, readableRepos } from "../home/read";
 import { cardOf, decisionsAsked } from "../inbox/read";
@@ -62,6 +63,8 @@ export interface AtWork {
   readonly next: string | null;
   /** More is waiting on the viewer than was read, so `ready` may not hold everyone. */
   readonly moreReady: boolean;
+  /** The latest events these agents and people are in, for what each did last. */
+  readonly events: readonly GitEvent[];
 }
 
 /** The newest words of `owner`'s agents after `after`, whoever spoke last first; null where they aren't the viewer's to read. */
@@ -90,9 +93,10 @@ export async function agentsAtWork(
   owner: AgentsOwner,
   after: string | null,
   index: Promise<PeopleIndex>,
+  recent: Promise<readonly MergedEvent[]>,
   opts: { readonly ofOwnerOnly: boolean },
 ): Promise<AtWork> {
-  const [people, words, asked, reviews] = await Promise.all([
+  const [people, words, asked, reviews, acts] = await Promise.all([
     index,
     newestWords(s, owner, after),
     decisionsAsked(s),
@@ -106,6 +110,7 @@ export async function agentsAtWork(
       limit: PULLS_READ,
       sort: "waiting",
     }),
+    recent,
   ]);
   const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
   const cards = asked.decisions.flatMap((entry) => {
@@ -123,6 +128,7 @@ export async function agentsAtWork(
       [
         ...spoken.map((a) => a.agentId),
         ...reviewIds(pulls),
+        ...eventIds(acts),
         ...cards.flatMap(({ card }) => card.askedBy?.accountId ?? []),
         ...spoken.flatMap((a) =>
           (assumedIn(a)?.answered ?? []).flatMap((x) => x.byId ?? []),
@@ -139,6 +145,8 @@ export async function agentsAtWork(
         ...spoken.flatMap((a) =>
           (assumedIn(a)?.answered ?? []).map((x) => x.repoId),
         ),
+        // Last, so a busy feed is what's left unnamed past one read's most.
+        ...acts.map((e) => e.repoId),
       ]),
     ]),
     // Past the index's page by name: what those may touch. None for an owner of one page or less.
@@ -245,6 +253,7 @@ export async function agentsAtWork(
           : {
               repos: reach.shared.map((r) => ({ name: r.name, role: r.role })),
               reposMore: reach.sharedMore,
+              reposCount: reach.repos,
             }),
       }
     );
@@ -269,6 +278,7 @@ export async function agentsAtWork(
       .sort((a, b) => Number(a.revoked === true) - Number(b.revoked === true))
       .map(rowOf),
     byWord: words !== null,
+    events: eventRows(acts, who, (id) => repos.get(id)),
     next: words === null ? (people.agents?.next ?? null) : words.next,
     moreReady:
       reviews.cursor !== null ||
