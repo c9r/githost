@@ -268,8 +268,8 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     within its own grant. To stop them too, revoke them;
   - its open work, from its own involvement index (`involves:` search), goes to its creator:
     assignments and review requests move to the creator, and a pull request it authored keeps its
-    author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`,
-    reason `enabler retired`); a pull request already in a merge queue stays there. Each event
+    author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`), and a
+    pull request it put in a merge queue leaves it. Each event
     carries `handed_from` (the retired agent, as a user object, on the timeline), and the creator is notified of each (reasons `assign`,
     `review_requested`), even when it's the one retiring the agent. Closed items stay as they were.
     Only where the creator reaches: an assignment needs read on the repository, a review request
