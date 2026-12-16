@@ -324,7 +324,7 @@ function named(
   }
   if (schema["additionalProperties"] === false) {
     const known = Object.keys(properties);
-    const unknown = Object.keys(out).find((k) => !(k in properties));
+    const unknown = Object.keys(out).find((k) => !Object.hasOwn(properties, k));
     if (unknown !== undefined) return unknownArgument(unknown, known);
   }
   for (const [key, property] of Object.entries(properties)) {
