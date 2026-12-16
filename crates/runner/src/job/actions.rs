@@ -71,7 +71,7 @@ pub(super) struct PostAction {
 enum PostWhat {
     Node(PathBuf),
     /// A Docker action's `post-entrypoint`, with the arguments its main had.
-    Docker { uses: String, dir: PathBuf, runs: DockerRuns, entrypoint: String, args: Vec<String> },
+    Docker { uses: String, dir: PathBuf, runs: Box<DockerRuns>, entrypoint: String, args: Vec<String> },
 }
 
 /// An action ready to run: where its files are, and what its action.yml says.
@@ -94,10 +94,10 @@ impl Runner<'_> {
             }
             let Ok(Uses::Remote(r)) = Uses::parse(action) else { continue };
             self.fetch(&r)?;
-            if depth < MAX_DEPTH {
-                if let Ok(Loaded { action: Action { runs: Runs::Composite(inner), .. }, .. }) = self.load(action) {
-                    self.fetch_actions(&inner, depth + 1)?;
-                }
+            if depth < MAX_DEPTH
+                && let Ok(Loaded { action: Action { runs: Runs::Composite(inner), .. }, .. }) = self.load(action)
+            {
+                self.fetch_actions(&inner, depth + 1)?;
             }
         }
         Ok(())
@@ -225,19 +225,19 @@ impl Runner<'_> {
         // The step's own variables win over the action's.
         own.extend(self.eval_env(&runs.env, &s).map_err(|e| format!("runs.{e}"))?.into_iter().filter(|(k, _)| !set.contains(k)));
         self.step_state = Vec::new();
-        if let Some(pre) = &runs.pre {
-            if action_cond(runs.pre_if.as_deref(), &s, "pre-if")? {
-                match self.docker_action(uses, &l.dir, runs, Some(pre.clone()), &args, number, env_ctx, own.clone(), deadline)? {
-                    Proc::Exited(0) => {}
-                    other => return Ok(other),
-                }
+        if let Some(pre) = &runs.pre
+            && action_cond(runs.pre_if.as_deref(), &s, "pre-if")?
+        {
+            match self.docker_action(uses, &l.dir, runs, Some(pre.clone()), &args, number, env_ctx, own.clone(), deadline)? {
+                Proc::Exited(0) => {}
+                other => return Ok(other),
             }
         }
         let mut main_env = own.clone();
         main_env.extend(state_env(&self.step_state));
         let res = self.docker_action(uses, &l.dir, runs, entrypoint, &args, number, env_ctx, main_env, deadline);
         if let Some(post) = &runs.post {
-            let what = PostWhat::Docker { uses: uses.into(), dir: l.dir.clone(), runs: runs.clone(), entrypoint: post.clone(), args };
+            let what = PostWhat::Docker { uses: uses.into(), dir: l.dir.clone(), runs: Box::new(runs.clone()), entrypoint: post.clone(), args };
             self.leave_post(uses, step, scope, runs.post_if.as_ref(), what, own);
         }
         res
@@ -247,7 +247,7 @@ impl Runner<'_> {
     fn leave_post(&mut self, uses: &str, step: &Step, scope: &Scope, cond: Option<&String>, what: PostWhat, env: Vec<(String, String)>) {
         let name = step.name.as_ref().and_then(|n| expr::eval_string(n, scope).ok()).unwrap_or_else(|| format!("Run {uses}"));
         let cond = cond.cloned().unwrap_or_else(|| "always()".into());
-        self.posts.push(Post::Action(PostAction { name, cond, what, env, state: std::mem::take(&mut self.step_state) }));
+        self.posts.push(Post::Action(Box::new(PostAction { name, cond, what, env, state: std::mem::take(&mut self.step_state) })));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -257,12 +257,12 @@ impl Runner<'_> {
         self.step_state = Vec::new();
         // GitHub runs a published action's pre script before the job's first step; here it's just
         // before its main, and only when that runs.
-        if let Some(pre) = &runs.pre {
-            if action_cond(runs.pre_if.as_deref(), &scope.only(ACTION_CONTEXTS), "pre-if")? {
-                match self.node(&script(pre)?, number, env_ctx, own.clone(), deadline)? {
-                    Proc::Exited(0) => {}
-                    other => return Ok(other),
-                }
+        if let Some(pre) = &runs.pre
+            && action_cond(runs.pre_if.as_deref(), &scope.only(ACTION_CONTEXTS), "pre-if")?
+        {
+            match self.node(&script(pre)?, number, env_ctx, own.clone(), deadline)? {
+                Proc::Exited(0) => {}
+                other => return Ok(other),
             }
         }
         let main = script(&runs.main)?;

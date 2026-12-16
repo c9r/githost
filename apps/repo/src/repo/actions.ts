@@ -169,4 +169,5 @@ export const TOKEN_PERMISSIONS = [
   "repository_hooks",
   "administration",
   "metadata",
+  "workflows",
 ] as const;

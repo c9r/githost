@@ -3,7 +3,9 @@ import {
   engineScopes,
   HOOKS_PATH,
   JOB_SCOPE,
+  WORKFLOW_PATHS,
   pathGate,
+  workflowsScope,
 } from "../src/repo/path-gate.ts";
 
 describe("pathGate", () => {
@@ -28,18 +30,18 @@ describe("pathGate", () => {
 describe("pathGate: a CI job", () => {
   const CI = ".github/workflows/ci.yml";
 
-  it("may change anything but the workflows and the hooks", () => {
+  it("may change anything but the workflows, in either folder, and the hooks", () => {
     const gate = pathGate([JOB_SCOPE]);
     expect(gate.limited).toBe(true);
     expect(gate.check(["src/a.ts", ".github/dependabot.yml"], true)).toEqual({
       ok: true,
     });
-    for (const path of [CI, HOOKS_PATH])
+    for (const path of [CI, ".githost/workflows/ci.yml", HOOKS_PATH])
       expect(gate.check(["src/a.ts", path], true)).toMatchObject({
         ok: false,
         path,
         reason:
-          "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/register.ts; this changes " +
+          "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts; this changes " +
           path,
       });
   });
@@ -48,13 +50,53 @@ describe("pathGate: a CI job", () => {
     expect(engineScopes([])).toBeNull();
     expect(engineScopes([JOB_SCOPE])).toEqual({
       s: [],
-      n: [".github/workflows/", ".githost/register.ts"],
+      n: [...WORKFLOW_PATHS],
     });
     expect(
       engineScopes([{ source: "this token", paths: ["docs/"] }, JOB_SCOPE]),
     ).toEqual({
       s: [["docs/"]],
-      n: [".github/workflows/", ".githost/register.ts"],
+      n: [...WORKFLOW_PATHS],
+    });
+  });
+});
+
+describe("pathGate: a credential without workflows: write", () => {
+  const token = workflowsScope(
+    "this token",
+    "create a token with workflows: write",
+    "token_limit",
+  );
+
+  it("refuses each path that runs with secrets, naming the permission, who gives it, and GitHub's header", () => {
+    const gate = pathGate([token]);
+    expect(gate.check(["src/a.ts", ".github/dependabot.yml"], true)).toEqual({
+      ok: true,
+    });
+    for (const path of [
+      ".github/workflows/ci.yml",
+      ".githost/workflows/ci.yml",
+      HOOKS_PATH,
+    ])
+      expect(gate.check(["src/a.ts", path], true)).toEqual({
+        ok: false,
+        status: 403,
+        path,
+        source: "this token",
+        reason: `this token lacks workflows: write, which changing ${path} takes (create a token with workflows: write)`,
+        code: "token_limit",
+        accepted: "workflows=write",
+      });
+  });
+
+  it("fails closed on a change too large to read whole, saying what would let it through", () => {
+    expect(pathGate([token]).check(["src/a.ts"], false)).toMatchObject({
+      ok: false,
+      path: null,
+      code: "token_limit",
+      accepted: "workflows=write",
+      reason:
+        "this change is larger than githost checks at once, so it can't tell whether it changes .github/workflows/ or .githost/workflows/ or .githost/register.ts, which this token may not (create a token with workflows: write, or make it smaller)",
     });
   });
 });

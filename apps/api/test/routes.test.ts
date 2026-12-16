@@ -3297,6 +3297,12 @@ const CASES: readonly Case[] = [
         { amount_usd: 1 },
       ],
       [
+        "PUT",
+        "/api/v3/users/:agent/budget",
+        "/api/v3/users/mona/scout/budget",
+        { budget_usd: 3, was_usd: 5 },
+      ],
+      [
         "GET",
         "/api/v3/users/:agent/usage",
         "/api/v3/users/mona/scout/usage",

@@ -37,6 +37,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as BootActor from "./boot/boot-actor.ts";
+import * as Minutes from "./boot/minutes.ts";
 import * as CutOps from "./boot/cut-ops.ts";
 import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
@@ -283,7 +284,14 @@ class RunnerQueueDomain extends DurableObject<Env> {
         return json(out.answer);
       }
       case "POST /ended": {
-        const { cut } = Parse.parseEnded(await readObject(request));
+        const { cut, ran } = Parse.parseEnded(await readObject(request));
+        // Its minutes first: a charge that fails answers an error, and the engine tells it again,
+        // charged once by its key, before anything here moves.
+        if (ran !== undefined && context.entity.agentId !== null)
+          await context.ports.chargeMinutes(
+            context.entity.ownerId,
+            Minutes.minutesCharge(context.entity.runnerId, ran),
+          );
         const moved = storage.transactionSync(() => [
           // Before the reconcile, which would put them to sleep as if they'd finished.
           ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
