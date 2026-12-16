@@ -772,15 +772,17 @@ async function writesHere(
   }
 }
 
-/** The branch a dispatch's run is on: a push's branch, a pull's head branch, else none (a tag). */
 /** A branch's name from its ref; null for anything else (a tag, a pull's ref). */
 function branchOf(ref: string): string | null {
   return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
 }
 
+/**
+ * A dispatch's run's head_branch: a push's branch, a pull's head branch, or a tag's name for a run of
+ * a tag (a tag push's or a release's), as GitHub's names it; else none.
+ */
 function headBranchOf(body: Dispatch.Body): string | null {
   if (body.pr !== undefined) return body.pr.headRef;
-  // A tag's runs name the tag, as GitHub's head_branch does.
   const named = /^refs\/(?:heads|tags)\/(.+)$/.exec(body.ref);
   return named?.[1] ?? null;
 }
