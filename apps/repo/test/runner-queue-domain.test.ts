@@ -1379,7 +1379,13 @@ describe("a container runner", () => {
       ok: true,
       kept: [
         { repo: "clean", result: "nothing" },
-        { repo: "site", ref: "ended/ann/1", sha: "a".repeat(40) },
+        {
+          repo: "site",
+          repository: "ann/site",
+          ref: "ended/ann/1",
+          sha: "a".repeat(40),
+        },
+        { repo: "odd", repository: "../etc", result: "failed" },
       ],
     });
     await later(0);
@@ -1388,8 +1394,23 @@ describe("a container runner", () => {
     expect(Inbound.isSessionMovedMessage(end)).toBe(true);
     expect(end).toMatchObject({
       kept: [
-        { repo: "clean", ref: null, sha: null, result: "nothing", notes: [] },
-        { repo: "site", ref: "ended/ann/1", result: null, notes: [] },
+        {
+          repo: "clean",
+          repository: null,
+          ref: null,
+          sha: null,
+          result: "nothing",
+          notes: [],
+        },
+        {
+          repo: "site",
+          repository: "ann/site",
+          ref: "ended/ann/1",
+          result: null,
+          notes: [],
+        },
+        // A name that isn't a repository's shape is dropped, not passed on as a link.
+        { repo: "odd", repository: null, result: "failed" },
       ],
     });
   });
