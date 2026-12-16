@@ -365,6 +365,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     const params = paramsOf(f);
+    // ?tree is the same route's tree of them.
+    if (params.has("tree"))
+      return AgentsClient.agentTree(access, ref, {
+        under: num(params, "under"),
+        depth: num(params, "depth"),
+        after: str(params, "after"),
+        limit: num(params, "limit"),
+      });
     return AgentsClient.listAgents(access, ref, {
       after: str(params, "after"),
       limit: num(params, "limit"),
