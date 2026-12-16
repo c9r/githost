@@ -2895,10 +2895,16 @@ async function tellListed(
     told = true;
   } catch (error) {
     told = isFinalRefusal(error);
-    console.error(
-      told ? "session/listed: refused" : "session/listed: failed",
-      error,
-    );
+    // A refusal for good is by design (an owner that doesn't list this agent: 404) and lets the
+    // message go, so it's no error; one that may pass later is retried, and is.
+    if (told && error instanceof HttpError)
+      console.info(
+        "session/listed: refused, let go",
+        agent.accountId,
+        error.status,
+        error.type,
+      );
+    else console.error("session/listed: failed", error);
   }
   context.storage.transactionSync(() => {
     if (told && SessionSql.clearListed(sql, agent.accountId, body.generation))
