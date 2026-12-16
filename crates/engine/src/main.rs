@@ -39,6 +39,7 @@ macro_rules! timing {
 }
 
 mod api;
+mod by_range;
 mod carry;
 mod cut;
 mod filter;
@@ -257,10 +258,13 @@ fn main() {
 
 /// How long one write to a client may make no progress before it fails. A reader that stays
 /// connected and stops reading otherwise holds its request's thread, and the `Using` that keeps
-/// every pack retired after it from being deleted, for as long as it likes. A slow but live
-/// client moves some bytes within this; one that moves none for two minutes is gone or stalled.
+/// every pack retired after it from being deleted, for as long as it likes; and a build alone holds
+/// its gate permit (flight.rs) and its memory while its write blocks, so builds whose readers went
+/// away would fill the gate. A slow but live client moves some bytes within this; one that moves
+/// none for a minute is gone or stalled. (A flight's leader writes to its file, never the socket:
+/// a stalled reader of a flight stops only its own stream.)
 #[cfg(not(test))]
-const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(test)]
 const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -731,8 +735,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             };
             // A reader that stops reading fails the response's writes after SEND_STALL, so it can't
             // hold this thread, or the packs below, for as long as it stays connected.
-            if let Some(peer) = req.remote_addr().copied() {
-                send_stall_timeout(peer, SEND_STALL);
+            // Not found, a stalled reader would hold its build's permit: said, since nothing else would.
+            if let Some(peer) = req.remote_addr().copied()
+                && !send_stall_timeout(peer, SEND_STALL)
+            {
+                eprintln!("engine: upload-pack {repo}: no send timeout set on the connection from {peer}");
             }
             // Held while the response streams: no pack it lists is deleted under it.
             let view = match View::of(cfg, &repo, &keys) {
@@ -778,6 +785,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
+        "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "rawdiff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" | "dirs" | "tree-delta" | "push-hooks" => respond_api(req, api::handle(cfg, &repo, &action, &body)),
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
 }
@@ -1028,20 +1036,14 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 /// arrives: the indexer's file is the only copy (a failed download leaves none).
 ///
 /// Indexing holds memory by the pack's objects, so it waits for the builds' gate (flight.rs) with
-/// their count, read from the pack's header first (one ranged get of 12 bytes): forty fills at once
-/// were part of what OOM-killed the container (program #372). Where the header can't be read by
-/// range, the gate is taken with the stream's own header, the stream open while it waits.
-fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
-    use ranged::Ranges;
-    let objects = |h: &[u8]| h.get(8..12).and_then(|n| n.try_into().ok()).map(|n| u64::from(u32::from_be_bytes(n)));
-    let ahead = ranged::Gateway(cfg).read(key, 0, 12).ok().and_then(|(h, _)| objects(&h));
-    let permit = ahead.map(|n| flight::builds().admit(flight::index_weight(n), flight::WAIT_CAP)).transpose()?;
+/// their count, read from the pack's header as the stream begins: forty fills at once were part of
+/// what OOM-killed the container (program #372). The stream stays open while it waits, at most
+/// `until`. (A ranged get of the header first cost a round trip a fill: 100 ms each in the tests.)
+fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> Res<gix_pack::bundle::write::Outcome> {
     let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key).call()?;
     let mut body = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
-    let permit = match permit {
-        Some(p) => p,
-        None => flight::builds().admit(flight::index_weight(objects(body.fill_buf()?).unwrap_or(0)), flight::WAIT_CAP)?,
-    };
+    let objects = body.fill_buf()?.get(8..12).and_then(|n| n.try_into().ok()).map_or(0, |n| u64::from(u32::from_be_bytes(n)));
+    let permit = flight::builds().admit(flight::index_weight(objects), until.saturating_duration_since(std::time::Instant::now()))?;
     let o = index_into(cfg, repo, &mut body);
     eprintln!("fill {repo} {key}: indexed ({permit:?}); {}", flight::line());
     o
@@ -1065,14 +1067,21 @@ fn fill_streams() -> &'static (Mutex<usize>, std::sync::Condvar) {
     S.get_or_init(|| (Mutex::new(0), std::sync::Condvar::new()))
 }
 
-fn fill_stream() -> FillStream {
+/// One of the process's FILL_STREAMS, waited for until `until` (the request's fill deadline), else
+/// busy: a fill holds its key's lock while it waits, and everyone behind that lock waits on it.
+fn fill_stream(until: std::time::Instant) -> Res<FillStream> {
     let (n, freed) = fill_streams();
+    let started = std::time::Instant::now();
     let mut n = n.lock().unwrap_or_else(|e| e.into_inner());
     while *n >= FILL_STREAMS {
-        n = freed.wait(n).unwrap_or_else(|e| e.into_inner());
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(Box::new(flight::Busy("fill streams", started.elapsed())));
+        }
+        n = freed.wait_timeout(n, left).unwrap_or_else(|e| e.into_inner()).0;
     }
     *n += 1;
-    FillStream
+    Ok(FillStream)
 }
 
 impl Drop for FillStream {
@@ -1092,7 +1101,7 @@ impl Drop for FillStream {
 /// What's checked: the index's own checksum, the pack's length against every range's, and the
 /// pack's header (its object count) and trailer (its checksum) against the index. A range cut short
 /// fails the fill.
-fn fetch_stored(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::bundle::write::Outcome>> {
+fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> Res<Option<gix_pack::bundle::write::Outcome>> {
     use std::os::unix::fs::FileExt;
     let Some(idx_key) = ranged::index_key(key) else { return Ok(None) };
     let pack_dir = objects_dir(cfg, repo).join("pack");
@@ -1112,7 +1121,7 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::bundle
     let file = std::fs::File::options().read(true).write(true).create_new(true).open(&tmp_pack.0)?;
     let size = FILL_PART.load(std::sync::atomic::Ordering::Relaxed);
     let part = |start: u64| -> Res<u64> {
-        let _stream = fill_stream();
+        let _stream = fill_stream(until)?;
         let end = start + size;
         let get = || internal_get(cfg, &format!("{}/internal/packs/{key}", cfg.gateway), key).header("range", format!("bytes={start}-{}", end - 1)).call();
         let resp = match get() {
@@ -1773,7 +1782,11 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     if !missing.is_empty() {
         evict::make_room(cfg, repo);
     }
-    for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k)) {
+    // One deadline for the whole fill, the gate's cap (flight.rs): waiting on another request's
+    // fill of a key counts against it as much as waiting for the gate, so a third request on one
+    // cold key is answered busy in time, not after two others' caps.
+    let until = std::time::Instant::now() + flight::WAIT_CAP;
+    for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k, until)) {
         let one = one?;
         filled.waited += one.waited;
         filled.fetched += one.fetched;
@@ -1786,13 +1799,29 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
 /// Packs filled at once (`ensure_packs_counted`); each in FILL_PARTS ranges at once (`fetch_stored`).
 const FILLS: usize = 4;
 
-/// Fill key `k` into the cache, under its fill lock → what it cost, as a `Filled` of its own.
-fn fill_one(cfg: &Cfg, repo: &str, k: &str) -> Res<Filled> {
+/// Fill key `k` into the cache, under its fill lock, by `until` (else busy) → what it cost, as a
+/// `Filled` of its own.
+fn fill_one(cfg: &Cfg, repo: &str, k: &str, until: std::time::Instant) -> Res<Filled> {
     let mut filled = Filled::default();
     {
         let lock = fill_lock(cfg, repo, k);
         let wait = std::time::Instant::now();
-        let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // std's Mutex has no timed lock: tried again after a pause that grows from 1 ms to 50 ms, so
+        // a short fill is waited on about as closely as a blocking lock would.
+        let mut pause = std::time::Duration::from_millis(1);
+        let _g = loop {
+            match lock.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() >= until => {
+                    return Err(Box::new(flight::Busy("fills", wait.elapsed())));
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    thread::sleep(pause);
+                    pause = (pause * 2).min(std::time::Duration::from_millis(50));
+                }
+            }
+        };
         filled.waited += wait.elapsed();
         if cached(cfg, repo, k) || reclaim::tombstone(cfg, repo, k).exists() {
             return Ok(filled);
@@ -1813,13 +1842,13 @@ fn fill_one(cfg: &Cfg, repo: &str, k: &str) -> Res<Filled> {
             loop {
                 // The index stored beside the pack, else (a pack stored before indexes were) the
                 // pack indexed here as it arrives.
-                let o = match fetch_stored(cfg, repo, k)? {
+                let o = match fetch_stored(cfg, repo, k, until)? {
                     Some(o) => o,
                     None => {
                         // Logged: which repositories still need their indexes backfilled.
                         eprintln!("fill {repo}: {k} has no stored index: indexed as it arrives");
                         filled.indexed += 1;
-                        let o = fetch_and_index(cfg, repo, k)?;
+                        let o = fetch_and_index(cfg, repo, k, until)?;
                         // Healed as it's filled: the index just made is stored beside the pack, so the
                         // next cold fill reads it. Only the repository's own packs: a fork's base's
                         // aren't this engine's to write. Best effort, as store_index is.
@@ -4418,6 +4447,23 @@ mod drop_merged_tests {
         drop(held);
         assert_eq!(forget()["forgotten"], 1, "with no fill running, the forget retires it");
         assert!(!marker(&cfg, r, &k("old")).exists() && marker(&cfg, r, &k("kept")).exists());
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// Waiting on another request's fill of a key counts against the request's cap (flight.rs
+    /// WAIT_CAP, 5 s in tests): past it the request is busy, never left waiting on a fill that may
+    /// itself wait a cap for the gate.
+    #[test]
+    fn a_wait_on_another_fill_is_busy_past_the_cap() {
+        let data = std::env::temp_dir().join(format!("fill-cap-{}", unique_id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let key = "r/cold.pack".to_owned();
+        let filling = fill_lock(&cfg, "r", &key);
+        let _held = filling.lock().unwrap();
+        let t = std::time::Instant::now();
+        let e = std::thread::scope(|s| s.spawn(|| ensure_packs(&cfg, "r", std::slice::from_ref(&key)).err()).join().unwrap()).expect("busy");
+        assert!(e.downcast_ref::<flight::Busy>().is_some(), "{e}");
+        assert!(t.elapsed() >= flight::WAIT_CAP && t.elapsed() < flight::WAIT_CAP * 2, "{:?}", t.elapsed());
         std::fs::remove_dir_all(data).ok();
     }
 
