@@ -5,7 +5,7 @@
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
 import {
   anonymous,
-  dispatch,
+  report,
   maxSubrequests,
   raw,
   service,
@@ -343,6 +343,24 @@ const ADMIN_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{plan, reason?, changed_at?}: an administrator's assignment (a restored one keeps its reason and time): the caller, the site-admin check (1), the directory (1), the Account's PUT /plan (1). 404 for anyone not a site administrator; 422 an unknown plan.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/v3/admin/accounts/:login/places",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{account, jobs, sessions}, each {places, taken, waiting}: what runs at once for a paying account. The caller, auth's site-admin check (1), the directory (1), the Tenant's GET /places with S(api, places) (1). 404 for anyone not a site administrator; 422 for an agent, whose work counts against its owner.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/v3/admin/accounts/:login/places",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{jobs?, sessions?}, each 0 to 10,000 or null for the default: the caller, the site-admin check (1), the directory (1), the Tenant's PUT /places with S(api, places), once for each number given (≤2). Answers as GET. 404 for anyone not a site administrator; 422 a bad number, or neither.",
   },
   {
     aspect: "admin",
@@ -4384,10 +4402,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
 ];
 
-/**
- * The CI runner's calls (runner/runner-ops.ts), on its dispatch's claims: api opens them itself, at
- * no call, and goes to repo's service. No caller step: the claims are repo's, not a credential.
- */
+/** A running job's calls home (runner/runner-ops.ts) and a registered runner's (runner-protocol.ts). */
 const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
@@ -4407,92 +4422,41 @@ const RUNNER_ROUTES: readonly Route[] = [
     summary:
       "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order. A CI job's container asks on the engine's job-key claim, with {job, uses}.",
   },
+  // A running job's, for that job alone on its report claims: api opens them itself, at no call, and
+  // goes to repo. No caller step: the claims are the engine's, not a credential. What decides which
+  // jobs run has no route here.
   {
     aspect: "runner",
-    method: "GET",
-    path: "/api/runner/ci/dispatches/:id/workflows",
-    accepts: [dispatch],
+    method: "POST",
+    path: "/api/runner/ci/jobs/:repoId/:jobId",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "The dispatch's workflow files at its own commit, from the Repo's GET /ci/dispatches/:id/workflows (1): {files: [{path, content}], truncated}.",
+      "A job's report, {status, conclusion?, startedAt?, completedAt?, steps?} (milliseconds), at the Repo (1): {cancel}, whether to stop.",
   },
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/runs",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/log",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "A run the runner made of one of the dispatch's workflows, {workflowPath, workflowName, jobs, title?, concurrency?} (at most 1 MiB), registered at the Repo (1): {runId, runNumber, attempt, jobs: [{key, jobId}], cancelled?, concurrency?}.",
+      "A job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/running/:jobId/log (1), which stores it through the engine and answers the job, its log stored. 413 past the engine's cap, 403 another job's.",
   },
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/settled",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/log/parts/:seq",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "The workflows the runner starts of the dispatch's, {workflows: [path…]}, told the Repo (1), whose queued placeholders for the rest go: {dropped}.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/failed",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "Why the runner can't go on, {workflow?, reason}, told the Repo (1): that workflow's run, or everything the dispatch left unfinished, ends failed saying so: {failed}.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "A job's report, {status, conclusion?, startedAt?, completedAt?, steps?} (milliseconds), at the Repo (1): {cancel, token?}, the job's claims once it runs.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/runs/:n/concurrency",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "A run's place in its `concurrency:` group, asked again at the Repo (1): {state: running | pending | cancelled}.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:n/concurrency",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "A job's place in its `concurrency:` group, {group, cancelInProgress?} to take one or {} to ask again, at the Repo (1): {state}.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "A job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (1), which stores it through the engine and answers the job, its log stored. 413 past the engine's cap, 403 another dispatch's job.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. githost's runner sends a part about every second while the job runs.",
+      "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/running/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. githost's runner sends a part about every second while the job runs.",
   },
   {
     aspect: "runner",
     method: "PUT",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/summary",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/summary",
+    accepts: [report],
     subrequests: 1,
     summary:
       "A job's step summary, markdown with its Content-Length (411 without; past 1 MiB 413, before any call), streamed on to RepoService (1), which notes it at the Repo (the job of its run's current attempt) and puts it to R2 (its own 2). 201.",
@@ -4500,35 +4464,35 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "GET",
-    path: "/api/runner/ci/dispatches/:id/runs/:runId/artifacts",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/runs/:runId/artifacts",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "download-artifact's list: the dispatch's own run's artifacts (403 for another run), per name the newest ready one of any attempt, newest first, from RepoService (1; its own 1). {artifacts: [{id, name, size, digest}]}.",
+      "download-artifact's list: the job's own run's artifacts (403 for another run), per name the newest ready one of any attempt, newest first, from RepoService (1; its own 1). {artifacts: [{id, name, size, digest}]}.",
   },
   {
     aspect: "runner",
     method: "GET",
-    path: "/api/runner/ci/dispatches/:id/artifacts/:artifactId/zip",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts/:artifactId/zip",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "download-artifact's ZIP of an artifact of the dispatch's own run (403 for another run's, 410 once expired), streamed from RepoService (1), which gets it from R2 in one call (its own 2), at most 4 GiB less a part.",
+      "download-artifact's ZIP of an artifact of the job's own run (403 for another run's, 410 once expired), streamed from RepoService (1), which gets it from R2 in one call (its own 2), at most 4 GiB less a part.",
   },
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "Start an artifact upload for the dispatch's job: {name, size, digest?, retentionDays?, overwrite?}, passed on to RepoService (1), which reserves it at the Repo with every check (name, size 1..4 GiB less a part, retention, the owner's storage plan 403, 500 a run 409, a name's clash 409) and starts R2's multipart upload (its own 3). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
+      "Start an artifact upload for the job: {name, size, digest?, retentionDays?, overwrite?}, passed on to RepoService (1), which reserves it at the Repo with every check (name, size 1..4 GiB less a part, retention, the owner's storage plan 403, 500 a run 409, a name's clash 409) and starts R2's multipart upload (its own 3). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
   },
   {
     aspect: "runner",
     method: "PUT",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/parts/:n",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts/:artifactId/parts/:n",
+    accepts: [report],
     subrequests: 1,
     summary:
       "One part of an artifact's upload (x-githost-upload-id; Content-Length, else 411; past 64 MiB 413, before any call), streamed on to RepoService (1), which checks the upload at the Repo and puts the part to R2 (its own 2). {partNumber, etag}.",
@@ -4536,8 +4500,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/complete",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts/:artifactId/complete",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Complete an artifact's upload: {uploadId, parts}, passed on to RepoService (1), which completes R2's upload and readies the artifact at the size R2 stored (its own 3; 400 for another size than declared). {id, size}.",
@@ -4545,8 +4509,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/abort",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts/:artifactId/abort",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Abandon an artifact's upload: {uploadId}, passed on to RepoService (1), which aborts R2's upload and fails the artifact (its own 3). 204.",
@@ -4554,8 +4518,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/lookup",
+    accepts: [report],
     subrequests: 1,
     summary:
       "The entry a job would restore ({keys, version}: the key, then each restore key as a prefix), passed on to RepoService's lookup (1).",
@@ -4563,8 +4527,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Reserve a cache entry ({key, version, size}), passed on to RepoService (1), which reserves it at the Repo against the plan, evicting oldest-first past the cap, and starts its multipart upload. 201 {cacheId, scope, uploadId, partSize}.",
@@ -4572,16 +4536,16 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "GET",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/:cacheId",
+    accepts: [report],
     subrequests: 1,
     summary: "A ready entry's bytes, streamed from RepoService (1).",
   },
   {
     aspect: "runner",
     method: "PUT",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/:cacheId/parts/:n",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Part n of an entry's upload (x-githost-upload-id, Content-Length at most 64 MiB), streamed on to RepoService (1). {partNumber, etag}.",
@@ -4589,8 +4553,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/:cacheId/complete",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Complete an entry's upload ({uploadId, parts}), passed on to RepoService (1).",
@@ -4598,8 +4562,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/:cacheId/abort",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Abandon an entry's upload ({uploadId}), passed on to RepoService (1). 204.",
@@ -4633,7 +4597,7 @@ const RUNNER_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: 2,
     summary:
-      "The engine's count of what one call of a container's agent to Claude used, read from Claude's answer, on its claim for that container alone: auth's POST /usage/claude at the agent (1), its spend (or the limiter, 1, for a claim that doesn't verify).",
+      "The engine's count of what one call of a container's agent to Claude used, read from Claude's answer, with the budget that let it go, on its claim for that container alone: auth's POST /usage/claude at the agent (1), its spend (or the limiter, 1, for a claim that doesn't verify).",
   },
   {
     aspect: "runner",

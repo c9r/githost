@@ -61,7 +61,7 @@ impl Node {
         match &self.v {
             N::Str(s) => Some(s.clone()),
             N::Int(i) => Some(i.to_string()),
-            N::Float(f) => Some(crate::workflow::expr::fmt_number(*f)),
+            N::Float(f) => Some(crate::expr::fmt_number(*f)),
             N::Bool(b) => Some(b.to_string()),
             _ => None,
         }
@@ -97,7 +97,7 @@ impl Node {
             N::Null => Value::Null,
             N::Bool(b) => Value::Bool(*b),
             N::Int(i) => Value::from(*i),
-            N::Float(f) => crate::workflow::expr::num(*f),
+            N::Float(f) => crate::expr::num(*f),
             N::Str(s) => Value::String(s.clone()),
             N::Seq(a) => Value::Array(a.iter().map(Node::to_json).collect()),
             N::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.text().unwrap_or_default(), v.to_json())).collect()),

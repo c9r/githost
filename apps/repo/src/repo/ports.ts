@@ -22,9 +22,11 @@ import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
 import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
-import { mintDispatchClaims, mintPacksGrant, mintRepoSeal } from "./mint.ts";
+import * as PlanClient from "@githost/engine/plan-client";
+import type * as JobsPort from "./jobs-port.ts";
+import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
+import type * as PlanPort from "./plan-port.ts";
 import type * as Repo from "./repo.ts";
-import type * as Runner from "./runner-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 
 /** git's pack of no objects: `PACK`, version 2, a count of 0, and the SHA-1 of those 12 bytes. */
@@ -125,6 +127,14 @@ function tenantPort(env: Env): Tenant.Port {
     async usage(tenantId) {
       const ref = { tenantId };
       return TenantClient.usage(await tenantAccess(env, ref, "usage"), ref);
+    },
+    async places(tenantId, body) {
+      const ref = { tenantId };
+      return TenantClient.askPlaces(
+        await tenantAccess(env, ref, "places"),
+        ref,
+        body,
+      );
     },
     async chargeCi(tenantId, body) {
       const ref = { tenantId };
@@ -557,62 +567,88 @@ function engineAnswer<T>(
   });
 }
 
-/**
- * The engine's Runner for a dispatch: `RunnerDomain.getByName(dispatchId)`, whose own name the
- * runner checks against the dispatch. 202 and 409 are taken; a runner's final refusal (FINAL, as
- * main's FINAL_STATUSES: the dispatch is wrong for it) ends it; anything else, thrown or answered,
- * is tried again later, its reason kept.
- */
-/** A runner's answers that mean never (main's FINAL_STATUSES): the dispatch itself is wrong for it. */
-const FINAL: ReadonlySet<number> = new Set([400, 404, 405, 413, 415, 422]);
+/** The runner's final refusal, and a job its object says is over: neither is ever asked again. */
+const REFUSED: ReadonlySet<number> = new Set([400, 404, 405, 409, 413, 422]);
 
-function runnerPort(env: Env): Runner.Port {
+/** One CI job's object in the engine, `<repoId>-<jobId>`, called under repo's `runner.job` claim. */
+function jobsPort(env: Env): JobsPort.Port {
+  const call = async (
+    repoId: number,
+    jobId: number,
+    path: "/job" | "/cancel" | "/stop",
+    body: unknown,
+  ): Promise<Response> => {
+    const seal = await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "runner.job", anonymous: true },
+      aud: ["engine"],
+      rid: crypto.randomUUID(),
+    });
+    return env.JobDomain.getByName(String(repoId) + "-" + String(jobId)).fetch(
+      "https://job" + path,
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + seal,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+  };
   return {
-    async dispatch(dispatch, repoId) {
+    async start(job) {
       try {
-        const token = await mintDispatchClaims(env.SERVICE_KEYS, {
-          repoId,
-          dispatch: dispatch.dispatchId,
-        });
-        const seal = await mintRepoSeal(env.SERVICE_KEYS, {
-          sub: { kind: "service", purpose: "runner.dispatch", anonymous: true },
-          aud: ["engine"],
-          rid: crypto.randomUUID(),
-        });
-        const res = await env.RunnerDomain.getByName(dispatch.dispatchId).fetch(
-          "https://runner/dispatch",
-          {
-            method: "POST",
-            headers: {
-              authorization: "Bearer " + seal,
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({ dispatch, token }),
-          },
-        );
-        const text = await res.text();
-        if (res.status === 202 || res.status === 409) return { kind: "taken" };
-        if (FINAL.has(res.status))
-          return {
-            kind: "refused",
-            error:
-              "the runner answered " +
-              String(res.status) +
-              (text.trim() === "" ? "" : ": " + text.slice(0, 200).trim()),
-          };
+        const res = await call(Number(job.repoId), job.jobId, "/job", job);
+        if (res.status === 202) {
+          const { handed } = await res.json<{ handed: boolean }>();
+          return { kind: "taken", handed };
+        }
+        const { message } = await fromHttpErrorResponse(res);
         return {
-          kind: "retry",
-          error:
-            "runner: " + String(res.status) + " " + text.slice(0, 200).trim(),
+          kind: REFUSED.has(res.status) ? "refused" : "retry",
+          error: message,
         };
       } catch (error) {
         return {
           kind: "retry",
-          error:
-            "runner: " +
-            (error instanceof Error ? error.message : String(error)),
+          error: error instanceof Error ? error.message : String(error),
         };
       }
+    },
+    async cancel(repoId, jobId) {
+      try {
+        const res = await call(repoId, jobId, "/cancel", {});
+        await res.body?.cancel();
+      } catch (error) {
+        console.error(
+          `ci: cancelling ${String(repoId)}-${String(jobId)}: ${String(error)}`,
+        );
+      }
+    },
+    async stop(repoId, jobId) {
+      const res = await call(repoId, jobId, "/stop", {});
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+    },
+  };
+}
+
+/** The engine's planner (EngineService /plan), under repo's `ci.plan` claim. */
+function planPort(env: Env): PlanPort.Port {
+  const access = async (): Promise<PlanClient.Access> => ({
+    EngineService: env.EngineService,
+    seal: await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "ci.plan", anonymous: true },
+      aud: ["engine"],
+      rid: crypto.randomUUID(),
+    }),
+  });
+  return {
+    async start(input) {
+      return PlanClient.start(await access(), input);
+    },
+    async step(input) {
+      return PlanClient.step(await access(), input);
     },
   };
 }
@@ -863,7 +899,8 @@ function portsFromEnv(env: Env, exports?: unknown): Repo.Ports {
     webhooks: WebhooksPort.portFromEnv(env),
     forks: forksPort(env),
     tenant: tenantPort(env),
-    runner: runnerPort(env),
+    planner: planPort(env),
+    jobs: jobsPort(env),
     directory: directoryPort(env),
     engine: enginePort(env),
     inbox: inboxPort(env),

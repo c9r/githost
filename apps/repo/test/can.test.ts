@@ -40,7 +40,8 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -195,7 +196,8 @@ async function decideCounted(
         crossRefs: NO_CROSS_REFS,
         webhooks: NO_WEBHOOKS,
         forks: unusedForks,
-        runner: NO_RUNNER,
+        jobs: NO_JOBS,
+        planner: NO_PLANNER,
         tenant: {
           role: async () => {
             calls.role++;
@@ -223,6 +225,7 @@ async function decideCounted(
           },
           reserve: async () => ({ ok: true, reservationId: "r" }),
           chargeCi: () => Promise.resolve(),
+          places: () => Promise.reject(new Error("no places here")),
           admitCi: () => Promise.resolve({ ok: true as const }),
           settle: async () => {},
           usage: () =>
@@ -1162,13 +1165,15 @@ describe("can: path grants", () => {
           crossRefs: NO_CROSS_REFS,
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
-          runner: NO_RUNNER,
+          jobs: NO_JOBS,
+          planner: NO_PLANNER,
           tenant: {
             role: async () => answer,
             roles: () => Promise.reject(new Error("no roles batch here")),
             grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: async () => ({ ok: true, reservationId: "r" }),
             chargeCi: () => Promise.resolve(),
+            places: () => Promise.reject(new Error("no places here")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: async () => {},
             usage: () =>

@@ -12,34 +12,28 @@ import {
 } from "@githost/lib/domain-fetch-stream";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as Ci from "./ci.ts";
+import { jobBase } from "./ci-path.ts";
 
-/** RepoService, and the dispatch's claims passed on as the runner presented them. */
+/** RepoService, and the running job's claims passed on as they came. */
 interface CiServiceAccess {
   readonly RepoService: DomainStreamStub;
   readonly token: string;
 }
 
 /**
- * `POST /ci/:repoId/dispatches/:id/jobs/:jobId/log`: a job's log, `bytes` long, uploaded whole.
+ * `POST /ci/:repoId/running/:jobId/log`: a job's log, `bytes` long, uploaded whole.
  * One subrequest (RepoService makes 3). The job, its log stored and sized by the engine's answer.
- * 411 no length, 413 past the cap, 403 another dispatch's job, 404 no such job.
+ * 411 no length, 413 past the cap, 403 another job's or one that isn't running.
  */
 async function uploadJobLog(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   log: { readonly bytes: number; readonly body: ReadableStream<Uint8Array> },
 ): Promise<Ci.CheckVal> {
   const response = await fetchDomainStream(
     access.RepoService,
-    "https://repo/ci/" +
-      String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
-      "/log",
+    "https://repo/ci/" + String(repoId) + jobBase(jobId) + "/log",
     {
       method: "POST",
       headers: {
@@ -56,12 +50,11 @@ async function uploadJobLog(
 
 /**
  * RepoService's live part upload: part `seq` of a running job's log, `bytes` long (at most a MiB),
- * on the dispatch's claims. The Repo counts it and grants its key; the engine stores it.
+ * on the job's claims. The Repo counts it and grants its key; the engine stores it.
  */
 async function uploadLogPart(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   seq: number,
   log: { readonly bytes: number; readonly body: ReadableStream<Uint8Array> },
@@ -70,10 +63,7 @@ async function uploadLogPart(
     access.RepoService,
     "https://repo/ci/" +
       String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
+      jobBase(jobId) +
       "/log/parts/" +
       String(seq),
     {
@@ -91,14 +81,13 @@ async function uploadLogPart(
 }
 
 /**
- * `…/ci/:repoId/dispatches/:id/jobs/:jobId/caches/<rest>`: the runner's dependency-cache call,
+ * `…/ci/:repoId/running/:jobId/caches/<rest>`: the runner's dependency-cache call,
  * passed on to RepoService as it came (method, body, its length and type, the upload id), and its
  * answer passed back, streamed. One subrequest (RepoService makes at most 3).
  */
 async function forwardCache(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   rest: readonly string[],
   request: {
@@ -121,10 +110,7 @@ async function forwardCache(
     access.RepoService,
     "https://repo/ci/" +
       String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
+      jobBase(jobId) +
       "/caches" +
       rest.map((r) => "/" + encodeURIComponent(r)).join(""),
     {
@@ -279,13 +265,12 @@ async function downloadArtifact(
 
 /**
  * The runner's artifact upload calls, passed on to RepoService as they came:
- * `…/dispatches/:id/jobs/:jobId/artifacts` and below it `/:artifactId/parts/:n`, `/complete` and
+ * `…/running/:jobId/artifacts` and below it `/:artifactId/parts/:n`, `/complete` and
  * `/abort`. `rest` is the path after `/artifacts`. One subrequest (RepoService makes at most 3).
  */
 async function artifactUploadCall(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   rest: string,
   init: {
@@ -296,14 +281,7 @@ async function artifactUploadCall(
 ): Promise<WorkersResponse> {
   const response = await fetchDomainStream(
     access.RepoService,
-    "https://repo/ci/" +
-      String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
-      "/artifacts" +
-      rest,
+    "https://repo/ci/" + String(repoId) + jobBase(jobId) + "/artifacts" + rest,
     {
       method: init.method,
       headers: { ...formatAuthorization(access.token), ...init.headers },
@@ -315,13 +293,12 @@ async function artifactUploadCall(
 }
 
 /**
- * `PUT /ci/:repoId/dispatches/:id/jobs/:jobId/summary`: a job's step summary, `bytes` long (at most
+ * `PUT /ci/:repoId/running/:jobId/summary`: a job's step summary, `bytes` long (at most
  * 1 MiB). One subrequest (RepoService makes 2).
  */
 async function uploadSummary(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   summary: {
     readonly bytes: number;
@@ -330,13 +307,7 @@ async function uploadSummary(
 ): Promise<void> {
   const response = await fetchDomainStream(
     access.RepoService,
-    "https://repo/ci/" +
-      String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
-      "/summary",
+    "https://repo/ci/" + String(repoId) + jobBase(jobId) + "/summary",
     {
       method: "PUT",
       headers: {
@@ -352,23 +323,19 @@ async function uploadSummary(
 }
 
 /**
- * The runner's artifact reads for download-artifact, on its dispatch's claims, passed on to
+ * The runner's artifact reads for download-artifact, on the job's claims, passed on to
  * RepoService: `rest` is `/runs/:runId/artifacts` (its run's list) or `/artifacts/:id/zip` (one
  * ZIP, streamed). One subrequest (RepoService makes at most 2).
  */
 async function runnerArtifactRead(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
+  jobId: number,
   rest: string,
 ): Promise<WorkersResponse> {
   const response = await fetchDomainStream(
     access.RepoService,
-    "https://repo/ci/" +
-      String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      rest,
+    "https://repo/ci/" + String(repoId) + jobBase(jobId) + rest,
     { method: "GET", headers: formatAuthorization(access.token) },
   );
   if (!response.ok) throw await fromHttpErrorResponse(response);
