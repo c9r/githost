@@ -2,7 +2,7 @@
 // --disable-auto) / close.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { STEP_STALL_MS } from "../../apps/gateway/src/pulls/queue-stall.ts";
+import { STEP_STALL_MS } from "../../apps/repo/src/merge-queue/queue-stall.ts";
 import type { GhCtx } from "./types.ts";
 
 /** The fields of a pull request these checks read. */

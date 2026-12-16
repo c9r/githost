@@ -284,6 +284,82 @@ describe("overlap: notices", () => {
   });
 });
 
+describe("overlap: the work on a push's paths (a push hook's e.work, program #360)", () => {
+  it("a push to main hears the pull requests into it; another branch, not its own line of work; never the pusher's own", async () => {
+    await withCollab(async (access) => {
+      seedMain(access);
+      push(access, agent2, "base-work", B, changed("lib.ts", "b.ts"));
+      push(access, agent, "on-top", C, changed("lib.ts"));
+      const n = openPull(access, "on-top", C, "base-work", B);
+      push(access, person, "into-main", D, changed("lib.ts", "x.ts"));
+      const m = openPull(access, "into-main", D);
+      await foldAll(access);
+      const seen = (ref: string, by: By | null) =>
+        OverlapOps.workOn(
+          access.context,
+          ref,
+          ["lib.ts", "b.ts"],
+          by,
+          20,
+          T0 + 1,
+        )
+          .groups.map(
+            (g) => `${String(g.branch)} ${String(g.pull)} ${g.paths.join(",")}`,
+          )
+          .toSorted((a, b) => a.localeCompare(b));
+      // main: every piece of work on its paths, the pull requests into it included.
+      expect(seen(HEADS + "main", null)).toEqual([
+        "base-work null b.ts,lib.ts",
+        `into-main ${String(m)} lib.ts`,
+        `on-top ${String(n)} lib.ts`,
+      ]);
+      // base-work: on-top builds on it, so it's one line of work, not other work.
+      expect(seen(HEADS + "base-work", agent2)).toEqual([
+        `into-main ${String(m)} lib.ts`,
+      ]);
+      // AGENT pushing main: its own branch is left out.
+      expect(seen(HEADS + "main", agent)).toEqual([
+        "base-work null b.ts,lib.ts",
+        `into-main ${String(m)} lib.ts`,
+      ]);
+      // At most `refs`, and `more` says there was more.
+      const one = OverlapOps.workOn(
+        access.context,
+        HEADS + "main",
+        ["lib.ts"],
+        null,
+        1,
+        T0 + 1,
+      );
+      expect([one.groups.length, one.more]).toEqual([1, true]);
+      // What's left out isn't more: base-work's push hears one, and nothing past it.
+      const own = OverlapOps.workOn(
+        access.context,
+        HEADS + "base-work",
+        ["lib.ts"],
+        agent2,
+        1,
+        T0 + 1,
+      );
+      expect([own.groups.length, own.more]).toEqual([1, false]);
+      // A week on, a branch with no open pull request is no longer open work; pull requests still are.
+      const later = OverlapOps.workOn(
+        access.context,
+        HEADS + "main",
+        ["lib.ts", "b.ts"],
+        null,
+        20,
+        T0 + Overlap.OPEN_MS + 1,
+      );
+      expect(
+        later.groups
+          .map((g) => String(g.branch))
+          .toSorted((a, b) => a.localeCompare(b)),
+      ).toEqual(["into-main", "on-top"]);
+    });
+  });
+});
+
 describe("overlap: pull requests", () => {
   it("credits a branch to its pusher, not to who opened its pull request, when merge/compute measures it first", async () => {
     const calls: EngineCall[] = [];

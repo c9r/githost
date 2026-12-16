@@ -53,6 +53,20 @@ function isMade(sql: SqlStorage, oid: Repo.Oid): boolean {
   );
 }
 
+/** Which of `oids` were made here, in one statement. */
+function selectMade(sql: SqlStorage, oids: readonly Repo.Oid[]): Set<Repo.Oid> {
+  if (oids.length === 0) return new Set();
+  return new Set(
+    sql
+      .exec<{ oid: string }>(
+        "SELECT oid FROM made_objects WHERE oid IN (SELECT value FROM json_each(?))",
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => r.oid),
+  );
+}
+
 /** The newest made commits, at most `limit`: tips of this repository's history beside its refs. */
 function selectCommits(sql: SqlStorage, limit: number): Repo.Oid[] {
   return sql
@@ -149,6 +163,7 @@ export {
   forgetMade as forget,
   selectMadeAt,
   isMade,
+  selectMade,
   keepMade as keep,
   selectCommits,
   selectUnused,

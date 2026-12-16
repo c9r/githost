@@ -8,7 +8,7 @@ import { Miniflare } from "miniflare";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { makeKeys } from "../../../config/keys.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
-import { agentStart } from "../src/agent-start.ts";
+import { agentStart, imageOf } from "../src/agent-start.ts";
 import { builtWorker } from "./built-worker.ts";
 
 const keys = makeKeys();
@@ -85,6 +85,7 @@ void describe("ContainerDomain", () => {
       [good, { ...BODY, ownerId: "101" }, 400],
       [good, { ...BODY, size: "standard-9" }, 400],
       [good, { ...BODY, size: "basic" }, 400],
+      [good, { ...BODY, image: "safari" }, 400],
     ] as const) {
       const r = await boot(body, bearer);
       assert.equal(r.status, status, r.text);
@@ -142,6 +143,14 @@ void describe("ContainerDomain", () => {
         .instance,
       "standard-4",
     );
+  });
+
+  void it("starts the image asked, the standard one when the deploy hasn't the one asked", () => {
+    const both = { agent: "reg/agent@1", "agent-web": "reg/agent-web@1" };
+    assert.equal(imageOf(both, "standard"), "reg/agent@1");
+    assert.equal(imageOf(both, "web"), "reg/agent-web@1");
+    assert.equal(imageOf({ agent: "reg/agent@1" }, "web"), "reg/agent@1");
+    assert.equal(imageOf({}, "standard"), undefined);
   });
 
   void it("starts a container with no secret in its environment", () => {

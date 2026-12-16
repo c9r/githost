@@ -11,6 +11,7 @@ import {
 import { excessOf, excessOfToken, liesIn } from "@githost/lib/grant";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
@@ -20,6 +21,7 @@ import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
 import * as PlanOps from "../plan/plan-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as Account from "../account/account.ts";
 import {
   ACCEPTANCE_AGENTS,
@@ -151,6 +153,7 @@ function constructGrant(
 ): void {
   const { sql, entity } = context;
   AgentsSql.upsertGrant(sql, entity.accountId, { version: 0, grant });
+  auditGrant(context, undefined, grant);
   StreamOps.record(
     context,
     {
@@ -227,24 +230,48 @@ async function requireGrantReader(
   throw forbidden();
 }
 
-/** GET /grant: the agent's grant and its version. */
+/** GET /grant: the agent's grant and its version, and what it covers (coverOf). */
 async function getGrant(
   access: Account.ContextAccess,
-): Promise<Agents.GrantView> {
+): Promise<Agents.GrantAnswer> {
   const { context } = access;
   const { entity } = context;
   if (entity.type !== "Bot") throw notAnAgent();
   await requireGrantReader(access, entity.ownerId);
   const view = AgentsSql.selectGrant(context.sql, entity.accountId);
   if (view === undefined) throw notAnAgent();
-  return view;
+  return { ...view, covers: coverOf(context, view.grant) };
+}
+
+/**
+ * Whether this agent is an organization's: its chain ends in the person who made it (or the one who
+ * made the agent that did), and for an organization's agent that person isn't its owner.
+ */
+function isOrgAgent(context: Account.Context): boolean {
+  const { entity, sql } = context;
+  if (entity.type !== "Bot") return false;
+  const chain = AgentsSql.selectTree(sql, entity.accountId)?.chain ?? [];
+  return chain.at(-1) !== entity.ownerId;
+}
+
+/**
+ * What `grant`, this agent's own, covers wherever one grant is judged within another (making or
+ * steering an agent, narrowing what it made): the one meaning of no grant. For an organization's
+ * agent no grant covers what Repo gives it, ORG_NO_GRANT, never everything. For a person's agent it
+ * stays null: the person's role limits it, and every agent it makes, through the chain.
+ */
+function coverOf(
+  context: Account.Context,
+  grant: Agents.Grant | null,
+): Agents.Grant | null {
+  return grant === null && isOrgAgent(context) ? Agents.ORG_NO_GRANT : grant;
 }
 
 /** Another agent's grant as it stands, at its own Account (1). */
 async function grantAt(
   access: Account.ContextAccess,
   accountId: number,
-): Promise<Agents.GrantView> {
+): Promise<Agents.GrantAnswer> {
   const { env, entity } = access.context;
   const token = await signService({
     keys: env.SERVICE_KEYS,
@@ -293,13 +320,13 @@ async function requireStartsAgents(
   now: number,
 ): Promise<void> {
   const held = await grantAt(access, agent.id);
-  requireAgentsWrite(agent.login, held.grant, now);
+  requireAgentsWrite(agent.login, held.covers, now);
 }
 
 /** An agent's creator, and its grant as of this read when it's an agent: a person's bounds nothing. */
 interface CreatorGrant {
   readonly creatorId: number | undefined;
-  readonly held: Agents.GrantView | undefined;
+  readonly held: Agents.GrantAnswer | undefined;
 }
 
 /** The grant of the agent that made this one, at its own Account (1); no call when a person did. */
@@ -333,12 +360,12 @@ function requireWithinCreator(
     throw grantChanged(
       "The grant of the agent that made this one changed meanwhile: try again",
     );
-  if (held.grant !== null) {
+  if (held.covers !== null) {
     if (grant === null)
       throw invalid(
         "grant: required, since the agent that made this one has a grant",
       );
-    const excess = excessOf(held.grant, grant);
+    const excess = excessOf(held.covers, grant);
     if (excess.length > 0)
       throw new HttpError({
         status: 422,
@@ -502,11 +529,13 @@ async function writeGrant(
 ): Promise<Agents.GrantView> {
   const { context } = access;
   const { sql, entity } = context;
-  const view = context.storage.transactionSync(() => {
+  const view = AuditActs.byCaller(access, now, () => {
+    const was = AgentsSql.selectGrant(sql, entity.accountId)?.grant ?? null;
     const view = AgentsSql.upsertGrant(sql, entity.accountId, {
       version: version + 1,
       grant,
     });
+    auditGrant(context, was, view.grant);
     StreamOps.record(
       context,
       {
@@ -523,6 +552,27 @@ async function writeGrant(
   });
   await deliverGrantChange(access, "The grant is saved");
   return view;
+}
+
+/**
+ * A grant given or changed, in the agent's audit log under the act in force: the whole grant before
+ * and after (null: unrestricted). Nothing when it's the same.
+ */
+function auditGrant(
+  context: Account.Context,
+  before: Agents.Grant | null | undefined,
+  after: Agents.Grant | null,
+): void {
+  if (before !== undefined && JSON.stringify(before) === JSON.stringify(after))
+    return;
+  const agent = context.entity.accountId;
+  AuditSql.entry(context.sql, {
+    what: "grant",
+    who: { kind: "account", id: agent },
+    on: { kind: "agent", id: agent },
+    before: before === undefined ? null : { grant: before },
+    after: { grant: after },
+  });
 }
 
 /**
@@ -1832,6 +1882,8 @@ async function markListed(
 }
 
 export {
+  coverOf,
+  isOrgAgent,
   recordTokenAgent,
   replaceTokens,
   requireAgentsWrite,

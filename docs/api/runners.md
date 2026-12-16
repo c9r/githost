@@ -72,8 +72,10 @@ or the organization's.
   DevTools at `$GITHOST_BROWSER` (`ws://127.0.0.1:7700/chromium`; Playwright's `chromium.connectOverCDP`,
   Puppeteer, any version), and through Playwright's own server at `$GITHOST_PLAYWRIGHT`
   (`ws://127.0.0.1:7701/`; `chromium.connect`) for a client at `$GITHOST_PLAYWRIGHT_VERSION`, the
-  version the image carries, since Playwright's protocol changes between minor versions. WebKit is
-  missing.
+  version the image carries, since Playwright's protocol changes between minor versions. An agent
+  started with `"image": "web"` has WebKit too, Safari's engine, from the same server
+  (`webkit.connect`); its container starts more slowly, tens of seconds, so it's only for agents that
+  need it.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't. Nor do build
   output and installed dependencies (a folder tagged as a cache, like cargo's `target`, or
@@ -273,7 +275,7 @@ the session ends. The session's page shows it.
 | Request                                                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v3/users/<agent>/sessions`                                               | Its compact state (`state`, `since`, `session`) and its sessions, newest first. `pruned_before` is null until retention has let an ended session go (it keeps the newest 200); after that it's the start time of the newest session let go, so sessions started at or before it may be missing. The agent may read its own.                                                                                                |
-| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?, "size"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). `size`, in githost's own container: `standard-1` (the default) to `standard-4`, from its container's next start on, kept until a start asks for another. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, a `size` on a computer, or, with no `runner`, when its owner has neither a Claude key nor a machine. |
+| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?, "size"?, "image"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). `size`, in githost's own container: `standard-1` (the default) to `standard-4`, from its container's next start on, kept until a start asks for another. `image`, likewise: `standard` (the default) or `web`, which adds WebKit. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, a `size` or `image` on a computer, or, with no `runner`, when its owner has neither a Claude key nor a machine. |
 | `PATCH …/sessions/<id>` `{"goal", "message"?}`                                     | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`, with `goal_version` one more (0 at start). An asleep session is woken to it (`"waking": true` in the answer); a running one hears it as a `goal` notification in its own channel (docs/api/mcp.md), within about 5 seconds, unless the agent set the goal itself. → the session |
 | `POST …/sessions/<id>/renew` `{"goal"?, "message"?}`                               | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). Left out, `goal` carries over. `null` is refused (422): clear it with `PATCH` first. → 201 the new session.                                                                                                                                                                                                     |
 | `POST …/sessions/<id>/stop`                                                        | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. Stops go ahead of the runner's other jobs; a session it hasn't begun to start ends at once. Asking again asks the runner again.                                                                                                                                                                                                       |
@@ -635,7 +637,10 @@ or narrow its grant.
   is a pause: a stopped agent keeps its budget.
 - **Recorded.** `GET /api/v3/users/<agent>/budget` shows it, with a ledger row at each change
   (`set`, `spend`, `allot`, `release`, `fund`, `return`, `returned`) and the state after it, newest
-  first. The agent's own `whoami`, over MCP, shows it too.
+  first. Each session's spends since the last change that wasn't a spend are one `spend` row, moved
+  to the top at its latest report: a working session reports every few seconds, several can spend
+  from one budget at once, and a fund, a return or a lowering stays in sight. The
+  agent's own `whoami`, over MCP, shows it too.
 
 ```json
 {"budget_usd": 0.08, "spent_usd": 0.04, "allotted_usd": 0, "headroom_usd": 0.04,

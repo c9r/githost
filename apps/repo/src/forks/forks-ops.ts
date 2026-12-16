@@ -401,10 +401,8 @@ function writeRefs(
 }
 
 /** The fork's refs as written by whoever forked: recorded on each ref_log row. */
-const forkWrite = (by: Repo.Actor | null): Refs.Write => ({
-  // Its parent's refs: readable there, and a fork has its parent's visibility.
-  by,
-  kind: by?.ownerId === null || by === null ? "user" : "agent",
+const forkWrite = (act: Acts.Def): Refs.Write => ({
+  act,
   reason: "fork",
   session: null,
 });

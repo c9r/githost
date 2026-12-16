@@ -19,12 +19,13 @@ import {
   packKey,
   packOfIndex,
   readEntries,
+  validReachKey,
   validRootsKey,
 } from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
-export { MAX_CONCAT };
+export { MAX_CONCAT, concatenated };
 /** Most keys one delete takes (R2's own limit for a batched delete). */
 export const MAX_DELETE = 1000;
 

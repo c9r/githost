@@ -66,6 +66,22 @@ export async function listPushHooks(
         limit: got.registering.limit,
         resets_at: iso(got.registering.resets),
       },
+      // Its schedule hooks: when each runs next, and how its last run went (its run's id in runs).
+      schedules: got.schedules.map((x) => ({
+        hook: x.hook,
+        every: x.every,
+        at: x.at,
+        next_run_at: iso(x.next),
+        last_run:
+          x.last === null
+            ? null
+            : {
+                id: x.last.run,
+                due_at: iso(x.last.due),
+                ran_at: iso(x.last.at),
+                outcome: x.last.outcome,
+              },
+      })),
       runs: runs.map((r) => ({
         id: r.seq,
         // A run no ref update set off has a cause instead.

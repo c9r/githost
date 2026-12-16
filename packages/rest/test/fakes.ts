@@ -1182,6 +1182,14 @@ function collabHandler(calls: CollabCall[]): Handler {
     if (url.pathname === "/" && method === "DELETE") return null;
     if (url.pathname === "/restore" && method === "POST") return repoFixture;
     if (url.pathname === "/purge" && method === "POST") return null;
+    // A commit through the API (auto_init's first one): what the Repo answers.
+    if (url.pathname === "/commits" && method === "POST")
+      return {
+        commit: "c".repeat(40),
+        tree: "e".repeat(40),
+        old: null,
+        blobs: {},
+      };
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };

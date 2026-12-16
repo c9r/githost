@@ -34,6 +34,7 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as CoverOps from "./cover-ops.ts";
 import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
@@ -222,7 +223,8 @@ function recordReport(
   const { sql } = context;
   return context.storage.transactionSync(() => {
     const job = PacksSql.selectJob(sql, jobId);
-    if (job === undefined) return undefined;
+    // A clone's cover runs beside the pack jobs, with a table of its own.
+    if (job === undefined) return CoverOps.recordReport(sql, jobId, report);
     if (job.kind !== report.kind)
       throw new HttpError({
         status: 422,
@@ -338,6 +340,11 @@ function swapRepack(
   const cut = mergedCut(live, inputs);
   // A merge drops no object, so it holds every stray tip its inputs did.
   const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
+  // Nor anything the reachable set in force judged unreachable: listed now, the output would vouch
+  // for it to a read by id. So it's one the set alone vouches for, and what it merged from packs
+  // listed since the set waits for the next scan, which is due now.
+  const judged = PacksSql.selectMergeJudged(sql, job.inputs);
+  if (judged.judged && judged.fresh) ReclaimOps.markReclaim(sql, now);
   for (const k of job.inputs) {
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, PacksSql.REPACKED, now);
@@ -359,6 +366,7 @@ function swapRepack(
         cut,
         merged: job.inputs,
         stray,
+        judged: judged.judged,
       },
       {
         kind: "counted",
@@ -513,6 +521,7 @@ function parseResult(v: unknown): JobResult {
           reachable: count(value.reachable) ? value.reachable : 0,
           missing: count(value.missing) ? value.missing : 0,
           ...(value.split === true ? { split: true } : {}),
+          ...(typeof value.reach === "string" ? { reach: value.reach } : {}),
         },
       };
     case "index":
@@ -634,9 +643,21 @@ function parseResult(v: unknown): JobResult {
         },
       };
     }
+    case "cover":
+      if (
+        typeof value.key !== "string" ||
+        !count(value.objects) ||
+        !count(value.bytes)
+      )
+        return bad("a cover names its key, and counts its objects and bytes");
+      return {
+        ok: true,
+        kind: "cover",
+        value: { key: value.key, objects: value.objects, bytes: value.bytes },
+      };
     default:
       return bad(
-        "result.kind must be repack, scan, rewrite, index, check, reaches or removed",
+        "result.kind must be mirror, repack, scan, rewrite, index, check, reaches or cover",
       );
   }
 }

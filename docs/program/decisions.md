@@ -188,6 +188,17 @@ in one thread. A reply can ask them something apart from its report. Those quest
 above everything else on the page, and come first in the inbox, so they aren't lost among the replies
 that only report. A reply from someone told about work in another repository reaches them without
 its words, since it may be about work they can't read: the page shows it to them if they can.
+
+Under the list, **Tell someone else** is for work you know of that isn't on it, often in a repository
+the agent couldn't see (its reply says where it looked). Name the work (`#12`, `owner/name#12` or its
+address, or for work with neither, the login of whoever is doing it) and say in a sentence what in it
+rests on the answer. Its author hears the answer as it was given and then your sentence, marked as
+yours, exactly as when an agent passes it on with `tell_about_decision`, and is listed here with
+your name. Only work you can read can be named: a repository you can't read is refused exactly as one
+that isn't there. On work in another repository your sentence is also left as a comment, so everyone
+who reads that repository reads it. The answer's own words stay on this page, and the comment links
+here only when this repository is public; the form says so before you write. Anyone who can write to
+the repository, or who was told of the answer, can pass it on.
 Whoever could decide it can **Take it back**: the decision is open again, everyone who was told the
 answer is told that, and the file keeps a line under `## Feedback` that it was answered and taken back.
 

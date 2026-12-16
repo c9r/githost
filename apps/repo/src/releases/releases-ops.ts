@@ -14,7 +14,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import type * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
-import { grantWith } from "../code/code-ops.ts";
+import { reachOf } from "../objects/objects-own.ts";
 import * as RecordEvent from "../events/record.ts";
 import type * as Events from "../events/events.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
@@ -162,18 +162,10 @@ async function commitAt(
     ReleasesSql.branchAt(sql, target) !== undefined
   )
     return undefined;
-  const found = await context.ports.engine.code<readonly (object | null)[]>(
-    await grantWith(context, null, "code", []),
-    "commits",
-    { oids: [target] },
-  );
-  if (!found.ok)
-    throw new HttpError({
-      status: 503,
-      type: "unavailable",
-      message: found.message,
-    });
-  return found.value[0] == null ? undefined : target;
+  // A commit something here reaches, by the rule every write naming an id keeps (POST /git/refs):
+  // stored isn't enough, since a stored commit nothing reaches is one that was taken back.
+  const reach = await reachOf(context, null, target);
+  return reach?.kind === "commit" ? target : undefined;
 }
 
 /**
