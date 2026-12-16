@@ -414,7 +414,7 @@ const GIT: readonly Row[] = [
     system: "apps/repo/src/repo/can.ts:820",
     anchor: "if (ended && !endedByAdmin) checkEnded(f.subject, ref, params);",
     status: "different",
-    how: "[G-git-34] Different since ended-admin-1: an administrator here (not stopped) may also update, force or delete any ended ref, audited as a bypass skipping ended_work, its grant's and chain's ref limits holding; creating one for another stays refused, and everyone else is held as main held them.",
+    how: "[G-git-34] Different since ended-admin-1: an administrator here (not stopped) may also update, force or delete any ended ref, audited as a bypass skipping ended_work, its grant's and chain's ref limits holding; creating one for another stays refused. Since ended-people-1, a person or an app's connection is held too: no write under ended/ at all, unless an administrator here updates or deletes it (main let any writer person move one).",
     owner: "plat-actors",
   },
   {
