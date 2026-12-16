@@ -88,6 +88,11 @@ interface CanAnswer {
   /** The caller's path limits, for the write's changed paths. */
   readonly paths: PathGate;
   /**
+   * can()'s check of `ref`, by the facts already read: the refusal thrown, or the pattern bypassed.
+   * For a route that learns its ref after can() (asked without one), or asks about several.
+   */
+  readonly on: (ref: string) => string | null;
+  /**
    * The caller could push here: the write role, and contents:write on its token, job token and
    * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
    */
@@ -1063,10 +1068,11 @@ async function canAs(
   }
   // Without a ref this is the coarse check (may the caller do it to some ref?); callers check each
   // ref they touch again.
-  const bypass =
-    rule.ref !== undefined && params.ref !== undefined
-      ? checkRef(access, f, role, rule, normalizePattern(params.ref), params)
-      : null;
+  const on = (ref: string, how: CanParams = {}): string | null =>
+    rule.ref === undefined
+      ? null
+      : checkRef(access, f, role, rule, normalizePattern(ref), how);
+  const bypass = params.ref === undefined ? null : on(params.ref, params);
   const defaultRef = `refs/heads/${repo.defaultBranch}`;
   const push = ACTIONS["contents:write"];
   const holds = (asked: ActionRule): boolean =>
@@ -1091,6 +1097,7 @@ async function canAs(
     pushes,
     withheld,
     act: actOf(access, f, role),
+    on: (ref) => on(ref),
     refs: refScopes(f, false),
     paths: pathGate(
       pathScopes(f),

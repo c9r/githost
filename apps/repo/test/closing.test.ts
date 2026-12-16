@@ -17,7 +17,9 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import type * as Refs from "../src/refs/refs.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
@@ -266,6 +268,68 @@ describe("closes #n", () => {
       { actor_id: PERSON, old: A, new: D },
     ]);
     expect(out.steps).toBe(3);
+  });
+
+  it("closes nothing by the words of an issue or a comment githost wrote, alone or between two pushes", async () => {
+    const calls: LogParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const aimed = issue(plain, "Aimed at");
+      const fixed = issue(plain, "Fixed");
+      const access = withLog(
+        plain,
+        chain([
+          commitOf(D, "Fixes #" + String(fixed)),
+          commitOf(C, "Open Fixes #" + String(aimed)),
+          commitOf(B, "Work"),
+          commitOf(A, "Start"),
+        ]),
+        calls,
+      );
+      const opened = (old: string, oid: string): void => {
+        const write: Refs.Write = {
+          act: actOf(OTHER),
+          reason: "push",
+          session: null,
+          as: "issue",
+        };
+        access.context.storage.transactionSync(() => {
+          RefsOps.apply(
+            access,
+            [{ name: "refs/heads/main", old, new: oid }],
+            write,
+            T0,
+            true,
+          );
+          ProvenanceSql.recordCommits(access.context.sql, [oid], write, 1, T0);
+        });
+      };
+      const states = () =>
+        [aimed, fixed].map(
+          (n) => IssuesSql.selectRow(access.context.sql, n)?.state,
+        );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, B);
+      await drain(access);
+      opened(B, C);
+      const armed = queued(access).filter(
+        (m) => m.type === "issues/closes",
+      ).length;
+      await drain(access);
+      const alone = states();
+      // Back to before both, then all three with nothing read between: one range over the issue's commit.
+      move(access, PERSON, "refs/heads/main", C, A);
+      await drain(access);
+      calls.length = 0;
+      move(access, PERSON, "refs/heads/main", A, B);
+      opened(B, C);
+      move(access, PERSON, "refs/heads/main", C, D);
+      await drain(access);
+      return { armed, alone, after: states() };
+    });
+    expect(out.armed).toBe(0);
+    expect(out.alone).toEqual(["open", "open"]);
+    expect(calls).toEqual([{ start: [D], hide: [A], limit: 100 }]);
+    expect(out.after).toEqual(["open", "closed"]);
   });
 
   it("pages a long push a hundred commits at a time", async () => {
