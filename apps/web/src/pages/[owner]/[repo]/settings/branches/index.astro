@@ -17,7 +17,7 @@ const repo = found.detail;
 const name = repo.name;
 // The default branch's short name, as the Repo object holds it.
 const defaultBranch = found.view.empty ? null : found.view.repo.defaultBranch;
-if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+if (!viewerCan(repo, "rules:admin")) return Astro.rewrite("/404");
 // "Add a rule": a pattern opens its page, a new rule until it's saved.
 if (Astro.request.method === "POST") {
   const pattern = String((await Astro.request.formData()).get("pattern") ?? "").trim().replace(/^refs\/heads\//, "");

@@ -37,6 +37,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as BootActor from "./boot/boot-actor.ts";
+import * as Minutes from "./boot/minutes.ts";
 import * as CutOps from "./boot/cut-ops.ts";
 import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
@@ -280,10 +281,30 @@ class RunnerQueueDomain extends DurableObject<Env> {
           SessionsOps.reconcile(context, report, now),
         );
         if (out.moved.length > 0) this.ready(context);
+        if (context.entity.kind === "container")
+          await BootActor.renewPlace(context, now);
         return json(out.answer);
       }
+      case "POST /ran": {
+        const ran = Parse.parseRan(
+          Reflect.get(await readObject(request), "ran"),
+        );
+        if (context.entity.agentId !== null)
+          await context.ports.chargeMinutes(
+            context.entity.ownerId,
+            Minutes.minutesCharge(context.entity.runnerId, ran, false),
+          );
+        return noContent();
+      }
       case "POST /ended": {
-        const { cut } = Parse.parseEnded(await readObject(request));
+        const { cut, ran } = Parse.parseEnded(await readObject(request));
+        // Its minutes first: a charge that fails answers an error, and the engine tells it again,
+        // charged once by its key, before anything here moves.
+        if (ran !== undefined && context.entity.agentId !== null)
+          await context.ports.chargeMinutes(
+            context.entity.ownerId,
+            Minutes.minutesCharge(context.entity.runnerId, ran, true),
+          );
         const moved = storage.transactionSync(() => [
           // Before the reconcile, which would put them to sleep as if they'd finished.
           ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
@@ -299,6 +320,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
           ).moved,
         ]);
         if (moved.length > 0) this.ready(context);
+        if (context.entity.kind === "container")
+          await BootActor.givePlaceBack(context);
         return noContent();
       }
       default:

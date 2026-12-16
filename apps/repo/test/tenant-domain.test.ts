@@ -5243,6 +5243,100 @@ describe("the feed and reviews, as a reader sees them", () => {
     }
   });
 
+  it("tells an agent its last status and what it did since, wherever it acted, for the plugin", async () => {
+    const home = tenantName("person");
+    const agent: Caller = {
+      kind: "service",
+      iss: "mcp",
+      purpose: "status",
+      for: null,
+      on: "agent",
+    };
+    const now = Date.now();
+    const said = await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        const s = StatusSql.insert(state.storage.sql, {
+          text: "Moving the carriers",
+          issue: null,
+          assuming: [],
+          at: now - 10 * 60_000,
+          agentId: A.agent,
+          creatorId: A.person,
+          session: null,
+        });
+        DirectorySql.setSaid(state.storage.sql, A.agent, s.id);
+        return s.id;
+      },
+    );
+    const event = (
+      seq: number,
+      minutesAgo: number,
+      kind: string,
+      more: Partial<Ingest.StreamEvent & { type: "feed/event" }>,
+    ): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq,
+      at: now - minutesAgo * 60_000,
+      repoId: REPOS.personRepo,
+      actorId: A.agent,
+      actorHome: A.person,
+      kind,
+      payload: {},
+      involved: [],
+      subject: null,
+      title: null,
+      ...more,
+    });
+    await deliver(home, { kind: "repo", id: REPOS.personRepo }, [
+      // Before it said so: not since.
+      event(2, 20, "issues.comment_created", {}),
+      event(3, 5, "refs.pushed", {
+        payload: {
+          ref: "refs/heads/carriers",
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+        },
+        subject: { kind: "ref", id: "refs/heads/carriers" },
+      }),
+      event(4, 2, "issues.opened", {
+        subject: { kind: "issue", id: "9" },
+        title: "Carriers drop on retry",
+      }),
+    ]);
+    const since = await ok(home, "GET", "/statuses/since", agent);
+    expect(since).toMatchObject({
+      own: { id: said, text: "Moving the carriers" },
+      acted: [
+        {
+          kind: "issues.opened",
+          repoId: REPOS.personRepo,
+          subject: { kind: "issue", id: "9" },
+          title: "Carriers drop on retry",
+          head: null,
+        },
+        {
+          kind: "refs.pushed",
+          subject: { kind: "ref", id: "refs/heads/carriers" },
+          head: "a".repeat(40),
+        },
+      ],
+      more: false,
+    });
+    // Only the agent itself, through mcp.
+    for (const on of ["person", "orgAgent"] as const) {
+      const other = await call(home, "GET", "/statuses/since", {
+        ...agent,
+        on,
+      });
+      expect(other.status).toBe(404);
+      await other.text();
+    }
+    const bare = await call(home, "GET", "/statuses/since", as("agent"));
+    expect(bare.status).toBeGreaterThanOrEqual(400);
+    await bare.text();
+  });
+
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {
     const home = tenantName("person");
     await deliver(home, { kind: "account", id: A.agent }, [
@@ -5313,7 +5407,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       },
     ]);
     expect(await listed()).toEqual([1, 1]);
-    const grant = { refs: null, paths: null, expiresAt: null };
+    const grant = {
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    };
     // As auth tells it: nothing allowed while revoked, and its own grant again on a restore.
     await tell(4, { ...grant, scopes: {}, repos: [] });
     expect(await listed()).toEqual([0, 0]);
@@ -8798,6 +8897,7 @@ describe("a person's agent in their organization, on its own seal", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       }),
     ]);
     expect([
@@ -8840,13 +8940,15 @@ describe("a person's agent in their organization, on its own seal", () => {
 describe("roles given on agents: write", () => {
   beforeEach(buildWorld);
 
-  const LIMITS: Reach.AgentGrant = {
+  /** The token's limits: a grant's, but for makesRepos, which a token's are not given. */
+  const TOKEN_LIMITS: Omit<Reach.AgentGrant, "makesRepos"> = {
     scopes: { contents: "write", metadata: "read" },
     repos: [REPOS.orgRepo],
     refs: null,
     paths: null,
     expiresAt: null,
   };
+  const LIMITS: Reach.AgentGrant = { ...TOKEN_LIMITS, makesRepos: false };
 
   /** The person's token that manages org's agents, changed as the test needs. */
   async function managing(
@@ -8858,7 +8960,7 @@ describe("roles given on agents: write", () => {
       key: TEST_KEYS.authPrivate,
       sub: {
         ...principal(who),
-        token: { id: "t-enroll", ...LIMITS, agentsOrg: A.org, ...change },
+        token: { id: "t-enroll", ...TOKEN_LIMITS, agentsOrg: A.org, ...change },
         credential: { kind: "token", id: "t-enroll", expiresAt: null },
       },
     });

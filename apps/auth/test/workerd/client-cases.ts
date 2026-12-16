@@ -628,6 +628,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.list,
     call: (sent) => CALLS["GET /agents"](AgentsF.list, sent),
   },
+  tree: {
+    f: AgentsF.tree,
+    call: (sent) => CALLS["GET /agents"](AgentsF.tree, sent),
+  },
   retire: {
     f: AgentsF.retire,
     call: (sent) => CALLS["POST /retire"](AgentsF.retire, sent),
@@ -874,6 +878,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   belowAsk: {
     f: SessionF.belowAsk,
     call: (sent) => CALLS["POST /budget/below/ask"](SessionF.belowAsk, sent),
+  },
+  setBudget: {
+    f: SessionF.setBudget,
+    call: (sent) => CALLS["PUT /budget"](SessionF.setBudget, sent),
   },
   above: {
     f: SessionF.above,

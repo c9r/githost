@@ -74,7 +74,13 @@ type InboundSessionState = (typeof SESSION_STATES)[number];
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
 interface InboundKeptWork {
+  /** The repository's folder, relative to the agent's. */
   readonly repo: string;
+  /**
+   * The repository on githost the work went to, `owner/name`, where the runner said; absent from
+   * moves made before it was carried.
+   */
+  readonly repository?: string | null | undefined;
   readonly ref: string | null;
   readonly sha: string | null;
   /** Not kept: nothing to keep, skipped, or failed; null when kept. */
@@ -167,6 +173,7 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
   return (
     isRecord(v) &&
     typeof v["repo"] === "string" &&
+    (v["repository"] === undefined || isNullableString(v["repository"])) &&
     isNullableString(v["ref"]) &&
     isNullableString(v["sha"]) &&
     (v["result"] === null ||

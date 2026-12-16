@@ -45,12 +45,18 @@ async function runnerSecret(secret: string, door: string): Promise<string> {
  */
 const JOB_LIMIT_MS = (6 * 60 + 30) * 60_000;
 
-/** How a job's Container starts. `door`: whose door secret it takes. */
+/**
+ * How a job's Container starts. `door`: whose door secret it takes. `env`: what its saved keys need, the
+ * variables by which programs trust the key door (agent-keys.ts TRUST_ENV); none adds nothing.
+ */
 async function jobStart(of: {
   image: string | undefined;
   secret: string;
   door: string;
+  env?: Readonly<Record<string, string>>;
 }): Promise<ContainerStartupOptions> {
+  const trust = of.env ?? {};
+  const names = Object.keys(trust);
   return {
     ...(of.image !== undefined ? { image: of.image } : {}),
     instance: INSTANCE,
@@ -58,6 +64,15 @@ async function jobStart(of: {
       GITHOST_RUNNER_SECRET: await runnerSecret(of.secret, of.door),
       GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}`,
       GITHOST_RUNNER_NETWORK: "1",
+      ...(names.length === 0
+        ? {}
+        : {
+            ...trust,
+            // trust-intercept.sh adds the key door's certificate as the Container starts.
+            GITHOST_INTERCEPT: "1",
+            // The runner passes these on to each step (crates/runner job.rs passed_env).
+            GITHOST_PASS_ENV: names.join(" "),
+          }),
     },
   };
 }

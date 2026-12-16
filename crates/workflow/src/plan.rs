@@ -313,7 +313,15 @@ fn run(wf: &Workflow, e: &Event, commit: &Value) -> Result<Run, String> {
     if jobs.len() > MAX_JOBS {
         return Err(format!("{} makes {} jobs; a run has at most {MAX_JOBS}", wf.path, jobs.len()));
     }
-    Ok(Run { path: wf.path.clone(), name: wf.display_name(), error: None, title: subject(commit), concurrency, github, inputs, jobs })
+    let title = title(wf, &scope).or_else(|| subject(commit));
+    Ok(Run { path: wf.path.clone(), name: wf.display_name(), error: None, title, concurrency, github, inputs, jobs })
+}
+
+/// The run's `run-name`, as GitHub evaluates it: with `github`, `inputs` and `vars`. One that fails
+/// or comes out empty leaves the run its usual title, as on GitHub.
+fn title(wf: &Workflow, scope: &Scope) -> Option<String> {
+    let n = wf.run_name.as_ref()?;
+    expr::eval_string(n, scope).ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
 }
 
 fn base_scope(github: &Value, inputs: &Value, vars: &Map<String, Value>) -> Scope {
@@ -669,7 +677,14 @@ fn named(e: &Expr, scope: &Scope, names: &mut BTreeSet<String>) -> bool {
             let a = named(a, scope, names);
             named(b, scope, names) && a
         }
-        Expr::Call(_, args) => args.iter().fold(true, |ok, a| named(a, scope, names) && ok),
+        // Every argument, not only up to the first unnamed one: each adds what it names.
+        Expr::Call(_, args) => {
+            let mut ok = true;
+            for a in args {
+                ok &= named(a, scope, names);
+            }
+            ok
+        }
     }
 }
 

@@ -4,17 +4,28 @@
 // on its pattern (main's pulls/protection.ts rulesetJson): its id a stable hash of the pattern, so
 // it survives edits and a pattern protected again is the same ruleset.
 //
-// Every function: the directory's repoByName (1) and one Repo call (1). The Repo decides who reads
-// (contents:read) and, for one ruleset, whether its bypass_actors show (settings:write).
+// Every read: the directory's repoByName (1) and one Repo call (1). The Repo decides who reads
+// (contents:read) and, for one ruleset, whether its bypass_actors show (rules:admin).
+//
+// Writes (docs/api/repositories.md "Rulesets"): a ruleset is written as the rule of its one
+// pattern, the same rule the branch rule page and classic protection edit, so the Repo decides who
+// may (rules:admin) and writes its audit entry. Creating one on a pattern that's protected
+// already adds its rules to that pattern's: rulesets on one pattern are one ruleset here.
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import { mostSpecific } from "@githost/repo/patterns";
 import type * as Protection from "@githost/repo/protection";
-import { readRules } from "@githost/repo/protection-client";
+import {
+  deleteRule,
+  putRule,
+  readRules,
+} from "@githost/repo/protection-client";
 import type * as Refs from "@githost/repo/refs";
 import { getBranch as branchOf, listBranches } from "@githost/repo/refs-client";
+import { flag, invalid, oneOf, record, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { notFound } from "./names.ts";
+import { checksOf, queueOf } from "./protection.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -23,6 +34,11 @@ export const BOUNDS = {
   branchRules: 2,
   listRulesets: 2,
   getRuleset: 2,
+  /** The rules (1), the repository for ~DEFAULT_BRANCH (1), the write (1). */
+  createRuleset: 4,
+  /** The rules (1), the repository for ~DEFAULT_BRANCH (1), the old pattern's removal (1), the write (1). */
+  updateRuleset: 5,
+  deleteRuleset: 3,
 };
 
 /** GitHub Actions' app id: a required check from githost's runner. */
@@ -283,4 +299,337 @@ export async function getRuleset(
   const v = rules.find((r) => rulesetId(r.pattern) === id);
   if (v === undefined) throw notFound();
   return rulesetShape(deps, d, v, { whole: true, actors });
+}
+
+// ---- writes ----
+
+/** GitHub's actor types a ruleset's bypass_actors may name that mean "admins" here. */
+const ADMIN_ACTORS: ReadonlySet<string> = new Set([
+  "RepositoryRole",
+  "OrganizationAdmin",
+]);
+
+/** The rule types a ruleset may hold here; any other is refused, by name. */
+const RULE_TYPES: ReadonlySet<string> = new Set([
+  "update",
+  "deletion",
+  "non_fast_forward",
+  "required_linear_history",
+  "pull_request",
+  "required_status_checks",
+  "merge_queue",
+]);
+
+const objects = (b: Body, key: string): Body[] | undefined => {
+  const v = b[key];
+  if (v === undefined || v === null) return undefined;
+  if (
+    !Array.isArray(v) ||
+    v.some((x) => typeof x !== "object" || x === null || Array.isArray(x))
+  )
+    throw invalid(key + " must be a list of objects");
+  return v.map((x: object) => ({ ...x }));
+};
+
+/**
+ * `conditions.ref_name`'s one pattern, as Repo stores it. `~DEFAULT_BRANCH` is the default branch
+ * now (`defaultBranch`, asked only then); `~ALL` every branch or tag. Exclusions, and more than
+ * one pattern, aren't kept here: each is refused rather than answered with less than was asked.
+ */
+async function patternOf(
+  b: Body,
+  target: "branch" | "tag",
+  defaultBranch: () => Promise<string>,
+): Promise<string> {
+  const ref = record(record(b, "conditions") ?? {}, "ref_name");
+  if (ref === undefined)
+    throw invalid("conditions.ref_name.include is required");
+  const include = ref["include"];
+  const exclude = ref["exclude"];
+  if (Array.isArray(exclude) && exclude.length > 0)
+    throw invalid(
+      "conditions.ref_name.exclude isn't supported: a ruleset here covers one pattern, the most specific pattern wins",
+    );
+  if (
+    !Array.isArray(include) ||
+    include.length !== 1 ||
+    typeof include[0] !== "string" ||
+    include[0] === ""
+  )
+    throw invalid(
+      "conditions.ref_name.include takes one pattern here: create a ruleset for each",
+    );
+  const p: string = include[0];
+  const prefix = target === "tag" ? "refs/tags/" : "refs/heads/";
+  if (p === "~DEFAULT_BRANCH") {
+    if (target === "tag") throw invalid("~DEFAULT_BRANCH is a branch");
+    return prefix + (await defaultBranch());
+  }
+  if (p === "~ALL") return prefix + "**";
+  if (p.startsWith("refs/")) {
+    if (!p.startsWith(prefix))
+      throw invalid(
+        "conditions.ref_name.include: a " +
+          target +
+          " ruleset covers " +
+          prefix +
+          "*",
+      );
+    return p;
+  }
+  return prefix + p;
+}
+
+/** Who may bypass: admins (GitHub's repository admin role, or organization admins), or nobody. */
+function enforceAdminsOf(b: Body): boolean {
+  const actors = objects(b, "bypass_actors") ?? [];
+  for (const a of actors) {
+    const type = a["actor_type"];
+    if (typeof type !== "string" || !ADMIN_ACTORS.has(type))
+      throw invalid(
+        "bypass_actors: only admins (RepositoryRole 5, OrganizationAdmin) bypass a ruleset here; name people and teams in the pull_request rule's bypass_actors and bypass_teams",
+      );
+  }
+  return actors.length === 0;
+}
+
+/** A pull_request rule's parameters as Repo's reviews, and who may skip them. */
+function reviewsFrom(
+  p: Body,
+): Pick<
+  Protection.RuleWrite,
+  "reviews" | "conversationResolution" | "bypass" | "bypassTeams"
+> {
+  const n = p["required_approving_review_count"] ?? 0;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 10)
+    throw invalid(
+      "pull_request.required_approving_review_count must be 0 to 10",
+    );
+  const ids = p["bypass_actors"] ?? [];
+  if (
+    !Array.isArray(ids) ||
+    ids.some((x) => typeof x !== "number" || !Number.isSafeInteger(x))
+  )
+    throw invalid("pull_request.bypass_actors must be a list of account ids");
+  const teams = p["bypass_teams"] ?? [];
+  if (!Array.isArray(teams) || teams.some((x) => typeof x !== "string"))
+    throw invalid("pull_request.bypass_teams must be a list of team slugs");
+  return {
+    reviews: {
+      count: n,
+      dismissStale: flag(p, "dismiss_stale_reviews_on_push") ?? false,
+      lastPush: flag(p, "require_last_push_approval") ?? false,
+      codeOwners: flag(p, "require_code_owner_review") ?? false,
+    },
+    conversationResolution:
+      flag(p, "required_review_thread_resolution") ?? false,
+    bypass: ids.map(Number),
+    bypassTeams: teams.map(String),
+  };
+}
+
+/**
+ * `rules` onto `base`: each type named sets its part; with `whole`, a type not named is off (a
+ * ruleset's rules are the whole of it), otherwise it's left as `base` had it.
+ */
+function rulesOnto(
+  base: Protection.RuleWrite,
+  rules: readonly Body[],
+  whole: boolean,
+): Protection.RuleWrite {
+  const named = new Map<string, Body>();
+  for (const r of rules) {
+    const type = r["type"];
+    if (typeof type !== "string" || !RULE_TYPES.has(type))
+      throw invalid(
+        "rules: " +
+          (typeof type === "string" ? type : "a rule without a type") +
+          " isn't supported here; the rules are " +
+          [...RULE_TYPES].join(", "),
+      );
+    named.set(type, record(r, "parameters") ?? {});
+  }
+  const has = (t: string): boolean | undefined =>
+    named.has(t) ? true : whole ? false : undefined;
+  const pr = named.get("pull_request");
+  const checks = named.get("required_status_checks");
+  const queue = named.get("merge_queue");
+  const reviewsPart =
+    pr !== undefined
+      ? reviewsFrom(pr)
+      : whole
+        ? {
+            reviews: null,
+            conversationResolution: false,
+            bypass: [],
+            bypassTeams: [],
+          }
+        : {};
+  return {
+    ...base,
+    lock: has("update") ?? base.lock,
+    deletions:
+      has("deletion") === undefined ? base.deletions : has("deletion") !== true,
+    forcePushes:
+      has("non_fast_forward") === undefined
+        ? base.forcePushes
+        : has("non_fast_forward") !== true,
+    linearHistory: has("required_linear_history") ?? base.linearHistory,
+    ...reviewsPart,
+    checks:
+      checks !== undefined
+        ? checksOf({
+            required_status_checks: {
+              strict:
+                flag(checks, "strict_required_status_checks_policy") ?? false,
+              checks: checks["required_status_checks"] ?? [],
+            },
+          })
+        : whole
+          ? null
+          : base.checks,
+    mergeQueue:
+      queue !== undefined
+        ? queueOf({ merge_queue: queue })
+        : whole
+          ? null
+          : base.mergeQueue,
+  };
+}
+
+/** What a stored rule writes back as, unchanged. */
+const writeOf = (r: Protection.Rule): Protection.RuleWrite => ({
+  ...r,
+  bypassTeams: r.bypassTeams.map((t) => t.slug),
+});
+
+/** Nothing protected: what a rule is before any of a ruleset's rules apply. */
+const NOTHING: Protection.RuleWrite = {
+  reviews: null,
+  checks: null,
+  enforceAdmins: true,
+  linearHistory: false,
+  forcePushes: true,
+  deletions: true,
+  lock: false,
+  conversationResolution: false,
+  bypass: [],
+  bypassTeams: [],
+  mergeQueue: null,
+};
+
+/** `target` and `enforcement` as kept here: branch or tag rules, always active. */
+function targetOf(b: Body, now?: "branch" | "tag"): "branch" | "tag" {
+  const enforcement = text(b, "enforcement");
+  if (enforcement !== undefined && enforcement !== "active")
+    throw invalid(
+      "enforcement: only active is supported; delete the ruleset to stop it",
+    );
+  const t = oneOf(b, "target", ["branch", "tag", "push"] as const);
+  if (t === "push") throw invalid("target: push rulesets aren't supported");
+  return t ?? now ?? "branch";
+}
+
+/** The directory row, and the default branch when a pattern asks for it (one Repo call then). */
+function defaultOf(deps: Deps, d: DirectoryRepo): () => Promise<string> {
+  return async () => {
+    const view = await deps.repo.get({ repoId: d.id });
+    if (view.empty)
+      throw invalid("~DEFAULT_BRANCH: the repository has no branch yet");
+    return view.repo.defaultBranch;
+  };
+}
+
+/**
+ * `POST /repos/:owner/:repo/rulesets {name, target?, enforcement, bypass_actors?, conditions,
+ * rules}`: its pattern's rule. A pattern protected already keeps its rule, with this ruleset's
+ * rules added. 201 with the ruleset whole.
+ */
+export async function createRuleset(
+  deps: Deps,
+  owner: string,
+  name: string,
+  b: Body,
+) {
+  const d = await repoOf(deps, owner, name);
+  const target = targetOf(b);
+  const pattern = await patternOf(b, target, defaultOf(deps, d));
+  const rules = objects(b, "rules") ?? [];
+  const { rules: stored } = await readRules(deps.collab, d.id, false);
+  const was = stored.find((r) => r.pattern === pattern);
+  const base = was === undefined ? NOTHING : writeOf(was.rule);
+  const write = rulesOnto(
+    {
+      ...base,
+      enforceAdmins:
+        b["bypass_actors"] === undefined && was !== undefined
+          ? base.enforceAdmins
+          : enforceAdminsOf(b),
+    },
+    rules,
+    was === undefined,
+  );
+  const v = await putRule(deps.collab, d.id, pattern, write);
+  return rulesetShape(deps, d, v, { whole: true, actors: true });
+}
+
+/**
+ * `PUT /repos/:owner/:repo/rulesets/:id`: what's given replaces that part (`rules` all of them);
+ * new conditions move the rule to their pattern. 404 for an id no pattern has.
+ */
+export async function updateRuleset(
+  deps: Deps,
+  owner: string,
+  name: string,
+  id: number,
+  b: Body,
+) {
+  const d = await repoOf(deps, owner, name);
+  const { rules: stored } = await readRules(deps.collab, d.id, false);
+  const was = stored.find((r) => rulesetId(r.pattern) === id);
+  if (was === undefined) throw notFound();
+  const target = targetOf(
+    b,
+    was.pattern.startsWith("refs/tags/") ? "tag" : "branch",
+  );
+  const pattern =
+    b["conditions"] === undefined
+      ? was.pattern
+      : await patternOf(b, target, defaultOf(deps, d));
+  const base = writeOf(was.rule);
+  const rules = objects(b, "rules");
+  const write = rulesOnto(
+    {
+      ...base,
+      enforceAdmins:
+        b["bypass_actors"] === undefined
+          ? base.enforceAdmins
+          : enforceAdminsOf(b),
+    },
+    rules ?? [],
+    rules !== undefined,
+  );
+  if (pattern !== was.pattern) {
+    if (stored.some((r) => r.pattern === pattern))
+      throw invalid(
+        "conditions: " + pattern + " has a ruleset already: change that one",
+      );
+    await deleteRule(deps.collab, d.id, was.pattern);
+  }
+  const v = await putRule(deps.collab, d.id, pattern, write);
+  return rulesetShape(deps, d, v, { whole: true, actors: true });
+}
+
+/** `DELETE /repos/:owner/:repo/rulesets/:id`: its pattern unprotected. 404 for an id no pattern has. */
+export async function deleteRuleset(
+  deps: Deps,
+  owner: string,
+  name: string,
+  id: number,
+): Promise<void> {
+  const d = await repoOf(deps, owner, name);
+  const { rules } = await readRules(deps.collab, d.id, false);
+  const v = rules.find((r) => rulesetId(r.pattern) === id);
+  if (v === undefined) throw notFound();
+  await deleteRule(deps.collab, d.id, v.pattern);
 }

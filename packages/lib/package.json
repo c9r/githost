@@ -40,6 +40,8 @@
     "./view-query": "./src/view-query.ts",
     "./presign": "./src/presign.ts",
     "./pitr": "./src/pitr.ts",
+    "./record-page": "./src/record-page.ts",
+    "./assumption": "./src/assumption.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },

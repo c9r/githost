@@ -167,6 +167,18 @@ class KeysDomain extends DurableObject<Env> {
           Date.now(),
         );
         return noContent();
+      case "PUT /keys/:number(\\d+)/workflows": {
+        const body = KeysParse.parseWorkflows(await readObject(request));
+        return json(KeysOps.giveWorkflows(access, ref, body, Date.now()));
+      }
+      case "DELETE /keys/:number(\\d+)/workflows":
+        KeysOps.takeWorkflows(
+          access,
+          ref,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
+        return noContent();
       case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
         const body = KeysParse.parseGive(await readObject(request));
         return json(await KeysOps.give(access, ref, agentId, body, Date.now()));

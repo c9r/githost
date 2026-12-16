@@ -5,11 +5,13 @@
 // - The index holds active work only: branches here other than the default (the merge queue's
 //   groups aside) and refs/pull/<n>/head. A ref update (RefsOps.apply, inside its transaction)
 //   writes one pending row and arms overlap/fold: O(1), whatever it is. A deleted branch, a closed
-//   pull request and a stale branch are forgotten by the fold, a page at a time; a rewrite (a
-//   force-push, a reset) is measured again by it, against the default branch, so a dropped
-//   commit's paths leave.
-// - overlap/fold folds ≤ STEP_ROWS pushes: their paths join the ref's rows (≤ REF_PATHS), the ones
-//   set back to the default branch leave, and each other ref that now shares paths it didn't when
+//   pull request and a stale branch are forgotten by the fold, a page at a time; a branch's push is
+//   measured by it, merge base..tip against the default branch (one engine read), so its rows are
+//   what it changes: never what the default branch changed since it started or since it merged the
+//   default branch in, and never a dropped commit's.
+// - overlap/fold folds ≤ STEP_ROWS pushes: a measured one's paths replace the ref's rows; a pull
+//   ref's push, or a measure the engine can't answer, joins them (≤ REF_PATHS), the ones set back to
+//   the default branch leaving; and each other ref that now shares paths it didn't when
 //   last told is told of, once: the agents on both sides get a notice on the outbox (people see it
 //   on the pull request page). Two refs that are one line of work (one is the other's pull
 //   request's base) are never an overlap.
@@ -198,7 +200,7 @@ function queueForget(context: Context, ref: string, at: number): void {
 
 /**
  * A ref moved (RefsOps.apply, inside its transaction): one pending row, O(1). A deleted ref is
- * forgotten; a rewrite (not a known fast-forward) is measured again; a fast-forward's paths join.
+ * forgotten; a branch's push is measured; a pull ref's paths join.
  */
 function refMoved(
   access: Repo.ContextAccess,
@@ -218,9 +220,14 @@ function refMoved(
   }
   const changed = command.changed ?? null;
   const reverted = new Set(changed?.reverted ?? []);
-  const rewrite = command.old !== ZERO_OID && command.forced !== false;
+  // A branch's push is measured: merge base..tip against the default branch, as its pull request
+  // would be. The engine's paths compare the tip with the old tip and the default branch's tip as
+  // the push found it, so a branch started from an older commit, or one that merged the default
+  // branch while it kept moving, would hold what the default branch changed. A pull's own ref is
+  // measured by its merge/compute; its push joins.
+  const measure = command.name.startsWith(HEADS);
   queueFold(context, {
-    kind: rewrite ? "measure" : "push",
+    kind: measure ? "measure" : "push",
     ref: command.name,
     oid: command.new,
     paths:
@@ -575,7 +582,9 @@ function announce(
 type PathsAnswer = CodeActions["mergeability"]["answer"];
 
 /**
- * A rewrite's measure (one engine read): the branch's paths against the default branch now. In
+ * A branch push's measure (one engine read, none when its pull request measured that commit): the
+ * branch's paths against its open pull request's base, else the default branch, now (merge
+ * base..tip). In
  * its own transaction after: answered, the row replaces the ref's rows; refused, or failed
  * MAX_ATTEMPTS times, it folds as the push it was; failed, the step waits ENGINE_RETRY_MS.
  * Returns whether the step must wait.
@@ -586,10 +595,18 @@ async function measure(
   now: number,
 ): Promise<boolean> {
   const { sql } = context;
-  const ours =
-    RefsSql.select(sql, HEADS + context.entity.defaultBranch)?.oid ?? null;
+  // Against its open pull request's base when it has one (a stacked branch holds none of its
+  // parent's paths), as merge/compute measures it; else the default branch.
+  const pull = prOf(context, row.ref);
+  const base =
+    (pull === null ? undefined : PullsSql.selectRow(sql, pull)?.baseRef) ??
+    context.entity.defaultBranch;
+  const ours = RefsSql.select(sql, HEADS + base)?.oid ?? null;
   let answer: { paths: readonly string[] } | "refused" | null = null;
-  if (ours === null) answer = "refused";
+  // Its pull request's pass already measured this commit against its base: fold as the push,
+  // which keeps to those paths (foldRow), with no engine read.
+  if (ours === null || OverlapSql.selectMeasured(sql, row.ref) === row.oid)
+    answer = "refused";
   else
     try {
       const a = await context.ports.engine.code<PathsAnswer>(
@@ -660,7 +677,7 @@ function foldRow(
 
 /**
  * overlap/fold: ≤ STEP_ROWS pending rows in seq order, each in its own transaction, with at most
- * one engine read (a rewrite's measure, which waits after a failure). A forget with pages left
+ * one engine read (a measure, which waits after a failure). A forget with pages left
  * ends the step: rows after it wait for it, so its pages never delete what a later push wrote. A row that throws is dropped, logged,
  * so it can't hold up the rest. Then the next step queued while any wait, else the mark clears;
  * the stale sweep is armed by the index's oldest push. Returns whether more is left.

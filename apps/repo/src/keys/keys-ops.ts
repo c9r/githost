@@ -12,7 +12,12 @@ import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
-import { KNOWN_KEYS, keyShapeOf } from "@githost/lib/known-keys";
+import {
+  KNOWN_KEYS,
+  keyShapeOf,
+  knownKeyByValue,
+  type KnownKey,
+} from "@githost/lib/known-keys";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
@@ -45,12 +50,29 @@ const userView =
     lastUsedAt: lastSent.get(user.agentId) ?? null,
   });
 
+const workflowsView = (
+  row: KeysSql.WorkflowsRow | undefined,
+  lastUsedAt: number | undefined,
+): Keys.WorkflowsView | null =>
+  row === undefined
+    ? null
+    : {
+        givenBy: row.givenBy,
+        givenAt: row.givenAt,
+        until: row.until,
+        lastUsedAt: lastUsedAt ?? null,
+      };
+
 const viewOf = (
   context: Keys.Context,
   key: Keys.Val,
   users: readonly Keys.UserVal[],
 ): Keys.View => {
   const lastSent = KeysSql.selectLastSent(context.sql, key.number);
+  const workflows = workflowsView(
+    KeysSql.selectWorkflows(context.sql, key.number).get(key.number),
+    KeysSql.selectJobsLastSent(context.sql, key.number).get(key.number),
+  );
   return {
     id: idOf(context, key.number),
     number: key.number,
@@ -66,8 +88,33 @@ const viewOf = (
       KeysSql.selectKeysLastSent(context.sql, key.number).get(key.number) ??
       null,
     users: users.map(userView(lastSent)),
+    workflows,
+    taken: takenOf(context, key.number),
   };
 };
+
+/** The last use of key `number` that ended, as its audit log has it. */
+function takenOf(context: Keys.Context, number: number): Keys.TakenView | null {
+  const entry = AuditSql.lastEnded(
+    context.sql,
+    { kind: "key", id: idOf(context, number) },
+    "key-use",
+  );
+  if (entry?.who == null) return null;
+  const who: Keys.TakenView["who"] | null =
+    entry.who.kind === "workflows"
+      ? { kind: "workflows" }
+      : typeof entry.who.id === "number"
+        ? { kind: "agent", id: entry.who.id }
+        : null;
+  if (who === null) return null;
+  return {
+    who,
+    by: entry.by?.id ?? null,
+    at: entry.at,
+    why: entry.from?.why === "repository-transferred" ? entry.from.why : null,
+  };
+}
 
 /** Who the call is for: the person or agent Repo let manage keys, or the agent the engine names. */
 function actingFor(access: Keys.ContextAccess): number {
@@ -127,6 +174,8 @@ function settled(
       ]),
       () => {
         KeysSql.deleteUsers(sql);
+        // Given to the last owner's workflows, by its people.
+        KeysSql.deleteAllWorkflows(sql);
         // A job started under the last owner was given what that owner chose.
         KeysSql.deleteJobs(sql);
         // Asked of the last owner, by agents whoever has it now didn't choose.
@@ -263,6 +312,8 @@ function list(access: Keys.ContextAccess): Keys.Answer {
   const { context } = access;
   const users = KeysSql.selectFirstUsers(context.sql, Keys.LISTED_USERS);
   const lastSent = KeysSql.selectKeysLastSent(context.sql);
+  const workflows = KeysSql.selectWorkflows(context.sql);
+  const jobsSent = KeysSql.selectJobsLastSent(context.sql);
   return {
     canSave: canSeal(context.env.KEYS_PUBLIC_KEYS),
     keys: KeysSql.selectKeys(context.sql).map((key) => {
@@ -278,6 +329,10 @@ function list(access: Keys.ContextAccess): Keys.Answer {
         // The list says when the key was last used, not each agent: the key's own page does.
         users: first.map(userView(new Map())),
         userCount: first[0]?.count ?? 0,
+        workflows: workflowsView(
+          workflows.get(key.number),
+          jobsSent.get(key.number),
+        ),
       };
     }),
   };
@@ -337,9 +392,45 @@ async function save(
       savedBy: by,
       savedAt: now,
     });
+    if (body.workflows)
+      KeysSql.putWorkflows(sql, {
+        number,
+        givenBy: by,
+        givenAt: now,
+        until: null,
+      });
     return viewOf(context, key, []);
   });
 }
+
+/**
+ * The service an answer's value looks like the key of, when `where` goes nowhere that service is: an agent's ask
+ * can name one service and be answered with another's key, so the person sees it before the key leaves. Hosts
+ * are compared whole. Undefined when it looks like no known key, or goes where its service is.
+ */
+function looksElsewhere(
+  value: string,
+  where: KeyPlace.Place,
+): KnownKey | undefined {
+  const known = knownKeyByValue(value);
+  if (known === undefined) return undefined;
+  if (where.hosts.some((host) => known.where.hosts.includes(host)))
+    return undefined;
+  return known;
+}
+
+const looksRefused = (known: KnownKey, where: KeyPlace.Place): HttpError =>
+  refusal(
+    422,
+    "looks-elsewhere",
+    "This looks like a key for " +
+      known.service +
+      "; it would go to " +
+      where.hosts.join(", ") +
+      ", not " +
+      known.where.hosts.join(", ") +
+      ". Send it again with sure: true if that's what you mean",
+  );
 
 const changedMeanwhile = (): HttpError =>
   refusal(
@@ -543,6 +634,48 @@ async function give(
     });
     return viewOf(context, key, KeysSql.selectUsers(sql, ref));
   });
+}
+
+/**
+ * PUT /keys/:number/workflows: a trusted plan's CI job may use it, from its next start. Repo lets only someone
+ * who may give a key give this (requireChosen), as for an agent.
+ */
+function giveWorkflows(
+  access: Keys.ContextAccess,
+  ref: Keys.Ref,
+  body: Keys.WorkflowsBody,
+  now: number,
+): Keys.View {
+  const { context } = access;
+  const { sql } = context;
+  const givenBy = actingFor(access);
+  if (body.until !== null && body.until <= now)
+    throw invalid("until: a time still to come");
+  return write(access, body, now, () => {
+    const key = KeysSql.selectKey(sql, ref);
+    if (key === undefined) throw notFound();
+    KeysSql.putWorkflows(sql, {
+      number: ref.number,
+      givenBy,
+      givenAt: now,
+      until: body.until,
+    });
+    return viewOf(context, key, KeysSql.selectUsers(sql, ref));
+  });
+}
+
+/** DELETE /keys/:number/workflows: a running job's next request with it is refused, and no job starts with it. */
+function takeWorkflows(
+  access: Keys.ContextAccess,
+  ref: Keys.Ref,
+  body: Keys.Write,
+  now: number,
+): void {
+  const { context } = access;
+  if (
+    !write(access, body, now, () => KeysSql.deleteWorkflows(context.sql, ref))
+  )
+    throw notFound();
 }
 
 /** DELETE /keys/:number/users/:agentId: its next request with the key is refused. */
@@ -830,9 +963,10 @@ const heldOf = (context: Keys.Context, key: Keys.Val): Keys.Held => ({
 });
 
 /**
- * PUT /jobs/:jobId, as Repo's ci/pump starts a job of a trusted plan: the saved keys its workflow names,
- * less those a workflow secret of the same name already gives it, which win and are answered as
- * `shadowed`. Written whether or not any is named, so a repeat is the same. Not an entry in the audit log:
+ * PUT /jobs/:jobId, as Repo's ci/pump starts a job of a trusted plan: the saved keys a person gave to
+ * workflows that its workflow names (all of those for `names: null`), less those a workflow secret of the
+ * same name already gives it, which win and are answered as `shadowed`. A key given only to agents reaches no
+ * job. Written whether or not any is named, so a repeat is the same. Not an entry in the audit log:
  * it follows from who may push the workflow, which is recorded there, and the run records the job.
  */
 function startJob(
@@ -846,7 +980,15 @@ function startJob(
   const secrets = new Set(body.secrets);
   const named = (name: string): boolean =>
     body.names === null || body.names.includes(name);
-  const saved = KeysSql.selectKeys(sql).filter((key) => named(key.name));
+  // Only keys a person gave to workflows, still: a key given to one agent reaches no workflow.
+  const given = KeysSql.selectWorkflows(sql);
+  const live = (number: number): boolean => {
+    const row = given.get(number);
+    return row !== undefined && (row.until === null || row.until > now);
+  };
+  const saved = KeysSql.selectKeys(sql).filter(
+    (key) => live(key.number) && named(key.name),
+  );
   const keys = saved
     .filter((key) => !secrets.has(key.name))
     .slice(0, Keys.MAX_HELD);
@@ -1054,6 +1196,9 @@ async function answer(
       "where: where this key may go, said by you; the ask's is only the agent's suggestion",
     );
   requireElsewhere(context, where);
+  // Sent on despite looking like another service's key: said in the key's audit entry, as the person's choice.
+  const despite = looksElsewhere(value, where);
+  if (despite !== undefined && !body.sure) throw looksRefused(despite, where);
   requireRoomFor(sql, asked.name);
   await admit(context, body.tenantId, user);
   const number = storage.transactionSync(() => {
@@ -1064,16 +1209,20 @@ async function answer(
   return write(access, body, now, () => {
     requireRoomFor(sql, asked.name);
     if (KeysSql.selectAsk(sql, id) === undefined) throw notFound();
-    const key = KeysSql.insertKey(sql, {
-      number,
-      name: asked.name,
-      about: asked.why,
-      box,
-      place: where,
-      shape: keyShapeOf(value, where.hosts),
-      savedBy: by,
-      savedAt: now,
-    });
+    const key = KeysSql.insertKey(
+      sql,
+      {
+        number,
+        name: asked.name,
+        about: asked.why,
+        box,
+        place: where,
+        shape: keyShapeOf(value, where.hosts),
+        savedBy: by,
+        savedAt: now,
+      },
+      despite?.service ?? null,
+    );
     KeysSql.upsertUser(sql, {
       number,
       agentId: asked.agentId,
@@ -1100,6 +1249,7 @@ export {
   jobUse,
   startJob,
   give,
+  giveWorkflows,
   givenTo,
   held,
   list,
@@ -1108,6 +1258,7 @@ export {
   remove,
   save,
   takeAway,
+  takeWorkflows,
   use,
   view,
 };

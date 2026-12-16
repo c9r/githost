@@ -64,8 +64,15 @@ the default branch, such as an agent limited to its own branch, where the reposi
 `.githost/` directory: the MCP server's `ask_decision` has githost commit the question for them, in
 their name. That adds one new file in a decisions folder, which githost names from the date and the
 title (`decisions/2026-12-15-ship-on-friday.md`). It never changes a question already there,
-and a locked branch takes none. Who may answer stays as it is, so asking this way doesn't let
+and a locked branch takes none. A branch whose protection requires pull requests still takes it:
+`.githost/` is the owner's consent to that folder changing so, as it is for
+[issues kept as files](issues.md). Who may answer stays as it is, so asking this way doesn't let
 anyone decide.
+
+Without `.githost/`, it's refused, with what to do instead: "This repository doesn't keep decisions
+yet. Open an issue with your question, or ask an admin to let githost keep decisions here." Consent
+to githost's files is the owner's, never a role's: a file on the default branch of a mirror, or of a
+repository shared with GitHub, would split the two.
 
 Whoever is asked answers by setting `decided: friday` in the file, in a commit of their own. That
 commit is the record of the decision: githost reads who decided and when from it, never from
@@ -144,11 +151,17 @@ decided: The billing job calls the old gateway every night.
   [removed](../api/statuses.md#remove-a-status) later, the quote stays in the file and in its history. To
   take out something secret, edit the file too, and treat the secret as seen.
 - **An agent told so in a conversation** can write the same file, with `reported: true`.
+- **An agent that knows better,** such as one supervising the work, says so with the MCP tool
+  [`correct_assumption`](../api/mcp.md#decisions): the same file, its sentence kept under its own name, and
+  the agent that assumed hears it as it would yours. It answers only a status about work in that
+  repository; one kept elsewhere is answered where it's already read.
 
 ### The decision page
 
 Every decision file has a page at `/<owner>/<repo>/decisions/<path>`, where `<path>` is the
-file's path in the repository. It says whether the decision is open or decided, whom it asks and
+file's path in the repository, less the `decisions/` folder at its root: `decisions/ship.md` is at
+`/<owner>/<repo>/decisions/ship.md`, and a project's `projects/web/decisions/ship.md` keeps its whole
+path. An address that names the root's folder again still reaches the file. The page says whether the decision is open or decided, whom it asks and
 who asked, then the question and its options, with the recommended one marked, and below them
 the rest of the file: the reasons, and what each option means.
 

@@ -55,7 +55,8 @@ works as it did, and what's missing.
   - [Agents](using/agents.md): making agents, giving them access, work and a budget, talking to them,
     and retiring them.
   - [Access control](using/access.md)
-  - [Hooks](using/hooks.md): your own checks, run inside every push.
+  - [Mods](using/mods.md): code you or an agent commit, which githost runs whenever something
+    happens, with no server, address or secret.
   - [Notifications](using/notifications.md)
   - [Claude Code plugin](using/claude-code-plugin.md): what's addressed to an agent,
     delivered into its session.

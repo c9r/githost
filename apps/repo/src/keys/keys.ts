@@ -118,6 +118,35 @@ interface KeyView {
   /** When anyone last sent a request with it; null: never, or not in the record any more. */
   readonly lastUsedAt: number | null;
   readonly users: readonly UserView[];
+  /** Given to the repository's workflows; null: no CI job may use it. */
+  readonly workflows: WorkflowsView | null;
+  /** The last use of it that ended, whoever has it now; null: none has. */
+  readonly taken: TakenView | null;
+}
+
+/**
+ * A use that ended: an agent's or the workflows', `by` whom (null: nobody, as when the repository changed hands,
+ * `why`) and `at` when. From the audit log, which keeps it.
+ */
+interface TakenView {
+  readonly who:
+    | { readonly kind: "agent"; readonly id: number }
+    | { readonly kind: "workflows" };
+  readonly by: number | null;
+  readonly at: number;
+  readonly why: "repository-transferred" | null;
+}
+
+/**
+ * A key given to the repository's workflows: a trusted plan's CI job may use it, whatever branch its workflow
+ * is on. A person gives it on purpose, as they give an agent its use.
+ */
+interface WorkflowsView {
+  readonly givenBy: number;
+  readonly givenAt: number;
+  readonly until: number | null;
+  /** When a job last sent a request with it; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
 }
 
 /** A key in the list. */
@@ -133,6 +162,7 @@ interface KeyRow {
   /** The first LISTED_USERS it was given to, and how many there are in all. */
   readonly users: readonly UserView[];
   readonly userCount: number;
+  readonly workflows: WorkflowsView | null;
 }
 
 /** GET /keys: every key here, by name. */
@@ -174,6 +204,8 @@ interface SaveBody extends KeysWrite {
   readonly about: string;
   readonly value: string;
   readonly where: KeyPlace.Place;
+  /** Given to the repository's workflows in the same write. */
+  readonly workflows: boolean;
 }
 
 /** PUT /keys/:number, from Repo: what's to be different; null for what isn't. */
@@ -186,6 +218,11 @@ interface ChangeBody extends KeysWrite {
   readonly about: string | null;
   readonly value: string | null;
   readonly where: KeyPlace.Place | null;
+}
+
+/** PUT /keys/:number/workflows, from Repo. */
+interface WorkflowsBody extends KeysWrite {
+  readonly until: number | null;
 }
 
 /** PUT /keys/:number/users/:agentId, from Repo. */
@@ -229,6 +266,10 @@ interface AnswerBody extends KeysWrite {
   readonly value: string | null;
   readonly where: KeyPlace.Place | null;
   readonly until: number | null;
+  /** The person has seen that the value looks like another service's key than `where` reaches, and means it. */
+  readonly sure: boolean;
+  /** As a give's: the key saved under the ask's name may be one whose agent has retired. */
+  readonly admin: boolean;
 }
 
 /**
@@ -290,6 +331,18 @@ interface Used {
 /** GET /keys/:number/uses: latest first. `after`: ask again with ?after= for the next page; null at the end. */
 interface UsedAnswer {
   readonly uses: readonly Used[];
+  readonly after: string | null;
+}
+
+/** A CI job's run, as Repo adds it to the record: its id and its number in the repository. */
+interface UsedRun {
+  readonly id: number;
+  readonly number: number;
+}
+
+/** The record as Repo answers it: each job's row with its run (null: an agent's, or a run that's gone). */
+interface RunsUsedAnswer {
+  readonly uses: readonly (Used & { readonly run: UsedRun | null })[];
   readonly after: string | null;
 }
 
@@ -385,6 +438,11 @@ interface KeysContextAccess {
 }
 
 export type {
+  TakenView,
+  RunsUsedAnswer,
+  UsedRun,
+  WorkflowsBody,
+  WorkflowsView,
   AnswerBody,
   Ask,
   AskBody,

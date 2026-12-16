@@ -545,6 +545,17 @@ async function messageInbox(
   ).json<Inbox.MessageAnswer>();
 }
 
+/** `GET /messages/:messageId` (its sender, or the owner): when it was sent, and when it was read. */
+async function messageStateInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  messageId: string,
+): Promise<Inbox.MessageState> {
+  return (
+    await callInbox(access, ref, "GET", "/messages/" + seg(messageId))
+  ).json<Inbox.MessageState>();
+}
+
 /** `POST /marks/:thing` (the owner): move a read marker, answering where it stood. */
 async function markInbox(
   access: Inbox.DomainAccess,
@@ -594,6 +605,7 @@ export {
   waitForInboxDelivery as waitForDelivery,
   markInbox as mark,
   messageInbox as message,
+  messageStateInbox as messageState,
   ackInboxDelivery as ack,
   countInboxUnread as count,
   createInbox as create,
