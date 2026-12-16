@@ -2464,7 +2464,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1231",
     check: "Fork runs get no secrets.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:97",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:101",
     anchor: "const fork = row.headRepoId !== repoId;",
     status: "different",
     how: "[G-ci-37] As strong as main: no run gets secrets, a fork's or not. The system keeps no CI secrets (G-211), and a dispatch's wire (ci-dispatch.ts DispatchWire) has no field that could carry one. A fork pull's dispatch is still marked `fork` here, the mark main's runner reads to withhold secrets and give the jobs read-only tokens, so the rule holds the day secrets come (their owner adds them to the wire only where `fork` is absent).",
@@ -2639,7 +2639,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:865",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:874",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2676,7 +2676,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:836",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:845",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
