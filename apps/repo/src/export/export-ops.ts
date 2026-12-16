@@ -87,14 +87,12 @@ async function start(access: Repo.ContextAccess): Promise<Manifest> {
       exported_at: new Date(now).toISOString(),
       migrations: [...appliedMigrations(context.sql)].sort(),
       tables,
-      packs: [
-        ...PacksSql.select(context.sql).map((p) => ({
-          key: packPath(p.key),
-          r2: p.key,
-          bytes: p.bytes,
-          objects: p.objects,
-        })),
-      ],
+      packs: PacksSql.select(context.sql).map((p) => ({
+        key: packPath(p.key),
+        r2: p.key,
+        bytes: p.bytes,
+        objects: p.objects,
+      })),
       prefixes: PREFIXES,
       not_exported: NOT_EXPORTED,
     };
