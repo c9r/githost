@@ -49,7 +49,7 @@ const { owner, rows, here, confirming } = Astro.props;
               {confirming?.id !== r.id && (
                 <div class="set-row-side dr-acts">
                   <Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "restore", id: String(r.id) })}#restore`} aria-label={`Restore ${owner}/${r.name}`}>Restore…</Button>
-                  <Button size="sm" variant="outline-danger" href={`${here}?${new URLSearchParams({ confirm: "purge", id: String(r.id) })}#purge`} aria-label={`Delete ${owner}/${r.name} for good`}>Delete for good…</Button>
+                  <Button size="sm" variant="outline-danger" href={`${here}?${new URLSearchParams({ confirm: "purge", id: String(r.id) })}#purge`}><span>Delete for good…<span class="sr-only"> {owner}/{r.name}</span></span></Button>
                 </div>
               )}
             </div>
