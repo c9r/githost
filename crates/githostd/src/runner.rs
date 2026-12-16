@@ -1186,8 +1186,9 @@ impl Runner {
         })?;
         let r = (|| {
             self.token_for(&session)?;
+            let waiting = self.wake_clones(&s);
             self.clone_repos(&s, &job.repos)?;
-            let l = self.launch(&s, self.telling(&session, self.prompt(job)))?;
+            let l = self.launch(&s, self.telling(&session, self.prompt(job)) + &waiting)?;
             record(
                 &self.home,
                 json!({ "session": session, "launching": "claude --bg" }),
@@ -1252,15 +1253,21 @@ impl Runner {
     }
 
     /// In a container: the clones its memory brought back without their objects, made whole from
-    /// githost as the agent (clones.rs). One that can't be is said so and left as it is, its saved
-    /// work kept, and the session starts anyway: its other work shouldn't wait on one clone.
-    fn wake_clones(&self, s: &Session) {
-        let Some(m) = &self.memory else { return };
+    /// githost as the agent (clones.rs), before its session is launched or woken. One that can't be
+    /// is left as it is, its saved work kept, and the session goes on: its other work shouldn't wait
+    /// on one clone. What it returns is for the agent: a paragraph for each clone still waiting
+    /// (empty when there's none), so it doesn't work on in a clone it takes to be whole.
+    fn wake_clones(&self, s: &Session) -> String {
+        let Some(m) = &self.memory else {
+            return String::new();
+        };
         let waiting = m.lock().unwrap().waiting_clones();
-        if waiting.is_empty() {
-            return;
-        }
-        let env = self.git_as(s);
+        let env = if waiting.is_empty() {
+            Vec::new()
+        } else {
+            self.git_as(s)
+        };
+        let mut note = String::new();
         for g in waiting {
             let began = Instant::now();
             let r = crate::clones::wake(&g, &env);
@@ -1279,16 +1286,19 @@ impl Runner {
                     Ok(()) => {
                         json!({ "session": s.session, "woke": repo, "ms": began.elapsed().as_millis() as u64 })
                     }
-                    Err(e) => json!({ "session": s.session, "not_woken": repo, "why": e }),
+                    Err(e) => {
+                        note += &crate::clones::still_waiting(&g, &e);
+                        json!({ "session": s.session, "not_woken": repo, "why": e })
+                    }
                 },
             );
         }
+        note
     }
 
     /// Clone the job's repositories that aren't in the folder yet. This is the only git the runner
     /// runs, into a fresh directory, where nothing of the agent's exists yet.
     fn clone_repos(&self, s: &Session, repos: &[crate::api::Repo]) -> Res<()> {
-        self.wake_clones(s);
         for r in repos {
             let name = r.dir.clone().unwrap_or_else(|| {
                 r.url
@@ -1422,8 +1432,9 @@ impl Runner {
         })?;
         let r = (|| {
             self.token_for(&session)?;
+            let waiting = self.wake_clones(&s);
             self.clone_repos(&s, &job.repos)?;
-            let l = self.launch(&s, self.telling(&session, self.prompt(job)))?;
+            let l = self.launch(&s, self.telling(&session, self.prompt(job)) + &waiting)?;
             self.claude.wake(&s.native, &l)
         })();
         match r {
@@ -1503,6 +1514,8 @@ impl Runner {
         self.at_capacity()?;
         self.check_disk()?;
         self.token_for(&session)?;
+        // Said after what's unheard is noted: it's worked out again at each wake, never repeated.
+        let waiting = self.wake_clones(&s);
         // A copy that never took a turn (a wake with nothing to say makes one) wrote no file, and
         // Claude Code resumed by its id makes another empty one, which never takes a turn either:
         // a message waiting for it then wakes it for ever. Go on from the conversation it copied.
@@ -1535,6 +1548,7 @@ impl Runner {
                 self.telling(&session, told.clone());
             }
         }
+        told += &waiting;
         let l = self.launch(&s, told.trim_start().to_string())?;
         let native = self.claude.wake(&s.native, &l)?;
         self.untold.lock().unwrap().remove(&session);
