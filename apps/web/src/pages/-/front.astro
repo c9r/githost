@@ -192,7 +192,7 @@ const RECORD: Block = {
 // githost/hk-docmod-hooks's .githost/register.ts, as hk-docmod committed it, with its message cut
 // short; highlighted by hand with the code view's token classes.
 const MOD =
-  '<span class="c">// .githost/register.ts</span>\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  on(<span class="s">"issues.labeled"</span>,\n    { start: <span class="s">"githost/hk-docmod-fixer"</span> },\n    <span class="k">function</span> <span class="f">startFixer</span>($, e) {\n      <span class="k">if</span> (e.label.name !== <span class="s">"bug"</span>) <span class="k">return</span>;\n      $.start({\n        goal: e.issue.number,\n        message: <span class="s">"Read your goal issue, and …"</span>,\n      });\n    });\n}';
+  '<span class="c">// .githost/register.ts</span>\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  on(<span class="s">"issues.labeled"</span>,\n    { start: <span class="s">"githost/hk-docmod-fixer"</span> },\n    <span class="k">function</span> <span class="f">startFixer</span>($, e) {\n      <span class="k">if</span> (e.label.name !== <span class="s">"bug"</span>) <span class="k">return</span>;\n      $.start({\n        goal: e.issue.number,\n        message: <span class="s">"Read your goal issue …"</span>,\n      });\n    });\n}';
 const RUN: Block = {
   label: "The hook's run",
   lines: [
