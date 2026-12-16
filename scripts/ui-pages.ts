@@ -124,7 +124,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "standing",
       title: "Where the work stands, for someone who comes back (orbit)",
-      path: "/acceptance/orbit/standing",
+      path: "/geo/orbit/standing",
     },
     {
       id: "decision",
@@ -311,12 +311,12 @@ export function shots(s: Seed): Shot[] {
     {
       id: "repo-settings-keys",
       title: "Repository settings: Keys, with none saved",
-      path: "/acceptance/atlas/settings/keys",
+      path: "/geo/atlas/settings/keys",
     },
     {
       id: "repo-settings-keys-new",
       title: "Repository settings: saving a key",
-      path: "/acceptance/atlas/settings/keys/new",
+      path: "/geo/atlas/settings/keys/new",
     },
     {
       id: "repo-settings-branches",
