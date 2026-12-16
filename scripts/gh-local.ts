@@ -24,10 +24,51 @@ interface Fetcher {
   fetch(req: Request): Promise<Response>;
 }
 
-/** The Worker that takes the port's requests, and on the split system api, by service binding. */
+/**
+ * The Worker that takes the port's requests, and on the split system api and auth, by service
+ * binding: a binding skips Miniflare's routes, so each Worker an apex route reaches is named here.
+ * AUTH_PATTERNS is auth's apex patterns (routes.ts PUBLIC_PATTERNS), as JSON.
+ */
 interface Env {
   GATEWAY: Fetcher;
   API: Fetcher | undefined;
+  AUTH: Fetcher | undefined;
+  AUTH_PATTERNS: string | undefined;
+}
+
+/** Whether `path` falls under a Cloudflare route path `pattern` (`*` matches anything). */
+export function patternMatches(pattern: string, path: string): boolean {
+  const parts = pattern.split("*");
+  if (parts.length === 1) return path === pattern;
+  let at = 0;
+  for (const [i, part] of parts.entries()) {
+    if (i === 0) {
+      if (!path.startsWith(part)) return false;
+      at = part.length;
+    } else if (i === parts.length - 1) {
+      return path.length - part.length >= at && path.endsWith(part);
+    } else {
+      const found = path.indexOf(part, at);
+      if (found < 0) return false;
+      at = found + part.length;
+    }
+  }
+  return true;
+}
+
+/** Which binding takes `path`: api's /api, auth's apex patterns, else the port's Worker. */
+function bindingOf(path: string, env: Env): Fetcher {
+  if ((path === "/api" || path.startsWith("/api/")) && env.API !== undefined)
+    return env.API;
+  if (env.AUTH !== undefined && env.AUTH_PATTERNS !== undefined) {
+    const patterns: unknown = JSON.parse(env.AUTH_PATTERNS);
+    if (
+      Array.isArray(patterns) &&
+      patterns.some((p) => typeof p === "string" && patternMatches(p, path))
+    )
+      return env.AUTH;
+  }
+  return env.GATEWAY;
 }
 
 const GH_LOCAL = "github.localhost";
@@ -65,8 +106,6 @@ export default {
         { status: 403, headers: { "content-type": "text/plain" } },
       );
     }
-    const api =
-      path === "/api" || path.startsWith("/api/") ? env.API : undefined;
-    return (api ?? env.GATEWAY).fetch(new Request(new URL(path, req.url), req));
+    return bindingOf(path, env).fetch(new Request(new URL(path, req.url), req));
   },
 };

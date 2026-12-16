@@ -44,6 +44,7 @@ import type {
   ReceiveHead,
   RepackResult,
   RewriteResult,
+  Split,
   ScanResult,
   SearchSegment,
   UploadPackHead,
@@ -245,6 +246,27 @@ function jobOf(raw: unknown, v: Verified): Job {
       ? key
       : bad("rootsKey isn't a job's roots in this repository");
   };
+  // A reclaim job's split (engine.ts Split): a count of roots, and hidden packs among the live.
+  const split = (): Split => {
+    const visible = get("visible");
+    const hidden = get("hidden");
+    if (
+      visible !== undefined &&
+      (typeof visible !== "number" ||
+        !Number.isSafeInteger(visible) ||
+        visible < 0)
+    )
+      return bad("A job's visible roots are a count");
+    if (
+      hidden !== undefined &&
+      (!strings(hidden) || !hidden.every((k) => live.has(k)))
+    )
+      return bad("A job's hidden packs are live packs");
+    return {
+      ...(visible === undefined ? {} : { visible }),
+      ...(hidden === undefined ? {} : { hidden }),
+    };
+  };
   switch (kind) {
     case "repack": {
       const merge = get("merge");
@@ -258,6 +280,7 @@ function jobOf(raw: unknown, v: Verified): Job {
       return { kind, merge, key: newKey() };
     }
     case "scan":
+      return { kind, rootsKey: rootsKey(), ...split() };
     case "check":
       return { kind, rootsKey: rootsKey() };
     case "reaches": {
@@ -276,7 +299,13 @@ function jobOf(raw: unknown, v: Verified): Job {
       const key = newKey();
       const extra = newKey("extra");
       if (extra === key) return bad("A rewrite's extra key isn't its key");
-      return { kind, pack, rootsKey: rootsKey(), key, extra };
+      const s = split();
+      if (get("kept") === undefined)
+        return { kind, pack, rootsKey: rootsKey(), key, extra, ...s };
+      const kept = newKey("kept");
+      if (kept === key || kept === extra || s.visible === undefined)
+        return bad("A rewrite's kept key is a third, with visible roots");
+      return { kind, pack, rootsKey: rootsKey(), key, extra, kept, ...s };
     }
     case "index": {
       const target = get("target");
@@ -348,6 +377,14 @@ async function withRoots(
     },
   });
   return stored.body.pipeThrough(roots);
+}
+
+/** A job's split as the engine's body reads it (reclaim.rs Split). */
+function splitBody(job: Split): Record<string, unknown> {
+  return {
+    ...(job.visible === undefined ? {} : { visible: job.visible }),
+    ...(job.hidden === undefined ? {} : { hidden: job.hidden }),
+  };
 }
 
 /** The engine's answer as the report's: its JSON, which repo reads by kind (engine.ts). */
@@ -870,7 +907,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
               },
             }
           : job.kind === "scan" || job.kind === "check"
-            ? { body: { packs: v.scope.keys }, rootsKey: job.rootsKey }
+            ? {
+                body: {
+                  packs: v.scope.keys,
+                  ...(job.kind === "scan" ? splitBody(job) : {}),
+                },
+                rootsKey: job.rootsKey,
+              }
             : job.kind === "reaches"
               ? {
                   body: {
@@ -886,6 +929,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                     pack: job.pack,
                     key: job.key,
                     extra: job.extra,
+                    ...(job.kept === undefined ? {} : { kept: job.kept }),
+                    ...splitBody(job),
                     wait: true,
                   },
                   rootsKey: job.rootsKey,
