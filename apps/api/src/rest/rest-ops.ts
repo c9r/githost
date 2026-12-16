@@ -30,6 +30,7 @@ import {
 } from "../caller/job-caller.ts";
 import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress } from "@githost/lib/shed";
+import { exportReader } from "../admin/instance-export.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
@@ -109,6 +110,12 @@ interface RestCaller {
   readonly principal: Principal | undefined;
   /** The CI job whose token (GITHUB_TOKEN) `seal` is: no account. */
   readonly job?: JobClaims | undefined;
+  /**
+   * The instance's scheduled backup, on the engine's claim (admin/instance-export.ts): no seal and
+   * no principal, acting for site administrator `adminId`. Only its reads get here, and the two
+   * that serve them (export-ops.ts claimFor, org-people-ops.ts standingOf) look for it first.
+   */
+  readonly instanceExport?: { readonly adminId: number } | undefined;
   readonly rid: string;
   readonly now: number;
 }
@@ -141,8 +148,18 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
     enforceRate(request, { kind: "anonymous" }, anonymousRate(ok, now));
     return { seal: undefined, principal: undefined, rid, now };
   }
-  if (isSeal(credential))
+  if (isSeal(credential)) {
+    const reader = await exportReader(call);
+    if (reader !== undefined)
+      return {
+        seal: undefined,
+        principal: undefined,
+        instanceExport: { adminId: reader.caller.principal.id },
+        rid: reader.req.rid,
+        now: reader.req.now,
+      };
     return await jobCaller(call, credential, meter, { ip, rid, now });
+  }
   const who = await authenticate(env, credential, { ip, rid, meter, now });
   if (who.kind === "refused") throw badCredentials(who.message);
   if (who.kind === "limited")

@@ -10,6 +10,9 @@
 // Each is a site administrator's (admin-ops.ts siteAdmin: the caller, then auth's word, 403), then
 // the account's Account object on the caller's own seal (whole to an administrator), by its id from
 // the directory. The plan routes answer 404 to anyone else, as main's and GitHub's admin routes do.
+// The two reads are the scheduled backup's too (instance-export.ts), which has no seal: its Account
+// calls go on S(api, instance-export) acting for the administrator it reads as (S(api, tree) for an agent's
+// tree), which the Account checks is one, as it checks a seal's.
 import { getAccount } from "@githost/auth/account-client";
 import { getGrant, getTree } from "@githost/auth/agents-client";
 import { getPlanUsage, setPlan } from "@githost/auth/plan-client";
@@ -27,9 +30,14 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Caps } from "@githost/lib/ratelimit";
-import type { Caller } from "../caller/caller.ts";
-import type { CallerRequest } from "../caller/caller-ops.ts";
-import { adminAccess, siteAdmin, type AdminCall } from "./admin-ops.ts";
+import { serviceClaim } from "../claims/service-claims.ts";
+import {
+  adminAccess,
+  siteAdmin,
+  type AdminCall,
+  type AdminWho,
+} from "./admin-ops.ts";
+import { isExportCaller, ownSeal } from "./instance-export.ts";
 import { adminPlanShape } from "@githost/rest/plans";
 
 const notFound = (): never => {
@@ -70,16 +78,45 @@ async function idOf(call: AdminCall, name: string): Promise<number> {
   return rows[0]?.id ?? notFound();
 }
 
-/** The account's object, on the administrator's own seal. */
-const accountAccess = (call: AdminCall, caller: Caller) => ({
+/** The account's object, on the administrator's own seal: for a write, or a read only a seal opens. */
+const accountAccess = (call: AdminCall, caller: AdminWho["caller"]) => ({
   AccountDomain: call.env.AccountDomain,
-  token: caller.seal,
+  token: ownSeal(caller),
 });
 
-/** A site administrator's call: 404 for anyone else, as the plan routes answer (B-18, B-19). */
-async function siteAdminOr404(
+/**
+ * The account's object for a backup's read: the administrator's own seal, or, for the scheduled
+ * backup, S(api, `purpose`) acting for the administrator it reads as: `instance-export` for GET /, /rate,
+ * /grant and /plan/usage, `tree` for an agent's GET /tree.
+ */
+async function accountReads(
   call: AdminCall,
-): Promise<{ readonly caller: Caller; readonly req: CallerRequest }> {
+  who: AdminWho,
+  purpose: "instance-export" | "tree" = "instance-export",
+): Promise<{
+  readonly AccountDomain: AdminCall["env"]["AccountDomain"];
+  readonly token: string;
+}> {
+  const { caller, req } = who;
+  if (!isExportCaller(caller))
+    return { AccountDomain: call.env.AccountDomain, token: caller.seal };
+  return {
+    AccountDomain: call.env.AccountDomain,
+    token: await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "auth",
+        purpose,
+        acting: { kind: "for", id: caller.principal.id },
+        rid: req.rid,
+      },
+      req.now,
+    ),
+  };
+}
+
+/** A site administrator's call: 404 for anyone else, as the plan routes answer (B-18, B-19). */
+async function siteAdminOr404(call: AdminCall): Promise<AdminWho> {
   try {
     return await siteAdmin(call);
   } catch (error) {
@@ -93,9 +130,10 @@ async function getAdminAccount(
   call: AdminCall,
   name: string,
 ): Promise<Response> {
-  const { caller, req } = await siteAdmin(call);
+  const who = await siteAdmin(call);
+  const { caller, req } = who;
   const accountId = await idOf(call, name);
-  const access = accountAccess(call, caller);
+  const access = await accountReads(call, who);
   const ref = { accountId };
   const a = await getAccount(access, ref);
   // An administrator sees the whole account; the public view would be a refusal in disguise.
@@ -129,7 +167,7 @@ async function getAdminAccount(
   if (a.type === "Organization")
     return json({ ...base, owner: null, rateLimit: null, identities: [] });
   const [tree, grant, rate] = await Promise.all([
-    getTree(access, ref),
+    getTree(await accountReads(call, who, "tree"), ref),
     getGrant(access, ref),
     getRate(access, ref),
   ]);
@@ -188,9 +226,11 @@ async function getAdminAccount(
 
 /** @route GET /api/v3/admin/accounts/:login/plan */
 async function getAdminPlan(call: AdminCall, login: string): Promise<Response> {
-  const { caller } = await siteAdminOr404(call);
+  const who = await siteAdminOr404(call);
   const accountId = await idOf(call, login);
-  const usage = await getPlanUsage(accountAccess(call, caller), { accountId });
+  const usage = await getPlanUsage(await accountReads(call, who), {
+    accountId,
+  });
   return json(adminPlanShape(login, usage));
 }
 

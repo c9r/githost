@@ -2008,7 +2008,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:121",
     check: "JSON body must be an object, else 400.",
-    system: "apps/api/src/rest/rest-ops.ts:377",
+    system: "apps/api/src/rest/rest-ops.ts:397",
     anchor: "return pageResponse(deps.origin, call.url, page);",
     status: "same",
     how: "[G-release-29] ",
@@ -2163,7 +2163,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:201",
     check: "CI REST body capped at 1 MiB.",
-    system: "apps/api/src/rest/rest-ops.ts:505",
+    system: "apps/api/src/rest/rest-ops.ts:522",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "same",
     how: "",
@@ -3248,7 +3248,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:1",
     check:
       "the runner holds only a per-dispatch HMAC token (its repository and dispatch), never INTERNAL_SECRET; its own door takes a per-dispatch derived secret.",
-    system: "apps/engine/src/index.ts:73",
+    system: "apps/engine/src/index.ts:78",
     anchor: "mint: (job) => mintReportClaims(this.env.SERVICE_KEYS, job),",
     status: "same",
     how: "[G-ci-104] Stronger: the container holds nothing that opens githost. JobEgress adds a claim for that one job, good for a minute, to each of its calls on the way out; the runner's own door takes a secret derived for that job.",
@@ -3361,7 +3361,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:138",
     check:
       'Malformed Authorization header (another scheme, bad base64, blank bearer) -> "invalid" -> 401 Bad credentials.',
-    system: "apps/api/src/rest/rest-ops.ts:134",
+    system: "apps/api/src/rest/rest-ops.ts:144",
     anchor:
       "if (malformedAuthorization(authorization)) throw badCredentials();",
     status: "different",
@@ -3385,7 +3385,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3.ts:707",
     check: 'Bad or unverifiable credential -> 401 "Bad credentials".',
-    system: "apps/api/src/rest/rest-ops.ts:123",
+    system: "apps/api/src/rest/rest-ops.ts:133",
     anchor:
       "* The caller, once: a stranger charged to its address, or a credential authenticated (the seal",
     status: "same",
@@ -3853,7 +3853,7 @@ const REST: readonly Row[] = [
     kind: "rate",
     main: "apps/gateway/src/auth/authorize.ts:215",
     check: "Anonymous callers: 60/min per IP on AnonLimiter, IPv6 /64.",
-    system: "apps/api/src/rest/rest-ops.ts:109",
+    system: "apps/api/src/rest/rest-ops.ts:119",
     anchor: "readonly rid: string;",
     status: "same",
     how: "[G-rest-44] The limiter fails open on a binding error (packages/lib/src/shed.ts:32). MAIN's withinAnonLimit behaviour on error was not checked.",
@@ -3925,7 +3925,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "Request body over 100 MB (Content-Length) -> 413 before routing, in every mode.",
-    system: "apps/api/src/rest/rest-ops.ts:505",
+    system: "apps/api/src/rest/rest-ops.ts:522",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "different",
     how: "[G-rest-50] Stricter: every REST JSON body api reads (bodyOf) is read as it streams and refused 413 past 1 MiB (rest-http.ts MAX_BODY_BYTES), a declared Content-Length unread; main's general cap was 100 MB. Asset uploads and job logs stream apart under their own bounds, and the edge's zone Maximum Upload Size still caps everything in production.",
@@ -3937,7 +3937,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
-    system: "apps/api/src/rest/rest-ops.ts:507",
+    system: "apps/api/src/rest/rest-ops.ts:524",
     anchor: 'if (text.trim() === "") return {};',
     status: "same",
     how: '[G-rest-51] bodyOf reads no body (or only whitespace) as {}, as main /api/v3 did and gh\'s POST forks needs; anything else must parse as a JSON object, else 400 "Problems parsing JSON".',
