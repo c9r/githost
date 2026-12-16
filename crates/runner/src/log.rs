@@ -267,8 +267,11 @@ mod tests {
         assert_eq!(iso_millis("2024-13-01T00:00:00Z"), None);
     }
 
+    /// Each part sent: its number and its bytes.
+    type Parts = std::sync::Arc<std::sync::Mutex<Vec<(u32, Vec<u8>)>>>;
+
     #[derive(Default)]
-    struct Collect(std::sync::Arc<std::sync::Mutex<Vec<(u32, Vec<u8>)>>>);
+    struct Collect(Parts);
     impl Sink for Collect {
         fn part(&mut self, seq: u32, bytes: &[u8]) {
             self.0.lock().unwrap().push((seq, bytes.to_vec()));

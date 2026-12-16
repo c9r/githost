@@ -454,6 +454,72 @@ describe("can: which refusal it is", () => {
   });
 });
 
+describe("can: workflows", () => {
+  const PATHS = [
+    ".github/workflows/x.yml",
+    ".githost/workflows/x.yml",
+    ".githost/register.ts",
+  ];
+  /** What can()'s path gate answers for each path, as [ok, code, accepted]. */
+  const gated = async (claims: Claims) => {
+    let told: Answer | undefined;
+    await decide({
+      claims,
+      action: "contents:write",
+      params: push("topic"),
+      reach: writer,
+      tell: (a) => {
+        told = a;
+      },
+    });
+    if (told === undefined) throw new Error("refused outright");
+    const gate = told.paths;
+    return [
+      gate.check(["src/a.ts"], true).ok,
+      ...PATHS.map((p) => {
+        const r = gate.check([p], true);
+        return r.ok ? "ok" : [r.code, r.accepted];
+      }),
+    ];
+  };
+  const token = (scopes: ClaimsToken["scopes"]): ClaimsToken => ({
+    id: "t",
+    expiresAt: null,
+    repos: "all",
+    scopes,
+    refs: null,
+    paths: null,
+    agentsOrg: null,
+  });
+
+  it("holds a token or an agent grant with contents: write and without workflows: write off every workflow and the hooks", async () => {
+    const refusedAs = (code: string) => [
+      true,
+      ...PATHS.map(() => [code, "workflows=write"]),
+    ];
+    expect(await gated(person(PERSON, token({ contents: "write" })))).toEqual(
+      refusedAs("token_limit"),
+    );
+    expect(await gated(agent(grant()))).toEqual(refusedAs("agent_grant"));
+  });
+
+  it("lets them through with workflows: write, and a person's full credential or an unrestricted agent as before", async () => {
+    const free = [true, ...PATHS.map(() => "ok")];
+    expect(
+      await gated(
+        person(PERSON, token({ contents: "write", workflows: "write" })),
+      ),
+    ).toEqual(free);
+    expect(
+      await gated(
+        agent(grant({ scopes: { contents: "write", workflows: "write" } })),
+      ),
+    ).toEqual(free);
+    expect(await gated(person(PERSON))).toEqual(free);
+    expect(await gated(agent())).toEqual(free);
+  });
+});
+
 describe("can: ref scopes", () => {
   it("narrows a writer to its collaborator grant's patterns, as the Tenant answers them", async () => {
     const reach = {

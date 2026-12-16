@@ -98,10 +98,10 @@ fn main() {
         eprintln!("runner: don't start the runner as root: its jobs would be root too. Only a container that is one job's own starts it so (GITHOST_RUNNER_ISOLATION=job).");
         std::process::exit(2);
     }
-    if own {
-        if let Err(e) = githost_runner::dockerd::on_demand() {
-            eprintln!("runner: docker: {e}");
-        }
+    if own
+        && let Err(e) = githost_runner::dockerd::on_demand()
+    {
+        eprintln!("runner: docker: {e}");
     }
     let network = std::env::var("GITHOST_RUNNER_NETWORK").is_ok_and(|v| v == "1");
     let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
