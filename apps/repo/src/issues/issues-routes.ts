@@ -2,7 +2,9 @@
 // review, before the handlers).
 //
 // Bounds: every route calls can() once, which asks the payer's Tenant at most once (repo-routes.ts),
-// and then runs one transaction in this Domain: 1. Nothing else leaves the object. People are account
+// and then runs one transaction in this Domain: 1. An owner's own request asks nothing, so a bound is
+// counted for anyone else's. A write that names people or teams asks the Tenant about them too: the
+// assignees (1), the teams its text mentions (1). Nothing else leaves the object. People are account
 // ids both ways: a front resolves the logins it was given (assignees, @mentions in a body) in its one
 // bulk directory read and sends ids, and resolves the ids it gets back the same way. Mentions only
 // decide who's notified, so taking them from the front trusts it with nothing more than the front
@@ -50,7 +52,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/issues",
     accepts: write,
-    subrequests: 1,
+    subrequests: 3,
     summary:
       "Open an issue (issues:write). Labels, assignees and a milestone are set for triage and up, and dropped for others, as GitHub does. 201 with Issues.Val.",
   },

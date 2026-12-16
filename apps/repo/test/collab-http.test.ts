@@ -624,6 +624,69 @@ describe("pulls over HTTP", () => {
     ).toBe(201);
   });
 
+  it("pages reviews and threads newest first on ?order=desc, each once", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]));
+    const { stub, repoId } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const pull = "/pulls/" + String((opened.body as Pulls.Stored).issue.number);
+    for (const body of ["One", "Two", "Three"]) {
+      const given = await call(stub, MEMBER, "POST", pull + "/reviews", {
+        event: "COMMENT",
+        body,
+        comments: [{ path: "a.ts", line: 1, body: "On " + body }],
+      });
+      expect(given.status, JSON.stringify(given.body)).toBe(201);
+    }
+    const walk = async (
+      list: string,
+      order: string,
+      said: (item: unknown) => unknown,
+    ): Promise<unknown[]> => {
+      const out: unknown[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 5; i++) {
+        const page = await call(
+          stub,
+          OWNER,
+          "GET",
+          `${pull}/${list}?limit=2${order}${cursor === null ? "" : "&cursor=" + cursor}`,
+        );
+        expect(page.status).toBe(200);
+        const p = page.body as { items: unknown[]; next: string | null };
+        out.push(...p.items.map(said));
+        cursor = p.next;
+        if (cursor === null) break;
+      }
+      return out;
+    };
+    const words = (r: unknown) => (r as Pulls.ReviewVal).body;
+    const lines = (t: unknown) =>
+      (t as Pulls.ReviewThreadVal).comments[0]?.body;
+    expect(await walk("reviews", "", words)).toEqual(["One", "Two", "Three"]);
+    expect(await walk("reviews", "&order=desc", words)).toEqual([
+      "Three",
+      "Two",
+      "One",
+    ]);
+    expect(await walk("threads", "", lines)).toEqual([
+      "On One",
+      "On Two",
+      "On Three",
+    ]);
+    expect(await walk("threads", "&order=desc", lines)).toEqual([
+      "On Three",
+      "On Two",
+      "On One",
+    ]);
+    expect(
+      (await call(stub, OWNER, "GET", pull + "/reviews?order=newest")).status,
+    ).toBe(400);
+  });
+
   it("opens a pull, takes a member's approval, and reads the page and the commit's pulls", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]));
     const { stub, repoId } = await repo("public", f);

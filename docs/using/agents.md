@@ -184,7 +184,8 @@ until the change is in force: it never keeps its old reach in the meantime.
   commenting, for up to an hour: revoke the agent if that matters. Tokens you made for it still work after
   a stop, and the agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
-  session ends at once, and so does every agent below it. Its name, grants and history stay.
+  session ends at once. Every agent below it is revoked too, typically within a second. An agent
+  still using its token is told it was revoked, and when. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
   once. A rotation always shows the new token, even when the change hasn't reached everywhere yet.
@@ -197,6 +198,7 @@ until the change is in force: it never keeps its old reach in the meantime.
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
+  The owners get a notice, and the organization's agents list says which stopped.
 
 ## Related
 

@@ -16,8 +16,8 @@ interface Caller {
 /** What authenticating a request came to. */
 type CallerOutcome =
   | { readonly kind: "caller"; readonly caller: Caller }
-  /** No credential, or auth refused it: 401 with WWW-Authenticate. */
-  | { readonly kind: "refused" }
+  /** No credential, or auth refused it: 401 with WWW-Authenticate, saying `message`. */
+  | { readonly kind: "refused"; readonly message: string }
   /** Shed, or auth's meter refused: 429 with Retry-After. */
   | { readonly kind: "limited"; readonly retryAfter: number };
 
