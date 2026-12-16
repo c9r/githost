@@ -45,6 +45,9 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
       > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/* && gh --version
+# ...signed in to githost as the session's agent, with git's own credential for it, asked at each call
+# (gh.sh): ahead of /usr/bin/gh on PATH.
+COPY --chmod=0755 crates/githostd/gh.sh /usr/local/bin/gh
 # Headless Chrome for web work, from Playwright at the workspace catalog's version, with the
 # libraries it needs; browsers.ts serves it on loopback, a browser per connection (githostd starts
 # it). Playwright's protocol changes between minor versions, so a session is told this one. WebKit is
