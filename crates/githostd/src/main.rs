@@ -38,6 +38,44 @@ extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
+/// The image's browsers (browsers/browsers.ts, where the image has it at GITHOSTD_BROWSERS), started
+/// and kept running for the container's life. They have none of githostd's environment but what they
+/// need, so nothing of the runner's reaches a page.
+fn browsers() {
+    let Some(script) = std::env::var_os("GITHOSTD_BROWSERS") else {
+        return;
+    };
+    let keep: Vec<(String, String)> = [
+        "PATH",
+        "HOME",
+        "USER",
+        "LANG",
+        "TMPDIR",
+        "PLAYWRIGHT_BROWSERS_PATH",
+    ]
+    .iter()
+    .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+    .collect();
+    std::thread::spawn(move || {
+        loop {
+            let started = std::time::Instant::now();
+            let ended = std::process::Command::new("node")
+                .arg(&script)
+                .env_clear()
+                .envs(keep.iter().cloned())
+                .stdin(std::process::Stdio::null())
+                .status();
+            eprintln!("githostd: the browsers ended ({ended:?}); starting them again");
+            // One that ends at once (a broken image) is tried each minute, not in a loop.
+            if started.elapsed() < std::time::Duration::from_secs(10) {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            } else {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+    });
+}
+
 fn die(m: impl std::fmt::Display) -> ! {
     eprintln!("githostd: {m}");
     std::process::exit(2)
@@ -193,6 +231,7 @@ fn main() {
                 let cfg = config::Config::in_container(|k| std::env::var(k).ok())
                     .unwrap_or_else(|e| die(e));
                 let memory = runner::remember(&home, &cfg, &token).unwrap_or_else(|e| die(e));
+                browsers();
                 (cfg, Some(memory))
             };
             let r = runner::Runner::new(home, cfg, &token, memory);
