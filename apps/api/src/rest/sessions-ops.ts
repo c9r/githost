@@ -1,7 +1,7 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
@@ -35,6 +35,11 @@ import {
   type Named,
 } from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
+import {
+  agentSizesSaid,
+  isAgentSize,
+  type AgentSize,
+} from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import { json } from "./rest-http.ts";
 import {
@@ -335,6 +340,14 @@ function freshOf(b: Record<string, unknown>): boolean {
   throw fail(422, "fresh is true or false");
 }
 
+/** Its container's size from this start on (lib's agent-size.ts); left out, it keeps the one it has. */
+function sizeOf(b: Record<string, unknown>): AgentSize | undefined {
+  const v = b["size"];
+  if (v === undefined || v === null) return undefined;
+  if (isAgentSize(v)) return v;
+  throw fail(422, "size is one of " + agentSizesSaid());
+}
+
 /** A session id the path names, else 404 before any call. */
 function sessionIdOf(id: string): string {
   if (!SESSION_ID.test(id)) throw notFound();
@@ -414,6 +427,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const fresh = freshOf(b);
   const role = roleOf(b, goal, undefined);
   const repos = reposOf(b);
+  const size = sizeOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
@@ -423,6 +437,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
     repos,
     fresh: false,
     resume: !fresh,
+    ...(size === undefined ? {} : { size }),
   });
   const name = await namesOf(call, [s]);
   return json(sessionOut(r.agent, s, name), 201);
