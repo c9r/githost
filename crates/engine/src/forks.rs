@@ -138,7 +138,7 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     // source has (a head the target borrowed) would leave the target a pack with objects missing.
     let mut common = Vec::new();
     for h in parse_oids(&r.have) {
-        if target.iter().any(|p| p.idx.lookup(&h).is_some()) && db.try_header(&h)?.is_some_and(|o| o.kind == Kind::Commit) {
+        if target.iter().any(|p| p.idx.lookup(h).is_some()) && db.try_header(&h)?.is_some_and(|o| o.kind == Kind::Commit) {
             common.push(h);
         }
     }
@@ -176,7 +176,7 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     let adopted = odb(cfg, repo)?;
     let (mut commits, mut duplicates) = (Vec::new(), 0u32);
     for e in idx.iter() {
-        if target.iter().any(|p| p.idx.lookup(&e.oid).is_some()) {
+        if target.iter().any(|p| p.idx.lookup(e.oid).is_some()) {
             duplicates += 1;
         }
         if adopted.try_header(&e.oid)?.is_some_and(|h| h.kind == Kind::Commit) {

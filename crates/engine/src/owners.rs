@@ -227,12 +227,11 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId, changed: O
     let root = g.find_commit(base)?.tree()?;
     let mut found = None;
     for loc in LOCATIONS {
-        if let Some(e) = root.lookup_entry_by_path(loc)? {
-            if e.mode().is_blob() {
+        if let Some(e) = root.lookup_entry_by_path(loc)?
+            && e.mode().is_blob() {
                 found = Some((loc, e.object_id()));
                 break;
             }
-        }
     }
     let Some((file, id)) = found else { return Ok(json!({"file": null, "sets": [], "unowned": 0, "unowned_sample": [], "paths": 0, "truncated": false})) };
     let data = g.find_blob(id)?.data.clone();
