@@ -1,6 +1,8 @@
-// The timeline aspect's types: what an agent said, was told and did, one list newest first, read at
-// its home (timeline-ops.ts). Messages are this aspect's own rows; the rest are read where they're
-// kept (status, views' actor_feed), so nothing is stored twice.
+// The timeline aspect's types: what an agent said, was told and did, and what was done to it, one
+// list newest first, read at its home (timeline-ops.ts). Messages are this aspect's own rows; the rest
+// are read where they're kept (status, views' actor_feed, the audit log's copies), so nothing is
+// stored twice.
+import type * as Audit from "@githost/lib/audit";
 import type * as Status from "../status/status.ts";
 
 /** A page's most events. */
@@ -12,8 +14,8 @@ const MAX_RECORD = 20;
 /** A message's most bytes, as the Inbox takes it (threads-ops.ts MAX_TEXT). */
 const MAX_TEXT = 16 * 1024;
 
-type TimelineKind = "message" | "status" | "push";
-const KINDS: readonly TimelineKind[] = ["message", "status", "push"];
+type TimelineKind = "message" | "status" | "push" | "act";
+const KINDS: readonly TimelineKind[] = ["message", "status", "push", "act"];
 
 type TimelineAccountKind = "user" | "agent";
 
@@ -78,7 +80,35 @@ interface TimelinePush extends TimelineBase {
   readonly after: string | null;
 }
 
-type TimelineEvent = TimelineMessage | TimelineStatus | TimelinePush;
+/**
+ * Something done to the agent, as the audit log has it (copies from auth, `on` the agent): made,
+ * retired, its grant, its goal set, stopped, funded, handed to another creator. Ids and states only:
+ * no words (a goal's text isn't in the log).
+ */
+interface TimelineAct extends TimelineBase {
+  readonly kind: "act";
+  /** The press it was part of: the entries one act made share it. */
+  readonly act: string;
+  /** Audit.What as the entry was written; a newer writer's word is passed on as it is. */
+  readonly what: string;
+  /** Null: nobody (a date passed, or it followed from something else: `why`). */
+  readonly by: Audit.By | null;
+  readonly admin: boolean;
+  /** The session whose credential did it, when it was one. */
+  readonly session: string | null;
+  /** What it followed from, when nobody did it directly. */
+  readonly why: string | null;
+  /** Null: it was given. */
+  readonly before: Audit.State | null;
+  /** Null: it was taken away. */
+  readonly after: Audit.State | null;
+}
+
+type TimelineEvent =
+  | TimelineMessage
+  | TimelineStatus
+  | TimelinePush
+  | TimelineAct;
 
 /** Whose: one agent's, those of the agents one account made, or every agent's here. */
 type TimelineOf =
@@ -105,12 +135,13 @@ interface TimelinePage {
   readonly events: readonly TimelineEvent[];
   /** The next page's `before`; null at the end. */
   readonly next: string | null;
-  /** Pushes are kept from here (views' retention); messages and statuses for as long as the Tenant. */
+  /** Pushes are kept from here (views' retention); messages, statuses and acts for as long as the Tenant. */
   readonly retainedSince: number;
 }
 
 export type {
   TimelineAccountKind as AccountKind,
+  TimelineAct as Act,
   TimelineEvent as Event,
   TimelineKind as Kind,
   TimelineMessage as Message,

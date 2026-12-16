@@ -10,6 +10,7 @@
 // anything is written. Deciding reads the file's text (S(mcp, code)) and commits against the blob
 // it read, so a concurrent change is refused (409), never overwritten.
 import { decisionSlug } from "@githost/lib/record-page";
+import { passedOnComment } from "@githost/lib/pass-on";
 import { namedByIds, type Named } from "@githost/directory/read";
 import {
   BECAUSE_MAX,
@@ -308,7 +309,11 @@ const decision: Tool = {
             }
           : null,
       known: decided === null || facts.known,
-      asked_by: whoOf(f.added, named),
+      /** Null for an answer to an assumption: nobody asked; `assumed_by` hears it as an asker would. */
+      asked_by:
+        first(f.front["assumed_by"]) === undefined
+          ? whoOf(f.added, named)
+          : null,
       /** The agent whose assumption the title is, and `decided` what someone said to it; null for a question. */
       assumed_by: first(f.front["assumed_by"]) ?? null,
       // Feedback waits on the asker while the decision is open.
@@ -787,10 +792,7 @@ async function commentThere(
   try {
     await ctx.call("repo", (token) =>
       IssuesClient.commentOn(collab(ctx, token), work.repoId, work.number, {
-        body:
-          (page === null
-            ? "Something this may rest on has been answered: "
-            : "[An answer](" + page + ") may reach here: ") + why,
+        body: passedOnComment(page, why),
         mentions: [],
       }),
     );

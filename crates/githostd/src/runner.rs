@@ -654,6 +654,18 @@ impl Runner {
         }
     }
 
+    /// Whether a job's answer waits for the save after it. Once githost hears a job is done it may
+    /// let the container go, and its disk with it, unless the job left its session running: then
+    /// the container stays while the session runs, and the periodic save and the sleep's save keep
+    /// it. A save can take minutes (a large clone; R2 slow), and until githost hears, a session that
+    /// is already working reads "starting" (githost.ai, 2026-12-16: 156 s).
+    fn saves_before_answering(&self, job: &Job) -> bool {
+        !job.session
+            .as_deref()
+            .and_then(|s| self.session(s))
+            .is_some_and(|s| s.state == "running")
+    }
+
     /// Save before the container ends, trying again while githost is away: this disk goes with it.
     /// False when it gave up after `within`.
     fn save_last(&self, within: Duration, between: Duration) -> bool {
@@ -2509,12 +2521,18 @@ impl Runner {
                     let me = self.clone();
                     jobs.push(std::thread::spawn(move || {
                         let v = me.handle(&job);
-                        me.save();
+                        let first = me.saves_before_answering(&job);
+                        if first {
+                            me.save();
+                        }
                         if let Err(e) = me.api.ack(&job.id, &v) {
                             record(
                                 &me.home,
                                 json!({ "warning": format!("ack {}: {e}", job.id) }),
                             );
+                        }
+                        if !first {
+                            me.save();
                         }
                     }));
                 }
@@ -2606,6 +2624,42 @@ mod tests {
         let memory = Memory::new(&root, vec![], Box::new(store));
         let r = Runner::new(root.join("home"), Config::default(), "t", Some(memory));
         (r, manifests)
+    }
+
+    #[test]
+    fn a_job_that_leaves_its_session_running_is_answered_before_the_save() {
+        let r = Runner::new(
+            std::env::temp_dir().join(format!("githostd-answer-{}", std::process::id())),
+            Config::default(),
+            "t",
+            None,
+        );
+        let session = |id: &str, state: &str| -> Session {
+            serde_json::from_value(json!({
+                "session": id, "agent": { "login": "a1", "name": "a1", "email": "a1@x.example" },
+                "native": { "id": "", "session_id": "n1" }, "nonce": "n", "workdir": "/w",
+                "state": state, "started": 0
+            }))
+            .unwrap()
+        };
+        r.with_state(|st| {
+            st.sessions.insert("up".into(), session("up", "running"));
+            st.sessions.insert("down".into(), session("down", "asleep"));
+        });
+        let job = |kind: &str, s: Option<&str>| -> Job {
+            serde_json::from_value(json!({
+                "id": "j", "kind": kind, "session": s,
+                "agent": { "login": "a1", "name": "a1", "email": "a1@x.example" }
+            }))
+            .unwrap()
+        };
+        assert!(!r.saves_before_answering(&job("start", Some("up"))));
+        assert!(!r.saves_before_answering(&job("wake", Some("up"))));
+        // A stop, a start that failed, a retire: nothing runs, so the container may go.
+        assert!(r.saves_before_answering(&job("stop", Some("down"))));
+        assert!(r.saves_before_answering(&job("start", Some("gone"))));
+        assert!(r.saves_before_answering(&job("retire", None)));
+        let _ = std::fs::remove_dir_all(&r.home);
     }
 
     #[test]

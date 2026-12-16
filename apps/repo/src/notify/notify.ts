@@ -72,4 +72,10 @@ export type {
   OutboxItem,
   Recipients,
 };
-export { inboxDest };
+/**
+ * How many of an item's earlier commenters one write tells. As on GitHub, everyone who took part
+ * hears what follows: the first page with the event, each later one a notify/participant-page.
+ */
+const PARTICIPANT_PAGE = 25;
+
+export { PARTICIPANT_PAGE, inboxDest };

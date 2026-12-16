@@ -43,6 +43,9 @@ import { onRepo, people, readsNamed } from "../../../../lib/repo/collab";
 import { saysOnlyWhoAssumed } from "@githost/lib/assumption";
 import { decisionPageOf, decisionPeople, reposElsewhere } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
+import { passOn } from "../../../../lib/repo/pass-on";
+import { viewerCan } from "../../../../lib/can";
+import { namedWork } from "@githost/lib/pass-on";
 import { decisionPathsFor } from "@githost/lib/record-page";
 import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
@@ -114,6 +117,10 @@ const CHANGED = "Someone changed this decision since the page loaded. Reload to 
 let error: string | undefined;
 // What they wrote, kept in its box when the answer is refused.
 let lastWhy = "";
+// Tell someone else: what was named and said, kept in the form when it's refused.
+let tried: "tell" | undefined;
+let lastWork = "";
+let lastTell = "";
 if (Astro.request.method === "POST") {
   // A form, or nothing: a body that isn't one (no Content-Type, say) is the client's mistake.
   const form = await Astro.request.formData().catch(() => null);
@@ -125,7 +132,31 @@ if (Astro.request.method === "POST") {
   const why = becauseOf(String(form.get("because") ?? ""));
   lastWhy = why ?? "";
   const base = String(form.get("base") ?? "");
-  if (!d.viewer.can_decide) error = "You can't decide this one.";
+  if (raw === "tell") {
+    // Tell someone else: anyone who may take part (write access here, or told of the answer) passes it
+    // on, as the agent that asked does; repo decides who may (lib/repo/pass-on.ts).
+    tried = "tell";
+    lastWork = String(form.get("work") ?? "").trim();
+    const sentence = becauseOf(String(form.get("why") ?? "")) ?? "";
+    lastTell = sentence;
+    const named = namedWork(lastWork, name);
+    if (Astro.locals.me === null) error = "Sign in to pass it on.";
+    else if (d.decided === null) error = "There's no answer to pass on: it's open.";
+    else if (typeof named === "string") error = named;
+    else if (sentence === "") error = "Say in a sentence what in their work rests on this.";
+    else if (sentence.length > BECAUSE_MAX) error = `Keep it to ${BECAUSE_MAX} characters: it's ${sentence.length} now.`;
+    else {
+      try {
+        const p = await passOn(s, { repoId: found.repoId }, path, named, sentence, Astro.url.origin + here);
+        // Never anyone's words: what was named, and what became of it.
+        const q = { told: named.kind === "account" ? named.login : `${p.repo ?? ""}#${named.number}`, how: p.how, ...(p.commented === false ? { commented: "0" } : {}) };
+        return Astro.redirect(`${here}?${new URLSearchParams(q)}#dh-h`, 303);
+      } catch (e) {
+        if (!(e instanceof HttpError || e instanceof ApiError) || e.status >= 500) throw e;
+        error = e.message;
+      }
+    }
+  } else if (!d.viewer.can_decide) error = "You can't decide this one.";
   else if (!ACTS.includes(raw)) error = "That isn't something this page does.";
   else {
     const act = raw as Act;
@@ -188,6 +219,10 @@ const undone = params.get("undone") === "1";
 const tookBack = params.get("back") === "1";
 const sent = params.get("sent") === "feedback";
 const handed = params.get("handed") ?? undefined;
+// Tell someone else, done: what was named and what became of it (never anyone's words).
+const told = params.get("told") ?? undefined;
+const toldHow = params.get("how") ?? "told";
+const notCommented = params.get("commented") === "0";
 // The index catches up with the commit within moments; until then the page says what this person
 // just committed: the choice, what Undo put back, or that it's someone else's to decide now.
 const canDecide = d.viewer.can_decide && handed === undefined;
@@ -203,6 +238,10 @@ const decided = given.decided;
 const open = decided === undefined;
 const justDecided = just && !undone ? decided : undefined;
 const said = given.because ?? null;
+// Tell someone else: for whoever may pass an answer on, as repo judges it (write access here, or
+// told of it); repo refuses anyone else, so this only spares the rest a form that can't work.
+const me = Astro.locals.me?.name?.toLowerCase();
+const mayTell = me !== undefined && (viewerCan(repo, "contents:write") || d.heard.some((h) => h.login.toLowerCase() === me));
 // The commit Undo takes the earlier answer from.
 const before = params.get("before") ?? "";
 // Whoever asked, when it isn't the viewer: who hears the answer first.
@@ -263,7 +302,7 @@ const crumbs = [
     </header>
     {parts !== null && parts.intro.trim() !== "" && <div class="dc-context markdown" set:html={nested(parts.intro)} />}
 
-    {error !== undefined && <Flash variant="danger" title="Not decided." focus>{error}</Flash>}
+    {error !== undefined && tried === undefined && <Flash variant="danger" title="Not decided." focus>{error}</Flash>}
     {justDecided !== undefined && !error && (
       <Flash variant="success" title={belief !== null ? "Sent." : `Decided: ${justDecided}.`} focus>
         {said !== null && <blockquote class="dc-because">{said}</blockquote>}
@@ -279,6 +318,12 @@ const crumbs = [
     {tookBack && open && !error ? <Flash variant="default" title="Taken back." focus>{belief !== null ? "The assumption is open again" : "The decision is open again"}, and everyone who was told the answer is told that.</Flash>
       : undone && !error && <Flash variant="default" title="Undone." focus>{belief !== null ? "It's" : "The decision is"} back as it was.</Flash>}
     {sent && !error && <Flash variant="success" title="Feedback sent." focus>Added under Feedback in <code>{path}</code>. {open ? "It's still open." : "The answer stands."}</Flash>}
+    {told !== undefined && !error && (
+      <Flash variant={toldHow === "told" ? "success" : "default"} title={toldHow === "told" ? `Sent to whoever has ${told}.` : toldHow === "already" ? `Whoever has ${told} has been told already.` : `Nobody is there to tell about ${told}.`} focus>
+        {toldHow === "told" ? "They hear the answer as it was given, then your sentence, marked as yours, and their reply shows below." : toldHow === "gone" ? "That agent is retired. The work is listed below, so whoever picks it up can see it." : "Nothing more was sent."}
+        {notCommented && <> The comment couldn't be left on {told}, so only they know.</>}
+      </Flash>
+    )}
     {handed !== undefined && !error && <Flash variant="success" title={`Handed to ${handed}.`} focus>They decide it now.</Flash>}
 
     {!open && justDecided === undefined && !undone && (
@@ -330,7 +375,7 @@ const crumbs = [
     {!open && justDecided === undefined && !undone && belief !== null && !d.heard.some((h) => h.login.toLowerCase() === belief.toLowerCase()) && (
       <p class="small muted">{belief} isn't at work any more, so it wasn't told. Any agent that can write here can look for the work this touches and pass it on.</p>
     )}
-    {!open && justDecided === undefined && !undone && d.heard.length > 0 && <DecisionHeard repo={name} heard={d.heard} decider={by?.author.login ?? undefined} belief={belief !== null} />}
+    {!open && justDecided === undefined && !undone && d.heard.length > 0 && <DecisionHeard repo={name} heard={d.heard} decider={by?.author.login ?? undefined} belief={belief !== null} tell={mayTell ? { action: here, work: lastWork, why: lastTell, error: tried === "tell" ? error : undefined, publicRepo: repo.visibility === "public" } : undefined} />}
 
     {belief !== null && open && canDecide && (
       <form method="post" action={here} class="dc-free stack-sm">

@@ -14,6 +14,8 @@ import {
   importIssuerKeys,
   type Principal,
 } from "@githost/lib/claims";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type * as Inbound from "@githost/lib/inbound";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -309,6 +311,15 @@ async function allowOnLaptop(who: number): Promise<void> {
   });
 }
 
+/** Run `change` as an act by nobody, as a step no caller began: what a stop's audit entry needs. */
+function acted<T>(context: Account.Context, change: () => T): T {
+  return AuditSql.act(
+    context.storage,
+    { actor: Audit.NOBODY, now: Date.now() },
+    change,
+  );
+}
+
 function inAccount<R>(
   id: number,
   run: (context: Account.Context) => R | Promise<R>,
@@ -590,6 +601,23 @@ describe("an agent with nothing left of its budget", () => {
       message: null,
     });
     expect(await jobs()).toHaveLength(count + 1);
+    // Each in the agent's audit log as the person's, by version: never the goal's words.
+    const goals = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "goal"),
+    );
+    expect(
+      goals.map((e) => [
+        e.before?.["version"],
+        e.after?.["version"],
+        e.after?.["set"],
+      ]),
+    ).toEqual([
+      [0, 1, true],
+      [1, 2, true],
+    ]);
+    expect(JSON.stringify(goals)).not.toContain("mona/site");
   });
 
   it("with none of its own, isn't started or woken while the budget it spends from is spent", async () => {
@@ -1344,7 +1372,7 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
             AccountSql.update(c.sql, { accountId: AGENT, retiredAt: now });
           SessionOps.stopEnded(c, by, now);
           if (way === "stopped")
-            StopOps.putStop(c, { ...by, rank: "person" }, now);
+            acted(c, () => StopOps.putStop(c, { ...by, rank: "person" }, now));
           if (way === "retired") StopOps.putRetired(c, by, now);
         };
         const queue = c.env.RunnerQueueDomain;
@@ -1406,6 +1434,52 @@ describe("a stopped agent", () => {
     await call(AGENT, await seal(who), method, path, body);
   const stoppedIn = async (): Promise<unknown> =>
     field((await as("person", "GET", "/tree")).body, "stopped");
+
+  it("records its stop and the start that lifts it in its audit log, and copies both to its home", async () => {
+    await world();
+    expect((await as("person", "PUT", "/stop")).status).toBe(200);
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // Who did it, by id, as what; never a login or the why. (Its making and grant come first.)
+    const entries = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 10)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "stop"),
+    );
+    expect(
+      entries.map((e) => [e.what, e.by?.id, e.on, e.before, e.after]),
+    ).toEqual([
+      [
+        "stop",
+        ACCOUNTS.person,
+        { kind: "agent", id: AGENT },
+        null,
+        { at: anyNumber, by: ACCOUNTS.person, rank: "person" },
+      ],
+      [
+        "stop",
+        ACCOUNTS.person,
+        { kind: "agent", id: AGENT },
+        { at: anyNumber, by: ACCOUNTS.person, rank: "person" },
+        null,
+      ],
+    ]);
+    // Its copies go to its home, the person's Tenant, named a<id>, on its own queue.
+    const stub = env.AccountDomain.getByName(
+      Account.objectName({ accountId: AGENT }),
+    );
+    for (let i = 0; i < 5 && (await runDurableObjectAlarm(stub)); i++);
+    const copies = (
+      await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+    ).filter((s) => s.path === "/audit/copies");
+    expect(copies.map((s) => field(s.body, "origin"))).toEqual([
+      "a" + String(AGENT),
+    ]);
+    const sent = field(copies[0]?.body, "copies");
+    // Its making and first grant, then the stop and the start that lifted it.
+    expect(Array.isArray(sent) ? sent.length : 0).toBe(4);
+    expect(await inAccount(AGENT, (c) => AuditSql.drained(c.sql))).toBe(true);
+  });
 
   it("is stopped by every token of its own, and works again with the same ones once it's started", async () => {
     await world();
@@ -1478,7 +1552,7 @@ describe("a stopped agent", () => {
         login: "hubot",
         rank: "owner",
       };
-      StopOps.putStop(c, admin, Date.now() + 1);
+      acted(c, () => StopOps.putStop(c, admin, Date.now() + 1));
       expect(() => StopOps.requireSameStop(c, before)).toThrow(
         /hubot stopped it while it was starting/,
       );
@@ -1529,12 +1603,12 @@ describe("a stopped agent", () => {
           else expect(lift, name).toThrow(/can start it again/);
         }
       // A stop by someone above takes over; one by anyone else leaves it as it was.
-      expect(StopOps.putStop(c, far, 1)).toBe(true);
-      expect(StopOps.putStop(c, near, 2)).toBe(false);
-      expect(StopOps.putStop(c, person, 3)).toBe(true);
-      expect(StopOps.putStop(c, other, 4)).toBe(false);
-      expect(StopOps.putStop(c, far, 5)).toBe(false);
-      expect(StopOps.putStop(c, owner, 6)).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, far, 1))).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, near, 2))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, person, 3))).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, other, 4))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, far, 5))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, owner, 6))).toBe(true);
       expect(StopOps.factOf(c)).toEqual({ at: 6, by: "olga" });
     });
   });
@@ -1971,6 +2045,7 @@ describe("goal and role", () => {
         repo: null,
         subject: {
           type: "Session",
+          id,
           title: "Goal: mona/site:issues/next.md",
           url: "/agents/mona/scout",
         },
@@ -2020,6 +2095,53 @@ describe("goal and role", () => {
       },
     ]);
     expect(field(roles[0], "event")).not.toBe(field(roles[1], "event"));
+  });
+
+  it("a running session's goal set by another reaches its Inbox from the alarm alone, on a subject of its own session", async () => {
+    await world();
+    const inbox = "i" + String(AGENT);
+    const goalLines = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, inbox))
+        .filter(
+          (s) =>
+            s.method === "POST" &&
+            s.path === "/deliver" &&
+            text(s.body, "event").startsWith("goal:"),
+        )
+        .map((s) => s.body);
+    const first = await started();
+    await move(moveOf(first, 1, "running"));
+    const clear = async (): Promise<void> => {
+      const set = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/goal",
+        { goal: null, message: "drop it, this instead" },
+      );
+      expect(set.status).toBe(200);
+      // The request armed the alarm, and the alarm alone sends it.
+      expect(await runDurableObjectAlarm(stubOf("agent"))).toBe(true);
+    };
+    await clear();
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    const second = await started();
+    await move(moveOf(second, 1, "running"));
+    await clear();
+    // Each session counts its goal from 1: its own subject keeps the Inbox from taking the second
+    // session's version 1 for the first's, heard already.
+    expect(await goalLines()).toMatchObject([
+      {
+        event: "goal:" + first + ":1",
+        subject: { type: "Session", id: first, title: "Goal cleared" },
+        state: { v: 1, now: { goal: "" } },
+      },
+      {
+        event: "goal:" + second + ":1",
+        subject: { type: "Session", id: second, title: "Goal cleared" },
+        state: { v: 1, now: { goal: "" } },
+      },
+    ]);
   });
 
   it("a line that fails is tried again with backoff, a throttle or a timeout too; one refused for good is let go", async () => {

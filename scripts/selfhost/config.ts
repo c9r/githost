@@ -33,11 +33,6 @@ export interface Config {
   sourceRepo?: string;
   rateLimitNamespace?: string | number;
   /**
-   * The event shards an instance had until 2026-12: their queues drain, then this goes
-   * (scripts/selfhost/render.ts drainShards, docs/selfhost/upgrading.md). Nothing is sharded now.
-   */
-  eventShards?: number;
-  /**
    * The gateway's optional settings, as Worker vars (docs/selfhost/deploy.md, "Optional
    * settings"): PLANS, CI_MAX_INFLIGHT_DISPATCHES, ENGINE_IDLE_MS and the like. Never a secret.
    */
