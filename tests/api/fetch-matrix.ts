@@ -265,17 +265,28 @@ async function main(): Promise<void> {
 
     // ---- a repository whose main was force-pushed back: its stored packs hold a commit nothing
     // reaches, so a clone can't be the packs as they are, and the engine builds it ----
-    const rwName = await system.repo(alice, `rewritten-${R}`);
-    const rwUrl = system.remote(rwName, alice);
+    // Each wave gets a fresh one, so no cover is stored yet and every clone in it reaches the engine
+    // at once (what single-flight shares).
+    let rewrites = 0;
+    const rewritten = async (): Promise<string> => {
+      const n = String(rewrites++);
+      const made = await system.repo(alice, `rewritten-${n}-${R}`);
+      const at = system.remote(made, alice);
+      const work = join(tmp, `rewrite-${n}`);
+      await git(tmp, "clone", "-q", src, work);
+      await git(work, "push", "-q", at, "main");
+      put(work, "dropped.txt", "a commit force-pushed away\n");
+      await git(work, "add", "-A");
+      await git(work, "commit", "-qm", "dropped");
+      await git(work, "push", "-q", at, "main");
+      await git(work, "reset", "-q", "--hard", "HEAD~1");
+      await git(work, "push", "-q", "--force", at, "main");
+      return at;
+    };
+    const rwUrl = await rewritten();
+    // git's own side: main alone, as the rewritten repository has it.
     const rwSrc = join(tmp, "rewritten-src");
     await git(tmp, "clone", "-q", src, rwSrc);
-    await git(rwSrc, "push", "-q", rwUrl, "main");
-    put(rwSrc, "dropped.txt", "a commit force-pushed away\n");
-    await git(rwSrc, "add", "-A");
-    await git(rwSrc, "commit", "-qm", "dropped");
-    await git(rwSrc, "push", "-q", rwUrl, "main");
-    await git(rwSrc, "reset", "-q", "--hard", "HEAD~1");
-    await git(rwSrc, "push", "-q", "--force", rwUrl, "main");
     await git(rwSrc, "remote", "remove", "origin");
     await git(rwSrc, "tag", "-d", "v1", "v2", "light");
     await git(rwSrc, "reflog", "expire", "--expire=now", "--all");
@@ -443,7 +454,7 @@ async function main(): Promise<void> {
           });
         }
         for (const which of ["repo", "rewritten"] as const) {
-          const wave = `${temp} v${v} a wave of ${String(WAVE)} whole clones at once${which === "rewritten" ? ", after a force-push" : ""}`;
+          const wave = `${temp} v${v} a wave of ${String(WAVE)} whole clones at once${which === "rewritten" ? ", of a repository just force-pushed (no cover yet)" : ""}`;
           if (only === undefined || wave.includes(only))
             await check(wave, async (served) => {
               const slug = wave.replace(/[^a-z0-9]+/gi, "-");
@@ -459,6 +470,8 @@ async function main(): Promise<void> {
                 b,
               );
               const want = await holds(b);
+              const at =
+                which === "rewritten" ? await rewritten() : where[which].url;
               if (temp === "cold") await system.coldEngine();
               const dirs = Array.from({ length: WAVE }, (_, i) =>
                 join(tmp, `ours-${slug}-${String(i)}`),
@@ -472,7 +485,7 @@ async function main(): Promise<void> {
                       "clone",
                       "-q",
                       "--no-checkout",
-                      where[which].url,
+                      at,
                       d,
                     ],
                     tmp,
