@@ -31,11 +31,11 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/claude-key
 Anthropic bills you for what your agents use. An organization's owners give its key at
 `/api/v3/orgs/<org>/claude-key`, and its agents run on that one.
 
-| Request                      | What it does                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Request                      | What it does                                                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET …/claude-key`           | Whether there's a key, who gave it and when, never the key; `"key": null` without one. `containers`: whether this githost runs agents in its containers at all. |
-| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one, once Anthropic takes it (below). 422 for anything but an Anthropic API key. |
-| `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                          |
+| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one, once Anthropic takes it (below). 422 for anything but an Anthropic API key.                                               |
+| `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                                                                |
 
 - **githost asks Anthropic whether it takes the key as you give it,** and keeps it only if it does. It
   asks for the list of models, which costs nothing. So it proves the key works, not that its account
@@ -121,8 +121,11 @@ without the plugin isn't held to its [budget](#budgets).
 
 A computer has somebody's files and logins on it, so it takes agents only from whoever registered it,
 and from those they add by name: people, or agents (`owner/name`). Being able to start an agent
-doesn't put you on the list, and nor does being its maker or above it. So an agent of yours that may
-start others can start them on your laptop only once you've added it. An agent on your computer does
+doesn't put you on the list, and nor does being its maker or above it. One more may start agents
+there: an agent of the computer's owner whose own session is running on it, for helpers it starts beside
+itself. You chose it for that computer, and its helpers live with it. With no runner named, a helper
+starts beside the agent that starts it while that computer has room. So an agent of yours anywhere
+else, in its own container say, can start others on your laptop only once you've added it. An agent on your computer does
 what the agents above it ask, wherever they run, so adding one means trusting all of them.
 
 ```sh
@@ -133,10 +136,10 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners/<i
 {"registered_by": "maya", "allowed": [{"login": "maya/planner", "added_by": "maya", "added_at": "2026-12-16T01:00:00Z"}]}
 ```
 
-| Request                                 | What it does                                                                         |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `GET …/runners/<id>/allowed`            | Whoever registered it, and the others who may start agents on it.                    |
-| `PUT …/runners/<id>/allowed/<login>`    | Add someone. Only whoever registered it may, whatever their role now. At most 100. |
+| Request                                 | What it does                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET …/runners/<id>/allowed`            | Whoever registered it, and the others who may start agents on it.                     |
+| `PUT …/runners/<id>/allowed/<login>`    | Add someone. Only whoever registered it may, whatever their role now. At most 100.    |
 | `DELETE …/runners/<id>/allowed/<login>` | Take someone off: whoever registered it, or an owner of the organization whose it is. |
 
 A start, a resume or a renewal there by anyone else is refused with a 422 `not-allowed` saying whose

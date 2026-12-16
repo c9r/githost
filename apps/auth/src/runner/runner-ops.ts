@@ -465,10 +465,12 @@ function pickContainer(
  * POST /runners/pick: the runner an owned agent's session goes to, at its owner. The caller is auth
  * `session` acting for that agent, and the agent is this owner's, made and not revoked (404
  * otherwise). A named runner is answered as it stands if it's here and not removed, and `by` may start
- * agents on it (Runner.mayStartOn): a computer takes whoever registered it and those on its list. None named is the
- * agent's own container when this instance runs them (AGENT_CONTAINERS) and the owner has given a
- * Claude key for it to run on, and otherwise one of
- * the owner's computers (Runner.choose). A revoked owner, or one with neither, answers none.
+ * agents on it (Runner.mayStartOn): a computer takes whoever registered it, those on its list, and an
+ * agent of this owner's whose own session runs on it. None named is the computer `by`'s session runs
+ * on while it has room, so helpers start beside the agent that starts them; else the agent's own
+ * container when this instance runs them (AGENT_CONTAINERS) and the owner has given a Claude key for
+ * it to run on; else one of the owner's computers `by` may start on (Runner.choose). A revoked owner,
+ * or one with neither, answers none.
  */
 function pickRunner(
   access: Account.ContextAccess,
@@ -492,6 +494,20 @@ function pickRunner(
     });
   if (context.entity.revokedAt !== null || context.entity.retiredAt !== null)
     return { picked: false, why: "none" };
+  const { accountId } = context.entity;
+  const loads = RunnerSql.selectLoads(context.sql, accountId);
+  const beside = RunnerSql.selectPlacement(
+    context.sql,
+    accountId,
+    body.by,
+  )?.runnerId;
+  const home = loads.find((load) => load.runner.id === beside);
+  if (
+    body.runner === null &&
+    home !== undefined &&
+    home.live < home.runner.capacity
+  )
+    return Runner.pickedOf(home, now);
   if (
     body.runner === null &&
     Claude.containersOn(context.env.AGENT_CONTAINERS) &&
@@ -502,15 +518,13 @@ function pickRunner(
       ))
   )
     return pickContainer(context, body, now);
-  const { accountId } = context.entity;
-  const loads = RunnerSql.selectLoads(context.sql, accountId);
   const listed = RunnerSql.selectAllowedRunners(
     context.sql,
     accountId,
     body.by,
   );
   const may = (load: Runner.Load): boolean =>
-    Runner.mayStartOn(load.runner, body.by, (id) => listed.has(id));
+    Runner.mayStartOn(load.runner, body.by, (id) => listed.has(id), beside);
   if (body.runner === null) {
     const allowed = loads.filter(may);
     const first = loads[0];
