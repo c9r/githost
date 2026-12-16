@@ -26,7 +26,8 @@ import { readPrefixes } from "../src/git/git-fetch.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
-import * as PacksSql from "../src/packs/packs-sql.ts";
+import type * as PacksSql from "../src/packs/packs-sql.ts";
+import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -498,11 +499,27 @@ describe("RepoService POST /git/fetch", () => {
     // A shallow clone made before the rewrite deepens from a commit that's now only set apart.
     expect(await granted([MAIN], [KEPT])).toEqual([visible, hidden]);
     expect(await granted([MAIN], [MAIN])).toEqual([visible]);
+    // A deletion or a forced update only takes reach away: the hidden pack stays out.
+    await runInDurableObject(
+      stub(924),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ReclaimOps.noteHidden(
+          state.storage.sql,
+          { kept: true, moved: false },
+          Date.now(),
+        );
+      },
+    );
+    expect(await granted([MAIN])).toEqual([visible]);
     // A ref moved since the scan may reach into the hidden pack (a restore): marked, it's granted.
     await runInDurableObject(
       stub(924),
       (_: RepoDomain, state: DurableObjectState) => {
-        PacksSql.markUnknown(state.storage.sql, "hidden");
+        ReclaimOps.noteHidden(
+          state.storage.sql,
+          { kept: false, moved: true },
+          Date.now(),
+        );
       },
     );
     expect(await granted([MAIN])).toEqual([visible, hidden]);
