@@ -3,7 +3,8 @@
 // Each copies field by field, so a field one leaves out is lost without a word: `start` was, for a
 // register.ts landed by git push (every start then said its matcher named no agent). The hook below
 // has every field, so a new one fails to compile here until it's added, and a parser that drops it
-// fails the comparison.
+// fails the comparison. Some fields belong to one event (`work` to a push, `schedule` to a schedule):
+// each is checked on a hook of its own event.
 import { describe, expect, it } from "vitest";
 import type { RegisteredHook } from "@githost/hooks/types";
 import { checkRegistered } from "../src/pushhooks/pushhooks-check.ts";
@@ -21,12 +22,23 @@ const EVERY: Required<RegisteredHook> = {
   catches: true,
   from: "anyone",
   start: "octo/fixer",
+  schedule: { every: "day", at: "07:00" },
 };
+
+// `work` is a push's alone and `schedule` a schedule's: each field on the event that has it.
+const { schedule: _schedule, ...ON_PUSH } = EVERY;
+const ON_SCHEDULE: RegisteredHook = {
+  ...EVERY,
+  name: "tick",
+  event: "schedule",
+  work: false,
+};
+const HOOKS: readonly RegisteredHook[] = [ON_PUSH, ON_SCHEDULE];
 
 describe("a registered hook's every field", () => {
   it("survives the leaf's answer, checked", () => {
-    const { module: _module, ...answered } = EVERY;
-    expect(checkRegistered({ hooks: [answered] })).toEqual([answered]);
+    const answered = HOOKS.map(({ module: _module, ...h }) => h);
+    expect(checkRegistered({ hooks: answered })).toEqual(answered);
   });
 
   it("survives a push's verdict, read back", () => {
@@ -40,13 +52,13 @@ describe("a registered hook's every field", () => {
         registration: {
           tree: "a".repeat(40),
           bundle: "b".repeat(40),
-          hooks: [EVERY],
+          hooks: HOOKS,
           builtins: { "keep-comments": null },
         },
         code: null,
       },
       registered: true,
     });
-    expect(verdict?.registration?.registration?.hooks).toEqual([EVERY]);
+    expect(verdict?.registration?.registration?.hooks).toEqual(HOOKS);
   });
 });

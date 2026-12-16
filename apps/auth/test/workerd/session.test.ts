@@ -2025,6 +2025,7 @@ describe("goal and role", () => {
         repo: null,
         subject: {
           type: "Session",
+          id,
           title: "Goal: mona/site:issues/next.md",
           url: "/agents/mona/scout",
         },
@@ -2074,6 +2075,53 @@ describe("goal and role", () => {
       },
     ]);
     expect(field(roles[0], "event")).not.toBe(field(roles[1], "event"));
+  });
+
+  it("a running session's goal set by another reaches its Inbox from the alarm alone, on a subject of its own session", async () => {
+    await world();
+    const inbox = "i" + String(AGENT);
+    const goalLines = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, inbox))
+        .filter(
+          (s) =>
+            s.method === "POST" &&
+            s.path === "/deliver" &&
+            text(s.body, "event").startsWith("goal:"),
+        )
+        .map((s) => s.body);
+    const first = await started();
+    await move(moveOf(first, 1, "running"));
+    const clear = async (): Promise<void> => {
+      const set = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/goal",
+        { goal: null, message: "drop it, this instead" },
+      );
+      expect(set.status).toBe(200);
+      // The request armed the alarm, and the alarm alone sends it.
+      expect(await runDurableObjectAlarm(stubOf("agent"))).toBe(true);
+    };
+    await clear();
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    const second = await started();
+    await move(moveOf(second, 1, "running"));
+    await clear();
+    // Each session counts its goal from 1: its own subject keeps the Inbox from taking the second
+    // session's version 1 for the first's, heard already.
+    expect(await goalLines()).toMatchObject([
+      {
+        event: "goal:" + first + ":1",
+        subject: { type: "Session", id: first, title: "Goal cleared" },
+        state: { v: 1, now: { goal: "" } },
+      },
+      {
+        event: "goal:" + second + ":1",
+        subject: { type: "Session", id: second, title: "Goal cleared" },
+        state: { v: 1, now: { goal: "" } },
+      },
+    ]);
   });
 
   it("a line that fails is tried again with backoff, a throttle or a timeout too; one refused for good is let go", async () => {
