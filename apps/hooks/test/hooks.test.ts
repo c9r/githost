@@ -133,6 +133,75 @@ void describe("with hooks on", () => {
     ok(JSON.stringify(runs).includes("issues.labeled bug"));
   });
 
+  void it("registers a schedule with its at filled in, refuses one under an hour, and gives each hook its own", async () => {
+    const code = `export function register(on) {
+      on("schedule", { every: "day", at: "07:00", start: "acme/clerk" }, function stale($, e) {
+        $.start({ message: e.schedule.every + " " + e.due_at + " " + e.sender.login });
+      });
+      on("schedule", { every: "hour" }, function hourly($, e) { $.log(e.schedule.at); });
+    }`;
+    const reg = await post(mf, "/register", { key: "s1", bundle: "s1", code });
+    ok(reg.answer.ran, JSON.stringify(reg.answer));
+    deepStrictEqual(
+      (
+        reg.answer.result as {
+          hooks: { name: string; schedule?: unknown; start?: unknown }[];
+        }
+      ).hooks.map((h) => [h.name, h.schedule, h.start]),
+      [
+        ["stale", { every: "day", at: "07:00" }, "acme/clerk"],
+        ["hourly", { every: "hour", at: ":00" }, undefined],
+      ],
+    );
+    const ran = await post(mf, "/event", {
+      key: "s1",
+      bundle: "s1",
+      code,
+      input: {
+        event: "schedule",
+        key: "schedule",
+        payload: { sender: { login: "ann" } },
+        hooks: [0, 1],
+        each: {
+          "0": {
+            schedule: { every: "day", at: "07:00" },
+            due_at: "2026-12-16T07:00:00.000Z",
+          },
+          "1": {
+            schedule: { every: "hour", at: ":00" },
+            due_at: "2026-12-16T07:00:00.000Z",
+          },
+        },
+      },
+    });
+    ok(ran.answer.ran, JSON.stringify(ran.answer));
+    const out = JSON.stringify(ran.answer.result);
+    ok(out.includes("day 2026-12-16T07:00:00.000Z ann"), out);
+    ok(out.includes(":00"), out);
+    for (const [matcher, said] of [
+      [`{ every: "minute" }`, 'every is "hour", "day" or "week"'],
+      [`{ every: "hour", at: "07:00" }`, 'as ":15"'],
+      [`{ every: "week", at: "25:00" }`, 'a UTC time, as "07:00"'],
+      [
+        `{ every: "day", from: "anyone" }`,
+        "a matcher for schedule has every, at, start, name",
+      ],
+      [
+        `{ every: "day", start: { assignee: "acme/*" } }`,
+        "isn't about an issue",
+      ],
+    ] as const) {
+      const bad = await post(mf, "/register", {
+        key: "s2",
+        bundle: `s2-${matcher}`,
+        code: `export function register(on) { on("schedule", ${matcher}, () => {}); }`,
+      });
+      ok(bad.answer.ran);
+      const { error } = bad.answer.result as { error?: string };
+      ok(error?.includes(said) === true, `${matcher}: ${String(error)}`);
+    }
+  });
+
   void it("gives a push its changes by each hook's paths, and says where a refusal belongs", async () => {
     const { answer } = await post(mf, "/event", {
       key: "r5",

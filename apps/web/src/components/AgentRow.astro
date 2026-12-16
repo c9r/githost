@@ -25,6 +25,8 @@ interface Props {
   act?: { text: string; repo: string; at: number } | undefined;
   /** Its session here, where it has one. */
   session?: ShownCompact | undefined;
+  /** Every row in its list has the same reach, said once above it: the row leaves it out. */
+  sameReach?: boolean;
 }
 const { row, owner, act, session } = Astro.props;
 const { agent, said, open } = row;
@@ -32,7 +34,8 @@ const [first, ...others] = open;
 const since = act !== undefined && (said === null || act.at > said.at) ? act : undefined;
 const whose = agent.name.slice(0, agent.name.indexOf("/"));
 const own = whose.toLowerCase() === owner.toLowerCase();
-const reach = reachWords(agent);
+// The list says it once above when every row's is the same (pages/agents/index.astro).
+const reach = Astro.props.sameReach === true ? null : reachWords(agent);
 const called = agentShown(agent.name, whose);
 // Said only when it reads as older than the words above it.
 const guessedAt = said === null || said.assumedAt === null || relative(said.assumedAt) === relative(said.at) ? null : said.assumedAt;

@@ -66,8 +66,8 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   // Mutations.
   S(
     "createRepository",
-    3,
-    "rest createUserRepo: repo's POST /repos, the directory's new row, the Repo's GET /",
+    4,
+    "rest createUserRepo: repo's POST /repos, auto_init's first commit, the directory's new row, the Repo's GET /",
   ),
   S(
     "createIssue",

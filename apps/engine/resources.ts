@@ -54,6 +54,15 @@ export const resources: ResourcesOf = (mode) => ({
             dockerfile: "../../crates/githostd/Dockerfile",
             buildContext: "../..",
           },
+          {
+            // An agent started with image "web" (lib's agent-image.ts): the same, and WebKit.
+            name: "githost-agent",
+            className: "ContainerDomain",
+            key: "agent-web",
+            dockerfile: "../../crates/githostd/Dockerfile",
+            target: "web",
+            buildContext: "../..",
+          },
         ]
       : [],
   // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
