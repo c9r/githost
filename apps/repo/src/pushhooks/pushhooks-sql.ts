@@ -38,9 +38,7 @@ type RegistrationRow = {
 };
 
 /** The stored registration and its code, or null. */
-function selectRegistration(
-  sql: SqlStorage,
-): {
+function selectRegistration(sql: SqlStorage): {
   readonly registration: Registration;
   readonly code: string | null;
 } | null {
@@ -63,9 +61,7 @@ function selectRegistration(
 }
 
 /** Who landed the registered register.ts (null until recorded). */
-function selectLanding(
-  sql: SqlStorage,
-): {
+function selectLanding(sql: SqlStorage): {
   readonly landing: Landing | null;
 } | null {
   const row = sql

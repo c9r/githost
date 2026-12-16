@@ -538,7 +538,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:810",
     check:
       "Push hooks judge each update: the registration's verdicts, a broken registration fails closed, matcher caps of 64 hooks, 32 globs and 4 KiB, and a daily registration cap.",
-    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:336",
+    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:346",
     anchor: "async function judge(",
     status: "same",
     how: "Judged in RepoService between the engine's answer and commit (git-service.ts judgePush), by main's judge() over the hooks leaf; commit applies the verdict in its transaction and asks for the push again if the registration changed since start. Caps, broken-registration refusal and the admin's way out as main.",
@@ -4913,7 +4913,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pushhooks/store.ts:175",
     check:
       "At most REGISTERING_PER_DAY=100 new register.ts registrations a day, reachable through a REST commit to .githost/register.ts.",
-    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:262",
+    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:269",
     anchor: "if (registering.count >= registering.limit)",
     status: "same",
     how: "Admitted from the day's count (start's, or judgeWrite's read for the Repo's own writes) before the leaf loads register.ts, and counted in the write's transaction. Every write route that commits through judgeWrite (pushhooks-write.ts) passes it, the REST commit included once commitFiles is wired to it (G-395).",

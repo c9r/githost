@@ -3132,6 +3132,7 @@ describe("a stopped agent's push", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
           },

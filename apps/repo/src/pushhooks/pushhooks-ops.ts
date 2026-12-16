@@ -116,7 +116,8 @@ function recorded(
   const action = issueActionOf(event);
   if (action === null) return;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
-  if (reg === null || !reg.hooks.some((h) => reactsTo(h, `issues.${action}`))) return;
+  if (reg === null || !reg.hooks.some((h) => reactsTo(h, `issues.${action}`)))
+    return;
   QueueSql.enqueue<PushHooksEvents.EventMessage>(
     sql,
     {

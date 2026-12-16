@@ -72,13 +72,18 @@ function matchers(reg: Registration, event: HookEvent = "push"): HookSpec["m"] {
 }
 
 /** The engine's spec for `reg`, null without one: what ReceiveHead.hooks carries. */
-function specOf(reg: Registration | null, event: HookEvent = "push"): HookSpec | null {
+function specOf(
+  reg: Registration | null,
+  event: HookEvent = "push",
+): HookSpec | null {
   return reg === null ? null : { m: matchers(reg, event) };
 }
 
 /** The spec's size as main measured it (its header): the cap a registration must fit. */
 function specSize(reg: Registration): number {
-  const m = matchers(reg).map((x) => (x.b ? { p: x.p, c: x.c, b: true } : { p: x.p, c: x.c }));
+  const m = matchers(reg).map((x) =>
+    x.b ? { p: x.p, c: x.c, b: true } : { p: x.p, c: x.c },
+  );
   return encodeURIComponent(JSON.stringify({ m })).length;
 }
 
@@ -126,7 +131,9 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `.githost/config` as the engine parsed it (config.rs), read as main's types have it. */
-function configOf(v: { [k: string]: unknown } | undefined): EngineConfig | undefined {
+function configOf(
+  v: { [k: string]: unknown } | undefined,
+): EngineConfig | undefined {
   if (v === undefined) return undefined;
   if (typeof v.error === "string") return { error: v.error };
   return {
@@ -311,7 +318,10 @@ interface JudgeInput {
   readonly registering: Registering;
 }
 
-const refusalLine = (ref: string, v: { refuse: string; by: string }): string => {
+const refusalLine = (
+  ref: string,
+  v: { refuse: string; by: string },
+): string => {
   const who =
     v.by === HOST
       ? HOST
@@ -395,8 +405,7 @@ async function judge(x: JudgeInput): Promise<Verdict> {
       if (!judged(u.ref) || refused.has(u.ref)) continue;
       const recovery =
         x.admin && g !== undefined && g.ref === u.ref && !g.outside;
-      if (x.skip || recovery)
-        lines.push(skipLine(u.ref, recovery));
+      if (x.skip || recovery) lines.push(skipLine(u.ref, recovery));
       else
         refuse(u.ref, {
           refuse: `the registered hooks are invalid (${broken}). An admin can push a fix to .githost/ on its own, or push with -o ${SKIP_OPTION}=skip.`,
@@ -499,7 +508,9 @@ async function judge(x: JudgeInput): Promise<Verdict> {
     const first = blind[0];
     if (first !== undefined) {
       for (const b of blind)
-        runs.push(run(u, b.h, "cut", `couldn't see all of this push: ${b.why}`));
+        runs.push(
+          run(u, b.h, "cut", `couldn't see all of this push: ${b.why}`),
+        );
       refuse(u.ref, {
         refuse: `couldn't see all of this push: ${first.why}. Push in smaller pieces, or, if the hook can judge part of a push, set partial: true in its matcher.`,
         by: first.h,

@@ -742,6 +742,7 @@ describe("POST /commits", () => {
                     content: false,
                     partial: false,
                     catches: false,
+                    from: null,
                   },
                 ],
                 builtins: { "keep-comments": null },
