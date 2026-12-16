@@ -1,9 +1,8 @@
 // The record aspect's types: the repository's Markdown record as githost reads it (projects with
-// their status and plan files, issue files with their comment files, decision files), indexed from
+// their status and plan files, issue files with their comment files), indexed from
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
-import type * as Answers from "../answers/answers.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { JobKit } from "../runner-queue/runner-queue.ts";
@@ -98,7 +97,7 @@ interface Branch {
 
 /**
  * `.githost/config` as the pass read it: the status and plan file names, the projects' include and
- * exclude patterns, the project branch pattern (null: off) and the issue and decision folders.
+ * exclude patterns, the project branch pattern (null: off) and the issue folder.
  */
 interface Config {
   readonly status: readonly string[];
@@ -107,7 +106,6 @@ interface Config {
   readonly exclude: readonly string[];
   readonly branch: string | null;
   readonly issues: string | null;
-  readonly decisions: string | null;
 }
 
 /** What one pass stores whole (record_summary.body). */
@@ -174,29 +172,8 @@ interface Summary extends Omit<Stored, "transcriptDays" | "roles" | "marked"> {
   readonly projectActivity: readonly Activity[];
   /** A project page: more commits than PAGE_ACTIVITY (the rest are in its git log). */
   readonly activityMore: boolean;
-  /** Decision files in the page's project and below; null without `decisions:` in the config. */
-  readonly decisions: Decisions | null;
   /** The viewer's open issues in the page's project and below; null without `issues:`. */
   readonly issues: Issues | null;
-}
-
-/** A decision file on a page, with its facts (who decided, whether that's known, feedback). */
-interface Decision extends RecordFile {
-  readonly decision: DecisionFacts;
-}
-
-/**
- * A page's decisions. Open ones are those whose `decided:` is empty, newest first; `forYou` is the
- * open ones waiting on the viewer: `for:` names them (or names nobody and they administer the
- * repository), or they asked it (added the file) and someone else has left feedback.
- */
-interface Decisions {
-  readonly open: readonly Decision[];
-  readonly openTotal: number;
-  readonly forYou: readonly Decision[];
-  /** Most recently decided first, at most DECISIONS_DECIDED; `decidedMore` past them. */
-  readonly decided: readonly Decision[];
-  readonly decidedMore: boolean;
 }
 
 /**
@@ -261,8 +238,8 @@ interface ProjectMade {
 }
 
 /**
- * Who reads a page: a repository admin (`owner`) sees its for-you lines and the decisions `for:`
- * leaves to nobody; `accountId` and `login` (owner/name for an agent) find what's theirs. Anonymous:
+ * Who reads a page: a repository admin (`owner`); `accountId` and `login` (owner/name for an agent)
+ * find what's theirs. Anonymous:
  * null both.
  */
 interface Viewer {
@@ -271,13 +248,7 @@ interface Viewer {
   readonly login: string | null;
 }
 
-type FileKind =
-  | "issue"
-  | "comment"
-  | "decision"
-  | "issue_readme"
-  | "decision_readme"
-  | "issue_schema";
+type FileKind = "issue" | "comment" | "issue_readme" | "issue_schema";
 
 /**
  * An index file. `added` is the commit that added it and `changed` the newest that changed it,
@@ -310,25 +281,6 @@ interface RecordFile {
 interface RecordFileFull extends RecordFile {
   readonly body: string;
   readonly bodyTruncated: boolean;
-}
-
-/**
- * The commit that set a decision's `decided:`, and who pushed it here (provenance's commit_pushes,
- * the first push of it): null when no push of it is recorded, as for a commit from before, and
- * when one is recorded without the pusher's account.
- */
-interface Decided extends Signed {
-  readonly pushedBy: Repo.Actor | null;
-  /** The app the decider's connection answered through (a chat), by the name they approved; or null. */
-  readonly app: string | null;
-}
-
-/** A decision file's own facts: who decided (the commit that gave the answer), asked, gave feedback. */
-interface DecisionFacts {
-  readonly oid: string | null;
-  readonly decided: Decided | null;
-  readonly known: boolean;
-  readonly feedback: Signed | null;
 }
 
 /** One commit in an issue file's history: what it changed of state, assignees, labels and rank. */
@@ -410,7 +362,7 @@ interface Children {
  * branch's protection or an agent's path and ref grants can still refuse it.
  */
 interface ConversationViewer {
-  /** The repository's administrator: whom a decision file asks when its `for:` names nobody. */
+  /** The repository's administrator. */
   readonly admin: boolean;
   readonly write: boolean;
   readonly comment: boolean;
@@ -436,9 +388,6 @@ interface IssueKeys {
 /** GET /record/file?path=: a file, and for an issue its comments (oldest first) and history. */
 interface Conversation {
   readonly file: RecordFileFull;
-  readonly decision: DecisionFacts | null;
-  /** Who has been told a decision's answer, and what they said back; null while it's open. */
-  readonly after: Answers.After | null;
   readonly comments: readonly RecordFileFull[];
   readonly commentsMore: boolean;
   /** Every comment the index holds on the issue, not only the page's; 0 for other files. */
@@ -455,7 +404,7 @@ interface Conversation {
 
 /** GET /record/files: index files of one kind under `project` (and below), by path after `after`. */
 interface FilesQuery {
-  readonly kind: "issue" | "decision";
+  readonly kind: "issue";
   readonly project: string;
   readonly state: string | null;
   /** Open or closed by CLOSED_STATE (an issue whose `state:` is it is closed); null for both. */
@@ -723,28 +672,6 @@ type ColumnChange =
     }
   | { readonly remove: string };
 
-/** A question to file as a decision (POST /record/decisions, record-ask.ts). */
-interface Question {
-  readonly path: string;
-  readonly title: string;
-  /** Markdown. */
-  readonly question: string;
-  readonly options: readonly string[];
-  readonly recommend: string | null;
-  /** Whom it asks, by login; none: the repository's administrators. */
-  readonly for: readonly string[];
-  /** What choosing an option means, in Markdown. */
-  readonly means: ReadonlyMap<string, string>;
-  /** The commit's message, used only where the asker could push it themselves. */
-  readonly message: string | null;
-}
-
-/** A question filed: its file, and the commit that added it. */
-interface Asked {
-  readonly path: string;
-  readonly commit: string;
-}
-
 /** A columns change's answer: the schema file written, the columns now, and the issues moved. */
 interface ColumnsWritten {
   readonly project: string;
@@ -904,9 +831,7 @@ const PAGE_FILES = 100;
 const PROJECTS_PAGE = 100;
 /** Agents who have worked here that one answer names, the latest first. */
 const WORKERS = 200;
-/** Open decisions a page lists, decided ones, and the viewer's assigned issues (the gateway's). */
-const DECISIONS_OPEN = 20;
-const DECISIONS_DECIDED = 10;
+/** The viewer's assigned issues a page lists (the gateway's). */
 const ASSIGNED = 20;
 /**
  * An issue's `state:` that closes it: the gateway's default, until repo-record ports issue schemas
@@ -986,14 +911,11 @@ export type {
   CardMove,
   Moved,
   CardMoves,
-  Asked,
-  Question,
   ValueType,
   KeyCounts,
   ValueCounts,
   AssignedIssue,
   IssueKeys,
-  Decided,
   ParentRef,
   ChildItem,
   Children,
@@ -1022,9 +944,6 @@ export type {
   FileKind,
   RecordFile as File,
   RecordFileFull as FileFull,
-  DecisionFacts,
-  Decision,
-  Decisions,
   Issues,
   HistoryEntry,
   Conversation,
@@ -1076,8 +995,6 @@ export {
   PAGE_FILES,
   PROJECTS_PAGE,
   WORKERS,
-  DECISIONS_OPEN,
-  DECISIONS_DECIDED,
   ASSIGNED,
   CLOSED_STATE,
   OPEN_STATE,

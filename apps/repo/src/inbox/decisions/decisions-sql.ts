@@ -1,7 +1,8 @@
-// The decisions aspect's table: open decisions asked of the principal, fed by Repo's record and
-// applied by version. Only this module writes it.
+// The decisions aspect's table: open decisions held by the principal (a review, a merge, a run's
+// approval), fed by each repository's decisions feed (decisions-feed.ts) and applied by version. Only this module writes it.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/decisions/0001-decisions.sql";
+import migration0002 from "../../../migrations/decisions/0002-held-only.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { isObject } from "../../tenant/tenant-parse.ts";
 import { parseText } from "../inbox-json.ts";
@@ -9,6 +10,7 @@ import type * as Inbox from "../inbox.ts";
 
 const decisionsMigrations: readonly Migration[] = [
   { aspect: "decisions", version: 1, name: "decisions", sql: migration0001 },
+  { aspect: "decisions", version: 2, name: "held-only", sql: migration0002 },
 ];
 
 /** How long a closed decision is remembered: far past any queue's retries. */

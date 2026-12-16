@@ -16,7 +16,6 @@ const CONVENTION: Readonly<Record<string, string>> = {
   status: "STATUS.md",
   plan: "PLAN.md",
   issues: "issues",
-  decisions: "decisions",
 };
 
 function isRecord(v: unknown): v is Readonly<Record<string, unknown>> {
@@ -46,7 +45,7 @@ function branchOf(p: Parsed): string | null {
 }
 
 /** An index folder as record.rs reads it: the first non-empty name, slashes trimmed; null without one. */
-function folderOf(p: Parsed, key: "issues" | "decisions"): string | null {
+function folderOf(p: Parsed, key: "issues"): string | null {
   return (
     listOf(p, key)
       .map((f) => f.replace(/^\/+|\/+$/g, ""))
@@ -63,7 +62,6 @@ function configOf(p: Parsed): Record_.Config {
     exclude: listOf(p, "projects.exclude"),
     branch: branchOf(p),
     issues: folderOf(p, "issues"),
-    decisions: folderOf(p, "decisions"),
   };
 }
 
