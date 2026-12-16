@@ -457,12 +457,6 @@ async function openReceive(
 }
 
 /**
- * A push's commit. A pack stored bigger than what its start reserved (an undeclared length's
- * guess) reserves the rest first, as main refuses a pack bigger than the storage left: refused
- * there, nothing applies. One more Tenant call, only then; its hold is released once the settle
- * charges the whole pack.
- */
-/**
  * A push's pack outgrew what RepoService holds (push-via-r2.md): its upload, made now, and owned by
  * the receive from the transaction that records it, so the receive's expiry aborts it. Asked only
  * once RepoService has read past MAX_DIRECT, whatever git declared (at githost.ai's edge, a push
@@ -494,6 +488,12 @@ async function stageReceive(
   return { uploadId: upload.uploadId };
 }
 
+/**
+ * A push's commit. A pack stored bigger than what its start reserved (an undeclared length's
+ * guess) reserves the rest first, as main refuses a pack bigger than the storage left: refused
+ * there, nothing applies. One more Tenant call, only then; its hold is released once the settle
+ * charges the whole pack.
+ */
 async function commitReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
