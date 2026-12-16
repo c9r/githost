@@ -24,7 +24,7 @@ import {
   type RefusalCode,
 } from "@githost/lib/http-error";
 import { ENDED, isEnded } from "../refs/refs.ts";
-import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -46,6 +46,7 @@ import {
 import {
   JOB_SCOPE,
   pathGate,
+  workflowsScope,
   type PathGate,
   type PathScope,
 } from "./path-gate.ts";
@@ -221,7 +222,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
     case "job":
       return { ...NO_ONE, kind: "job" };
     case "runner":
-    case "dispatch":
+    case "report":
     case "packs":
       return NO_ONE;
   }
@@ -272,25 +273,6 @@ async function factsOf(
       latest: null,
     };
   }
-  // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
-  // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
-  // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
-  if (c?.kind === "dispatch")
-    return {
-      ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiDispatchSql.isLive(
-          access.context.sql,
-          { dispatchId: c.dispatch },
-          Date.now(),
-        )
-          ? "read"
-          : null,
-      reach: null,
-      grant: null,
-      latest: null,
-    };
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
@@ -709,6 +691,24 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  // Workflows and hooks run with the repository's secrets: a narrowed credential changes them only
+  // with workflows: write, as GitHub's fine-grained tokens do.
+  if (f.token !== null && f.token.scopes["workflows"] !== "write")
+    out.push(
+      workflowsScope(
+        "this token",
+        "create a token with workflows: write",
+        "token_limit",
+      ),
+    );
+  if (f.grant !== null && f.grant.scopes["workflows"] !== "write")
+    out.push(
+      workflowsScope(
+        `${me}'s agent grant`,
+        "the agent's creator can give its grant workflows: write",
+        "agent_grant",
+      ),
+    );
   if (f.jobPerms !== null) out.push(JOB_SCOPE);
   if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;

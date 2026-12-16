@@ -36,6 +36,7 @@ import {
   agents,
   budget,
   fund,
+  setBudget,
   renewAgent,
   retireAgent,
   setGoal,
@@ -137,6 +138,7 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   transcript,
   budget,
   fund,
+  setBudget,
 ];
 
 /** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */

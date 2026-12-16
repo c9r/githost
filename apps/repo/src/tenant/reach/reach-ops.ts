@@ -31,6 +31,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as MadeOps from "./made-ops.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
+import * as MadeRepos from "./made-repos.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
   MAX_BULK_GRANTS,
@@ -265,21 +266,26 @@ function putGrant(
     stopped,
   });
   const began = wasCutOff && !isNow;
+  const ended =
+    next.grant !== null && next.grant !== "unreadable" && isNoGrant(next.grant);
+  // Revoked or retired: what it made isn't its again if it's restored, whatever it's given then.
+  if (ended) ReachSql.deleteMadeRepos(sql, accountId);
+  const given = next.grant === null ? null : JSON.stringify(next.grant);
+  const limits =
+    next.grant === null || next.grant === "unreadable"
+      ? given
+      : JSON.stringify(MadeRepos.withMade(sql, accountId, next.grant));
   ReachSql.putGrant(sql, accountId, {
     version,
     // An unreadable grant keeps its version with limits that read as no grant, so the agent is
     // refused until a readable one arrives.
-    limits: next.grant === null ? null : JSON.stringify(next.grant),
+    limits,
+    given: limits === given ? null : given,
     stopped,
     stoppedBy: isNow ? (stopped?.by ?? null) : (old?.stoppedBy ?? null),
     resumedAt: began ? now : (old?.resumedAt ?? null),
     // Revoked or retired: what it was given until now isn't its again if it's restored.
-    endedAt:
-      next.grant !== null &&
-      next.grant !== "unreadable" &&
-      isNoGrant(next.grant)
-        ? now
-        : null,
+    endedAt: ended ? now : null,
   });
 }
 
@@ -534,6 +540,12 @@ function made(
     "repository-made",
     () => {
       grantWhole(context, repoId, own, now);
+      // Each reaches what it made, besides the repositories its grant names.
+      ReachSql.insertMadeRepo(
+        context.sql,
+        own.map((o) => o.id).filter(isAgentId),
+        repoId,
+      );
     },
     by === null
       ? null
@@ -1864,11 +1876,12 @@ function mayCreate(context: Tenant.Context, accountId: number): boolean {
 }
 
 /**
- * Refuse the owner's agent a repository its own grant wouldn't let it use: main's rule for a
- * fine-grained token, whose shape a grant has. A new repository is in no list a grant names, so one
- * naming repositories would answer 201 here and 404 on every request after; and making one takes
- * administration: write. Its grant's version and expiry are judged as every later request's are, so
- * a create never succeeds where the read after it is refused.
+ * Refuse the owner's agent a repository unless its grant says it makes repositories (or it has no
+ * grant), each of its chain may create here, and each agent of its chain is homed here. What it
+ * makes joins its grant's list, and that of each agent above it, here (made), so it reaches what it
+ * makes; an agent of its chain homed elsewhere couldn't be told, so it's refused, in words. Its
+ * grant's version and expiry are judged as every later request's are, so a create never succeeds
+ * where the read after it is refused. A refusal names who to ask.
  */
 function requireMayMake(
   context: Tenant.Context,
@@ -1892,9 +1905,29 @@ function requireMayMake(
     refuse(
       403,
       "forbidden",
-      "limited to what " +
+      "This agent can do only what " +
         loginOf(context, barred) +
-        " can do, who can't create repositories under this account",
+        " can, and they can't create repositories under " +
+        loginOf(context, context.entity.tenantId) +
+        ": ask an owner of " +
+        loginOf(context, context.entity.tenantId) +
+        " to make it",
+    );
+  const away = agent.chain.find(
+    (id) =>
+      isAgentId(id) &&
+      DirectorySql.selectAccount(context.sql, id)?.ownerId !==
+        context.entity.tenantId,
+  );
+  if (away !== undefined)
+    refuse(
+      403,
+      "forbidden",
+      "This agent was started under " +
+        loginOf(context, away) +
+        ", an agent of another account, which couldn't reach a repository it made here: ask " +
+        loginOf(context, context.entity.tenantId) +
+        " to make it, or to start an agent of its own to",
     );
   if (grant === null) return;
   if (grant.expiresAt !== null && grant.expiresAt <= now)
@@ -1903,12 +1936,32 @@ function requireMayMake(
       type: "grant-expired",
       message: "this agent's grant has expired: its creator makes a new agent",
     });
-  if (grant.repos !== "all" || grant.scopes.administration !== "write")
+  if (!grant.makesRepos)
     refuse(
       403,
       "forbidden",
-      'outside this agent\'s grant: creating a repository takes repositories "all" and administration: write',
+      "This agent may not make repositories. Ask " +
+        loginOf(context, whoMayLetMake(context, agent.chain)) +
+        " to let it make repositories (its grant's makesRepos)",
     );
+}
+
+/**
+ * Who can let an agent make repositories: the nearest of its chain (creator first) that's a person,
+ * or an agent homed here that may make them itself (no grant, or one that says so). Its person when
+ * none is: the chain always ends with one.
+ */
+function whoMayLetMake(
+  context: Tenant.Context,
+  chain: readonly number[],
+): number {
+  for (const id of chain) {
+    if (!isAgentId(id)) return id;
+    const row = ReachSql.selectGrant(context.sql, id);
+    const grant = row === undefined ? undefined : storedGrant(row.limits);
+    if (grant === null || grant?.makesRepos === true) return id;
+  }
+  return chain.at(-1) ?? context.entity.tenantId;
 }
 
 // ---- invitations ----

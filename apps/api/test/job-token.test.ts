@@ -1,38 +1,18 @@
 // A CI job's token (GITHUB_TOKEN) at api: opened here and never sent to auth, charged and checked
 // live at its repository, its seal passed to that repository alone, and refused as no account is.
-import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import type { State as RateState } from "@githost/lib/ratelimit";
 import { describe, expect, it } from "vitest";
-import { fakeWorld, type Answer, type FakeWorld, type Sent } from "./fakes.ts";
+import {
+  fakeWorld,
+  jobSeal,
+  reportSeal,
+  type Answer,
+  type FakeWorld,
+  type Sent,
+} from "./fakes.ts";
 import { call } from "./http.ts";
-import { testServiceKeys } from "../../../packages/lib/test/fixtures/keys.ts";
 
 const R = "/api/v3/repos/acceptance/pin";
-
-async function jobSeal(
-  over: { readonly kind?: "job" | "dispatch" } = {},
-): Promise<string> {
-  const key = await importSigningKey(testServiceKeys("repo"), {
-    iss: "repo",
-    ring: "service",
-  });
-  return await signClaims(key, {
-    sub:
-      over.kind === "dispatch"
-        ? { kind: "dispatch", repoId: 501, dispatch: "d1" }
-        : {
-            kind: "job",
-            repoId: 501,
-            run: 1,
-            job: 2,
-            attempt: 1,
-            perms: { issues: "write", contents: "write" },
-          },
-    aud: ["api", "repo"],
-    exp: Date.now() + 60_000,
-    rid: "job-test",
-  });
-}
 
 const bucket = (used: number) => ({
   limit: 1000,
@@ -160,12 +140,13 @@ describe("a job's token", () => {
     );
     expect(over.status).toBe(403);
     expect(over.headers.get("x-ratelimit-remaining")).toBe("0");
-    const dispatch = jobWorld();
-    const d = await call(dispatch, "GET", R + "/issues", {
-      auth: "Bearer " + (await jobSeal({ kind: "dispatch" })),
+    // What a job reports with is no token: no API route takes it.
+    const reports = jobWorld();
+    const d = await call(reports, "GET", R + "/issues", {
+      auth: "Bearer " + (await reportSeal(501, 2)),
     });
     expect(d.status).toBe(401);
-    expect(dispatch.sent).toEqual([]);
+    expect(reports.sent).toEqual([]);
     const forged = jobWorld();
     const f = await call(forged, "GET", R + "/issues", {
       auth: auth.slice(0, -6) + "AAAAAA",

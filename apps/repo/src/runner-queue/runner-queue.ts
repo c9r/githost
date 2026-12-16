@@ -238,6 +238,21 @@ interface Report {
 interface EndedBody {
   /** Nobody asked it to end: how it did. What was running was cut off. */
   readonly cut?: string | undefined;
+  /**
+   * When the container started and ended, in ms: its minutes, charged once to its owner's minutes
+   * (CI's), keyed by its start. Absent from an engine that doesn't say: nothing is charged.
+   */
+  readonly ran?: Ran | undefined;
+}
+
+/**
+ * A stretch of a container's run, in ms: it started at `start`, and this charges `from` to `to`.
+ * Charged each hour while it runs (POST /ran) and the rest as it ends (POST /ended).
+ */
+interface Ran {
+  readonly start: number;
+  readonly from: number;
+  readonly to: number;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
@@ -304,6 +319,7 @@ export type {
   StateBody,
   SessionAgentAnswer,
   EndedBody,
+  Ran,
   Report,
   ReportAnswer,
   ViewAnswer,

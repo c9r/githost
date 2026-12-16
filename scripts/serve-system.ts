@@ -17,7 +17,7 @@
 // GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
 // scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…).
 //
-// The CI runner (crates/runner) stands in for RunnerDomain's Container the same way: a native
+// The CI runner (crates/runner) stands in for each JobDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
 // reports to this origin's /api/runner/ci. RUNNER_URL in the environment means someone else's runner
 // (a test's fake): then none is started here. Ours starts after "ready", and its failing doesn't stop
@@ -399,7 +399,7 @@ await until(
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);
 
-// ---- the native runner, standing in for RunnerDomain's Container, after "ready" ----
+// ---- the native runner, standing in for each job's Container, after "ready" ----
 
 if (ownRunner) {
   const why =

@@ -2211,6 +2211,31 @@ describe("the agents' channel and the wake", () => {
     second.ws.close(1000, "bye");
   });
 
+  it("wakes again, without waiting out its backoff, for a later message from the same person", async () => {
+    const name = await fresh("agent");
+    await deliver(name, delivery(1, { event: "m1" }));
+    await settle(name);
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 2);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(name, delivery(2, { event: "m2" }));
+    await settle(name);
+    expect(fake.wakes).toHaveLength(1);
+    // Nothing listened (its runner refused, say): said again after its backoff, then later each time.
+    await settle(name, 60_000);
+    expect(fake.wakes).toHaveLength(2);
+    await settle(name, 60_000);
+    expect(fake.wakes).toHaveLength(2);
+    // The same person, the same reason, a new message: woken a minute after the last, not at the backoff.
+    await deliver(name, delivery(3, { event: "m3" }));
+    await settle(name, 35_000);
+    expect(fake.wakes).toHaveLength(3);
+    // And nothing new since: the backoff again.
+    await settle(name, 60_000);
+    expect(fake.wakes).toHaveLength(3);
+  });
+
   it("offers again what a session that went asleep held, and closes its channels", async () => {
     const name = await fresh("agent");
     const { frames } = await openChannel(name);
@@ -2735,6 +2760,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     });
 
     fake.grant = limited({ metadata: "read", contents: "write" });
@@ -2807,6 +2833,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     expect(await unread(name, "agent")).toBe(0);
     await deliver(name, delivery(1, { event: "n1", repo: closed }));
@@ -2828,6 +2855,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     await ok(name, "POST", "/deliveries/take", as("agent"));
     await deliver(name, delivery(1, { event: "w1", repo: closed }));
