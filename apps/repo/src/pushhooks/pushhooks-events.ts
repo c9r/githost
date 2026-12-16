@@ -297,7 +297,7 @@ async function receiveEvent(
       .map((i) => nothing(hookOf(i), "skipped", `${why} (said once)`));
   const standing = EventsSql.standingOf(sql, m);
   const hooks =
-    m.standing === "writer"
+    standing === "writer" || standing === "limited"
       ? matched
       : matched.filter((i) => reg.hooks[i]?.from === "anyone");
   const deaf = matched.filter((i) => !hooks.includes(i));
@@ -409,7 +409,9 @@ async function receiveEvent(
         PushHooksSql.failRun(
           sql,
           run,
-          "couldn't start an agent: githost doesn't do this yet",
+          m.standing === "writer"
+            ? "couldn't start an agent: githost doesn't do this yet"
+            : `didn't start an agent: ${sender} can't push here, and only someone who can sets off a start`,
         );
       if (effects.length === 0) continue;
       QueueSql.enqueue<PushHooksEffects.EffectsMessage>(
