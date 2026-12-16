@@ -2694,8 +2694,8 @@ const rootValue = {
     };
   },
   /**
-   * GitHub's updatePullRequest: each field given replaces it. A baseRefName other than the pull's
-   * own is refused (changing the base isn't supported yet); gh sends the unchanged one.
+   * GitHub's updatePullRequest: each field given replaces it. gh sends baseRefName with every edit,
+   * unchanged or not.
    */
   async updatePullRequest(
     { input: i }: Input<UpdatePullRequestArgs>,
