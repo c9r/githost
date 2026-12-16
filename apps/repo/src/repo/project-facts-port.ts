@@ -9,12 +9,12 @@ type ProjectFactsTold = Projects.FactsTold;
 interface ProjectFactsPort {
   /**
    * Tell Project `projectId` its item for this issue changed: one call (PUT /items/facts, S(repo,
-   * project-facts)): the item's id there. "gone": the Project, or its item for the issue, is no more.
+   * project-facts)): the item's id there, and its Status. "gone": the Project, or its item for the issue, is no more.
    */
   tell(
     projectId: number,
     told: ProjectFactsTold,
-  ): Promise<{ readonly itemId: number } | "gone">;
+  ): Promise<Projects.FactsAnswer | "gone">;
 }
 
 export type { ProjectFactsPort as Port, ProjectFactsTold as Told };
