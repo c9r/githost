@@ -571,6 +571,8 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       directory: fakeDirectory(sent),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
+      // The fakes' one address limiter answers for both, as AnonLimiter alone did before.
+      VerifyLimiter: anon,
       SERVICE_KEYS: env.SERVICE_KEYS,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
       SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,

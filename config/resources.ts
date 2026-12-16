@@ -286,6 +286,25 @@ export function anonLimiter(mode: Mode): RateLimitResource {
 }
 
 /**
+ * Credentials checked per IP (an IPv6 client is its /64), apart from AnonLimiter: a request whose
+ * credential no isolate has a seal for yet goes to auth's verify, charged here first (@githost/lib/shed
+ * chargeVerify), so random credentials are still shed per address. It was AnonLimiter's 60 a minute, and
+ * forty agents of one owner starting together behind one address (a box, a CI runner, a NAT) were refused
+ * from the first minute (sh-sysdog's break-it): each fresh agent misses once in every isolate it reaches.
+ * 1,000 a minute fits a fleet, and a flood of random credentials from one address still costs auth no
+ * more than 1,000 of its cheapest refusals a minute. Shared by api, git and mcp, so a credential checked
+ * by one counts for all.
+ */
+export function verifyLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "VerifyLimiter",
+    namespaceId: localNamespace(mode, "1006"),
+    limit: 1_000,
+    period: 60,
+  };
+}
+
+/**
  * A stranger's raw files per IP (an IPv6 client is its /64), apart from AnonLimiter: the images a
  * README or a Markdown file embeds load through `raw`, about ten on a well-illustrated page, so
  * charging them as page views turned a stranger away after five or six pages. GitHub serves them
