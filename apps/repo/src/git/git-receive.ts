@@ -62,6 +62,7 @@ import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
   pathRefusal,
@@ -200,21 +201,39 @@ function refusedAll(
   };
 }
 
+/** git's push, started: its claim, then openReceive. */
 async function startReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveStart,
+): Promise<ReceiveStarted> {
+  try {
+    requireService(opened(access), GIT_PUSH);
+  } catch (error) {
+    const refusal = refusalOf(error, anonymous(access));
+    if (refusal === undefined) throw error;
+    return refusal;
+  }
+  return await openReceive(access, req);
+}
+
+/**
+ * A receive's start, its caller's claim already checked: git's push (startReceive), or a ref pointed
+ * at an object stored already (objects-ops.ts), which is a push of an empty pack.
+ */
+async function openReceive(
   access: Repo.ContextAccess,
   req: ReceiveStart,
 ): Promise<ReceiveStarted> {
   const once = roleOnce(access);
   let paths;
   let admin;
-  let countsAs;
+  let act;
   let choosesDefault;
   try {
-    requireService(opened(access), GIT_PUSH);
     const answer = await can(once, "contents:write");
     paths = answer.paths;
     admin = answer.role === "admin";
-    countsAs = answer.countsAs;
+    act = answer.act;
     choosesDefault = RefsOps.mayChoose(answer);
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
@@ -362,7 +381,7 @@ async function startReceive(
       scopes: paths.scopes,
       hooksRule: hooksRuled(paths, allowed),
       admin,
-      countsAs,
+      act,
       choosesDefault,
       hooks,
     },
@@ -422,8 +441,9 @@ async function commitReceive(
 }
 
 /**
- * A receive's commit, its caller's claim already checked: git's push (commitReceive) or api's
- * import (imports-ops.ts), which checks and stores its pack as a push does.
+ * A receive's commit, its caller's claim already checked: git's push (commitReceive), api's import
+ * (imports-ops.ts), which checks and stores its pack as a push does, or a ref pointed at an object
+ * stored already (objects-ops.ts).
  */
 function applyReceive(
   access: Repo.ContextAccess,
@@ -617,6 +637,7 @@ function applyReceive(
       session,
       chain: subject.chain,
       countsAs: req.countsAs,
+      refs: req.refs,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
@@ -665,6 +686,12 @@ function applyReceive(
       req.atomic && results.some((r) => !r.ok),
       now,
     );
+    // What was made through the API and waited for a ref has one now (objects-ops.ts).
+    if (applied.length > 0)
+      ObjectsSql.forget(
+        sql,
+        applied.map((u) => u.new),
+      );
     // Provenance: the pack's commits are this push's (pushed_by), each first one kept, in the
     // transaction that moved the refs naming them, with the ref that carried each (provenance-ops).
     // A push that moved nothing attributes nothing.
@@ -741,6 +768,19 @@ function applyReceive(
             now,
           );
     if ((applied.length > 0 || proposed.opened > 0) && o.stored) {
+      // One pack for every ref of the push, so it holds the refused ones' commits too.
+      const opened = new Set(
+        proposed.refs.flatMap((r) => ("ok" in r ? [r.ref] : [])),
+      );
+      const reached = new Set([
+        ...applied.map((u) => u.new),
+        ...proposing.filter((c) => opened.has(c.ref)).map((c) => c.new),
+      ]);
+      const stray = req.commands
+        .map((c) => c.new)
+        .filter((oid) => oid !== ZERO_OID && !reached.has(oid));
+      // Refused before the engine had the push: which commits came for them, nobody recorded.
+      if (req.refused.length > 0) stray.push(PacksSql.UNKNOWN_TIP);
       PacksSql.insert(
         sql,
         {
@@ -750,6 +790,7 @@ function applyReceive(
           agent: subject.login ?? "anonymous",
           cut: o.cut,
           merged: null,
+          stray,
         },
         // The packs listed when the receive opened (main's state.packs): a pack listed since may
         // share objects with this one. Not `used`, the few the check relied on, which counted
@@ -969,6 +1010,8 @@ function pushFanout(
 
 export {
   hooksRuled,
+  openReceive,
+  PUSH_AGAIN,
   pushFanout,
   applyReceive,
   commitReceive,

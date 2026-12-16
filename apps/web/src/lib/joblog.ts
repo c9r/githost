@@ -269,3 +269,73 @@ export function sections(all: LogLine[], steps: CiStep[]): LogSection[] {
     out.shift();
   return out;
 }
+
+/** How much of a long log its page's "Go to the end" opens: one range of repo's log read. */
+export const LOG_END_BYTES = 1 << 20;
+
+/** The end of a log read from byte `from`: a cut log starts at its first whole line. */
+export function tailText(text: string, from: number): string {
+  if (from === 0) return text;
+  const nl = text.indexOf("\n");
+  return nl >= 0 ? text.slice(nl + 1) : "";
+}
+
+/**
+ * The most lines the live log holds: past it the oldest go, but never a step's heading, so each
+ * line still sits under its step. The page says how many went.
+ */
+export const LOG_HOLD_LINES = 20_000;
+
+/** `all`, less its oldest lines past `max` (step headings kept), and how many went. */
+export function holdLines(
+  all: LogLine[],
+  max = LOG_HOLD_LINES,
+): { lines: LogLine[]; dropped: number } {
+  let over = all.length - max;
+  if (over <= 0) return { lines: all, dropped: 0 };
+  const lines: LogLine[] = [];
+  let dropped = 0;
+  for (const l of all) {
+    if (over > 0 && !(l.group === true && l.text.startsWith("Run "))) {
+      over--;
+      dropped++;
+      continue;
+    }
+    lines.push(l);
+  }
+  return { lines, dropped };
+}
+
+/** How long after its job ends a log may still be on its way to being stored. */
+export const LOG_STORE_MS = 2 * 60_000;
+
+/**
+ * Where a live log stands once a page of it is read: `live`, more may come; `whole`, all of it was
+ * read; `moved`, the whole log was stored and its live parts dropped before this reader had them
+ * all; `cut`, its runner stopped reporting, so it ends where its parts do; `none`, the job ended
+ * and wrote none.
+ */
+export type LogProgress = "live" | "whole" | "moved" | "cut" | "none";
+
+export function logProgress(
+  job: { status: string; completed_at: string | null },
+  page: {
+    after: number;
+    complete: boolean;
+    parts: number;
+    next: number;
+    text: string;
+  },
+  now: number,
+): LogProgress {
+  if (page.complete)
+    return page.after < page.parts && page.text === "" ? "moved" : "whole";
+  if (job.status !== "completed" || page.next < page.parts) return "live";
+  const ended = Date.parse(job.completed_at ?? "");
+  if (now - ended < LOG_STORE_MS) return "live";
+  return page.parts === 0 ? "none" : "cut";
+}
+
+/** What a log that its runner never finished says, under its last line's job. */
+export const LOG_CUT =
+  "The log ends early: the runner stopped reporting, and githost ended the job.";

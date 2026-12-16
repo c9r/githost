@@ -16,6 +16,7 @@ import * as ProvenanceActor from "../provenance/provenance-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as ReleasesActor from "../releases/releases-actor.ts";
 import * as RefsActor from "../refs/refs-actor.ts";
+import * as ObjectsActor from "../objects/objects-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
@@ -37,6 +38,7 @@ type RepoDomainMessage =
   | RepoActor.Message
   | StoredActor.Message
   | RefsActor.Message
+  | ObjectsActor.Message
   | IssuesActor.Message
   | PullsActor.Message
   | ReplicationActor.Message
@@ -72,6 +74,8 @@ async function receiveRepoDomainMessage(
       return StoredActor.receive(access, message as StoredActor.Message);
     case "refs":
       return RefsActor.receive(access, message as RefsActor.Message);
+    case "objects":
+      return ObjectsActor.receive(access, message as ObjectsActor.Message);
     case "issues":
       return IssuesActor.receive(access, message as IssuesActor.Message);
     case "pulls":
@@ -129,6 +133,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RepoActor.policies,
   ...StoredActor.policies,
   ...RefsActor.policies,
+  ...ObjectsActor.policies,
   ...IssuesActor.policies,
   ...PullsActor.policies,
   ...ReplicationActor.policies,
@@ -249,7 +254,7 @@ function parseForkInit(v: unknown): Forks.Init {
     return contract("fork.refs must be at most 1001 {name, oid, peeled}");
   if (!isLentPacks(packs))
     return contract(
-      "fork.packs must be at most 1000 {key, objects, bytes, duplicates}",
+      "fork.packs must be at most 1000 {key, objects, bytes, duplicates, stray}",
     );
   if (after !== null && typeof after !== "string")
     return contract("fork.after must be a ref name or null");
@@ -261,7 +266,7 @@ function parseForkInit(v: unknown): Forks.Init {
   };
 }
 
-/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates}, each key under some repository's prefix. */
+/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates, stray}, each key under some repository's prefix. */
 function isLentPacks(v: unknown): v is Forks.Pack[] {
   return (
     Array.isArray(v) &&
@@ -273,7 +278,8 @@ function isLentPacks(v: unknown): v is Forks.Pack[] {
         ownerOf(p["key"]) !== undefined &&
         Number.isSafeInteger(p["objects"]) &&
         Number.isSafeInteger(p["bytes"]) &&
-        Number.isSafeInteger(p["duplicates"]),
+        Number.isSafeInteger(p["duplicates"]) &&
+        typeof p["stray"] === "boolean",
     )
   );
 }

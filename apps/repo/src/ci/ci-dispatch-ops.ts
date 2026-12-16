@@ -5,6 +5,7 @@
 // and fails at DISPATCH_HORIZON_MS. The engine reads the workflow files at the commit: when none of
 // them starts on the event, the dispatch ends with no runner started. Otherwise the runner decides
 // which run, since it can tell more (changed paths, a file that's wrong).
+import { JOB_ID } from "@githost/directory/read";
 import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
@@ -345,7 +346,8 @@ function recordDispatch(
   event: Events.Def & { readonly seq: number },
   now: number,
 ): void {
-  if (event.actor === null) return;
+  // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off.
+  if (event.actor === null || event.actor.accountId === JOB_ID) return;
   const body =
     dispatchFor(event) ?? pullDispatchFor(context.sql, repoId, event);
   if (body === undefined) return;
@@ -757,8 +759,9 @@ function triggerEventOf(body: Dispatch.Body): CiTriggers.TriggerEvent {
  * A dispatch's placeholders (ci/0018-placeholders): a queued run for each workflow it will start,
  * as GitHub's runs are queued the moment a push lands. A workflow_dispatch names its one workflow;
  * a re-run has its run already; any other event reads the commit's workflow files (one engine
- * call) and keeps those whose `on:` it passes (CiTriggers). Made once: when the engine can't read
- * them, the next try reads again.
+ * call) and keeps those whose `on:` it passes (CiTriggers). A push to the default branch also lists
+ * its other workflows, as GitHub does, so one that only runs by hand can be found before it has.
+ * Made once: when the engine can't read them, the next try reads again.
  *
  * "nothing" when the files were all read and none of them starts: the dispatch needs no runner.
  * "runner" otherwise, files that couldn't be read or judged included, since the runner says why.
@@ -771,6 +774,7 @@ async function placehold(
   const { sql } = context;
   let nothing = false;
   let found: { readonly path: string; readonly name: string | null }[];
+  let listed: typeof found = [];
   if (d.body.rerun !== undefined) found = [];
   else if (d.body.event === "workflow_dispatch")
     found =
@@ -797,16 +801,29 @@ async function placehold(
     }
     // Past the engine's caps the runner starts none, and says so: nothing to hold a place for.
     const e = triggerEventOf(d.body);
-    found = files.truncated
+    const all = files.truncated
       ? []
-      : files.files.flatMap((f) => {
-          const t = CiTriggers.triggerOf(f.content, e);
-          return t.starts ? [{ path: f.path, name: t.name }] : [];
-        });
+      : files.files.map((f) => ({
+          path: f.path,
+          ...CiTriggers.triggerOf(f.content, e),
+        }));
+    found = all.filter((f) => f.starts);
+    if (
+      d.body.event === "push" &&
+      d.body.ref === "refs/heads/" + context.entity.defaultBranch
+    )
+      listed = all.filter((f) => !f.starts);
     nothing = !files.truncated && found.length === 0;
   }
   context.storage.transactionSync(() => {
     const now2 = Math.max(now, Date.now());
+    for (const f of listed)
+      CiRunsSql.registerWorkflow(
+        sql,
+        context.entity.repoId,
+        { path: f.path, name: f.name ?? f.path },
+        now2,
+      );
     if (d.actorId !== null && CiDispatchSql.select(sql, d)?.state === "pending")
       for (const f of found) {
         const run = insertQueued(context, d, f, now2);

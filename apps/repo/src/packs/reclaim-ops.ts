@@ -29,6 +29,7 @@ import type { Job, RewriteResult, ScanResult } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { grantFor, storageKey } from "../git/git-fetch.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
@@ -49,6 +50,11 @@ import { REPACK_MAX_BYTES, objectsOf, reclaimPick } from "./plan.ts";
 
 /** A scan runs at most this often after a deletion or a forced update (the gateway's). */
 const RECLAIM_EVERY_MS = 24 * 3_600_000;
+/**
+ * ... but this soon after one when a pack holds a tip no ref reached: until it's gone, the engine
+ * builds every clone of the repository, which costs far more than a walk of its history.
+ */
+const RECLAIM_STRAY_MS = 10 * 60_000;
 /** A reclaim job that failed or wasn't started is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
 /**
@@ -67,7 +73,8 @@ const ROOTS_PAGE = 4_096;
 /**
  * What everything live is reachable from, each a SELECT of `oid` from the aspect that owns it: the
  * refs and kept tips (with peeled targets), the pull requests' heads, bases and merge commits, the
- * merge queue's heads and groups, open decisions' heads, and draft releases' commit targets. Run inside packs' SQL
+ * merge queue's heads and groups, open decisions' heads, draft releases' commit targets, and objects
+ * made through the API that no ref has reached yet. Run inside packs' SQL
  * (PacksSql.copyRootsPage, selectRootMoved), so no list of them is held, however many.
  */
 const ROOT_QUERIES: readonly string[] = [
@@ -76,6 +83,7 @@ const ROOT_QUERIES: readonly string[] = [
   ...MergeQueueSql.ROOTS,
   ...DecisionsSql.ROOTS,
   ...ReleasesSql.ROOTS,
+  ...ObjectsSql.ROOTS,
 ];
 
 /** Rows a page of the copy into pack_job_roots reads: what a request may wait behind. */
@@ -228,6 +236,14 @@ function noteReclaim(sql: SqlStorage, now: number): void {
   markReclaim(
     sql,
     Math.max(now, PacksSql.selectScannedAt(sql) + RECLAIM_EVERY_MS),
+  );
+}
+
+/** A listed pack holds a tip no ref reached (a push's refused ref): the scan is due, RECLAIM_STRAY_MS after the last at most. */
+function noteStray(sql: SqlStorage, now: number): void {
+  markReclaim(
+    sql,
+    Math.max(now, PacksSql.selectScannedAt(sql) + RECLAIM_STRAY_MS),
   );
 }
 
@@ -610,6 +626,7 @@ export {
   RECLAIM_STATE_LIST,
   state,
   RECLAIM_EVERY_MS,
+  RECLAIM_STRAY_MS,
   RECLAIM_RETRY_MS,
   afterJob,
   askReclaim,
@@ -618,6 +635,7 @@ export {
   markReclaim,
   noteMerged,
   noteReclaim,
+  noteStray,
   reclaim,
   ROOT_LINE,
   ROOT_QUERIES,

@@ -3,7 +3,7 @@
 // never rendered, so nothing in the shell leads to a dead end. A stream that ships a page flips
 // its entry to enabled (or makes it conditional) here, in the same landing. docs/contributing/ui.md, "Adding a
 // repository tab".
-import type { Me, RepoPermissions } from "./api";
+import type { Me, RepoDetail, RepoPermissions } from "./api";
 import { viewerCan } from "./can";
 import {
   activityPath,
@@ -474,40 +474,56 @@ export function userSettingsNav(
   ];
   return all.filter((l) => l.enabled);
 }
-export type RepoSettingsKey = "general" | "access" | "branches" | "keys";
-/** `settings`: the viewer may change settings; whoever manages only its keys sees Keys alone. `keys`: the Keys pages are open here (lib/repo/keys.ts). */
+export type RepoSettingsKey =
+  | "general"
+  | "access"
+  | "branches"
+  | "actions"
+  | "keys";
+/** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
+ * `keysOpen`: whether this instance serves the Keys pages (lib/repo/keys.ts). */
 export function repoSettingsNav(
   repo: string,
-  may: { readonly settings: boolean; readonly keys: boolean },
+  detail: RepoDetail | undefined,
+  keysOpen: boolean,
 ): (SettingsLink & { key: RepoSettingsKey })[] {
+  const settings = detail === undefined || viewerCan(detail, "settings:write");
   const all: (SettingsLink & { key: RepoSettingsKey })[] = [
     {
       key: "general",
       label: "General",
       icon: "gear",
       href: repoSettingsPath(repo),
-      enabled: may.settings,
+      enabled: settings,
     },
     {
       key: "access",
       label: "Access",
       icon: "people",
       href: repoSettingsPath(repo, "access"),
-      enabled: may.settings,
+      enabled: settings,
     },
     {
       key: "branches",
       label: "Branches",
       icon: "git-branch",
       href: repoSettingsPath(repo, "branches"),
-      enabled: may.settings,
+      enabled: settings,
+    },
+    {
+      key: "actions",
+      label: "Secrets and variables",
+      icon: "lock",
+      href: repoSettingsPath(repo, "actions"),
+      enabled: detail === undefined || viewerCan(detail, "secrets:write"),
     },
     {
       key: "keys",
       label: "Keys",
       icon: "key",
       href: repoSettingsPath(repo, "keys"),
-      enabled: may.keys,
+      enabled:
+        keysOpen && detail !== undefined && viewerCan(detail, "secrets:write"),
     },
   ];
   return all.filter((l) => l.enabled);

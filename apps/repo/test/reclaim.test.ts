@@ -240,6 +240,14 @@ describe("reclaim", () => {
       unreachable,
       duplicates: 0,
     });
+    // Both hold a refused ref's commits, as far as anyone knew: p2's are reached after all.
+    await inRepo(9201, (c) => {
+      c.sql.exec(
+        "UPDATE packs SET stray = 'unknown' WHERE key IN (?, ?)",
+        p1,
+        p2,
+      );
+    });
     await reportAndSwap(9201, scan, {
       ok: true,
       kind: "scan",
@@ -253,6 +261,11 @@ describe("reclaim", () => {
       expect(PacksSql.selectJob(c.sql, scan.job_id)?.state).toBe("swapped");
       expect(PacksSql.selectLive(c.sql).map((p) => p.unreachable)).toEqual([
         0, 400, 0,
+      ]);
+      expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([
+        undefined,
+        ["unknown"],
+        undefined,
       ]);
       await ReclaimOps.reclaim(c);
     });
@@ -290,6 +303,7 @@ describe("reclaim", () => {
         merged: [p1],
       });
       expect(list[3]).toMatchObject({ duplicates: 0, merged: [p1] });
+      expect(list.filter((p) => p.stray !== undefined)).toEqual([]);
       expect(garbage(c.sql)).toEqual([p1]);
       expect(PacksSql.selectForget(c.sql)).toEqual([p1]);
       expect(PacksSql.selectCacheEpoch(c.sql)).toBe(1);
@@ -747,6 +761,18 @@ describe("reclaim", () => {
       // Never scanned: due a day after the epoch, so at once; after a scan, a day after it.
       expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(
         ReclaimOps.RECLAIM_EVERY_MS,
+      );
+      // One holding a refused ref's commits: sooner, since every clone waits on the engine till then.
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          { ...pack("r9210/4-refused.pack", 0), stray: [oid(7)] },
+          4,
+        );
+        JobsOps.noteInsert(c.sql, 4);
+      });
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(
+        ReclaimOps.RECLAIM_STRAY_MS,
       );
     });
   });
