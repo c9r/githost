@@ -69,6 +69,11 @@ pub struct Dispatch {
     /// issue_comment): the workflows it gave are the ones it starts, so their `on:` isn't read again.
     #[serde(default)]
     pub payload: Option<Map<String, Value>>,
+    /// A pull_request dispatch's `github.event`, GitHub's body for it. Unlike `payload`, its
+    /// workflows are still judged here against `pr.action`; absent (an older githost), the runner
+    /// makes its short body.
+    #[serde(default)]
+    pub pull_payload: Option<Map<String, Value>>,
     /// This dispatch's token: the runner's only credential for githost's /api/runner/ci routes,
     /// good for this dispatch of this repository alone (repo's mintDispatchClaims).
     #[serde(default, skip_serializing)]
