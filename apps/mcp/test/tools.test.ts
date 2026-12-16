@@ -1143,6 +1143,20 @@ function repoAnswer(s: Sent): Answer {
       body: { ...ISSUE, number: 8, kept: "no-files", refused: null },
     };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
+  if (s.path === "/issues/9" && s.method === "GET")
+    return { status: 200, body: { ...ISSUE, number: 9, parent: 3 } };
+  if (s.path === "/issues/4/sub_issues" && s.method === "POST")
+    return at(s.body, "sub_issue_id") === 8
+      ? {
+          status: 422,
+          body: {
+            type: "validation",
+            message: "#4 has 100 sub-issues, the most an issue can have",
+          },
+        }
+      : { status: 201, body: { ...ISSUE, number: 4 } };
+  if (/^\/issues\/\d+\/sub_issues?$/.test(s.path))
+    return { status: s.method === "POST" ? 201 : 200, body: ISSUE };
   if (s.path === "/watches/fix/once")
     return at(s.body, "thing") === "issue/7"
       ? {
@@ -2371,6 +2385,49 @@ describe("the issue tools", () => {
     expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
       "opened #8: this repository keeps no issue files",
     );
+  });
+
+  it("open_issue makes a sub-issue, and says a refused parent beside the issue it opened", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "open_issue", {
+      repo: "mona/kiosk",
+      title: "Flaky",
+      parent: 4,
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["POST", "/issues"],
+      ["POST", "/issues/4/sub_issues"],
+    ]);
+    expect(at(sent[1]?.body, "sub_issue_id")).toBe(8);
+    expect(at(r.body, "result", "structuredContent", "parent")).toBeNull();
+    expect(at(r.body, "result", "structuredContent", "parent_refused")).toMatch(
+      /100 sub-issues/,
+    );
+  });
+
+  it("update_issue moves an issue to a parent, and null takes it from the one it has", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const set = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      parent: 5,
+    });
+    expect(at(set.body, "result", "isError")).toBeUndefined();
+    const clear = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      parent: null,
+    });
+    expect(at(clear.body, "result", "isError")).toBeUndefined();
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["POST", "/issues/5/sub_issues"],
+      ["GET", "/issues/9"],
+      ["DELETE", "/issues/3/sub_issue"],
+    ]);
+    expect(at(sent[0]?.body, "replace_parent")).toBe(true);
   });
 
   it("a write naming more people than one text tells says who wasn't told", async () => {
