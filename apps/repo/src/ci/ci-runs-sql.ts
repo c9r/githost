@@ -6,7 +6,9 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { capPerms, type JobPerms } from "@githost/lib/claims";
 import { pastCounting } from "@githost/lib/page-skip";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as Events from "../events/events.ts";
 import type * as Ci from "./ci.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
@@ -263,6 +265,20 @@ interface RunInsert {
   readonly triggeringActor: Repo.Actor;
   readonly status: Ci.Status;
   readonly pulls: readonly number[];
+  /** Its dispatch's. */
+  readonly standing: Events.Standing;
+}
+
+/** Whose act run `runId` is, for register.ts's hooks. */
+function selectStanding(sql: SqlStorage, runId: number): Events.Standing {
+  return (
+    sql
+      .exec<{ standing: Events.Standing }>(
+        "SELECT standing FROM ci_runs WHERE run_id = ?",
+        runId,
+      )
+      .toArray()[0]?.standing ?? "stranger"
+  );
 }
 
 /** A run, its suite, and its number: the workflow's next. */
@@ -288,8 +304,8 @@ function insertRun(
     .exec<{ runId: number }>(
       "INSERT INTO ci_runs (workflow_id, run_number, title, event, head_oid, head_branch, actor_id, " +
         "actor_owner_id, triggering_actor_id, triggering_actor_owner_id, status, suite_id, pulls, created_at, " +
-        "updated_at, started_at) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
-        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13) " +
+        "updated_at, started_at, standing) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
+        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14) " +
         "RETURNING run_id AS runId",
       run.workflowId,
       run.title,
@@ -304,6 +320,7 @@ function insertRun(
       suiteId,
       JSON.stringify(run.pulls),
       now,
+      run.standing,
     )
     .one();
   sql.exec(
@@ -314,6 +331,25 @@ function insertRun(
   const made = selectRun(sql, repoId, runId);
   if (made === undefined) throw new Error("run missing after insert");
   return made;
+}
+
+/**
+ * The people a run acts for: its actor (who pushed, dispatched, or last set its schedule) and
+ * whoever set it off or ran it again. What its jobs write counts as theirs where a required review
+ * asks for someone else (merge-gate.ts). [] for a run not here.
+ */
+function selectPeople(sql: SqlStorage, runId: number): Repo.AccountId[] {
+  const row = sql
+    .exec<{ actorId: number | null; triggeringActorId: number | null }>(
+      "SELECT actor_id AS actorId, triggering_actor_id AS triggeringActorId FROM ci_runs WHERE run_id = ?",
+      runId,
+    )
+    .toArray()[0];
+  if (row === undefined) return [];
+  const ids = [row.actorId, row.triggeringActorId].filter(
+    (id): id is number => id !== null,
+  );
+  return [...new Set(ids)];
 }
 
 function selectRun(
@@ -616,7 +652,7 @@ function updateJob(
   sql.exec(
     "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
     CiSql.checkRank(u.status, u.conclusion),
-    before.headOid,
+    ProvenanceSql.codeOf(sql, before.headOid),
     before.name,
     before.checkId,
   );
@@ -724,6 +760,8 @@ function startAttempt(
   sql.exec(
     "UPDATE ci_runs SET attempt = ?, status = 'queued', conclusion = NULL, cancel_requested = 0, " +
       "triggering_actor_id = ?, triggering_actor_owner_id = ?, version = version + 1, updated_at = ?, " +
+      // Asking for it again makes a hook's build someone's own; a stranger's code stays a stranger's.
+      "standing = CASE standing WHEN 'mod' THEN 'writer' ELSE standing END, " +
       "started_at = ? WHERE run_id = ?",
     attempt,
     by.accountId,
@@ -782,6 +820,8 @@ function setApproved(
 }
 
 export {
+  selectPeople,
+  selectStanding,
   setApproved,
   RUN_WINDOW,
   setJobLog,

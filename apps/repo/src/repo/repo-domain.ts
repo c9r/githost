@@ -61,6 +61,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ActsSql from "../acts/acts-sql.ts";
 import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -72,7 +73,11 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  applyAspectMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -177,8 +182,6 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
-/** A site administrator's purge: api decides who that is. */
-const PURGE = { iss: ["api"], purpose: "purge" } as const;
 const CONSTRUCT = { iss: ["repo"], purpose: "construct" } as const;
 /** Account's retire hand-back and its deletion saga (auth → repo). */
 const FROM_AUTH_RETIRE = { iss: ["auth"], purpose: "retire" } as const;
@@ -278,6 +281,8 @@ class RepoDomain extends DurableObject<Env> {
 
   /** The Domain's context if constructed (whatever its state), else undefined. */
   initContext(): Repo.Context | undefined {
+    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
+    if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
@@ -490,9 +495,7 @@ class RepoDomain extends DurableObject<Env> {
     };
     if (segment === "restore")
       return json(await RepoOps.restoreRepo(access, Date.now()));
-    const siteAdmin = opened?.claims.kind === "service";
-    if (siteAdmin) requireService(opened, PURGE);
-    await RepoOps.purgeRepo(access, siteAdmin, Date.now());
+    await RepoOps.purgeRepo(access, Date.now());
     return new Response(null, { status: 202 });
   }
 

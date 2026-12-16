@@ -4,17 +4,22 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/webhooks/0001-webhooks.sql";
+import migration0002 from "../../migrations/webhooks/0002-hook-limits.sql";
 import type * as Repo from "../repo/repo.ts";
 import type * as Webhooks from "./webhooks.ts";
 import {
+  ASKS_PER_HOUR,
   DELIVERY_KEEP_MS,
+  FAILING_FOR_MS,
   KEEP_DELIVERIES,
+  OFF_AFTER_FAILURES,
   MAX_HOOKS,
   MAX_STORED_BODY,
 } from "./webhooks.ts";
 
 const webhooksMigrations: readonly Migration[] = [
   { aspect: "webhooks", version: 1, name: "webhooks", sql: migration0001 },
+  { aspect: "webhooks", version: 2, name: "hook-limits", sql: migration0002 },
 ];
 
 type WebhookRow = {
@@ -145,8 +150,9 @@ function updateHook(
   now: Repo.Millis,
 ): void {
   sql.exec(
+    // Changed by its admin: whatever turned it off is theirs to have fixed, so its failures start over.
     "UPDATE webhooks SET active = ?, events = ?, url = ?, content_type = ?, insecure_ssl = ?, secret = ?, " +
-      "version = version + 1, updated_at = ? WHERE webhook_id = ?",
+      "failures = 0, failing_since = NULL, version = version + 1, updated_at = ? WHERE webhook_id = ?",
     f.active ? 1 : 0,
     JSON.stringify(f.events),
     f.url,
@@ -323,11 +329,25 @@ function insertDelivery(
     .one().id;
   const ok = r.statusCode >= 200 && r.statusCode < 300;
   sql.exec(
-    "UPDATE webhooks SET last_code = ?, last_status = ?, last_message = ? WHERE webhook_id = ?",
+    "UPDATE webhooks SET last_code = ?, last_status = ?, last_message = ?, " +
+      "failures = CASE WHEN ? THEN 0 ELSE failures + 1 END, " +
+      "failing_since = CASE WHEN ? THEN NULL ELSE COALESCE(failing_since, ?) END WHERE webhook_id = ?",
     r.statusCode === 0 ? null : r.statusCode,
     ok ? "active" : "failed",
     r.status,
+    ok ? 1 : 0,
+    ok ? 1 : 0,
+    now,
     m.webhookId,
+  );
+  // Failing for long enough, and often enough, it's turned off, saying why where its admin reads it.
+  sql.exec(
+    "UPDATE webhooks SET active = 0, last_message = ? WHERE webhook_id = ? AND active = 1 " +
+      "AND failures >= ? AND failing_since <= ?",
+    OFF_MESSAGE,
+    m.webhookId,
+    OFF_AFTER_FAILURES,
+    now - FAILING_FOR_MS,
   );
   // The hook's own KEEP_DELIVERIES newest: ids are shared by every hook of the repository, so
   // the cut is the hook's own row past them, never `id - KEEP_DELIVERIES`.
@@ -342,6 +362,37 @@ function insertDelivery(
   return id;
 }
 
+/** What a hook turned off by its failures says, in its last_response. */
+const OFF_MESSAGE =
+  "Turned off: its last " +
+  String(OFF_AFTER_FAILURES) +
+  " delivery attempts failed, for more than a day. Fix the receiver, then set it active again.";
+
+/**
+ * Count a ping or a redelivery against the hook's hour: false when it has had ASKS_PER_HOUR in the
+ * hour since its first, and then counts nothing.
+ */
+function takeAsk(
+  sql: SqlStorage,
+  webhookId: number,
+  now: Repo.Millis,
+): boolean {
+  const hourAgo = now - 3_600_000;
+  return (
+    sql.exec(
+      "UPDATE webhooks SET asks = CASE WHEN asks_from <= ? THEN 1 ELSE asks + 1 END, " +
+        "asks_from = CASE WHEN asks_from <= ? THEN ? ELSE asks_from END " +
+        "WHERE webhook_id = ? AND (asks_from <= ? OR asks < ?)",
+      hourAgo,
+      hourAgo,
+      now,
+      webhookId,
+      hourAgo,
+      ASKS_PER_HOUR,
+    ).rowsWritten > 0
+  );
+}
+
 export type { StoredHook, HookFields, WebhookRow as Row };
 export {
   webhooksMigrations as migrations,
@@ -354,4 +405,6 @@ export {
   listDeliveries,
   selectDelivery,
   insertDelivery,
+  takeAsk,
+  OFF_MESSAGE,
 };

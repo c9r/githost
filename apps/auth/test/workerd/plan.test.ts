@@ -83,6 +83,9 @@ async function onTenant(
 const FREE = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: env.PUBLIC_ORIGIN + "/settings/billing",
   grace: 1.1,
   storageBytes: 1e9,
   repoCount: Number.MAX_SAFE_INTEGER,
@@ -214,6 +217,17 @@ describe("usage against the plan", () => {
     expect(
       (await call(stubOf("org"), "stranger", "GET", "/plan/usage")).status,
     ).toBe(403);
+    // A site administrator who's also a member gets the operator's fields, as one who isn't does.
+    await onTenant(ACCOUNTS.org, "members", [ACCOUNTS.admin]);
+    await call(stubOf("org"), "admin", "PUT", "/plan", {
+      plan: "team",
+      source: "admin",
+      reason: "ours",
+    });
+    const admin = await call(stubOf("org"), "admin", "GET", "/plan/usage");
+    expect(field(field(admin.body, "assignment"), "reason")).toBe("ours");
+    const member = await call(stubOf("org"), "person", "GET", "/plan/usage");
+    expect(field(member.body, "assignment")).toBeNull();
   });
 });
 
@@ -233,6 +247,15 @@ describe("the agents limit", () => {
     const refused = await make("a10");
     expect(refused.status).toBe(403);
     expect(field(refused.body, "type")).toBe("agents_limit");
+    expect(field(refused.body, "planLimit")).toEqual({
+      code: "agents_limit",
+      account: "mona",
+      plan: "free",
+      used: 10,
+      included: 10,
+      refusedAt: 10,
+      page: FREE.page,
+    });
     await call(stubOf("person"), "admin", "PUT", "/plan", {
       plan: "team",
       source: "admin",

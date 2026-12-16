@@ -33,6 +33,8 @@ interface Fakes {
   readonly calls: string[];
   /** Whether the Tenant takes deliveries; while false, each one fails as unreachable. */
   readonly tenant: {
+    /** The organization's owners, where the repository's Tenant is one. */
+    readonly owners: Set<number>;
     up: boolean;
     full: boolean;
     /** The role anyone gets from the repository being public, which puts no one inside. */
@@ -53,7 +55,12 @@ function fakes(
 ): Fakes {
   const calls: string[] = [];
   const renamedRepos = new Set<number>();
-  const tenant: Fakes["tenant"] = { up: true, full: false, floor: null };
+  const tenant: Fakes["tenant"] = {
+    owners: new Set(),
+    up: true,
+    full: false,
+    floor: null,
+  };
   const sent: { readonly type: string; readonly createdAt?: number }[] = [];
   const stored = new Set<string>();
   const packCalls: string[] = [];
@@ -86,7 +93,6 @@ function fakes(
             epoch: 1,
             refs: [],
             paths: [],
-            hooks: false,
             countsAs: null,
             grantVersion: null,
             grant: null,
@@ -116,6 +122,9 @@ function fakes(
             limits: {
               unlimited: false,
               plan: "free",
+              label: "Free",
+              account: "mona",
+              page: "https://githost.test/settings/billing",
               grace: 1.1,
               storageBytes: 1000,
               repoCount: 3,
@@ -134,6 +143,7 @@ function fakes(
         },
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
+        owns: async (_t, id) => tenant.owners.has(id),
         deliver: async (_t, b) => {
           if (!tenant.up) throw new Error("tenant unreachable");
           for (const e of b.events)
@@ -297,6 +307,33 @@ async function as(id: number | null): Promise<Record<string, string>> {
 }
 
 describe("Repo shell", () => {
+  it("answers not found from an object nobody constructed, and keeps no tables there", async () => {
+    const stub = env.RepoDomain.getByName(
+      "r987654",
+    ) as DurableObjectStub<RepoDomain>;
+    for (const [method, path] of [
+      ["POST", "/restore"],
+      ["GET", "/"],
+      ["DELETE", "/"],
+    ] as const) {
+      const res = await stub.fetch("https://repo" + path, {
+        method,
+        headers: await as(OWNER),
+      });
+      expect(res.status, `${method} ${path}`).toBe(404);
+    }
+    await runInDurableObject(
+      stub,
+      (_: RepoDomain, state: DurableObjectState) => {
+        const tables = state.storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'",
+          )
+          .toArray();
+        expect(tables).toEqual([]);
+      },
+    );
+  });
   it("constructs once, only from repo's own create", async () => {
     const f = fakes();
     const { stub } = await repo("private", f);
@@ -842,8 +879,79 @@ describe("Repo shell", () => {
     expect(aborted).toBe(true);
   });
 
-  it("purges by an admin, or at the window's end, freeing the name and wiping the object", async () => {
-    for (const how of ["admin", "window", "site"] as const) {
+  it("is deleted for good only by an owner signed in: never an admin, an agent, a token or a connected app", async () => {
+    const ADMIN = 41;
+    const ORG_OWNER = 42;
+    const AGENT = 43;
+    const f = fakes(
+      new Map([
+        [ADMIN, "admin"],
+        [ORG_OWNER, "admin"],
+        [AGENT, "admin"],
+      ]),
+    );
+    f.tenant.owners.add(ORG_OWNER);
+    const { stub } = await repo("private", f);
+    await stub.fetch("https://repo/", {
+      method: "DELETE",
+      headers: await as(OWNER),
+    });
+    await drain(stub);
+    const purge = async (
+      sub: Principal,
+    ): Promise<{ status: number; type?: string | undefined }> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub,
+      });
+      const r = await stub.fetch("https://repo/purge", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + seal },
+      });
+      return r.status === 202
+        ? { status: 202 }
+        : {
+            status: r.status,
+            type: (await r.json<{ type: string }>()).type,
+          };
+    };
+    const signIn = { status: 403, type: "sign-in-required" };
+    expect(
+      await purge({
+        ...user(OWNER),
+        credential: { kind: "token", id: "t1", expiresAt: null },
+      }),
+    ).toEqual(signIn);
+    // A connected app has no reach here at all.
+    expect(
+      await purge({
+        ...user(OWNER),
+        kind: "connector",
+        credential: { kind: "connector", app: "app" },
+      }),
+    ).toMatchObject({ status: 404 });
+    expect(await purge(user(ADMIN))).toEqual({
+      status: 403,
+      type: "forbidden",
+    });
+    expect(await purge(user(OTHER))).toMatchObject({ status: 404 });
+    // Its owner's own agent, with every right its owner could give it.
+    expect(
+      await purge({
+        ...user(AGENT),
+        kind: "agent",
+        owner: OWNER,
+        chain: [OWNER],
+        grantVersion: 0,
+        credential: { kind: "token", id: "t2", expiresAt: null },
+      }),
+    ).toEqual(signIn);
+    expect(await purge(user(ORG_OWNER))).toEqual({ status: 202 });
+  });
+
+  it("purges by its owner, or at the window's end, freeing the name and wiping the object", async () => {
+    for (const how of ["admin", "window"] as const) {
       const f = fakes();
       const { stub, repoId } = await repo("private", f);
       storePacks(f, repoId);
@@ -858,15 +966,6 @@ describe("Repo shell", () => {
       if (how === "admin") {
         expect((await purge(await as(OTHER))).status).toBe(404);
         expect((await purge(await as(OWNER))).status).toBe(202);
-      } else if (how === "site") {
-        const seal = await testSeal({
-          iss: "api",
-          key: TEST_KEYS.apiPrivate,
-          sub: { kind: "service", purpose: "purge", for: 1 },
-        });
-        expect((await purge({ Authorization: "Bearer " + seal })).status).toBe(
-          202,
-        );
       } else
         await runInDurableObject(
           stub,
@@ -880,7 +979,8 @@ describe("Repo shell", () => {
           },
         );
       await drain(stub);
-      expect(f.calls.slice(-2), how).toEqual([
+      expect(f.calls.slice(-3), how).toEqual([
+        expect.stringMatching(new RegExp(`^settle purge:${String(repoId)}:`)),
         `unlist ${String(repoId)}`,
         `release ${String(repoId)}`,
       ]);

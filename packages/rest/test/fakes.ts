@@ -1129,6 +1129,8 @@ function collabHandler(calls: CollabCall[]): Handler {
     if (url.pathname === "/" && method === "PATCH")
       return { ...repoFixture, ...asked };
     if (url.pathname === "/" && method === "DELETE") return null;
+    if (url.pathname === "/restore" && method === "POST") return repoFixture;
+    if (url.pathname === "/purge" && method === "POST") return null;
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };

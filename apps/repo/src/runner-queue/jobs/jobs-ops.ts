@@ -61,6 +61,12 @@ function enqueue(
     spec.kind === "start" || spec.kind === "fresh" || spec.kind === "resume";
   const starts = spec.kind === "start" || spec.kind === "resume";
   if (opens) {
+    // Refused here, not by the runner, so whoever asks hears it now and a renewed session goes on.
+    if (spec.agent.budget && r.budgets === false)
+      return refuse(
+        "no-plugin",
+        "This runner can't keep a budget: it has no githost plugin",
+      );
     if (SessionsSql.selectSession(sql, spec.session) !== undefined)
       return refuse("session-exists", "That session exists already");
     const live = SessionsSql.selectLive(sql);

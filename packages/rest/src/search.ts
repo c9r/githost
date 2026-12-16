@@ -12,7 +12,12 @@
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeClient } from "@githost/repo/code-client";
-import type { CodeAnswered, CodeFailed, Refused } from "@githost/repo/packs";
+import type {
+  CodeAnswered,
+  CodeClient,
+  CodeFailed,
+  Refused,
+} from "@githost/repo/packs";
 import {
   accountsByIds,
   namedByIds,
@@ -71,36 +76,51 @@ function positive(v: string | null, def: number): number | null {
   return Number.isSafeInteger(n) && n >= 1 ? n : null;
 }
 
-/** The words, and the repositories repo: names (`owner/name`; null for a malformed one). */
+/** A word of a query: what's between spaces, a quoted phrase's own spaces included. */
+export const TERM = /(?:[^\s"]|"[^"]*"?)+/g;
+
+/**
+ * The words, the repositories repo: names (`owner/name`, each once whatever its case; null for a
+ * malformed one), and fork:'s value (null without one).
+ */
 function parse(q: string): {
   readonly text: string;
   readonly repos: readonly (string | null)[];
+  readonly fork: string | null;
 } {
-  const words: string[] = [];
-  const repos: (string | null)[] = [];
-  for (const t of q.trim().split(/\s+/)) {
-    const m = /^repo:(.*)$/i.exec(t);
-    if (m === null) {
-      // fork: chose among the named repositories on main; a named repository is searched anyway.
-      if (!/^fork:/i.test(t)) words.push(t);
-      continue;
+  const repos = new Map<string | null, string | null>();
+  let fork: string | null = null;
+  const text = q.replace(TERM, (t) => {
+    const m = /^(repo|fork):(.*)$/i.exec(t);
+    if (m === null) return t;
+    const v = (m[2] ?? "").replaceAll('"', "");
+    if (m[1]?.toLowerCase() === "fork") fork = v.toLowerCase();
+    else {
+      const name = /^[\w.-]+\/[\w.-]+$/.test(v) ? v : null;
+      const key = name?.toLowerCase() ?? null;
+      if (!repos.has(key)) repos.set(key, name);
     }
-    const name = (m[1] ?? "").replaceAll('"', "");
-    repos.push(/^[\w.-]+\/[\w.-]+$/.test(name) ? name : null);
-  }
-  return { text: words.join(" "), repos };
+    return "";
+  });
+  return { text: text.trim(), repos: [...repos.values()], fork };
 }
+
+/** How many repositories a search's repo: qualifiers name. */
+export const reposNamed = (q: string): number => parse(q).repos.length;
 
 /**
  * What a search costs the caller's rate: one a distinct repository it names (main charged each
  * repo:), at least 1 and at most MAX_REPO_QUALIFIERS, since a search naming more is refused.
  */
 export function chargeOf(q: string): number {
-  const n = new Set(parse(q).repos).size;
+  const n = reposNamed(q);
   return Math.min(Math.max(n, 1), MAX_REPO_QUALIFIERS);
 }
 
 type SearchAnswer = CodeActions["search"]["answer"];
+
+/** What a code or commit search reads with: api's Deps, or a page's own. */
+export type CodeSearchDeps = Pick<Deps, "origin" | "code" | "viewer">;
 
 /** What a search's `repo:` scope and paging come to, once checked. */
 interface Scope {
@@ -109,6 +129,8 @@ interface Scope {
   /** `q` less its repo: and fork: qualifiers. */
   readonly text: string;
   readonly named: readonly string[];
+  /** fork:only: each repository that isn't a fork answers nothing (repo's `fork` param). */
+  readonly forks: { readonly fork?: "only" };
   /** More than one repository: each is asked for the merged page's end. */
   readonly several: boolean;
   /** The refusal for a repository the caller can't read. */
@@ -120,7 +142,7 @@ interface Scope {
  * code search wants a term besides its qualifiers; commit search's qualifiers are terms.
  */
 function scope(
-  deps: Deps,
+  deps: CodeSearchDeps,
   query: {
     readonly q: string;
     readonly page: string | null;
@@ -138,7 +160,7 @@ function scope(
     return invalid(
       "Only the first " + String(MAX_RESULTS) + " search results are available",
     );
-  const { text, repos } = parse(query.q);
+  const { text, repos, fork } = parse(query.q);
   if (text === "")
     return invalid(
       what === "code"
@@ -153,8 +175,9 @@ function scope(
         String(MAX_REPO_QUALIFIERS) +
         ")",
     );
-  const names = [...new Set(repos)];
-  if (names.length > MAX_REPO_QUALIFIERS)
+  if (fork !== null && fork !== "true" && fork !== "only")
+    return invalid("Validation Failed: fork: is true or only");
+  if (repos.length > MAX_REPO_QUALIFIERS)
     return invalid(
       "at most " + String(MAX_REPO_QUALIFIERS) + " repo: qualifiers",
     );
@@ -169,7 +192,7 @@ function scope(
     return invalid("Validation Failed: " + CANNOT);
   };
   const named: string[] = [];
-  for (const n of names) {
+  for (const n of repos) {
     if (n === null) return cannot();
     named.push(n);
   }
@@ -180,7 +203,8 @@ function scope(
         String(MAX_PER_PAGE) +
         " results are available",
     );
-  return { page, per, text, named, several, cannot };
+  const forks: Scope["forks"] = fork === "only" ? { fork: "only" } : {};
+  return { page, per, text, named, forks, several, cannot };
 }
 
 /** `owner/name` as a code read names it. */
@@ -196,20 +220,35 @@ function pageOf(s: Scope): { page: number; per_page: number } {
     : { page: s.page, per_page: s.per };
 }
 
-/** The page of code search `query` asks for, as GitHub's /search/code body. */
+/** GitHub's /search/code body, with ours. */
+export type CodeSearchBody = {
+  total_count: number;
+  incomplete_results: boolean;
+  /** Ours: named repositories with code their index doesn't cover yet. */
+  unindexed?: string[];
+  /** Ours: files among those searched whose content isn't indexed, only their path. */
+  path_only_files?: number;
+  items: ReturnType<typeof itemShape>[];
+};
+
+/**
+ * The page of code search `query` asks for, as GitHub's /search/code body. `client` makes the
+ * reads: a page passes its own, which counts each and asks again on a fresh seal.
+ */
 export async function searchCode(
-  deps: Deps,
+  deps: CodeSearchDeps,
   query: CodeSearchQuery,
-): Promise<Readonly<Record<string, unknown>>> {
+  client: Pick<CodeClient, "read"> = codeClient,
+): Promise<CodeSearchBody> {
   const s = scope(deps, query, "code");
   const access = await deps.code();
   const answers = await Promise.all(
     s.named.map(async (full) => ({
       full,
-      r: await codeClient.read(access, {
+      r: await client.read(access, {
         repo: repoOf(full),
         action: "search",
-        params: { q: s.text, ...pageOf(s) },
+        params: { q: s.text, ...s.forks, ...pageOf(s) },
       }),
     })),
   );
@@ -234,6 +273,7 @@ export async function searchCode(
   const listed = s.several
     ? items.slice((s.page - 1) * s.per, s.page * s.per)
     : items;
+  const pathOnly = found.reduce((n, { a }) => n + (a.path_only ?? 0), 0);
   const unindexed = found
     .filter(({ a }) => a.indexed === null && a.behind)
     .map(({ full }) => full);
@@ -243,8 +283,9 @@ export async function searchCode(
       MAX_RESULTS,
     ),
     incomplete_results: found.some(({ a }) => a.incomplete_results),
-    // Ours: named repositories with code their index doesn't cover yet.
     ...(unindexed.length > 0 ? { unindexed } : {}),
+    // Ours: files among those searched whose content isn't, only their path.
+    ...(pathOnly > 0 ? { path_only_files: pathOnly } : {}),
     items: listed.map(({ full, ref, it }) =>
       itemShape(deps.origin, full, ref, it, query.textMatch),
     ),
@@ -263,6 +304,13 @@ export interface CommitSearchQuery {
 type CommitAnswer = CodeActions["searchCommits"]["answer"];
 type CommitItem = CommitAnswer["items"][number];
 
+/** GitHub's /search/commits body. */
+export type CommitSearchBody = {
+  total_count: number;
+  incomplete_results: boolean;
+  items: ReturnType<typeof commitShape>[];
+};
+
 /**
  * The page of commit search `query` asks for, as GitHub's /search/commits body: each named
  * repository's own commit index (RepoService /code/searchCommits), one call a repository, merged
@@ -270,9 +318,10 @@ type CommitItem = CommitAnswer["items"][number];
  * the answer `incomplete_results`.
  */
 export async function searchCommits(
-  deps: Deps,
+  deps: CodeSearchDeps,
   query: CommitSearchQuery,
-): Promise<Readonly<Record<string, unknown>>> {
+  client: Pick<CodeClient, "read"> = codeClient,
+): Promise<CommitSearchBody> {
   const sort =
     query.sort === null || query.sort === ""
       ? undefined
@@ -290,11 +339,12 @@ export async function searchCommits(
   const answers = await Promise.all(
     s.named.map(async (full) => ({
       full,
-      r: await codeClient.read(access, {
+      r: await client.read(access, {
         repo: repoOf(full),
         action: "searchCommits",
         params: {
           q: s.text,
+          ...s.forks,
           ...(sort === undefined ? {} : { sort }),
           order,
           ...pageOf(s),
@@ -362,9 +412,7 @@ export async function searchIndex(
 }
 
 /** A signature as GitHub's git commit names it. */
-function signature(
-  sig: CommitItem["author"],
-): Readonly<Record<string, unknown>> {
+function signature(sig: CommitItem["author"]) {
   return {
     name: sig.name,
     email: sig.email,
@@ -373,11 +421,7 @@ function signature(
 }
 
 /** One commit as GitHub's commit search item. */
-function commitShape(
-  origin: string,
-  full: string,
-  it: CommitItem,
-): Readonly<Record<string, unknown>> {
+function commitShape(origin: string, full: string, it: CommitItem) {
   const [owner = "", name = ""] = full.split("/");
   const api = origin + "/api/v3/repos/" + full;
   const html = origin + "/" + full;
@@ -440,7 +484,7 @@ function itemShape(
   ref: string,
   it: SearchAnswer["items"][number],
   textMatch: boolean,
-): Readonly<Record<string, unknown>> {
+) {
   const [owner = "", name = ""] = full.split("/");
   const api = origin + "/api/v3/repos/" + full;
   const path = it.path.split("/").map(encodeURIComponent).join("/");
@@ -460,16 +504,23 @@ function itemShape(
       url: api,
       owner: { login: owner },
     },
+    ...(it.content_indexed === false ? { path_only: true } : {}),
     ...(textMatch
       ? {
+          // Ours: matching lines past those listed.
+          ...(it.match_lines !== undefined && it.match_lines > it.matches.length
+            ? { text_matches_omitted: it.match_lines - it.matches.length }
+            : {}),
           text_matches: it.matches.map((m) => ({
             object_url: api + "/contents/" + path + "?ref=" + ref,
             object_type: "FileContent",
             property: "content",
             fragment: m.text,
+            // Ours: the line the fragment is.
+            line: m.line,
             matches: m.ranges.map(([s, e]) => ({
               text: m.text.slice(s, e),
-              indices: [s, e],
+              indices: [s, e] as [number, number],
             })),
           })),
         }

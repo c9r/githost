@@ -31,6 +31,7 @@ import { recorded } from "../repo/acting.ts";
 import { matchesAny } from "../repo/patterns.ts";
 import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
 import * as PullsSql from "./pulls-sql.ts";
@@ -448,16 +449,7 @@ function insertOpened(
       ? { kind: "author", accounts: [acting.actor.accountId] }
       : { kind: "reviewers", accounts: [] },
   });
-  PullsSql.insertRevision(
-    sql,
-    number,
-    1,
-    head.oid,
-    base.oid,
-    acting.actor,
-    acting.countsAs,
-    now,
-  );
+  PullsSql.insertRevision(sql, number, 1, head.oid, base.oid, acting.act, now);
   IssuesOps.emit(
     access,
     acting,
@@ -739,6 +731,13 @@ interface HeadMove {
   readonly base: Repo.Oid;
   /** The head was rewritten, not fast-forwarded. */
   readonly forced: boolean;
+  /** The act that moved it: a CI job's too, which `by` isn't. */
+  readonly act: Acts.Def;
+  /**
+   * It changes files its pusher's credential or grant leaves out, or whose paths weren't read. A
+   * proposal's alone: a branch's push of any is refused.
+   */
+  readonly pastPaths: boolean;
   /**
    * Files whose comments go stale now. A push passes none: it can't read the engine in its
    * transaction, so pulls/outdate reads the pushed paths after it (PullsActor).
@@ -832,6 +831,21 @@ function moveHead(
     touch(access, move.number, now);
     refreshWaiting(access, move.number);
   });
+}
+
+/**
+ * The head gained a commit that changes no code (Refs.Write.standsFor): the pull follows it at the
+ * same revision, so its reviews and its decision stand. No event: the issue's own says what happened.
+ */
+function followHead(
+  access: Repo.ContextAccess,
+  number: number,
+  head: Repo.Oid,
+  now: number,
+): void {
+  PullsSql.followHead(access.context.sql, number, head);
+  if (!refreshWaiting(access, number))
+    ReplicationOps.recordReview(access.context, number, now);
 }
 
 /**
@@ -1335,10 +1349,9 @@ function settleReview(
     body,
     // A review of an older head counts at that head's revision, so it never decides the current one
     // (0 for a head no revision recorded).
-    revision:
-      commitOid === row.headOid
-        ? row.revision
-        : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
+    revision: ProvenanceSql.sameCode(sql, commitOid, row.headOid)
+      ? row.revision
+      : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
     commitOid,
     teams,
     act: acting.act,
@@ -1892,7 +1905,7 @@ function commentOnLine(
     if (
       comment.inReplyTo === undefined &&
       comment.commitOid !== undefined &&
-      comment.commitOid !== row.headOid
+      !ProvenanceSql.sameCode(context.sql, comment.commitOid, row.headOid)
     )
       conflict(
         "the head has moved since this diff was read: reload it and comment on the new head",
@@ -2839,6 +2852,7 @@ export {
   editPull,
   mayJudge,
   moveHead,
+  followHead,
   recordFacts,
   turnAt,
   markHeadGone,

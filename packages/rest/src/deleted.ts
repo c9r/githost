@@ -1,16 +1,23 @@
 // Deleted repositories (the deleted-repository window, program notebook undo.md): an owner's
-// repositories deleted within the window and not yet purged, newest deletion first, for the
-// settings page that restores them. GitHub lists these only on its settings page; api serves the
-// list as `GET /user/deleted-repos` (the caller's own) and `GET /orgs/:org/deleted-repos` (an
-// org's, for its owners). Restoring is the Repo's (`POST /restore`), which checks again.
+// repositories deleted within the window and not yet purged, newest deletion first, to restore or to
+// delete for good. GitHub lists these only on its settings page; api serves the list as
+// `GET /user/deleted-repos` (the caller's own) and `GET /orgs/:org/deleted-repos` (an org's, for its
+// owners). Restoring and deleting for good go by id, since the name is hidden, and are the Repo's to
+// decide: an admin restores; only an owner signed in deletes for good.
 //
 // These names are hidden everywhere else, so only the owner, or an organization's owner, sees them;
 // anyone else gets the 404 a missing page gets, which says nothing of what was deleted.
 
-import { deletedRepos, type DeletedRepo } from "@githost/directory/read";
+import {
+  accountsByIds,
+  deletedRepos,
+  type DeletedRepo,
+  type DirectoryAccount,
+} from "@githost/directory/read";
 import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
+import * as RepoClient from "@githost/repo/repo-client";
 import { membersWhich } from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
 import { accountNamed, notFound, signedIn } from "./names.ts";
@@ -19,6 +26,9 @@ import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   deletedRepos: 3,
+  viewerDeletedRepos: 2,
+  restoreDeletedRepo: 2,
+  purgeDeletedRepo: 1,
 } as const;
 
 /** A deleted repository as api answers it (ours: GitHub has no such list in its API). */
@@ -76,8 +86,6 @@ export async function listDeletedRepos(
   q: PageQuery,
 ): Promise<Page<DeletedRepoShape>> {
   const viewer = signedIn(deps);
-  const { limit, skip } = spanOf(q);
-  const before = deletedKeyOf(q);
   const owner = await accountNamed(deps, login);
   if (owner.type === "Organization") {
     const which = await membersWhich(
@@ -87,10 +95,34 @@ export async function listDeletedRepos(
     );
     if (!which.owners.includes(viewer.accountId)) throw notFound();
   } else if (owner.id !== viewer.accountId) throw notFound();
+  return await pageOf(deps, owner, q);
+}
+
+/**
+ * The caller's own deleted repositories; none for an agent, which owns none. 401 for an anonymous
+ * caller. Calls: directory accountsByIds, deletedRepos (2).
+ */
+export async function viewerDeletedRepos(
+  deps: Deps,
+  q: PageQuery,
+): Promise<Page<DeletedRepoShape>> {
+  const { accountId } = signedIn(deps);
+  const me = (await accountsByIds(deps.directory, [accountId])).get(accountId);
+  if (me === undefined) throw notFound();
+  return await pageOf(deps, me, q);
+}
+
+/** One directory query. */
+async function pageOf(
+  deps: Deps,
+  owner: Pick<DirectoryAccount, "id" | "login">,
+  q: PageQuery,
+): Promise<Page<DeletedRepoShape>> {
+  const { limit, skip } = spanOf(q);
   const page = await deletedRepos(
     deps.directory,
     owner.id,
-    before,
+    deletedKeyOf(q),
     limit,
     skip,
   );
@@ -104,4 +136,40 @@ export async function listDeletedRepos(
             String(page.next.at) + "." + String(page.next.id),
           ),
   };
+}
+
+/**
+ * A deleted repository live again, by its id: the Repo decides on the caller's seal (an admin of it),
+ * and refuses with 404 once it's gone for good, 409 while its delete is still settling and 403 when
+ * the payer has no room. Calls: the Repo's POST /restore, directory accountsByIds (2).
+ */
+export async function restoreDeletedRepo(
+  deps: Deps,
+  id: number,
+): Promise<{
+  readonly id: number;
+  readonly name: string;
+  readonly full_name: string;
+}> {
+  signedIn(deps);
+  const repo = await RepoClient.restore(deps.collab, id);
+  const owner = (await accountsByIds(deps.directory, [repo.ownerId])).get(
+    repo.ownerId,
+  );
+  if (owner === undefined) throw notFound();
+  return {
+    id: repo.repoId,
+    name: repo.name,
+    full_name: owner.login + "/" + repo.name,
+  };
+}
+
+/**
+ * A deleted repository gone for good, by its id, and its storage and name freed soon after: the Repo
+ * takes it only from an owner signed in (403 `sign-in-required` for an agent or a token). 409 for one
+ * that isn't deleted. One call.
+ */
+export async function purgeDeletedRepo(deps: Deps, id: number): Promise<void> {
+  signedIn(deps);
+  await RepoClient.purge(deps.collab, id);
 }

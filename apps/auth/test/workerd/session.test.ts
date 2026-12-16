@@ -290,6 +290,23 @@ async function wakeCheck(
   return answer.body;
 }
 
+/** Let `who` start agents on the person's computer, r1, as the person would on its page. */
+async function allowOnLaptop(who: number): Promise<void> {
+  await inAccount(ACCOUNTS.person, (context) => {
+    RunnerSql.changeAllowed(
+      context.sql,
+      { accountId: ACCOUNTS.person, id: "r1" },
+      {
+        allowedId: who,
+        change: "added",
+        changedBy: ACCOUNTS.person,
+        through: "session",
+        at: Date.now(),
+      },
+    );
+  });
+}
+
 function inAccount<R>(
   id: number,
   run: (context: Account.Context) => R | Promise<R>,
@@ -599,7 +616,7 @@ describe("starting", () => {
         kind: "start",
         session: text(answer.body, "id"),
         by: "mona",
-        agent: { login: "mona/scout" },
+        agent: { login: "mona/scout", budget: false },
         goal: { repo: "mona/site", number: 7 },
       },
       agentId: AGENT,
@@ -613,7 +630,17 @@ describe("starting", () => {
     expect(await jobs()).toHaveLength(1);
   });
 
-  it("a stranger is told there's no such agent; a site administrator may start it", async () => {
+  it("a job says its agent has a budget, so a runner that can't keep one refuses it", async () => {
+    await world();
+    await inAccount(AGENT, (c) => {
+    });
+    expect((await start()).status).toBe(201);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "start", agent: { login: "mona/scout", budget: true } },
+    });
+  });
+
+  it("a stranger is told there's no such agent; a site administrator may start it, on a computer that lets them", async () => {
     await world();
     const stranger = await call(
       AGENT,
@@ -623,6 +650,25 @@ describe("starting", () => {
       startBody(),
     );
     expect(stranger.status).toBe(404);
+    // Not on the person's laptop, which takes only those the person adds.
+    const refused = await call(
+      AGENT,
+      await seal("admin"),
+      "POST",
+      "/session",
+      startBody(),
+    );
+    expect(refused.status).toBe(422);
+    expect(refused.body).toEqual({
+      type: "not-allowed",
+      message:
+        "laptop is mona's computer, whose list doesn't have " +
+        "ada" +
+        " on it. Ask mona to add " +
+        "ada" +
+        " on laptop's page",
+    });
+    await allowOnLaptop(ACCOUNTS.admin);
     const admin = await call(
       AGENT,
       await seal("admin"),
@@ -1841,11 +1887,42 @@ describe("a wake its runner refused", () => {
     await move(
       moveOf(id, 3, "asleep", { why: "failed: the disk is nearly full" }),
     );
-    expect(await newest()).toMatchObject({ state: "asleep" });
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      wakeRefused: "failed: the disk is nearly full",
+    });
     const told = (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter(
       (s) => s.path === "/asleep",
     );
     expect(told).toHaveLength(1);
+
+    // Whoever made it hears, once for as long as it's refused, and again only after it has run.
+    const heard = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
+        (s) => JSON.stringify(s.body).includes("couldn't be woken"),
+      );
+    expect(await heard()).toMatchObject([
+      {
+        path: "/deliver",
+        body: {
+          reason: "account",
+          subject: {
+            title: "mona/scout couldn't be woken: the disk is nearly full",
+          },
+        },
+      },
+    ]);
+    const refused = { why: "failed: the disk is nearly full, still" };
+    await move(moveOf(id, 4, "running"));
+    await move(moveOf(id, 5, "asleep", refused));
+    expect(await heard()).toHaveLength(1);
+    expect(await newest()).toMatchObject({ wakeRefused: refused.why });
+    await move(moveOf(id, 6, "running"));
+    await move(moveOf(id, 7, "asleep"));
+    expect(await newest()).toMatchObject({ wakeRefused: null });
+    await move(moveOf(id, 8, "running"));
+    await move(moveOf(id, 9, "asleep", refused));
+    expect(await heard()).toHaveLength(2);
   });
 });
 
@@ -2939,6 +3016,7 @@ describe("each route's calls, within its row", () => {
     await world();
     // The worst a guard asks: the chain's membership (1), then the administrator's check (1).
     await setChain("agent", ["admin"]);
+    await allowOnLaptop(ACCOUNTS.admin);
     const repo = await site({ days: null });
     const admin = await seal("admin");
     const self = "a" + String(ACCOUNTS.admin);

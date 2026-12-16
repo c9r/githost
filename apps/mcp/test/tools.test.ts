@@ -406,6 +406,7 @@ const WHO: Account.WhoAmI = {
     endedAt: null,
     endedWhy: null,
     unheardAt: null,
+    wakeRefused: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
     goalVersion: 0,
@@ -446,6 +447,7 @@ const SCOUT_SESSION: Session.View = {
   endedAt: null,
   endedWhy: null,
   unheardAt: null,
+  wakeRefused: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
   goalVersion: 1,
@@ -1665,12 +1667,12 @@ describe("the issue tools", () => {
 
   it("comment and review_pull_request send whom the text mentions and how they hear it", async () => {
     const w = fakeWorld({ repo: repoAnswer });
-    // `@owner/name` may be the owner's team as well as an agent: the Repo asks its Tenant which.
+    // `@owner/name` is the owner's agent where it has one (scout), else a team, which the Repo looks for (core).
     const said = {
       markdown: "@mona/scout and @mona/core, look",
       reach: { "mona/scout": "now" },
     };
-    const teams = { mentionedTeams: ["scout", "core"] };
+    const teams = { mentionedTeams: ["core"] };
     await callTool(w, w.accounts.person.token, "comment", {
       repo: "mona/kiosk",
       number: 7,
@@ -2092,7 +2094,6 @@ describe("comments on a pull request's lines", () => {
           side: "LEFT",
           body: "@mona/scout, why did this go?",
           mentions: [SCOUT],
-          mentionedTeams: ["scout"],
           reach: { [String(SCOUT)]: "now" },
         },
       ],

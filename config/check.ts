@@ -270,14 +270,14 @@ for (const c of CASES) {
       return b;
     };
 
-    void it("api, auth and mcp name one resource: mcp's origin, from one setting", () => {
+    void it("api, auth and mcp name one resource: the instance's own host, from one setting", () => {
       const origins = specs
         .filter((s) => ["api", "auth", "mcp"].includes(s.role))
         .map((s) => get(s).env.MCP_ORIGIN?.value);
       deepStrictEqual(
         origins,
         c.mode === "production"
-          ? Array(3).fill("https://mcp.example.com")
+          ? Array(3).fill("https://git.example.com")
           : Array(3).fill(LOCAL_ORIGIN),
       );
     });
@@ -613,39 +613,25 @@ void it("config reaches only data: an app's resources.ts, route table and CONFIG
   );
 });
 
-void it("an instance can't set MCP_ORIGIN for one Worker, nor leave mcp without a host", () => {
-  const instance = (vars: Record<string, string>, host?: string): Instance => {
-    const base = readInstance({ GITHOST_INSTANCE: instanceFile() });
-    const auth = base?.workers?.auth;
-    const mcp = base?.workers?.mcp;
-    ok(base !== undefined && auth !== undefined && mcp !== undefined);
-    const workers = {
-      ...base.workers,
-      auth: { ...auth, vars },
-      mcp: {
-        name: mcp.name,
-        resources: mcp.resources,
-        ...(host !== undefined ? { host } : {}),
-      },
-    };
-    return { ...base, workers };
-  };
-  strictEqual(
-    mcpOriginOf("auth", instance({}, "mcp.example.com")),
-    "https://mcp.example.com",
-  );
+void it("MCP_ORIGIN is the instance's own host, and an instance can't set it for one Worker", () => {
+  const base = readInstance({ GITHOST_INSTANCE: instanceFile() });
+  const auth = base?.workers?.auth;
+  ok(base !== undefined && auth !== undefined);
+  const withVars = (vars: Record<string, string>): Instance => ({
+    ...base,
+    host: "git.example.com",
+    workers: { ...base.workers, auth: { ...auth, vars } },
+  });
+  strictEqual(mcpOriginOf("auth", withVars({})), "https://git.example.com");
   throws(
     () =>
       mcpOriginOf(
         "auth",
-        instance(
-          { MCP_ORIGIN: "https://other.example.com" },
-          "mcp.example.com",
-        ),
+        withVars({ MCP_ORIGIN: "https://other.example.com" }),
       ),
-    /comes from mcp's host/,
+    /comes from the instance's host/,
   );
-  throws(() => mcpOriginOf("mcp", instance({})), /gives mcp none/);
+  throws(() => mcpOriginOf("mcp", undefined), /has none/);
 });
 
 void it("no route is hidden by an earlier one of the same shape", () => {

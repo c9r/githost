@@ -21,7 +21,7 @@ import {
 } from "./replay.ts";
 
 /** A stand-in, never a real key. */
-const KEY = "sk-ant-api03-a-stand-in-for-tests";
+const KEY = "sk-ant-stand-in-a-for-tests";
 
 async function world(): Promise<void> {
   await makeWorld(SESSION_FIXTURES.start);
@@ -87,7 +87,7 @@ describe("a Claude key", () => {
       "GET",
       "/claude-key",
     );
-    expect(none.body).toEqual({ key: null });
+    expect(none.body).toEqual({ key: null, containers: true });
 
     const given = await give("person", "person", "  " + KEY + "\n");
     expect(given.status).toBe(200);
@@ -100,6 +100,7 @@ describe("a Claude key", () => {
     expect(read.body).toEqual(given.body);
     expect(read.body).toEqual({
       key: { addedBy: ACCOUNTS.person, addedAt: expect.any(Number) as number },
+      containers: true,
     });
 
     const rows = await runInDurableObject(stubOf("person"), (_i, state) =>
@@ -138,6 +139,37 @@ describe("a Claude key", () => {
     ).toBe(422);
   });
 
+  it("is checked with Anthropic as it's given, and kept only when Anthropic takes it", async () => {
+    await world();
+    const refused = await give("person", "person", "sk-ant-stand-in-refused");
+    expect(refused.status).toBe(422);
+    expect(refused.body).toEqual({
+      type: "key-refused",
+      message: "key: Anthropic refused it: invalid x-api-key",
+    });
+    const away = await give("person", "person", "sk-ant-stand-in-away");
+    expect(away.status).toBe(503);
+    expect(field(away.body, "type")).toBe("anthropic-away");
+    const subscription = await give(
+      "person",
+      "person",
+      "sk-ant-oat01-stand-in",
+    );
+    expect(field(subscription.body, "type")).toBe("subscription-token");
+    // A stand-in for Claude is never sent a key that could be real.
+    const real = await give("person", "person", "sk-ant-api03-looks-real");
+    expect(real.status).toBe(422);
+    expect(real.text).toContain("stand-in");
+    const read = await call(
+      "person",
+      await seal("person"),
+      "GET",
+      "/claude-key",
+    );
+    expect(field(read.body, "key")).toBeNull();
+    expect((await give("person", "person")).status).toBe(200);
+  });
+
   it("is the person's own, and an organization's owners'", async () => {
     await world();
     expect((await give("person", "stranger")).status).toBe(403);
@@ -167,6 +199,54 @@ describe("a Claude key", () => {
       "/claude-key",
     );
     expect(peek.status).toBe(403);
+  });
+});
+
+describe("an instance whose operator hasn't turned containers on", () => {
+  /** Run `f` with AGENT_CONTAINERS set to `to` at the person's object, and put it back. */
+  async function with_(to: string, f: () => Promise<void>): Promise<void> {
+    const set = (v: string) =>
+      runInDurableObject(stubOf("person"), (instance) => {
+        Reflect.set(
+          Reflect.get(instance, "env") as object,
+          "AGENT_CONTAINERS",
+          v,
+        );
+      });
+    await set(to);
+    try {
+      await f();
+    } finally {
+      await set("on");
+    }
+  }
+
+  it("takes no key, picks no container, and lets none call Claude, a key given before included", async () => {
+    await world();
+    await give("person", "person");
+    await storeRunner("person", false);
+    const bearer = await container();
+    await pick();
+    expect(field((await spend(bearer)).body, "may")).toBe(true);
+    for (const off of ["", "off", "true"])
+      await with_(off, async () => {
+        const read = await call(
+          "person",
+          await seal("person"),
+          "GET",
+          "/claude-key",
+        );
+        expect(field(read.body, "containers"), off).toBe(false);
+        const again = await give("person", "person");
+        expect(again.status, off).toBe(501);
+        expect(field(again.body, "type")).toBe("no-containers");
+        expect(await pick()).toMatchObject({ id: "r1", container: null });
+        expect((await spend(bearer)).body).toMatchObject({
+          may: false,
+          why: "off",
+        });
+      });
+    expect(field((await spend(bearer)).body, "may")).toBe(true);
   });
 });
 

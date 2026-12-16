@@ -10,9 +10,9 @@ const give = {
   path: "/claude-key",
   account: "person",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: { key: "sk-ant-api03-a-stand-in" },
+  body: { key: "sk-ant-stand-in-a" },
   status: 200,
-  answer: { key: { addedBy: ACCOUNTS.person, addedAt: 0 } },
+  answer: { key: { addedBy: ACCOUNTS.person, addedAt: 0 }, containers: true },
   match: [],
 } satisfies Fixture<Claude.KeyBody, Claude.KeyAnswer>;
 
@@ -23,7 +23,7 @@ const giveElsewhere = {
   path: "/claude-key",
   account: "person",
   caller: { kind: "seal", as: "stranger", token: "session" },
-  body: { key: "sk-ant-api03-a-stand-in" },
+  body: { key: "sk-ant-stand-in-a" },
   status: 403,
   answer: { type: "forbidden", message: "Not allowed" },
   match: ["type"],
@@ -38,8 +38,8 @@ const none = {
   caller: { kind: "seal", as: "person", token: "session" },
   body: null,
   status: 200,
-  answer: { key: null },
-  match: ["key"],
+  answer: { key: null, containers: true },
+  match: ["key", "containers"],
 } satisfies Fixture<null, Claude.KeyAnswer>;
 
 const remove = {

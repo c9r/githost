@@ -97,6 +97,7 @@ function fakeTenant(): FakeTenant {
         }),
       teamIds: async () => [],
       expandTeams: async () => ({ members: [], next: null }),
+      owns: async () => false,
     },
   };
   return t;
@@ -327,6 +328,23 @@ describe("POST /repos", () => {
     );
     expect(home.status).toBe(201);
     expect(await row(PERSON, "scouted")).toMatchObject({ state: "ready" });
+    // Its Tenant hears who made it, and the whole chain above, up to the person.
+    if (!isCreated(home.body)) throw new Error("not a create's answer");
+    const { repoId } = home.body;
+    const told = await runInDurableObject(
+      domain(repoId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ event: string }>("SELECT event FROM replication_out")
+          .toArray()
+          .map((r): unknown => JSON.parse(r.event)),
+    );
+    expect(told).toContainEqual(
+      expect.objectContaining({
+        type: "repo/made",
+        makers: [2 ** 40 + 4201, PERSON],
+      }),
+    );
     const theirs = await create(
       claim,
       { owner: { id: OTHER }, name: "theirs" },

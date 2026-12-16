@@ -1370,7 +1370,10 @@ void describe("server rendering", () => {
       held,
       /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/,
     );
-    assert.match(held, /someone who can write to it approves them/);
+    assert.match(
+      held,
+      /Someone who can write the whole repository approves it\./,
+    );
     assert.match(held, /<dt[^>]*>Queued<\/dt>/);
     assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
     assert.match(held, /No jobs until it's approved\./);
@@ -1560,6 +1563,26 @@ void describe("server rendering", () => {
       )
     ).text();
     assert.match(bad, /unbalanced parenthesis/);
+    // repo: adds repositories, each asked as the viewer; past five, or with org:, the page says so.
+    const search = async (q: string) =>
+      (
+        await fetch(
+          `${base}/acceptance/atlas/search?q=${encodeURIComponent(q)}`,
+          { headers: { cookie: `githost_session=${SESSION}` } },
+        )
+      ).text();
+    const named = (n: number) =>
+      Array.from(
+        { length: n },
+        (_, i) => ` repo:acceptance/r${String(i)}`,
+      ).join("");
+    assert.match(
+      await search("parse" + named(5)),
+      /at most 5 repositories, this one included, and this one names 6/,
+    );
+    const org = await search("parse org:acme");
+    assert.match(org, /<mark[^>]*>parse<\/mark>Csv/);
+    assert.match(org, /Searched without[\s\S]{0,80}org:acme/);
   });
 
   void test("signed out, / is the front page, in the instance's name", async () => {
@@ -2151,6 +2174,42 @@ void describe("server rendering", () => {
     ).text();
     assert.match(page, /href="\/acceptance\/atlas\/releases\/tag\/v0\.1"/);
     assert.match(page, /First cut/);
+  });
+
+  void test("GitHub's file and folder addresses lead to ours, a branch's slashes told from the path's", async () => {
+    const at = async (path: string) => {
+      const r = await fetch(`${base}/acceptance/atlas/${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+        redirect: "manual",
+      });
+      await r.body?.cancel();
+      return `${r.status} ${r.headers.get("location")}`;
+    };
+    const ours = (page: string, ref: string, path: string) =>
+      `302 /acceptance/atlas/${page}?${new URLSearchParams(path === "" ? { ref } : { ref, path })}`;
+    const sha = "a1".repeat(20);
+    assert.equal(
+      await at("blob/agents/builder-1/csv/src/parse.ts"),
+      ours("blob", "refs/heads/agents/builder-1/csv", "src/parse.ts"),
+    );
+    assert.equal(
+      await at("blob/main/README.md?plain=1"),
+      `${ours("blob", "refs/heads/main", "README.md")}&plain=1`,
+    );
+    assert.equal(
+      await at(`blob/${sha}/README.md`),
+      ours("blob", sha, "README.md"),
+    );
+    assert.equal(
+      await at("tree/v0.1/src"),
+      ours("tree", "refs/tags/v0.1", "src"),
+    );
+    assert.equal(await at("tree/main"), ours("tree", "refs/heads/main", ""));
+    assert.equal(
+      await at("blob/HEAD/a%20b%23.md"),
+      ours("blob", "", "a b#.md"),
+    );
+    assert.match(await at("blob/%E0%A4%A/x"), /^40[04] /);
   });
 
   void test("every code page's header names the owner, the viewer's role and the open pulls", async () => {
@@ -3002,6 +3061,11 @@ void describe("server rendering", () => {
     assert.match(people, />Owner</);
     // By login, as main lists them.
     assert.match(people, /acceptance\/scout[\s\S]*>ada<[\s\S]*>grace</);
+    // An owner finds the way to add someone here, as well as in the settings.
+    assert.match(
+      people,
+      /href="\/orgs\/acceptance\/settings#people-h"[\s\S]{0,3000}?Add a person/,
+    );
     const teams = await get("/orgs/acceptance/teams");
     assert.match(teams, /Core/);
     assert.match(teams, /2 members/);
@@ -3622,7 +3686,7 @@ void describe("server rendering", () => {
     // An agent can't be invited: it could never accept.
     await done(
       await post({ action: "member", login: "ada/builder-1", role: "member" }),
-      /builder-1 is an agent, and only a person can be a member of an organization/,
+      /ada\/builder-1 is an agent\. An organization's members are people; its agents are the ones it starts/,
     );
     await done(
       await post({ action: "delete-team", team: "nope" }),
@@ -3930,9 +3994,14 @@ void describe("server rendering", () => {
       org.slice(org.indexOf('id="people-h"')),
       />grace<[\s\S]*?Writes every repository in acceptance · administers <a href="\/acceptance\/atlas"/,
     );
-    // A site administrator's own: every agent in the directory by owner/name and every person by
-    // login, with how many repositories each person owns, as main had it.
-    const admin = await getAs("/agents", SESSION);
+    // A site administrator's own is who works in their repositories, as anyone's is; "Everyone here"
+    // lists every agent in the directory by owner/name and every person by login, with how many
+    // repositories each person owns, as main had it.
+    const own = await getAs("/agents", SESSION);
+    assert.match(own, /href="\/agents\?everyone=1"[\s\S]{0,200}?Everyone here/);
+    assert.doesNotMatch(own, /Everyone with an account here/);
+    const admin = await getAs("/agents?everyone=1", SESSION);
+    assert.match(admin, /Everyone with an account here/);
     const everyone = admin.slice(admin.indexOf('id="people-h"'));
     const agentsList = admin.slice(0, admin.indexOf('id="people-h"'));
     assert.match(
@@ -3970,11 +4039,17 @@ void describe("server rendering", () => {
       /In \d+ repositor/,
     );
     // A page at a time by owner/name; a key that isn't one reads from the start.
-    const after = await getAs("/agents?aafter=acceptance/scout", SESSION);
+    const after = await getAs(
+      "/agents?everyone=1&aafter=acceptance/scout",
+      SESSION,
+    );
     assert.doesNotMatch(after, /href="\/agents\/acceptance\/scout"/);
     assert.match(after, /href="\/agents\/ada\/builder-1"/);
     assert.match(
-      await getAs("/agents?aafter=" + encodeURIComponent("<x>"), SESSION),
+      await getAs(
+        "/agents?everyone=1&aafter=" + encodeURIComponent("<x>"),
+        SESSION,
+      ),
       /href="\/agents\/acceptance\/scout"/,
     );
     assert.match(
@@ -4768,8 +4843,21 @@ void describe("server rendering", () => {
       offsite.headers.get("location")!,
       /^\/acceptance\/atlas\/pull\/4\?/,
     );
-    const page = await fetch(`${base}${ok.headers.get("location")!}`, {
+    // The page after shows the outcome its redirect stamped (lib/flash.ts), and only that one.
+    const stampOf = /githost_flash=([^;]*)/.exec(
+      ok.headers.get("set-cookie") ?? "",
+    )?.[1];
+    assert.ok(stampOf !== undefined, "the redirect stamps its outcome");
+    const unstamped = await fetch(`${base}${ok.headers.get("location")!}`, {
       headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(unstamped.status, 303);
+    assert.equal(unstamped.headers.get("location"), "/acceptance/atlas/pull/2");
+    const page = await fetch(`${base}${ok.headers.get("location")!}`, {
+      headers: {
+        cookie: `githost_session=${SESSION}; githost_flash=${stampOf}`,
+      },
     });
     const html = await page.text();
     assert.match(html, /role="status"/);

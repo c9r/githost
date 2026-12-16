@@ -2,7 +2,7 @@
 // api"): a page request read from `?cursor=&per_page=`, a page answered with GitHub's Link header,
 // a repository's ETag and If-None-Match, a renamed repository's 301. @githost/rest answers values
 // and opaque cursors; only this module turns them into URLs and headers.
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, type PlanLimit } from "@githost/lib/http-error";
 import { leftOut } from "@githost/rest/bodies";
 import { MAX_LIMIT, type Page, type PageQuery } from "@githost/rest/page";
 
@@ -151,6 +151,35 @@ function movedResponse(url: string): Response {
 }
 
 /**
+ * What a plan's limit refused (docs/api/billing.md): the sentence, `hint` the page where the plan is
+ * raised, and `plan_limit` the same numbers for a program.
+ */
+function planLimitResponse(
+  error: HttpError,
+  limit: PlanLimit,
+  origin: string,
+): Response {
+  return json(
+    {
+      message: error.message,
+      type: error.type,
+      code: limit.code,
+      hint: limit.page,
+      plan_limit: {
+        code: limit.code,
+        account: limit.account,
+        plan: limit.plan,
+        used: limit.used,
+        included: limit.included,
+        refused_at: limit.refusedAt,
+      },
+      documentation_url: origin + "/docs/api/billing",
+    },
+    error.status,
+  );
+}
+
+/**
  * At most this many bytes a REST request body, as main's CI routes (and repo's ci-http.ts) held
  * theirs: GitHub's largest JSON fields (a check run's summary and text, 65535 characters each)
  * fit, and nothing a REST route reads needs more. Asset uploads and job logs stream apart.
@@ -231,6 +260,7 @@ function tellingLeftOut(
 }
 
 export {
+  CACHE_HEADERS,
   tellingLeftOut,
   MAX_BODY_BYTES,
   bodyTooLarge,
@@ -243,4 +273,5 @@ export {
   notModifiedResponse,
   pageQueryOf,
   pageResponse,
+  planLimitResponse,
 };
