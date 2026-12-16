@@ -9,13 +9,7 @@ import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesXref from "../src/issues/issues-xref.ts";
 import type * as CrossRefsPort from "../src/repo/cross-refs-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
-import {
-  OWNER,
-  T0,
-  acting,
-  queued,
-  withCollab,
-} from "./fixtures/collab-world.ts";
+import { OWNER, T0, acting, withCollab } from "./fixtures/collab-world.ts";
 
 const owner = acting(OWNER, "admin");
 
