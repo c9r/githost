@@ -210,8 +210,9 @@ function loginOf(named: Named, id: number | null): string | null {
   );
 }
 
+/** A time as ISO 8601; null when unknown. 0 is unknown too: an issue file whose commit the record hasn't found yet, never 1970. */
 const iso = (ms: number | null): string | null =>
-  ms === null ? null : new Date(ms).toISOString();
+  ms === null || ms === 0 ? null : new Date(ms).toISOString();
 
 /** The page people read an issue or pull request on, under the repository's current name. */
 function pageOf(

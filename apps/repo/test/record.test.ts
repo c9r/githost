@@ -519,9 +519,19 @@ describe("record: keeping the index", () => {
         RecordSql.selectFileRow(access.context.sql, "record_files", path)
           ?.added_at ?? null;
       const after = ["issues/a.md", "issues/c.md"].map(created);
+      const meta = (k: "armed" | "seek_idle") =>
+        RecordSql.metaGet(access.context.sql, k);
+      // It found one, and one is still missing: it arms the next pass itself, no push needed.
+      const armedAfterFind = meta("armed") !== undefined;
       push(access, B, C, T0 + 4_000);
       await RecordOps.compute(access, T0 + 5_500);
-      return { after };
+      // A sweep that found none: idle, and nothing armed for it.
+      return {
+        after,
+        armedAfterFind,
+        idle: meta("seek_idle"),
+        armedAfterNone: meta("armed"),
+      };
     });
     // The rebuild seeks nothing; the diff after it seeks both, c.md with its blob for its version.
     expect("seek" in (calls[0]?.issues ?? {})).toBe(false);
@@ -536,6 +546,8 @@ describe("record: keeping the index", () => {
     expect(calls[2]?.issues).toMatchObject({
       seek: [{ path: "issues/c.md", oid: "c".repeat(40) }],
     });
+    expect(out.armedAfterFind).toBe(true);
+    expect([out.idle, out.armedAfterNone]).toEqual(["1", undefined]);
   });
 
   it("keeps what githost wrote during a rebuild across its swap, where it's newer than what the rebuild read", async () => {

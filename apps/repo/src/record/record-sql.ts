@@ -108,7 +108,11 @@ type MetaKey =
   /** When the feed's step was queued: one at a time, replaced when it's older than a minute. */
   | "feed_armed"
   /** The last file a pass sought the adding commit of (record-ops applyFound); absent: from the start. */
-  | "seek_after";
+  | "seek_after"
+  /** The sweep under way has found some. */
+  | "seek_found"
+  /** A whole sweep found none: passes seek no more until a rebuild. */
+  | "seek_idle";
 
 function metaGet(sql: SqlStorage, k: MetaKey): string | undefined {
   return sql

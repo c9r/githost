@@ -90,14 +90,26 @@ function arm(sql: SqlStorage, due: number, now: number): void {
  */
 function armOwed(sql: SqlStorage): void {
   if (
-    RecordSql.metaGet(sql, "issues_from") !== undefined ||
     RecordSql.metaGet(sql, "issues_cursor") !== undefined ||
-    RecordSql.selectSummary(sql) === undefined ||
-    sql.exec("SELECT 1 FROM record_files LIMIT 1").toArray().length === 0
+    RecordSql.selectSummary(sql) === undefined
   )
     return;
+  const indexed = RecordSql.metaGet(sql, "issues_from") !== undefined;
+  const owed = indexed
+    ? // Files with no author yet in a repository no one pushes to: the passes that seek them.
+      seeking(sql) && RecordSql.metaGet(sql, "armed") === undefined
+    : sql.exec("SELECT 1 FROM record_files LIMIT 1").toArray().length > 0;
+  if (!owed) return;
   const now = Date.now();
   arm(sql, now, now);
+}
+
+/** Whether passes still seek files' adding commits: some have none, and a sweep last found some. */
+function seeking(sql: SqlStorage): boolean {
+  return (
+    RecordSql.metaGet(sql, "seek_idle") === undefined &&
+    RecordSql.selectUnfound(sql, "", 1).length > 0
+  );
 }
 
 /** The branch tips a pass reads: at most MAX_TIPS, the merge queue's refs left out. */
@@ -170,7 +182,9 @@ const SEEK_FILES = 50;
 /**
  * What the engine found of the files sought (`found`): each one's adding commit and its version's,
  * where the row has none. The next pass seeks the ones after the last sought, from the start again
- * past the end, so every file the record can't name an author for is sought in turn.
+ * past the end, so every file the record can't name an author for is sought in turn. A sweep to the
+ * end that found none leaves the rest to a rebuild (`seek_idle`); until then compute arms the next
+ * pass itself, so a repository no one pushes to fills in too.
  */
 function applyFound(
   sql: SqlStorage,
@@ -180,6 +194,14 @@ function applyFound(
 ): void {
   const sought = "seek" in ask ? (ask.seek ?? []) : [];
   if (sought.length === 0) return;
+  const filled = Object.values(found).some((f) => f.added_by !== null);
+  if (filled) RecordSql.metaSet(sql, "seek_found", "1");
+  if (sought.length < SEEK_FILES) {
+    // The end of a sweep: another only if this one found some.
+    if (RecordSql.metaGet(sql, "seek_found") === undefined)
+      RecordSql.metaSet(sql, "seek_idle", "1");
+    RecordSql.metaSet(sql, "seek_found", undefined);
+  }
   for (const [path, f] of Object.entries(found)) {
     if (f.added_by !== null) {
       const a = signed(f.added_by, who);
@@ -214,11 +236,14 @@ function issuesAsk(
   const sig = RecordSql.metaGet(sql, "issues_sig");
   const sources = RecordSql.metaGet(sql, "issues_sources");
   if (from === undefined || sig === undefined) return {};
-  const seek = RecordSql.selectUnfound(
-    sql,
-    RecordSql.metaGet(sql, "seek_after") ?? "",
-    SEEK_FILES,
-  );
+  const seek =
+    RecordSql.metaGet(sql, "seek_idle") === undefined
+      ? RecordSql.selectUnfound(
+          sql,
+          RecordSql.metaGet(sql, "seek_after") ?? "",
+          SEEK_FILES,
+        )
+      : [];
   return {
     from,
     sig,
@@ -1636,6 +1661,9 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
+  // A new index: its files without an author are sought again, from the start.
+  for (const k of ["seek_idle", "seek_found", "seek_after"] as const)
+    RecordSql.metaSet(sql, k, undefined);
   RecordSql.settleParents(sql);
   RecordSql.pruneAssignedBy(sql);
   // The index is new whole: the feed compares every decision with what it told.
@@ -1797,6 +1825,8 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
     if (!building && snap !== undefined)
       RecordSql.metaSet(sql, "build_tips", undefined);
     if (building || !caughtUp || RecordSql.gen(sql) !== g) arm(sql, now, now);
+    // Files still without an author: the next pass seeks more, a little later, behind other work.
+    else if (seeking(sql)) arm(sql, now + Record_.COMPUTE_DELAY_MS, now);
   });
 }
 
