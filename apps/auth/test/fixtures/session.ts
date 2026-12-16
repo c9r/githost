@@ -64,11 +64,14 @@ const stop = {
   path: "/stop",
   account: "agent",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: null,
+  body: { why: "It's pushing to the wrong branch" },
   status: 200,
-  answer: { stopped: { at: 0, by: "mona" }, session: null },
+  answer: {
+    stopped: { at: 0, by: "mona", why: "It's pushing to the wrong branch" },
+    session: null,
+  },
   match: ["session"],
-} satisfies Fixture<null, Session.Stopped>;
+} satisfies Fixture<{ readonly why: string | null }, Session.Stopped>;
 
 const stopStranger = {
   name: "someone with nothing to do with an agent can't stop it, or learn it's there",
@@ -77,11 +80,11 @@ const stopStranger = {
   path: "/stop",
   account: "agent",
   caller: { kind: "seal", as: "stranger", token: "session" },
-  body: null,
+  body: { why: null },
   status: 404,
   answer: { message: "Not Found" },
   match: ["message"],
-} satisfies Fixture<null, Session.Stopped>;
+} satisfies Fixture<{ readonly why: string | null }, Session.Stopped>;
 
 const liftStop = {
   name: "an agent's person owner lifts its stop without starting a session",
@@ -225,7 +228,6 @@ const mod = {
     run: 5,
     hook: "triage",
     lander: { id: ACCOUNTS.person, kind: "user", login: "mona" },
-    authors: [],
     goal: 7,
     message: "Look at #7.",
     cause: {
@@ -458,6 +460,7 @@ const budgetView = {
         budget: 5_000_000,
         spent: 0,
         allotted: 0,
+        before: null,
       },
     ],
     next: null,

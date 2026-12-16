@@ -469,11 +469,12 @@ function pickContainer(
  * otherwise). A named runner is answered as it stands if it's here and not removed, and `by` may start
  * agents on it (Runner.mayStartOn): a computer takes whoever registered it, those on its list, and an
  * agent of this owner's whose own session runs on it. `githost` (CONTAINER_RUNNER) is the agent's
- * own container, or a refusal saying why there's none. None named is the computer `by`'s session runs
- * on while it has room, so helpers start beside the agent that starts them; else the agent's own
- * container when this instance runs them (AGENT_CONTAINERS) and the owner has given a Claude key for
- * it to run on; else one of the owner's computers `by` may start on (Runner.choose). A revoked owner,
- * or one with neither, answers none.
+ * own container, or a refusal saying why there's none. None named is the agent's own container when
+ * this instance runs them (AGENT_CONTAINERS) and the owner has given a Claude key for it to run on:
+ * a computer runs what's started there by name, never by default, so an owner's computer doesn't
+ * quietly take every agent started by one running on it. Else the computer `by`'s session runs on
+ * while it has room, so helpers start beside the agent that starts them; else one of the owner's
+ * computers `by` may start on (Runner.choose). A revoked owner, or one with neither, answers none.
  */
 function pickRunner(
   access: Account.ContextAccess,
@@ -521,6 +522,8 @@ function pickRunner(
     accountId,
     body.by,
   )?.runnerId;
+  if (body.runner === null && container)
+    return pickContainer(context, body, now);
   const home = loads.find((load) => load.runner.id === beside);
   if (
     body.runner === null &&
@@ -528,8 +531,6 @@ function pickRunner(
     home.live < home.runner.capacity
   )
     return Runner.pickedOf(home, now);
-  if (body.runner === null && container)
-    return pickContainer(context, body, now);
   const listed = RunnerSql.selectAllowedRunners(
     context.sql,
     accountId,

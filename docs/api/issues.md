@@ -27,7 +27,7 @@ root's (the project tree, not directories), else the default below. The nearest 
 nothing merges. Subfolders of an issue folder use their project's schema. A file that doesn't read
 (not YAML or JSON, not a mapping, over 64 KiB) is a warning, and the next one up applies.
 
-**The default.** `text` hands it out, and committing it at `writeTo` makes it the project's own file:
+**The default.** `text` hands it out, and committing it at `write_to` makes it the project's own file:
 
 ```yaml
 $schema: https://json-schema.org/draft/2020-12/schema
@@ -85,7 +85,7 @@ type IssueSchema = {
   project: string;
   source: string;              // the file it was read from, or "default"
   text: string;                // the file's text, or the default's bytes: commit it as it is
-  writeTo: string;             // <this project's issue folder>/schema.yaml
+  write_to: string;            // <this project's issue folder>/schema.yaml
   state: { key: string; values: string[]; closed: string | null };   // the columns, in order; the last is closed
   rank: string;                // the key cards are ordered by
   parent: string; due: string; start: string;   // the keys for each
@@ -126,10 +126,9 @@ version too):
   the edit isn't lost silently. A merge that settles it clears the mark.
 
 A file never touched on the other side shows as it is. Each card names the branch it was read
-from (`branch`; null for the default branch). The root's issues, and every decision, are always
-read from the default branch: a decision is answered there, so that's where it's asked. A comment
-is read with its issue. When the branch is deleted, the board goes back to the default branch's
-folder.
+from (`branch`; null for the default branch). The root's issues are always read from the default
+branch. A comment is read with its issue. When the branch is deleted, the board goes back to the
+default branch's folder.
 
 **Where a write goes.** To the branch the file was read from: a move, an edit, a comment or a
 checklist item made an issue is one commit there, judged by that branch's protection and the
@@ -143,9 +142,9 @@ computes anyway, plus a read of the folder at each of the three commits. A push 
 branched folder's tree the same on both sides reads nothing more. A folder too large to read
 within the pass's budget rebuilds in pages, like any other.
 
-**A folder's README.** A `README.md` (any case) in an issue folder, or a decision folder, describes
-the folder. It's never a card or a decision. The board's `description` is the page's own issue
-folder's README: its markdown (at most 16 KiB), the file's path, and the branch it was read from.
+**A folder's README.** A `README.md` (any case) in an issue folder describes the folder. It's
+never a card. The board's `description` is the page's own issue folder's README: its markdown (at
+most 16 KiB), the file's path, and the branch it was read from.
 
 **Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
 project and below: `assignees` names them (case aside, and a leading `@` allowed), and their state
@@ -223,8 +222,6 @@ commit may be on either side, and the walk starts from both.
   front matter, body) is unchanged.
 - **Otherwise** the time is `null`: unknown, never guessed, and never the tip's. A reader shows
   no time, and the file's git log has it.
-
-A decision's `updated` is still the time of the pass that last read it.
 
 ### Value counts: `GET /api/repos/:owner/:repo/issues/counts[?project=<path>]`
 
@@ -340,11 +337,6 @@ that pushed, or `githost` when several did between two passes:
 | Each login or `@org/team` the body or a comment file names               | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                                            |
 | Each assignee's confirmer                                                | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                                       |
 | Each assignee's confirmer                                                | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                                         |
-| Each login a decision file's `for:` names                                | named while it's undecided, or no longer (dropped, or decided)   | `decision`                | their own `asked`, 1 or 0                                                       |
-| Each login `for:` names                                                  | the decision's text changed while it asks them                   | `decision`                | the subject's `body` (a digest)                                                 |
-| The decision's asker (who pushed the file), and everyone told its answer | `decided:` or `because:` was set, changed or removed             | `answer`                  | their own `answer`; the subject's `state`, and `through` (the app it came from) |
-| The decision's asker                                                     | someone else's feedback grew its "## Feedback"                   | `comment`                 | their own `feedback` (the commit)                                               |
-| The person a connected app answered as                                   | the app set `decided` as them; taken back, it's withdrawn        | `decision`                | their own `answered` (the answer)                                               |
 | A card's assignees                                                       | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                                         |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that

@@ -100,7 +100,7 @@ interface SessionGuide {
 
 /** PUT /stop's answer: the stop that stands, and the session it's ending, if the agent has one. */
 interface SessionStopped {
-  readonly stopped: Stop.Fact;
+  readonly stopped: Stop.Said;
   readonly session: {
     readonly id: string;
     readonly state: SessionState;

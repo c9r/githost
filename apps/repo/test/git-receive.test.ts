@@ -3,6 +3,10 @@
 // reserve, grant), pipes the pack to the engine's receive-pack (here a fake answering as
 // apps/engine/test/fixtures do), and has RepoDomain commit what it answered. The Tenant is a fake
 // port, so the reservation and the settle can be watched.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import { actBy, actOf } from "./fixtures/acts.ts";
+import * as Acts from "../src/acts/acts.ts";
+import { JOB_ID } from "@githost/directory/read";
 import { runInDurableObject } from "cloudflare:test";
 import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
@@ -1000,6 +1004,24 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
+    // Its update is github-actions[bot]'s in the ref log, as a job's commits over the API are: by
+    // JOB_ID and that login, so /activity and the acceptance log name it (not a null actor).
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{ agent_id: number; act: number }>(
+            "SELECT agent_id, act FROM ref_log WHERE ref = ?",
+            "refs/heads/from-job",
+          )
+          .toArray()
+          .map((x) => {
+            const act = ActsSql.select(s, x.act);
+            return [x.agent_id, act.login, Acts.kindOf(act), act.job];
+          }),
+      ),
+    ).toEqual([
+      [JOB_ID, "github-actions[bot]", "agent", { runId, jobId: write }],
+    ]);
     // As on GitHub, whatever its permissions, it can't create or change a workflow, nor policy.
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],

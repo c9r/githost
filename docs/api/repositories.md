@@ -279,9 +279,13 @@ with one table of what each action needs: roles are
 ### `GET /api/v3/repos/:owner/:repo/activity?ref=&direction=&per_page=`
 
 Every ref update, newest first, as GitHub's repository activities: `[{"id", "before", "after",
-"ref", "timestamp", "activity_type", "actor"}]`. `activity_type` is `push`, `force_push`,
+"ref", "timestamp", "activity_type", "actor", "reason"}]`. `activity_type` is `push`, `force_push`,
 `branch_creation`, `branch_deletion`, `pr_merge` or `merge_queue_merge`. `actor` is the account that
-made the update (for a merge, whoever merged), whatever the commits claim. `ref` keeps one ref's, newest
+made the update (for a merge, whoever merged; for the merge queue, whoever queued it or turned on
+auto-merge; for a CI job's token, `github-actions[bot]`), whatever the commits claim. `reason`,
+githost's own, says why the ref moved as the ref log records it: `push`, `merge`, `queue`, `review`,
+`release`, `fork`, `suggestion`, `restore`, or `bypass` for an update its branch protection would
+have refused but for the actor's bypass. `ref` keeps one ref's, newest
 first only. Follow `Link` for more.
 
 ### History and files

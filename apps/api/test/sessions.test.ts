@@ -287,6 +287,24 @@ describe("REST v3 agent sessions", () => {
     expect(bad.status).toBe(422);
   });
 
+  it("reads a retired agent as it was left, and writes to it never", async () => {
+    const w = world();
+    const gone = "/api/v3/users/mona/gone";
+    const auth = "Bearer " + w.accounts.person.token;
+    const listed = await call(w, "GET", gone + "/sessions", { auth });
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    const b = fakeWorld({ account: agentAccount });
+    const budget = await call(b, "GET", gone + "/budget", {
+      auth: "Bearer " + b.accounts.person.token,
+    });
+    expect(budget.status, JSON.stringify(budget.body)).toBe(200);
+    const started = await call(w, "POST", gone + "/sessions", {
+      auth,
+      body: { goal: { repo: "acceptance/pin", number: 3 }, message: "hi" },
+    });
+    expect(started.status).toBe(404);
+  });
+
   it("refuses a stranger and an unknown agent", async () => {
     const w = world();
     expect((await call(w, "GET", AGENT, {})).status).toBe(401);
