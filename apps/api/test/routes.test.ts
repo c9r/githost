@@ -1038,6 +1038,7 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { body: "b" },
   ],
   ["PUT", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", {}],
+  ["DELETE", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", undefined],
   ["GET", R_ + "/pulls/comments", PIN_ + "/pulls/comments", undefined],
   [
     "GET",
@@ -2915,6 +2916,9 @@ const CASES: readonly Case[] = [
       ["GET", "/:runner_id", undefined],
       ["PATCH", "/:runner_id", { capacity: 2 }],
       ["DELETE", "/:runner_id", undefined],
+      ["GET", "/:runner_id/allowed", undefined],
+      ["PUT", "/:runner_id/allowed/:login", undefined],
+      ["DELETE", "/:runner_id/allowed/:login", undefined],
     ] as const
   ).flatMap(([method, suffix, body]) =>
     (
@@ -2932,7 +2936,13 @@ const CASES: readonly Case[] = [
         await call(
           w,
           method,
-          path + (suffix === "" ? "" : "/0123456789abcdef"),
+          path +
+            (suffix === ""
+              ? ""
+              : "/0123456789abcdef" +
+                suffix
+                  .replace("/:runner_id", "")
+                  .replace(":login", "mona/scout")),
           {
             auth: "Bearer " + w.accounts.person.token,
             ...(body === undefined ? {} : { body }),
@@ -3486,6 +3496,7 @@ describe("each route's subrequest bound", () => {
       "POST /pulls/:number/comments/:comment_id/replies":
         3 + Pulls.BOUNDS.createReply,
       "PUT /pulls/:number/queue": 3 + Pulls.BOUNDS.enqueuePull,
+      "DELETE /pulls/:number/queue": 3 + Pulls.BOUNDS.dequeuePull,
       "GET /pulls/comments": 3 + Pulls.BOUNDS.listRepoReviewComments,
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
