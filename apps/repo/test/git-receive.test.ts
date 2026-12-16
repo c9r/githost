@@ -2971,7 +2971,7 @@ describe("push hooks on a push", () => {
     expect(stored.reg?.registration).toEqual({
       tree: GITHOST_TREE,
       bundle: REGISTER,
-      hooks: [{ module: "register.ts", ...HOOK }],
+      hooks: [{ module: "register.ts", ...HOOK, work: false }],
       builtins: { "keep-comments": null },
     });
     expect(stored.day.count).toBe(1);
@@ -3552,6 +3552,7 @@ describe("a stopped agent's push", () => {
                 paths: null,
                 content: false,
                 partial: false,
+                work: false,
                 catches: false,
                 from: null,
               },
