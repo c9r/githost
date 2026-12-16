@@ -7638,6 +7638,35 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("answers one repository's invitations to whoever can't read it as if it weren't there", async () => {
+    const t = tenantName("org");
+    const of = "/reach/invitations?kind=repo&repoId=" + String(REPOS.orgRepo);
+    const missing =
+      "/reach/invitations?kind=repo&repoId=" + String(REPOS.orgRepo + 999);
+    // The stranger's own org invitation doesn't make the private repository theirs to see.
+    for (const path of [of, missing]) {
+      const r = await call(t, "GET", path, as("stranger"));
+      expect(r.status).toBe(404);
+      await r.text();
+    }
+    // A member reads it by the org's base role: an empty list, not an absence.
+    expect(await ok(t, "GET", of, as("member"))).toEqual({
+      invitations: [],
+      more: false,
+      omitted: false,
+    });
+    // Invited to it, the stranger sees their own invitation.
+    await ok(t, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.stranger,
+      role: "read",
+    });
+    expect(await ok(t, "GET", of, as("stranger"))).toMatchObject({
+      invitations: [{ inviteeId: A.stranger, answerable: true }],
+    });
+  });
+
   it("changes a repository's reach only within the caller's chain, token and grant", async () => {
     const t = tenantName("org");
     const sealed = async (
@@ -9446,6 +9475,59 @@ describe("a person's agent in their organization, on its own seal", () => {
     await deliver(org, stream, [
       { type: "account/retired", seq: 4, at: 0, accountId: A.orgAgent },
     ]);
+    expect(await isMember()).toEqual([]);
+  });
+});
+
+describe("a person's agent that retires", () => {
+  const mine = 2 ** 41 + BLOCK_SIZE;
+  const member = (id: number) => "/reach/members/" + String(id);
+  beforeEach(buildWorld);
+  /** What each Tenant has queued for the other, delivered. */
+  const drain = async (...names: readonly string[]): Promise<void> => {
+    for (const name of names)
+      for (let i = 0; i < 6; i++)
+        if (!(await runDurableObjectAlarm(env.TenantDomain.getByName(name))))
+          break;
+  };
+
+  it("a person's agent leaves the organization's members when it retires, told only by its own home", async () => {
+    const org = tenantName("org");
+    const home = tenantName("person");
+    const isMember = async () =>
+      field(
+        await ok(org, "POST", "/reach/members/which", repoSvc("members"), {
+          ids: [mine],
+        }),
+        "members",
+      );
+    await ownedBy(mine, A.person);
+    await deliver(home, { kind: "account", id: mine }, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 0,
+        accountId: mine,
+        login: "mine",
+        kind: "Bot",
+        ownerId: A.person,
+        name: "mine",
+      },
+      grantEvent(2, mine, 0, null),
+    ]);
+    await ok(org, "PUT", member(mine), as("person"), { role: "member" });
+    await drain(org, home);
+    // Another Tenant can't say so.
+    await ok(org, "POST", "/views/receive", repoSvc("views"), {
+      from: A.stranger,
+      first: 1,
+      items: [{ kind: "retired", accountId: mine }],
+    });
+    expect(await isMember()).toEqual([mine]);
+    await deliver(home, { kind: "account", id: mine }, [
+      { type: "account/retired", seq: 3, at: 0, accountId: mine },
+    ]);
+    await drain(home, org);
     expect(await isMember()).toEqual([]);
   });
 });
