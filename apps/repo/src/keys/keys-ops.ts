@@ -15,6 +15,7 @@
 //
 // Interleaving: each await here (a seal, the Tenant) lets other requests in. What was read before one is
 // read again after it, and the write or the answer follows in the same synchronous stretch.
+import { isAgentId } from "@githost/directory/read";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -120,7 +121,7 @@ const viewOf = (
 };
 
 const saverKind = (key: Keys.Def): Keys.SaverKind =>
-  key.saverHome === null ? "person" : "agent";
+  isAgentId(key.savedBy) ? "agent" : "person";
 
 /** The last use of key `number` that ended, as its audit log has it. */
 function takenOf(context: Keys.Context, number: number): Keys.TakenView | null {
@@ -540,7 +541,14 @@ function replacing(
     if (writer.kind === "agent") throw signInNeeded(PERSONS_KEY);
     return "yes";
   }
-  if (writer.kind === "agent" && writer.id === key.savedBy) return "yes";
+  if (writer.id === key.savedBy) return "yes";
+  // A key a person inherited from an agent that retired is theirs alone to change: a retire widens it for nobody.
+  if (!isAgentId(key.savedBy))
+    throw new HttpError({
+      status: 403,
+      type: "not-saver",
+      message: "A key inherited from an agent is changed only by whoever inherited it",
+    });
   if (writer.kind === "person" && admin) return "yes";
   return "ask";
 }
@@ -646,7 +654,7 @@ async function change(
       ...(body.value === null && body.where === null
         ? {}
         : { changedBy: by, changedAt: now }),
-    });
+    }, despite?.service ?? null);
     return viewOf(context, key, KeysSql.selectUsers(sql, ref));
   });
 }
@@ -752,11 +760,12 @@ async function requireGiver(
     if (giver.kind === "agent") throw signInNeeded(PERSONS_KEY);
     return null;
   }
-  if (giver.kind !== "agent" || giver.id !== key.savedBy)
+  // Its saver alone: the agent that saved it, or whoever inherited it when that agent retired, a person too.
+  if (giver.id !== key.savedBy)
     throw new HttpError({
       status: 403,
       type: "not-saver",
-      message: "A key an agent saved is given only by that agent",
+      message: "A key an agent saved is given only by that agent, or whoever inherited it",
     });
   if (agentId === giver.id) throw notBelow();
   return giver.id;

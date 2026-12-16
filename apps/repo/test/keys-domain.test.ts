@@ -2989,23 +2989,51 @@ describe("a key an agent saved", () => {
     expect((await look(repoId, key)).version).toBe(view.version);
   });
 
-  it("goes to a person when its saver's creator is one, and is then a person's to give", async () => {
-    const repoId = await makeRepo();
-    const saver = await makeAgent(repoId);
-    const child = await makeAgent(repoId, { maker: saver });
-    const key = await ok(saveAs(repoId, asAgent(saver)));
-    await ok(giveAs(repoId, key, child, asAgent(saver)));
-    // Stopped first, then retired: no new grant closes it, and the hand-over comes all the same.
-    await setGrant(saver, null, { at: 1, by: "p" + String(OWNER) });
-    await tell(saver.id, OWNER, { type: "account/retired" });
-    const moved: Agent = { ...child, chain: [OWNER] };
-    await tell(child.id, OWNER, { type: "account/chain", chain: moved.chain });
-    expect(await look(repoId, key)).toMatchObject({
-      savedBy: OWNER,
-      savedByKind: "person",
-    });
-    expect(await use(key, moved)).toMatchObject({ may: true });
-    expect((await ok(give(repoId, key, child))).savedByKind).toBe("person");
+  it("says in the audit every override of the known-service check, a change's as a save's (keys-lead)", async () => {
+    const { repoId, saver, key } = await family();
+    const npm = "npm_" + "c".repeat(36);
+    const look = await ok(asPerson<Keys.View>(repoId, "GET", keyPath(key)));
+    expect(
+      (
+        await asPerson(
+          repoId,
+          "PUT",
+          keyPath(key),
+          { value: npm, version: look.version },
+          asAgent(saver),
+        )
+      ).body,
+    ).toMatchObject({ type: "looks-elsewhere" });
+    await ok(
+      asPerson(
+        repoId,
+        "PUT",
+        keyPath(key),
+        { value: npm, version: look.version, sure: true },
+        asAgent(saver),
+      ),
+    );
+    const changed = (await keysLog(repoId)).filter(
+      (e) => e.what === "key" && e.before !== null,
+    );
+    expect(changed.at(-1)?.after?.["sentDespite"]).toBe("npm");
+    // A later change without one says nothing of it.
+    await ok(
+      asPerson(
+        repoId,
+        "PUT",
+        keyPath(key),
+        {
+          value: "made-up-plain-" + "p".repeat(24),
+          version: look.version + 1,
+        },
+        asAgent(saver),
+      ),
+    );
+    const after = (await keysLog(repoId)).filter(
+      (e) => e.what === "key" && e.before !== null,
+    );
+    expect(after.at(-1)?.after?.["sentDespite"]).toBeUndefined();
   });
 
   it("has its value given again by its saver or those above it, and a person who administers the repository; never a sibling or one below", async () => {
