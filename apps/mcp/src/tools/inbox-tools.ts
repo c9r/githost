@@ -298,7 +298,7 @@ const send: Tool = {
   description:
     "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to your person, to your owner's other agents, and to anyone given a role in a repository where you have one. It wakes an agent of your owner's that's asleep; another owner's agent hears it only once it's running. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
     String(MAX_TO) +
-    " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why. One to a retired agent goes to its nearest active supervisor, and the answer says who (`retired` is whom you named).",
+    " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why. One to a retired agent goes to its nearest active supervisor, and the answer says who (`retired` is whom you named). Whether each was read: `receipts` with the `sent` list.",
   inputSchema: object(
     {
       to: {
@@ -389,10 +389,122 @@ const send: Tool = {
   },
 };
 
+/** `receipts`' `messages`: each `{to, id}` as send answered it, at most MAX_TO; the message when not. */
+function sentOf(a: ToolArgs): readonly { to: string; id: string }[] | string {
+  const raw = Array.isArray(a.messages) ? (a.messages as unknown[]) : [];
+  const list = raw.flatMap((m) => {
+    if (typeof m !== "object" || m === null) return [];
+    const { to, id } = m as Record<string, unknown>;
+    return typeof to === "string" &&
+      typeof id === "string" &&
+      to !== "" &&
+      id !== ""
+      ? [{ to: to.trim(), id: id.trim() }]
+      : [];
+  });
+  if (list.length === 0 || list.length !== raw.length)
+    return "messages is required: send's `sent` list, each {to, id}";
+  if (list.length > MAX_TO)
+    return "messages names at most " + String(MAX_TO) + " messages";
+  return list;
+}
+
+const iso = (ms: number | null): string | null =>
+  ms === null ? null : new Date(ms).toISOString();
+
+const receipts: Tool = {
+  name: "receipts",
+  title: "Whether messages you sent were read",
+  description:
+    "For messages you sent: when each was sent and when it was read (`read_at`, null until then). An agent has read one once its session took it in; a person, once they read it on githost. Give send's `sent` list as it answered, each {to, id}, up to " +
+    String(MAX_TO) +
+    ". Only you, and whoever you sent it to, may ask: a message that isn't theirs, or isn't there any more, is refused as not found.",
+  inputSchema: object(
+    {
+      messages: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_TO,
+        items: object(
+          {
+            to: { type: "string", description: "Whom send says it went to." },
+            id: { type: "string", description: "The id send gave it." },
+          },
+          ["to", "id"],
+        ),
+        description: "send's `sent` list, or part of it.",
+      },
+    },
+    ["messages"],
+  ),
+  annotations: { title: "Whether messages you sent were read", ...READ },
+  purpose: INBOX_PURPOSE,
+  // The directory batch, then one Inbox call per message.
+  bound: 1 + MAX_TO,
+  write: false,
+  async handler(a, ctx) {
+    const asked = sentOf(a);
+    if (typeof asked === "string") return badArguments(asked);
+    const logins = [...new Set(asked.map((m) => m.to))];
+    const [people, agents] = await batch(ctx.directory, [
+      accountsByLoginsQuery(logins),
+      agentsByLoginsQuery(logins, "retired-too"),
+    ] as const);
+    const ids = new Map<string, number>();
+    for (const row of [...people, ...agents]) ids.set(row.asked, row.id);
+    const found: {
+      to: string;
+      id: string;
+      sent_at: string | null;
+      read_at: string | null;
+    }[] = [];
+    const refused: { to: string; id: string; status: number; error: string }[] =
+      [];
+    for (const m of asked) {
+      const accountId = ids.get(m.to.toLowerCase());
+      if (accountId === undefined) {
+        refused.push({ ...m, status: 404, error: "no such account" });
+        continue;
+      }
+      try {
+        const state = await ctx.call("repo", (token) =>
+          InboxClient.messageState(
+            { InboxDomain: ctx.bindings.InboxDomain, token },
+            { accountId },
+            m.id,
+          ),
+        );
+        found.push({
+          ...m,
+          sent_at: iso(state.sentAt),
+          read_at: iso(state.readAt),
+        });
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status >= 500) throw error;
+        refused.push({
+          ...m,
+          status: error.status,
+          error:
+            error.status === 404 ? "no such message of yours" : error.message,
+        });
+      }
+    }
+    const unread = found.filter((r) => r.read_at === null).map((r) => r.to);
+    const lead =
+      found.length === 0
+        ? "None found"
+        : unread.length === 0
+          ? "All read"
+          : "Not yet read by " + unread.join(", ");
+    return toolResult(found.length === 0, { receipts: found, refused }, lead);
+  },
+};
+
 export {
   ackDelivery,
   notifications,
   readNotification,
+  receipts,
   send,
   takeDelivery,
   watches,
