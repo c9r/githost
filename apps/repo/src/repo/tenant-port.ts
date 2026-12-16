@@ -3,6 +3,7 @@
 // through plat-git's tenant-client with service claims repo mints (ports.ts). The shapes are the
 // Tenant's own (tenant/reach, tenant/usage), so nothing is translated.
 import type * as Ingest from "../tenant/ingest/ingest.ts";
+import type * as Places from "../tenant/places/places.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
 import type * as Repo from "./repo.ts";
@@ -56,6 +57,8 @@ interface TenantPort {
     tenantId: Repo.AccountId,
     body: Usage.CiAdmitBody,
   ): Promise<TenantAdmitted>;
+  /** `POST /places`: the jobs that hold a place and those that want one; which may start. */
+  places(tenantId: Repo.AccountId, body: Places.Ask): Promise<Places.Answer>;
   /**
    * `POST /usage/ci/charge`: a finished run attempt's CI seconds, applied once by its key. The
    * Tenant records the 80% and 100% notices when the charge crosses them.

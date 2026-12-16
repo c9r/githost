@@ -205,57 +205,12 @@ const SERVICE_ROUTES: readonly Route[] = [
 const DISPATCH_AND_READER_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
-    method: "GET",
-    path: "/ci/dispatches/:id/workflows",
-    accepts: runner,
-    subrequests: 1,
-    summary:
-      "The runner's read of a sent dispatch's workflow files at its commit (that dispatch's claims only): the engine's `workflows`, {files: [{path, content}], truncated}. The commit is the dispatch's own, never the caller's.",
-  },
-  {
-    aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/runs",
-    accepts: runner,
-    subrequests: 1,
-    summary:
-      "The runner registers the run it made of one of the dispatch's workflows (that dispatch's claims only): {workflowPath, workflowName, jobs: [{key, name, needs?}] (1 to 256), title?}. 201 {runId, runNumber, jobs: [{key, jobId}]}, queued; the same workflow again answers the same run (200). A fork's pull whose author can't write here (one Tenant call, for a fork's dispatch only) holds the run for approval: {jobs: [], cancelled: true}, and the run reads action_required.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/settled",
-    accepts: runner,
+    path: "/ci/places/free",
+    accepts: [service(["repo"], "places")],
     subrequests: 0,
     summary:
-      "The runner read the dispatch's workflows (that dispatch's claims only): {workflows: [path…]}, those it starts. The dispatch's queued placeholders for any other workflow go (a `paths:` filter the Repo couldn't judge). 200 {dropped}.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/failed",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "The runner can't go on (that dispatch's claims only): {workflow?, reason}. With a workflow's path (its registration was refused, say), that one's run ends failed, its job saying why; without, everything the dispatch left unfinished does, and the dispatch. 200 {failed}, the runs it ended.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/runs/:runId(\\d+)/concurrency",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "The runner asks again about a run of this dispatch its registration left pending in its `concurrency:` group (that dispatch's claims only): {state: running | pending | cancelled}; cancelled when it was replaced or cancelled, which ended it already.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "A job of this dispatch takes its place in its `concurrency:` group before it starts, {group, cancelInProgress?} (a group of at most 400 characters), or asks again with {}: {state: running | pending | cancelled}. A pending one there is replaced, ended cancelled; cancel-in-progress marks the running one, whose next report hears cancel; a job in its own run's group is cancelled at once.",
+      "The payer's Tenant says a place is free: this repository's jobs that wait for one ask again (ci/pump). 204.",
   },
   {
     aspect: "ci",

@@ -1,65 +1,38 @@
-// `concurrency:` groups, as main held them (its ci/concurrency.ts). A group is held by at most one
-// running and one pending run or job, per repository, case-insensitive, shared by runs and jobs.
-// The runner evaluates the group (it needs the workflow's contexts) and asks: a run at registration,
-// a job before it starts. Arriving in a group:
+// `concurrency:` groups. A group is held by at most one running and one pending run or job, per
+// repository, case-insensitive, shared by runs and jobs. The planner works the group out; a run asks
+// for it as it's registered, a job once it's ready. Arriving in a group:
 //
 //   - a pending one there is replaced: it ends cancelled, nothing of it having run;
-//   - with cancel-in-progress, the running one is told to cancel (a run through its cancel request,
-//     a job through its next report's answer: ci-jobs-ops reads the place's mark);
-//   - the newcomer runs if nobody holds the group, else waits (pending), asking again until the
-//     holder finishes. Nothing fans out: the waiting runner's own ask promotes it.
+//   - with cancel-in-progress, the running one is told to stop (ci-cancel-ops.ts);
+//   - the newcomer goes on if nobody holds the group, else waits (pending) until its holder is over.
 //
 // A job in a group its own run holds would wait forever: it's cancelled at once (a deadlock, as
-// GitHub says). Places of finished runs and jobs are dropped when their group is next looked at.
-// Every function here runs in its caller's transaction and makes no subrequest.
-import { HttpError } from "@githost/lib/http-error";
+// GitHub says). When a run's job or the run itself is over, its next step gives its places back and
+// lets whoever waited go on (`release`). Every function here runs in its caller's transaction and
+// makes no subrequest.
 import type * as Repo from "../repo/repo.ts";
-import type * as Ci from "./ci.ts";
+import * as CiCancelOps from "./ci-cancel-ops.ts";
 import * as CiConcurrencySql from "./ci-concurrency-sql.ts";
-import type * as Dispatch from "./ci-dispatch.ts";
-import * as CiDispatchSql from "./ci-dispatch-sql.ts";
-import * as CiJobsOps from "./ci-jobs-ops.ts";
+import * as CiPlansSql from "./ci-plans-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 
 /** A group's most characters, as main's. */
 const MAX_GROUP = 400;
-/** A run's most jobs (ci-dispatch-ops MAX_JOBS): all a cancelled run's queued jobs are ended. */
-const RUN_JOBS = 256;
 
-/** What a run or job is told: go, ask again later, or stop (it was ended already). */
+/** What a run or job is told: go on, wait to be let go, or it was ended already. */
 type ConcurrencyAnswer = CiConcurrencySql.State | "cancelled";
 
-/** A run's or job's group, as the runner evaluated it. */
+/** A run's or job's group, as the planner worked it out. */
 interface ConcurrencyGroup {
   readonly group: string;
   readonly cancelInProgress: boolean;
 }
 
-function contract(message: string): never {
-  throw new HttpError({ status: 400, type: "contract", message });
-}
-
-/** `{group, cancelInProgress?}` from the runner: undefined when absent, 400 when malformed. */
-function parseGroup(v: unknown): ConcurrencyGroup | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "object" || Array.isArray(v))
-    return contract("concurrency must be {group, cancelInProgress}");
-  const group: unknown = Reflect.get(v, "group");
-  const cancel: unknown = Reflect.get(v, "cancelInProgress");
-  if (
-    typeof group !== "string" ||
-    group.trim() === "" ||
-    group.length > MAX_GROUP
-  )
-    return contract(
-      "concurrency.group must be a string of 1 to " +
-        String(MAX_GROUP) +
-        " characters",
-    );
-  if (cancel !== undefined && typeof cancel !== "boolean")
-    return contract("concurrency.cancelInProgress must be a boolean");
-  return { group, cancelInProgress: cancel === true };
-}
+/** Why a group can't be one, or null. An empty one is no group at all, for the caller to leave out. */
+const wrongGroup = (g: ConcurrencyGroup): string | null =>
+  g.group.length > MAX_GROUP
+    ? "concurrency.group is at most " + String(MAX_GROUP) + " characters"
+    : null;
 
 /** Whether a place's run or job has finished, or is gone, or is a superseded attempt's. */
 function finished(
@@ -78,51 +51,44 @@ function finished(
   );
 }
 
-/** A group's live places, dropping those whose run or job finished. */
-function live(
-  sql: Repo.Context["sql"],
-  repoId: number,
+/** A group's places as they stand: the finished ones gone, and whoever waited let go if nobody holds it. */
+function settle(
+  access: Repo.ContextAccess,
   grp: string,
+  now: number,
 ): CiConcurrencySql.Val[] {
-  return CiConcurrencySql.selectGroup(sql, grp).filter((p) => {
-    if (!finished(sql, repoId, p)) return true;
+  const { sql, entity } = access.context;
+  const places = CiConcurrencySql.selectGroup(sql, grp).filter((p) => {
+    if (!finished(sql, entity.repoId, p)) return true;
     CiConcurrencySql.delete(sql, p);
     return false;
   });
+  const next = places[0];
+  if (next === undefined || places.some((p) => p.state === "running"))
+    return places;
+  CiConcurrencySql.markRunning(sql, next, now);
+  if (next.kind === "run") {
+    CiPlansSql.releaseRun(sql, next.id);
+    CiPlansSql.armStep(sql, next.id, now);
+  } else {
+    CiPlansSql.leaveGroup(sql, next.id);
+    CiPlansSql.armPump(sql, now);
+  }
+  return places.map((p) => (p === next ? { ...p, state: "running" } : p));
 }
 
-/** End what never ran: job `jobId` of run `runId`, or (with none) every unfinished job of the run's attempt, cancelled. */
-function endQueued(
+/** Run `runId`'s places, and its jobs', go if they're over; who waited for them goes on. */
+function release(
   access: Repo.ContextAccess,
   runId: number,
-  jobId: number | undefined,
   now: number,
 ): void {
   const { sql } = access.context;
-  const repoId = access.context.entity.repoId;
-  const run = CiRunsSql.selectRun(sql, repoId, runId);
-  if (run === undefined || run.status === "completed") return;
-  if (jobId === undefined) CiRunsSql.requestCancel(sql, runId, now);
-  const jobs =
-    jobId === undefined
-      ? CiRunsSql.selectJobs(sql, repoId, runId, run.attempt, 0, RUN_JOBS)
-      : [CiRunsSql.selectJob(sql, repoId, jobId)].flatMap((j) =>
-          j === undefined ? [] : [j],
-        );
-  for (const job of jobs) {
-    if (job.status === "completed") continue;
-    const latest = CiRunsSql.selectRun(sql, repoId, runId) ?? run;
-    CiJobsOps.writeJob(
-      access,
-      job,
-      latest,
-      { status: "completed", conclusion: "cancelled", completedAt: now },
-      now,
-    );
-  }
+  for (const grp of CiConcurrencySql.selectGroupsOf(sql, runId))
+    settle(access, grp, now);
 }
 
-/** Take a place in `g` for a run (at registration) or a job (before it starts). */
+/** Take a place in `g` for a run (as it's registered) or a job (once it's ready). */
 function acquire(
   access: Repo.ContextAccess,
   ref: CiConcurrencySql.Ref,
@@ -130,139 +96,39 @@ function acquire(
   g: ConcurrencyGroup,
   now: number,
 ): ConcurrencyAnswer {
-  const { sql } = access.context;
-  const repoId = access.context.entity.repoId;
-  if (CiConcurrencySql.select(sql, ref) !== undefined)
-    return poll(access, ref, now);
+  const { sql, entity } = access.context;
+  const { repoId } = entity;
   const label = g.group.trim();
   const grp = label.toLowerCase();
-  const places = live(sql, repoId, grp);
+  // A run's new attempt takes a fresh place.
+  CiConcurrencySql.delete(sql, ref);
+  const places = settle(access, grp, now);
   if (
     ref.kind === "job" &&
     places.some((p) => p.kind === "run" && p.runId === runId)
   ) {
-    endQueued(access, runId, ref.id, now);
+    const job = CiRunsSql.selectJob(sql, repoId, ref.id);
+    if (job !== undefined) CiCancelOps.cancelJob(access, runId, job, now);
     return "cancelled";
   }
+  const stop = (p: CiConcurrencySql.Val): void => {
+    if (p.kind === "run") return CiCancelOps.cancelRun(access, p.id, now);
+    const job = CiRunsSql.selectJob(sql, repoId, p.id);
+    if (job !== undefined) CiCancelOps.cancelJob(access, p.runId, job, now);
+  };
   for (const p of places.filter((q) => q.state === "pending")) {
     CiConcurrencySql.delete(sql, p);
-    endQueued(access, p.runId, p.kind === "job" ? p.id : undefined, now);
+    stop(p);
   }
   const holder = places.find((p) => p.state === "running");
-  if (holder !== undefined && g.cancelInProgress && !holder.cancel) {
-    CiConcurrencySql.markCancel(sql, holder);
-    if (holder.kind === "run") CiRunsSql.requestCancel(sql, holder.runId, now);
-  }
-  const state = holder !== undefined ? "pending" : "running";
+  if (holder !== undefined && g.cancelInProgress) stop(holder);
+  // One that had nothing running is over at once, so its place is free already.
+  const held = holder !== undefined && !finished(sql, repoId, holder);
+  if (holder !== undefined && !held) CiConcurrencySql.delete(sql, holder);
+  const state = held ? "pending" : "running";
   CiConcurrencySql.insert(sql, { ...ref, runId, grp, label, state }, now);
   return state;
 }
 
-/** Ask again: still pending, running now (the holder finished), or cancelled. */
-function poll(
-  access: Repo.ContextAccess,
-  ref: CiConcurrencySql.Ref,
-  now: number,
-): ConcurrencyAnswer {
-  const { sql } = access.context;
-  const repoId = access.context.entity.repoId;
-  const place = CiConcurrencySql.select(sql, ref);
-  if (place === undefined) return "cancelled";
-  const run = CiRunsSql.selectRun(sql, repoId, place.runId);
-  if (run === undefined) return "cancelled";
-  if (run.cancelRequested && place.state === "pending") {
-    // Cancelled while waiting: nothing ran; end what was queued.
-    CiConcurrencySql.delete(sql, ref);
-    endQueued(access, run.runId, ref.kind === "job" ? ref.id : undefined, now);
-    return "cancelled";
-  }
-  if (finished(sql, repoId, place)) {
-    CiConcurrencySql.delete(sql, ref);
-    return "cancelled";
-  }
-  if (place.state === "running") return "running";
-  if (live(sql, repoId, place.grp).some((p) => p.state === "running"))
-    return "pending";
-  CiConcurrencySql.markRunning(sql, ref, now);
-  return "running";
-}
-
-/** A run's registration asked for `g`: a new attempt takes a fresh place. */
-function acquireForRun(
-  access: Repo.ContextAccess,
-  runId: number,
-  g: ConcurrencyGroup,
-  now: number,
-): ConcurrencyAnswer {
-  CiConcurrencySql.delete(access.context.sql, { kind: "run", id: runId });
-  return acquire(access, { kind: "run", id: runId }, runId, g, now);
-}
-
-/** A repeated registration (a runner's retry) asks again rather than taking a second place. */
-function registeredAgain(
-  access: Repo.ContextAccess,
-  runId: number,
-  now: number,
-): ConcurrencyAnswer {
-  const { sql } = access.context;
-  if (CiConcurrencySql.select(sql, { kind: "run", id: runId }) !== undefined)
-    return poll(access, { kind: "run", id: runId }, now);
-  return CiRunsSql.selectRun(sql, access.context.entity.repoId, runId)
-    ?.status === "completed"
-    ? "cancelled"
-    : "running";
-}
-
-function notFound(message: string): never {
-  throw new HttpError({ status: 404, type: "not-found", message });
-}
-
-/**
- * POST /ci/dispatches/:id/(runs|jobs)/:n/concurrency: the runner's ask for a run of this dispatch
- * (a poll) or a job of it (a place taken with `g`, else a poll). 404 for one that isn't this
- * dispatch's; a superseded attempt's job is cancelled. One transaction, no subrequest.
- */
-function ask(
-  access: Repo.ContextAccess,
-  dispatch: Dispatch.Ref,
-  kind: CiConcurrencySql.Kind,
-  id: number,
-  g: ConcurrencyGroup | undefined,
-  now: number,
-): Ci.ConcurrencyAnswer {
-  const { context } = access;
-  const { sql } = context;
-  const repoId = context.entity.repoId;
-  return context.storage.transactionSync(() => {
-    if (kind === "run") {
-      const run = CiRunsSql.selectRun(sql, repoId, id);
-      if (
-        run === undefined ||
-        !CiDispatchSql.registeredRun(sql, dispatch, id, run.attempt)
-      )
-        notFound("no workflow run " + String(id) + " of this dispatch");
-      return { state: poll(access, { kind, id }, now) };
-    }
-    const job = CiRunsSql.selectJob(sql, repoId, id);
-    const runId = job?.runId ?? null;
-    if (
-      job === undefined ||
-      runId === null ||
-      job.attempt === null ||
-      !CiDispatchSql.registeredRun(sql, dispatch, runId, job.attempt)
-    )
-      return notFound("no job " + String(id) + " of this dispatch");
-    const run = CiRunsSql.selectRun(sql, repoId, runId);
-    if (run === undefined || job.attempt !== run.attempt)
-      return { state: "cancelled" };
-    const state =
-      g !== undefined &&
-      CiConcurrencySql.select(sql, { kind, id }) === undefined
-        ? acquire(access, { kind, id }, runId, g, now)
-        : poll(access, { kind, id }, now);
-    return { state };
-  });
-}
-
 export type { ConcurrencyAnswer as Answer, ConcurrencyGroup as Group };
-export { MAX_GROUP, parseGroup, acquireForRun, registeredAgain, ask };
+export { MAX_GROUP, acquire, release, wrongGroup };

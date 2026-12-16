@@ -7,18 +7,18 @@ import type { Env } from "../cloudflare.ts";
 import { json, openedOf, writer } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { actingOf } from "../repo/acting.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
-import * as CiConcurrencyOps from "./ci-concurrency-ops.ts";
 import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
-import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
+import * as CiPlansSql from "./ci-plans-sql.ts";
 import * as CiRetentionOps from "./ci-retention-ops.ts";
 import { CI_ROUTES, RUNNING_AS } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
@@ -112,15 +112,6 @@ async function readBody(request: Request): Promise<unknown> {
   } catch {
     return Parse.contract("Body is not JSON");
   }
-}
-
-/** A concurrency ask's group: the body when it names one; `{}` (or none) asks again. */
-function groupOf(body: unknown): unknown {
-  return typeof body === "object" &&
-    body !== null &&
-    Object.keys(body).length > 0
-    ? body
-    : undefined;
 }
 
 /** A 422 for a body GitHub's validation refuses. */
@@ -282,17 +273,6 @@ function pageOf<T>(
   };
 }
 
-async function writesHere(
-  access: Repo.ContextAccess,
-): Promise<boolean> {
-  try {
-    return true;
-  } catch (e) {
-    if (e instanceof HttpError && e.status < 500) return false;
-    throw e;
-  }
-}
-
 /**
  * The dispatch `:id` this request acts for: its claims name it, and it is live, as main's
  * dispatchScope required. One that has ended (each run it registered completed more than
@@ -319,8 +299,6 @@ function liveDispatch(
       type: "forbidden",
       message: "dispatch " + id + " has ended",
     });
-  // Its runner is alive: ci/dispatch's sweep judges only a dispatch not heard from in a while.
-  CiDispatchSql.markSeen(access.context.sql, { dispatchId: id }, now);
   return id;
 }
 
@@ -339,7 +317,7 @@ function runningDispatch(
       type: "forbidden",
       message: "job " + String(jobId) + " has ended",
     });
-  CiDispatchSql.markSeen(access.context.sql, ref, now);
+  CiPlansSql.heard(access.context.sql, jobId, now);
   return ref.dispatchId;
 }
 
@@ -390,82 +368,21 @@ async function routeCi(
   const repoId = entity.repoId;
   // A running job's call is handled as its dispatch's, liveDispatch having found it.
   switch (route.method + " " + (RUNNING_AS.get(route.path) ?? route.path)) {
-    case "GET /ci/dispatches/:id/workflows": {
-      const id = liveDispatch(access, params, now);
-      return json(
-        await CiDispatchOps.workflows(access.context, { dispatchId: id }),
-      );
-    }
-    case "POST /ci/dispatches/:id/runs": {
-      const id = liveDispatch(access, params, now);
-      const reg = CiDispatchOps.parseRegister(await readBody(request));
-      // A fork's pull: its runs wait for approval unless its author writes here (one Tenant call).
-      const author = CiDispatchOps.forkAuthorOf(sql, repoId, {
-        dispatchId: id,
-      });
-      const forkWaits = author !== null && !(await writesHere(access, author));
-      const { made, trusted, registered } = CiDispatchOps.registerRun(
-        access,
-        { dispatchId: id },
-        reg,
-        forkWaits,
-        now,
-      );
-      // Its secrets, opened for its runner alone: none for a fork's pull or a run that waits.
-      const secrets =
-        trusted && registered.cancelled !== true
-          ? await CiSecretsOps.secretsForRun(access.context)
-          : {};
-      return json(
-        Object.keys(secrets).length === 0
-          ? registered
-          : { ...registered, secrets },
-        made ? 201 : 200,
-      );
-    }
-    case "POST /ci/dispatches/:id/settled": {
-      const id = liveDispatch(access, params, now);
-      const keep = CiDispatchOps.parseSettled(await readBody(request));
-      return json(
-        CiDispatchOps.settle(access.context, { dispatchId: id }, keep),
-      );
-    }
-    case "POST /ci/dispatches/:id/failed": {
-      const id = liveDispatch(access, params, now);
-      const report = CiDispatchOps.parseFailed(await readBody(request));
-      return json(
-        CiDispatchOps.fail(access.context, { dispatchId: id }, report, now),
-      );
-    }
-    case "POST /ci/dispatches/:id/runs/:runId(\\d+)/concurrency":
-    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency": {
-      const id = liveDispatch(access, params, now);
-      const body = await readBody(request);
-      const run = route.path.includes("/runs/");
-      return json(
-        CiConcurrencyOps.ask(
-          access,
-          { dispatchId: id },
-          run ? "run" : "job",
-          Parse.numberParam(params, run ? "runId" : "jobId"),
-          run ? undefined : CiConcurrencyOps.parseGroup(groupOf(body)),
-          now,
-        ),
-      );
-    }
+    case "POST /ci/places/free":
+      // A place is free: the pump asks for it, if a job here still wants one.
+      CiPlansSql.armPump(sql, now);
+      return new Response(null, { status: 204 });
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)": {
-      const id = liveDispatch(access, params, now);
+      liveDispatch(access, params, now);
       const jobId = Parse.numberParam(params, "jobId");
       const report = CiJobsOps.parseJobReport(await readBody(request));
-      return json(
-        await CiJobsOps.reportJob(
-          access,
-          { dispatchId: id },
-          jobId,
-          report,
-          now,
-        ),
-      );
+      const answer = CiJobsOps.reportJob(access, jobId, report, now);
+      // Its own report stands; then one whose agent was stopped ends here.
+      if (report.status !== "completed" && !answer.cancel)
+        return json({
+          cancel: await CiStopOps.endIfCutOff(access, jobId, now),
+        } satisfies Ci.JobAnswer);
+      return json(answer);
     }
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log": {
       const id = liveDispatch(access, params, now);

@@ -72,3 +72,5 @@ DROP TABLE ci_placeholders;
 DROP TRIGGER ci_run_counts_ad;
 DROP TABLE ci_dispatch_watch;
 ALTER TABLE ci_dispatches DROP COLUMN placed;
+-- Being told to stop is the job's own (ci_job_plans.cancel_at).
+ALTER TABLE ci_concurrency DROP COLUMN cancel;

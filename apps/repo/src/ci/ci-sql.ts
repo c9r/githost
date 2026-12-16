@@ -24,6 +24,7 @@ import migration0017 from "../../migrations/ci/0017-artifacts.sql";
 import migration0018 from "../../migrations/ci/0018-placeholders.sql";
 import migration0019 from "../../migrations/ci/0019-dispatch-watch.sql";
 import migration0020 from "../../migrations/ci/0020-group-dispatches.sql";
+import migration0021 from "../../migrations/ci/0021-jobs-apart.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -54,6 +55,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 18, name: "placeholders", sql: migration0018 },
   { aspect: "ci", version: 19, name: "dispatch-watch", sql: migration0019 },
   { aspect: "ci", version: 20, name: "group-dispatches", sql: migration0020 },
+  { aspect: "ci", version: 21, name: "jobs-apart", sql: migration0021 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -388,6 +390,71 @@ function insertCheck(
   const made = selectCheck(sql, repoId, checkId);
   if (made === undefined) throw new Error("check missing after insert");
   return made;
+}
+
+/**
+ * Job `job`, which stood for a matrix, is the first of its jobs now: its key and its name, under
+ * which it's the newest at its head.
+ */
+function renameJob(
+  sql: SqlStorage,
+  job: Ci.CheckVal,
+  to: { readonly key: string; readonly name: string },
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_checks SET job_key = ?, name = ?, version = version + 1, updated_at = ? WHERE check_id = ?",
+    to.key,
+    to.name,
+    now,
+    job.checkId,
+  );
+  if (to.name === job.name) return;
+  sql.exec(
+    "DELETE FROM ci_check_latest WHERE head_oid = ? AND name = ? AND check_id = ?",
+    job.headOid,
+    job.name,
+    job.checkId,
+  );
+  // An earlier run's job by the old name is the newest by it again.
+  const before = sql
+    .exec<{ checkId: number; status: Ci.Status; conclusion: Ci.Conclusion | null }>(
+      "SELECT check_id AS checkId, status, conclusion FROM ci_checks WHERE head_oid = ? AND name = ? " +
+        "ORDER BY check_id DESC LIMIT 1",
+      job.headOid,
+      job.name,
+    )
+    .toArray()[0];
+  if (before !== undefined)
+    keepCheckLatest(
+      sql,
+      job.headOid,
+      job.name,
+      before.checkId,
+      checkRank(before.status, before.conclusion),
+    );
+  keepCheckLatest(
+    sql,
+    job.headOid,
+    to.name,
+    job.checkId,
+    checkRank(job.status, job.conclusion),
+  );
+}
+
+/** The keys job `jobId` waits on, once a matrix among them is worked out. */
+function setNeeds(
+  sql: SqlStorage,
+  jobId: number,
+  needs: readonly string[],
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_checks SET needs = ?, version = version + 1, updated_at = ? WHERE check_id = ?",
+    JSON.stringify(needs),
+    now,
+    jobId,
+  );
 }
 
 function selectCheck(
@@ -1318,7 +1385,9 @@ export {
   MAX_FAILING,
   checkRank,
   insertCheck,
+  renameJob,
   selectCheck,
+  setNeeds,
   updateCheck,
   selectChecksAt,
   selectChecksByState,

@@ -5,7 +5,6 @@ import { pathSegment as seg, queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
-import type * as Dispatch from "./ci-dispatch.ts";
 import { jobBase, runnerBase, type RunnerOf } from "./ci-path.ts";
 
 /** GET /ci/commits/:oid/checks' params: a page, by name (the default) or failing first. */
@@ -235,43 +234,6 @@ async function rollup(
   ).json<Ci.Rollup>();
 }
 
-/**
- * `GET /ci/dispatches/:id/workflows`: the runner's read of its dispatch's workflow files, on the
- * dispatch claims it was sent with (api passes them on).
- */
-async function dispatchWorkflows(
-  access: CollabAccess,
-  repoId: number,
-  dispatchId: string,
-): Promise<Dispatch.Workflows> {
-  return (
-    await callRepo(
-      access,
-      repoId,
-      "GET",
-      "/ci/dispatches/" + seg(dispatchId) + "/workflows",
-    )
-  ).json<Dispatch.Workflows>();
-}
-
-/** `POST /ci/dispatches/:id/runs`: the runner registers a run of one of its dispatch's workflows. */
-async function registerRun(
-  access: CollabAccess,
-  repoId: number,
-  dispatchId: string,
-  body: Dispatch.RegisterBody,
-): Promise<Dispatch.Registered> {
-  return (
-    await callRepo(
-      access,
-      repoId,
-      "POST",
-      "/ci/dispatches/" + seg(dispatchId) + "/runs",
-      body,
-    )
-  ).json<Dispatch.Registered>();
-}
-
 /** `POST /ci/dispatches/:id/jobs/:jobId`: the runner reports a job; the answer says stop, or hands it its claims. */
 async function reportJob(
   access: CollabAccess,
@@ -388,60 +350,6 @@ async function rerun(
         seg(runId) +
         (which.kind === "all" ? "/rerun" : "/rerun-failed-jobs");
   return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
-}
-
-/**
- * What the runner asks of a sent dispatch, passed on by api on that dispatch's own claims (the
- * Repo checks them, and each body, whole): its workflow files, a run's registration, a job's
- * report, a run's or job's place in its `concurrency:` group, the workflows it starts,
- * or why it can't go on.
- */
-type RunnerAsk =
-  | { readonly kind: "workflows" }
-  | { readonly kind: "settled"; readonly body: unknown }
-  | { readonly kind: "failed"; readonly body: unknown }
-  | { readonly kind: "register"; readonly body: unknown }
-  | { readonly kind: "report"; readonly jobId: number; readonly body: unknown }
-  | {
-      readonly kind: "concurrency";
-      readonly of: "runs" | "jobs";
-      readonly id: number;
-      readonly body: unknown;
-    };
-
-/** The Repo's answer to a runner's ask, as JSON (the runner reads it; api doesn't). One call. */
-async function runnerAsk(
-  access: CollabAccess,
-  repoId: number,
-  dispatchId: string,
-  ask: RunnerAsk,
-): Promise<unknown> {
-  const base = "/ci/dispatches/" + seg(dispatchId);
-  const response =
-    ask.kind === "workflows"
-      ? await callRepo(access, repoId, "GET", base + "/workflows")
-      : ask.kind === "settled"
-        ? await callRepo(access, repoId, "POST", base + "/settled", ask.body)
-        : ask.kind === "failed"
-          ? await callRepo(access, repoId, "POST", base + "/failed", ask.body)
-          : ask.kind === "register"
-            ? await callRepo(access, repoId, "POST", base + "/runs", ask.body)
-            : ask.kind === "report"
-              ? await callRepo(
-                  access,
-                  repoId,
-                  "POST",
-                  base + "/jobs/" + seg(ask.jobId),
-                  ask.body,
-                )
-              : await callRepo(
-                  access,
-                  repoId,
-                  "POST",
-                  base + "/" + ask.of + "/" + seg(ask.id) + "/concurrency",
-                  ask.body,
-                );
-  return response.json<unknown>();
 }
 
 /** `POST /ci/places/free`: the payer's Tenant has a place free for this repository's waiting jobs. One call. */
@@ -1175,7 +1083,6 @@ export type {
   CheckPage,
   JobListParams,
   RerunWhich,
-  RunnerAsk,
 };
 export {
   placesFree,
@@ -1222,13 +1129,10 @@ export {
   logUpload,
   cancelRun,
   rerun,
-  runnerAsk,
   workflowDispatch,
   combinedStatus,
   commitAnnotations,
   listCheckAnnotations,
-  dispatchWorkflows,
-  registerRun,
   reportJob,
   commitStates,
   createCheck,

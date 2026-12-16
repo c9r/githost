@@ -268,7 +268,7 @@ function setSent(
   next: number,
 ): void {
   sql.exec(
-    "UPDATE ci_job_plans SET sent_at = COALESCE(sent_at, ?), next_at = ?, tries = tries + 1 " +
+    "UPDATE ci_job_plans SET sent_at = COALESCE(sent_at, ?), next_at = ? " +
       "WHERE job_id = ? AND phase = 'starting'",
     now,
     next,
@@ -276,7 +276,7 @@ function setSent(
   );
 }
 
-/** What went wrong with its start or stop, and when to try again. */
+/** What went wrong with its start or stop, another try counted, and when to try again. */
 function setRetry(
   sql: SqlStorage,
   jobId: number,
@@ -284,7 +284,8 @@ function setRetry(
   error: string,
 ): void {
   sql.exec(
-    "UPDATE ci_job_plans SET next_at = ?, error = ? WHERE job_id = ? AND phase IN ('starting', 'stopping')",
+    "UPDATE ci_job_plans SET next_at = ?, error = ?, tries = tries + 1 " +
+      "WHERE job_id = ? AND phase IN ('starting', 'stopping')",
     next,
     error.slice(0, MAX_ERROR),
     jobId,

@@ -36,28 +36,6 @@ function selectGroup(sql: SqlStorage, ref: string): Dispatch.Val[] {
 }
 
 /**
- * A group's dispatch ends before it started anything: pending, or sent with no run registered (the
- * runner's registration then answers 404, and it starts nothing). Whether it ended.
- */
-function cancelUnstarted(
-  sql: SqlStorage,
-  ref: Dispatch.Ref,
-  why: string,
-): boolean {
-  const ended =
-    sql.exec(
-      "UPDATE ci_dispatches SET state = 'cancelled', next_at = NULL, error = ? WHERE dispatch_id = ? AND " +
-        "(state = 'pending' OR (state = 'sent' AND NOT EXISTS " +
-        "(SELECT 1 FROM ci_registrations WHERE dispatch_id = ?)))",
-      why.slice(0, MAX_ERROR),
-      ref.dispatchId,
-      ref.dispatchId,
-    ).rowsWritten > 0;
-  if (ended) unwatch(sql, ref);
-  return ended;
-}
-
-/**
  * Insert a pending dispatch, due at `due`. An event recorded twice makes one: the second insert of
  * an `eventId` writes nothing, and the answer is false.
  */
@@ -115,29 +93,6 @@ function selectDue(
     .map(fromDispatchRow);
 }
 
-/**
- * How much CI this repository has in flight, at most `cap`: its runs not yet completed (the kept
- * counts, ci_run_counts: one row read), and the dispatches sent since `since` that no run registered
- * yet (a runner took them and hasn't said what they run: ci_dispatches_sent, at most `cap` rows).
- */
-function countInFlight(sql: SqlStorage, since: number, cap: number): number {
-  const runs = sql
-    .exec<{ n: number }>(
-      "SELECT COALESCE(SUM(n), 0) AS n FROM ci_run_counts WHERE dim = 'status' AND value != 'completed'",
-    )
-    .one().n;
-  if (runs >= cap) return cap;
-  const unregistered = sql
-    .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_dispatches d WHERE d.state = 'sent' AND d.sent_at > ? " +
-        "AND NOT EXISTS (SELECT 1 FROM ci_registrations r WHERE r.dispatch_id = d.dispatch_id) LIMIT ?)",
-      since,
-      cap - runs,
-    )
-    .one().n;
-  return runs + unregistered;
-}
-
 /** When the next pending dispatch is due, or null when none is pending. */
 function selectNextDue(sql: SqlStorage): number | null {
   return sql
@@ -147,63 +102,12 @@ function selectNextDue(sql: SqlStorage): number | null {
     .one().next;
 }
 
-/** The Runner took it, and the Repo waits to hear from it (ci/0019). Only a pending dispatch moves. */
+/** Planned, and its runs registered. Only a pending dispatch moves. */
 function markSent(sql: SqlStorage, ref: Dispatch.Ref, now: number): void {
-  const moved = sql.exec(
+  sql.exec(
     "UPDATE ci_dispatches SET state = 'sent', sent_at = ?, next_at = NULL, error = NULL " +
       "WHERE dispatch_id = ? AND state = 'pending'",
     now,
-    ref.dispatchId,
-  ).rowsWritten;
-  if (moved > 0)
-    sql.exec(
-      "INSERT INTO ci_dispatch_watch (dispatch_id, seen_at) VALUES (?, ?) " +
-        "ON CONFLICT (dispatch_id) DO UPDATE SET seen_at = excluded.seen_at",
-      ref.dispatchId,
-      now,
-    );
-}
-
-/** How often hearing from a runner is written down: a job reports every 30 s, its logs more. */
-const SEEN_EVERY_MS = 60_000;
-
-/** The dispatch's runner was heard from at `now` (a write at most every SEEN_EVERY_MS). */
-function markSeen(sql: SqlStorage, ref: Dispatch.Ref, now: number): void {
-  sql.exec(
-    "UPDATE ci_dispatch_watch SET seen_at = ? WHERE dispatch_id = ? AND seen_at < ?",
-    now,
-    ref.dispatchId,
-    now - SEEN_EVERY_MS,
-  );
-}
-
-/** The watched dispatches not heard from since `before`, the longest silent first, at most `limit`. */
-function selectSilent(
-  sql: SqlStorage,
-  before: number,
-  limit: number,
-): Dispatch.Ref[] {
-  return sql
-    .exec<{ dispatchId: string }>(
-      "SELECT dispatch_id AS dispatchId FROM ci_dispatch_watch WHERE seen_at < ? ORDER BY seen_at LIMIT ?",
-      before,
-      limit,
-    )
-    .toArray();
-}
-
-/** When the longest silent watched dispatch was last heard from, or null when none is watched. */
-function selectFirstSeen(sql: SqlStorage): number | null {
-  return sql
-    .exec<{ seen: number | null }>(
-      "SELECT MIN(seen_at) AS seen FROM ci_dispatch_watch",
-    )
-    .one().seen;
-}
-
-function unwatch(sql: SqlStorage, ref: Dispatch.Ref): void {
-  sql.exec(
-    "DELETE FROM ci_dispatch_watch WHERE dispatch_id = ?",
     ref.dispatchId,
   );
 }
@@ -222,31 +126,6 @@ function selectOpenRuns(sql: SqlStorage, ref: Dispatch.Ref): number[] {
     )
     .toArray()
     .map((r) => r.runId);
-}
-
-/** A sent dispatch whose runner went silent with its work unfinished: failed, its claims ended. */
-function markLost(sql: SqlStorage, ref: Dispatch.Ref, error: string): void {
-  sql.exec(
-    "UPDATE ci_dispatches SET state = 'failed', error = ? WHERE dispatch_id = ? AND state = 'sent'",
-    error.slice(0, MAX_ERROR),
-    ref.dispatchId,
-  );
-}
-
-/**
- * The Runner didn't take a dispatch handed over to it (markSent before the call): pending again.
- * Not when the runner registered runs for it meanwhile, which means it took it. Whether it moved.
- */
-function unsend(sql: SqlStorage, ref: Dispatch.Ref): boolean {
-  const moved = sql.exec(
-    "UPDATE ci_dispatches SET state = 'pending', sent_at = NULL WHERE dispatch_id = ? AND state = 'sent' " +
-      "AND NOT EXISTS (SELECT 1 FROM ci_registrations WHERE dispatch_id = ?)",
-    ref.dispatchId,
-    ref.dispatchId,
-  ).rowsWritten;
-  // Not sent, so no runner to wait for (ci/0019).
-  if (moved > 0) unwatch(sql, ref);
-  return moved > 0;
 }
 
 /** Not taken: try again at `nextAt`, the try counted and why kept. */
@@ -279,21 +158,6 @@ function markEnded(
     error.slice(0, MAX_ERROR),
     ref.dispatchId,
   );
-}
-
-/** The run registered for (dispatch, workflow), if one was. */
-function selectRegistration(
-  sql: SqlStorage,
-  ref: Dispatch.Ref,
-  workflowPath: string,
-): number | undefined {
-  return sql
-    .exec<{ runId: number }>(
-      "SELECT run_id AS runId FROM ci_registrations WHERE dispatch_id = ? AND workflow_path = ?",
-      ref.dispatchId,
-      workflowPath,
-    )
-    .toArray()[0]?.runId;
 }
 
 /**
@@ -472,7 +336,6 @@ function disarm(sql: SqlStorage): void {
 }
 
 export {
-  cancelUnstarted,
   isGroupRef,
   selectGroup,
   DISPATCH_GRACE_MS,
@@ -483,23 +346,15 @@ export {
   selectDue,
   selectNextDue,
   markSent,
-  unsend,
-  markSeen,
-  markLost,
-  selectSilent,
-  selectFirstSeen,
   selectOpenRuns,
-  unwatch,
   markRetry,
   markEnded,
   arm,
   selectArmed,
   disarm,
-  selectRegistration,
   registeredRun,
   registeredRunAnyAttempt,
   selectEndedAt,
-  countInFlight,
   insertRegistration,
   dispatchOfRunning,
   firstDispatchOf,

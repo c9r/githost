@@ -388,13 +388,13 @@ interface CiJobReport {
   readonly steps?: readonly CiStep[] | undefined;
   /** Annotations its workflow commands made since the last report, at most 50 a report. */
   readonly annotations?: readonly AnnotationWrite[] | undefined;
+  /** Its `outputs:`, in the report that ends it, for the jobs that need it. */
+  readonly outputs?: { readonly [name: string]: string } | undefined;
 }
 
-/** What the runner hears back: stop, or carry on with the job's own claims while it runs. */
+/** What the runner hears back: stop, or carry on. */
 interface CiJobAnswer {
   readonly cancel: boolean;
-  /** The job's claims, while it's in progress and not cancelled. */
-  readonly token?: string | undefined;
 }
 
 /**
