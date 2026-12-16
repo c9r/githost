@@ -928,6 +928,7 @@ function capsView(
     tokens: 500,
     runners: 100,
     repositories: 1_000,
+    requests: 100_000,
   };
   const changes = Object.entries(set).map(([name, cap]) => ({
     name,
@@ -2682,7 +2683,8 @@ function fakeCi(s: Sent): Answer | undefined {
     return { status: 200, body: { items: [], next: null, total: 0 } };
   if (
     s.method === "POST" &&
-    /^\/ci\/runs\/8\/(rerun|rerun-failed-jobs|approve)$/.test(s.path)
+    (/^\/ci\/runs\/8\/(rerun|rerun-failed-jobs|approve)$/.test(s.path) ||
+      s.path === "/ci/jobs/7/rerun")
   )
     return { status: 200, body: { runId: 8, attempt: 2, dispatchId: "d-8" } };
   if (s.method === "POST" && s.path === "/ci/runs/8/cancel")

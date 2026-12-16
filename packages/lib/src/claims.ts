@@ -398,6 +398,25 @@ interface ClaimsToken {
   readonly agentsOrg: number | null;
 }
 
+/**
+ * What a fine-grained token may do, as GitHub names it: each permission it holds, in
+ * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches; and
+ * agents write for one that manages an organization's agents. What a holder is told (api's
+ * X-Githost-Token-Permissions, mcp's whoami).
+ */
+function permissionsOfToken(
+  token: ClaimsToken,
+): readonly (readonly [string, "read" | "write"])[] {
+  const out: (readonly [string, "read" | "write"])[] = [];
+  for (const name of TOKEN_PERMISSIONS) {
+    const level = token.scopes[name];
+    if (level !== undefined) out.push([name, level]);
+    else if (name === "metadata") out.push([name, "read"]);
+  }
+  if (token.agentsOrg !== null) out.push(["agents", "write"]);
+  return out;
+}
+
 /** The kinds of principal with an account: a person, an agent, or a connector acting for its owner. */
 type ClaimsPrincipalKind = "user" | "agent" | "connector";
 
@@ -797,6 +816,18 @@ function mayState(
 /** How long claims of `kind` may live, ms. */
 function lifetimeOf(kind: (ClaimsSub | Claims)["kind"]): number {
   return keysOf(kind).lifetime;
+}
+
+/**
+ * The longest any seal `iss` signs with its `ring` may live, ms: how long after it stops signing with
+ * a key its seals can still be presented (a key rotation's wait before the old public key goes).
+ */
+function longestLifetime(iss: IssuerName, ring: ClaimsRing): number {
+  let longest = 0;
+  for (const row of Object.values(KIND_KEYS))
+    if (row.ring === ring && row.iss.includes(iss))
+      longest = Math.max(longest, row.lifetime);
+  return longest;
 }
 
 function isIssuerName(value: unknown): value is IssuerName {
@@ -1896,6 +1927,7 @@ export type {
   PacksPurpose,
 };
 export {
+  longestLifetime,
   CLAIMS_KID,
   CLAIMS_MS,
   CLAIMS_PURPOSE,
@@ -1937,6 +1969,7 @@ export {
   SEAL_VERSION,
   GRANT_PERMISSIONS,
   TOKEN_PERMISSIONS,
+  permissionsOfToken,
   TOKEN_SCOPES,
   canonicalJson,
   capPerms,

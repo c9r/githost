@@ -1689,6 +1689,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/rerun",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Re-run one job of a run's latest attempt, and the jobs that need it, as a new attempt (actions:write): the repository (1), the Repo's job rerun, which dispatches it (1) (rest rerunJob). 201 {}.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/summary",
     accepts: [raw, anonymous],

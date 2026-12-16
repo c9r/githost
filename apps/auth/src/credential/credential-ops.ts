@@ -288,7 +288,7 @@ async function verify(
   const rate =
     params.meter === null
       ? null
-      : RateLimitOps.charge(context.sql, {
+      : await RateLimitOps.chargeShared(context, params.rid, {
           accountId: entity.accountId,
           meter: params.meter,
           tokenId: token.kind === "s" ? null : token.tokenId,
@@ -392,7 +392,7 @@ async function verifySessionToken(
   const rate =
     params.meter === null
       ? null
-      : RateLimitOps.charge(context.sql, {
+      : await RateLimitOps.chargeShared(context, params.rid, {
           accountId: entity.accountId,
           meter: params.meter,
           tokenId: null,
@@ -499,7 +499,7 @@ async function verifyConnector(
   const rate =
     params.meter === null
       ? null
-      : RateLimitOps.charge(context.sql, {
+      : await RateLimitOps.chargeShared(context, params.rid, {
           accountId: entity.accountId,
           meter: params.meter,
           tokenId: "connector:" + stands.grant.id,

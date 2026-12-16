@@ -266,9 +266,46 @@ const WORDS = [
   ["body", "markdown"],
 ] as const;
 
+/** How many single-letter edits turn `a` into `b`. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next.push(
+        Math.min(
+          (row[j] ?? 0) + 1,
+          (next[j - 1] ?? 0) + 1,
+          (row[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1),
+        ),
+      );
+    row = next;
+  }
+  return row[b.length] ?? 0;
+}
+
+/** Why `key` isn't an argument, naming the real one closest to it, or listing them all. */
+function unknownArgument(key: string, known: readonly string[]): string {
+  const lower = key.toLowerCase();
+  const [closest] = known
+    .map((k) => ({ k, d: distance(lower, k.toLowerCase()) }))
+    .filter(
+      ({ k, d }) =>
+        d <= Math.max(2, Math.floor(k.length / 3)) ||
+        k.includes(lower) ||
+        lower.includes(k),
+    )
+    .sort((x, y) => x.d - y.d);
+  return closest !== undefined
+    ? `no argument ${key}: did you mean ${closest.k}?`
+    : `no argument ${key}: this tool takes ${known.join(", ")}`;
+}
+
 /**
  * The arguments as `schema` names them: a text is taken as `markdown` or `body`, whichever the tool
- * calls it, in the items of a list too. The message when one is given both, saying different things.
+ * calls it, in the items of a list too. The message when one is given both, saying different things,
+ * or when one isn't in a schema that allows nothing else: a misnamed argument would otherwise be
+ * dropped, and the call answer something other than what was asked.
  */
 function named(
   schema: Readonly<Record<string, unknown>>,
@@ -284,6 +321,11 @@ function named(
     if (rest[ours] !== undefined && rest[ours] !== given)
       return `${ours} and ${other} are the same thing: give one`;
     out = { ...rest, [ours]: given };
+  }
+  if (schema["additionalProperties"] === false) {
+    const known = Object.keys(properties);
+    const unknown = Object.keys(out).find((k) => !Object.hasOwn(properties, k));
+    if (unknown !== undefined) return unknownArgument(unknown, known);
   }
   for (const [key, property] of Object.entries(properties)) {
     const list = out[key];

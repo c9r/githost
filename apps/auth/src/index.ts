@@ -7,6 +7,7 @@ import { queueNamed } from "@githost/lib/queue-name";
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { consumeMemberLeft } from "./agents/agents-queue.ts";
 import { consumeUsageNotice } from "./notice/notice-queue.ts";
+import { consumeModStarts } from "./session/mod-start-queue.ts";
 import { consumeSessionMoves, consumeWakes } from "./session/session-queue.ts";
 import { AccountDomain } from "./account/account-domain.ts";
 import type { ExportedHandler } from "@cloudflare/workers-types";
@@ -23,6 +24,7 @@ const CONSUMED = [
   Inbound.SESSION_MOVED_QUEUE,
   Inbound.MEMBER_LEFT_QUEUE,
   Inbound.USAGE_NOTICE_QUEUE,
+  Inbound.MOD_START_QUEUE,
 ] as const;
 
 export default {
@@ -42,6 +44,8 @@ export default {
         return await consumeMemberLeft(env, batch);
       case Inbound.USAGE_NOTICE_QUEUE:
         return await consumeUsageNotice(env, batch);
+      case Inbound.MOD_START_QUEUE:
+        return await consumeModStarts(env, batch);
       default:
         // A queue auth doesn't consume: retried, so nothing is lost, and dead-lettered past the limit.
         console.error(
