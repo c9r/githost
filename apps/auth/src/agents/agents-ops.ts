@@ -1752,7 +1752,7 @@ function resolveAgent(access: Account.ContextAccess, name: string): Agents.Key {
 }
 
 /**
- * GET /tree's cascade (TreeState): a retirement's hand-back while it runs, else a revocation running
+ * GET /tree's cascade (TreeState): a retirement's hand-back while it runs (its work too), else a revocation running
  * through this account's children.
  */
 function cascadeOf(
@@ -1760,13 +1760,14 @@ function cascadeOf(
   retiredAt: number | null,
 ): Agents.Cascade | null {
   const state = TreeSql.selectState(sql);
-  if (state.retirePhase !== null && retiredAt !== null)
+  if ((state.retirePhase !== null || state.workPending) && retiredAt !== null)
     return {
       kind: "retire",
       startedAt: retiredAt,
       phase: state.retirePhase === "children" ? "children" : "work",
       childrenMoved: state.moved,
-      itemsHanded: state.handed,
+      // Its repositories, then its issues and pull requests.
+      itemsHanded: state.handed + state.workHanded,
     };
   return state.cascadeAt === null
     ? null
