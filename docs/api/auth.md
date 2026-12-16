@@ -204,7 +204,8 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   …}, "repositories": "all" | ["owner/name", …], "organization"?: {"login", "permissions": {"agents": "write"}}, "refs"?: [pattern], "paths"?: [path],
   "expires_at"?: ISO | null}` →
   `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
-  `pull_requests`, `checks`, `actions`, `secrets`, `variables`, `repository_hooks`, `administration`, `metadata`.
+  `pull_requests`, `checks`, `actions`, `secrets`, `variables`, `repository_hooks`, `administration`, `metadata`,
+  `workflows` (write only; [Workflows](#workflows)).
   `"expires_at": null` is never. Left out, a user's expires in 90 days and an agent's never does; a
   time is at most a year away. An agent's token made with another token ends when that one does at the
   latest: left out, it ends then, and asking for longer is `422` with the date. `organization` lets a person's token manage the agents of an
@@ -223,6 +224,19 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
 A token never exceeds its account: what it may do is the account's role **and** the token's
 permissions, repositories, refs and paths. A private repository the token isn't granted answers
 404; a missing permission answers 403 with a hint naming it.
+
+### Workflows
+
+Workflows and the push hooks run with the repository's secrets, so changing them takes more than
+`contents: write`, as on GitHub. A fine-grained token or an agent's grant needs **`workflows: write`**
+to create, change or delete anything under `.github/workflows/` or `.githost/workflows/`, or
+`.githost/register.ts`. That holds on every way of writing: a push, a merge (by the paths it
+changes), a commit made on the server, and the contents API. Without it the write is refused `403`
+with `code` `token_limit` (a token) or `agent_grant` (an agent's grant), words that say which
+permission is missing and who can give it, and `X-Accepted-GitHub-Permissions: workflows=write`. A
+change too large for githost to read whole is refused the same way, since it can't tell. A person's
+role, a session and a full-access token are unchanged. A CI job's `GITHUB_TOKEN` can't change these
+at all, whatever its `permissions`.
 
 **A token never sees less than a visitor with none.** On a public repository the token isn't
 granted, or where it lacks the permission, it reads exactly what a signed-out visitor reads, over

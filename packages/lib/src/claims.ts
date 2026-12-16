@@ -89,6 +89,9 @@ const TOKEN_PERMISSIONS = [
   "repository_hooks",
   "administration",
   "metadata",
+  // Write only: changing workflows and hooks, which run with the repository's secrets (repo's
+  // path-gate.ts WORKFLOW_PATHS). Contents: write alone doesn't, as on GitHub.
+  "workflows",
 ] as const;
 /**
  * What an agent's grant may name: a token's permissions, and `agents: "write"`, to make agents and
