@@ -60,6 +60,8 @@ pub struct RunEnv {
     pub vars: Value,
     /// Saved keys the workflow names that it got from its own secrets instead, which win (keys-lead).
     pub shadowed: Vec<String>,
+    /// Whether it was given every saved key, its workflow not saying which (repo's).
+    pub every_key: bool,
 }
 
 /// One job to run: a workflow job, or one matrix combination of it.
@@ -564,6 +566,9 @@ impl Runner<'_> {
         }
         if self.env.all_secrets {
             self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
+        }
+        if self.env.every_key {
+            self.line("Saved keys: this job was given every saved key, because the workflow reads secrets without naming them (toJSON(secrets), or a name worked out as it runs).");
         }
         for name in &self.env.shadowed {
             self.line(&format!("Secrets: {name} came from the workflow's secrets; a saved key by that name is there too, and is used once that secret is removed."));
