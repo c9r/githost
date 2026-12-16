@@ -519,6 +519,18 @@ interface IssueOpen {
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
+/** What any new issue needs, in a file or here: issues turned on, a title, and text within bounds. */
+function checkOpen(
+  context: Repo.Context,
+  create: Issues.Create,
+): { readonly title: string; readonly body: string } {
+  const title = checkTitle(create.title);
+  const body = checkBody(create.body ?? "");
+  if (!context.entity.settings.hasIssues)
+    forbidden("issues are turned off for this repository");
+  return { title, body };
+}
+
 /**
  * POST /issues. Labels, assignees and a milestone are set only for a caller with triage; others'
  * are dropped silently, as GitHub does.
@@ -531,10 +543,7 @@ function openIssue(
 ): Issues.Val {
   const { context } = access;
   const { create } = open;
-  const title = checkTitle(create.title);
-  const body = checkBody(create.body ?? "");
-  if (!context.entity.settings.hasIssues)
-    forbidden("issues are turned off for this repository");
+  const { title, body } = checkOpen(context, create);
   return context.storage.transactionSync(() => {
     const number = IssuesSql.allocateNumber(context.sql, "issue", null, now);
     IssuesSql.insert(context.sql, {
@@ -2088,6 +2097,7 @@ export type {
   StateChange,
 };
 export {
+  checkOpen,
   mayReachNow,
   openIssue,
   editIssue,

@@ -186,6 +186,9 @@ pub struct JobStatus {
     /// Annotations past the runner's cap since the last report: counted, not sent.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub annotations_dropped: u32,
+    /// With the last report of a job run by itself: its outputs, for the repository to plan on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<Map<String, Value>>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -350,9 +353,18 @@ pub struct Http {
     /// Where people and jobs reach githost (`GITHUB_SERVER_URL`): `base`, unless told otherwise.
     pub public: String,
     pub secret: String,
-    /// The dispatch this client is for (empty until [`Gateway::scoped`]).
-    pub dispatch: String,
+    /// What this client may call for (a dispatch, empty until [`Gateway::scoped`]).
+    pub of: Of,
     agent: ureq::Agent,
+}
+
+/// What a client's credential is for, and so where its calls go.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Of {
+    /// `/api/runner/ci/dispatches/<id>/…`: all of a dispatch's runs and jobs.
+    Dispatch(String),
+    /// `/api/runner/ci/jobs/<repoId>/<jobId>/…`: one job.
+    Job { repo_id: String, job_id: u64 },
 }
 
 /// A registration as githost answers it.
@@ -419,21 +431,25 @@ fn report_of(s: &JobStatus) -> Value {
             })
         })
         .collect();
-    serde_json::json!({
+    let mut r = serde_json::json!({
         "status": s.status,
         "conclusion": s.conclusion,
         "startedAt": millis(&s.started_at),
         "completedAt": millis(&s.completed_at),
         "steps": steps,
         "annotations": annotations,
-    })
+    });
+    if let Some(o) = &s.outputs {
+        r["outputs"] = serde_json::json!(o);
+    }
+    r
 }
 
 impl Http {
     pub fn new(base: &str, secret: &str) -> Http {
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(120))).build().into();
         let base = base.trim_end_matches('/').to_string();
-        Http { public: base.clone(), base, secret: secret.to_string(), dispatch: String::new(), agent }
+        Http { public: base.clone(), base, secret: secret.to_string(), of: Of::Dispatch(String::new()), agent }
     }
 
     /// The same client, its jobs told that githost is at `url`: a Container calls githost at a name
@@ -442,9 +458,22 @@ impl Http {
         Http { public: url.trim_end_matches('/').to_string(), ..self }
     }
 
-    /// `…/api/runner/ci/dispatches/<this dispatch>/<rest>`.
+    /// The same client for one job alone, with its own credential.
+    pub fn for_job(&self, token: &str, repo_id: &str, job_id: u64) -> Http {
+        Http { secret: token.to_string(), of: Of::Job { repo_id: repo_id.to_string(), job_id }, ..self.clone() }
+    }
+
+    /// Where `rest` is, a path under a dispatch. One job's own calls lose the `jobs/<id>` that its
+    /// address already says.
     fn ci(&self, rest: &str) -> String {
-        format!("{}/api/runner/ci/dispatches/{}/{rest}", self.base, self.dispatch)
+        match &self.of {
+            Of::Dispatch(id) => format!("{}/api/runner/ci/dispatches/{id}/{rest}", self.base),
+            Of::Job { repo_id, job_id } => {
+                let own = rest.strip_prefix(&format!("jobs/{job_id}")).map_or(rest, |r| r.trim_start_matches('/'));
+                let at = format!("{}/api/runner/ci/jobs/{repo_id}/{job_id}", self.base);
+                if own.is_empty() { at } else { format!("{at}/{own}") }
+            }
+        }
     }
 
     fn bearer(&self) -> String {
@@ -480,7 +509,7 @@ impl Gateway for Http {
     }
 
     fn scoped(&self, token: &str, dispatch_id: &str) -> std::sync::Arc<dyn Gateway> {
-        std::sync::Arc::new(Http { secret: token.to_string(), dispatch: dispatch_id.to_string(), ..self.clone() })
+        std::sync::Arc::new(Http { secret: token.to_string(), of: Of::Dispatch(dispatch_id.to_string()), ..self.clone() })
     }
 
     fn register(&self, req: &RegisterReq) -> Res<RegisterRes> {

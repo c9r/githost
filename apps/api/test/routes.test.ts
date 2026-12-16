@@ -1544,6 +1544,7 @@ const CASES: readonly Case[] = [
         ["GET", "/:id/tables/:table"],
         ["GET", "/:id/collaborators"],
         ["GET", "/:id/teams"],
+        ["GET", "/:id/shut-out"],
         ["GET", "/:id/objects"],
         ["GET", "/:id/object"],
       ] as const
@@ -2806,6 +2807,23 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/user/tokens/:token_id/runners",
+    name: "the runners a token registered",
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: tokenAccount });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/user/tokens/" + TOKEN_ID + "/runners",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(r.status).toBe(200);
+      return w;
+    },
+  },
   // Fine-grained tokens (tokens-ops.ts): the caller's own, and an agent's by its login.
   ...(
     [
@@ -3624,6 +3642,7 @@ describe("each route's subrequest bound", () => {
             ["GET " + p + "/:id/tables/:table", 3 + 2],
             ["GET " + p + "/:id/collaborators", 3 + 4],
             ["GET " + p + "/:id/teams", 3 + 3],
+            ["GET " + p + "/:id/shut-out", 3 + 4],
             ["GET " + p + "/:id/objects", 3 + 2],
             ["GET " + p + "/:id/object", 3 + 2],
           ],

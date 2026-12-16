@@ -184,6 +184,18 @@ type CardRow = {
   readonly total: number;
 };
 
+/** Why the viewer can't move the card at a path on a branch (null: the default one), as a sentence; null when they may. */
+type Writes = (path: string, branch: string | null) => string | null;
+
+/** Whether the page offers to move a card, and why not where the viewer writes here but not to it. */
+function moves(
+  writes: Writes | null,
+  card: { readonly path: string; readonly branch: string | null },
+): { readonly movable: boolean; readonly held: string | null } {
+  const held = writes === null ? null : writes(card.path, card.branch);
+  return { movable: writes !== null && held === null, held };
+}
+
 /**
  * A project's board: three bounded queries (the unlisted states, the cards a column shows, and the
  * columns' sums when the schema has number fields) and one for the shown cards' comment counts. `project` must be a project ("" the root); `due`, YYYY-MM-DD.
@@ -196,8 +208,10 @@ function readBoard(
   now: number,
   /** A view's written query (view-query), and whom `@me` is: the viewer's login. */
   view: { readonly q: string; readonly me: string | undefined } | null = null,
-  /** Whether the viewer may write a path on the default branch; null when they can't write at all. */
-  writes: ((path: string) => boolean) | null = null,
+  /** Null when the viewer moves no card here. */
+  writes: Writes | null = null,
+  /** Whether the viewer may push a path on the default branch, where a board's columns are written. */
+  pushes: ((path: string) => boolean) | null = null,
 ): Record_.Board {
   const pending = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
   const builtFrom = RecordSql.metaGet(sql, "issues_from") ?? null;
@@ -364,7 +378,7 @@ function readBoard(
         }),
       ),
       ...family(r.path, r.project),
-      movable: writes !== null && r.branch === null && writes(r.path),
+      ...moves(writes, r),
     });
   }
   const columns: Record_.Column[] = [];
@@ -417,8 +431,8 @@ function readBoard(
     query: gathered.query,
     description: descriptionOf(sql, project),
     columnsEditable:
-      writes !== null &&
-      writes(RecordSchema.columnsFile(project, issuesFolder, schema)),
+      pushes?.(RecordSchema.columnsFile(project, issuesFolder, schema)) ===
+      true,
   };
 }
 
@@ -1050,8 +1064,9 @@ function columnTops(
   return out;
 }
 
-export type { ItemKeys, NamedParent };
+export type { ItemKeys, NamedParent, Writes };
 export {
+  moves,
   columnTops,
   DATE,
   PATH_END,
