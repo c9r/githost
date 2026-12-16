@@ -13,7 +13,14 @@
   --bad: var(--color-text-danger, light-dark(#a8261b, #ff9b8f));
   --amber: light-dark(#ff9a14, #ffc46b);
   --radius: var(--border-radius-md, 8px);
-  --sans: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --sans: var(
+    --font-sans,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif
+  );
 }
 *,
 *::before,

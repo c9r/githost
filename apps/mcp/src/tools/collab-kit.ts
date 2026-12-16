@@ -288,9 +288,35 @@ const answeredOf = (s: Answered & { readonly assuming: readonly string[] }) =>
         })),
       };
 
-export type { Answered };
+/** The agent's own word on beliefs it stopped saying: at its home only (status.ts StatusSettled). */
+interface Settled {
+  readonly settled?:
+    | readonly {
+        readonly n: number;
+        readonly as: string;
+        readonly how: string | null;
+        readonly at: number;
+      }[]
+    | undefined;
+}
+
+/** The beliefs the agent settled, as it put them, with what it said became of them. */
+const settledOf = (s: Settled & { readonly assuming: readonly string[] }) =>
+  s.settled === undefined || s.settled.length === 0
+    ? {}
+    : {
+        settled: s.settled.map((m) => ({
+          assuming: s.assuming[m.n - 1],
+          as: m.as,
+          ...(m.how === null ? {} : { how: m.how }),
+          at: iso(m.at),
+        })),
+      };
+
+export type { Answered, Settled };
 export {
   answeredOf,
+  settledOf,
   UNREAD,
   COLLAB_PURPOSE,
   EDIT,

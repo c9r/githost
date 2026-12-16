@@ -269,6 +269,11 @@ A status also says where the session it was said in stands now: at work, waiting
 after a usage limit, when githost wakes it itself), failed, or ended and why. So an agent that went quiet
 after "waiting for the deploy" reads as waiting, or as gone, and not as current.
 
+When a status stops saying something the agent's last one was taking for granted, githost asks the
+agent, once: was it confirmed, found wrong, or no longer relevant? What it answers, with how it knows,
+is kept beside the belief, so a guess that quietly disappears from what an agent says doesn't read as
+checked when nobody checked it.
+
 ### Its timeline
 
 When you come back to an agent, its timeline is one list, newest first, of what it said it was on,

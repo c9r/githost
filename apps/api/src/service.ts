@@ -684,6 +684,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await SessionsOps.ownUsage(call, c);
   if (s.length === 2 && a === "user" && b === "statuses")
     return await post(() => StatusesOps.postStatus(call));
+  if (s.length === 3 && a === "user" && b === "statuses" && c === "settled")
+    return await post(() => StatusesOps.settleStatuses(call));
   if (s.length === 2 && a === "user" && b === "repos") {
     if (routing.request.method === "POST")
       return await ReposOps.postUserRepo(call);

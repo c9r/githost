@@ -89,6 +89,48 @@ function parseBody(body: Json): Status.Def {
   return { text, issue: parseIssueBody(body.issue), assuming };
 }
 
+/** `POST /statuses/settled`'s body: {settle: [{status, n, as, how}]}, at most MAX_ASSUMING. */
+function parseSettles(body: Json): Status.Settle[] {
+  const { settle } = body;
+  if (
+    !Array.isArray(settle) ||
+    settle.length === 0 ||
+    settle.length > Status.MAX_ASSUMING
+  )
+    throw invalid(
+      "settle: a list of 1 to " +
+        String(Status.MAX_ASSUMING) +
+        " {status, n, as, how}",
+    );
+  return settle.map((one: unknown) => {
+    if (typeof one !== "object" || one === null || Array.isArray(one))
+      throw invalid("settle: each {status, n, as, how}");
+    return parseSettle(Object.fromEntries(Object.entries(one)));
+  });
+}
+
+function parseSettle(body: Json): Status.Settle {
+  const { status, n, as, how } = body;
+  if (typeof status !== "number" || !Number.isInteger(status) || status < 1)
+    throw invalid("status: the status's id");
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1)
+    throw invalid("n: which belief, from 1");
+  const found = Status.SETTLED_AS.find((a) => a === as);
+  if (found === undefined)
+    throw invalid("as: confirmed, wrong, or moot (no longer relevant)");
+  if (how !== undefined && how !== null && !isStr(how))
+    throw invalid("how: a sentence saying how you know");
+  const said = isStr(how) ? line(how) : "";
+  if (said.length > Status.MAX_HOW)
+    throw invalid(
+      "how: at most " +
+        String(Status.MAX_HOW) +
+        " characters; this is " +
+        String(said.length),
+    );
+  return { status, n, as: found, how: said === "" ? null : said };
+}
+
 /** `PUT /statuses/:id/answered`'s body. */
 function parseAnswered(body: Json): Status.AnsweredFrom {
   const { repoId, agentId, n, answer } = body;
@@ -111,7 +153,7 @@ function say(
   access: Tenant.ContextAccess,
   def: Status.Def,
   now: number,
-): Status.Val {
+): Status.Said {
   const p = TenantAuth.principalOf(access);
   if (p.kind !== "agent")
     throw new HttpError({
@@ -132,6 +174,35 @@ function say(
   });
   DirectorySql.setSaid(sql, p.id, said.id);
   return said;
+}
+
+/**
+ * `POST /statuses/settled`: the agent that said some statuses says how beliefs of theirs turned out.
+ * 404, and none kept, when one is anyone else's, removed, or without that belief.
+ */
+function settle(
+  access: Tenant.ContextAccess,
+  settles: readonly Status.Settle[],
+  now: number,
+): Status.Val[] {
+  const none = (s: Status.Settle | undefined) =>
+    new HttpError({
+      status: 404,
+      type: "not-found",
+      message:
+        s === undefined
+          ? "Only an agent settles its beliefs"
+          : "No status " +
+            String(s.status) +
+            " of yours with a belief " +
+            String(s.n),
+    });
+  const p = TenantAuth.principalOf(access);
+  if (p.kind !== "agent") throw none(undefined);
+  TenantAuth.reposWithin(access, p);
+  const done = StatusSql.settle(access.context.sql, p.id, settles, now);
+  if ("refused" in done) throw none(done.refused);
+  return done.settled;
 }
 
 /**
@@ -413,5 +484,7 @@ export {
   requireAgent,
   requireAll,
   requireCreator,
+  parseSettles,
   say,
+  settle,
 };

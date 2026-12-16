@@ -4065,7 +4065,16 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{text, issue?, assuming?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it. 403 for a person, 422 for a repository it can't read.",
+      "{text, issue?, assuming?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it, and `dropped`: the beliefs of its last status on that issue it no longer says, to settle. 403 for a person, 422 for a repository it can't read.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/statuses/settled",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{settle: [{status, n, as: confirmed | wrong | moot, how?}]}, at most 5: the agent says how beliefs of its statuses turned out, as it's asked when a status drops one. Its home Tenant's POST /statuses/settled (1). 200, the statuses changed. 404, and nothing kept, when one is another's or has no belief n.",
   },
   {
     aspect: "principals",

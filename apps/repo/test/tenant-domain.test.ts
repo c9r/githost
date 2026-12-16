@@ -5057,7 +5057,9 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual({ texts: ["Moving the carriers first"], next: null });
     expect(
       await ok(home, "GET", "/statuses/" + String(id), as("person")),
-    ).toEqual(said);
+    ).toEqual({ ...Object(said), dropped: undefined });
+    // Saying one answers what it dropped too; reading it doesn't.
+    expect(said).toMatchObject({ dropped: [] });
 
     // Anyone else: as if there were no such agent, or no such status. The agent reads its own, not
     // everyone's under its owner.
@@ -6125,6 +6127,102 @@ describe("the feed and reviews, as a reader sees them", () => {
     await say("On a file", file, "It's the only one.");
     await say("Done there", file);
     expect(await earlier()).toBe("On a file");
+  });
+
+  it("asks once about each belief a status drops, and keeps the agent's word on it", async () => {
+    const home = tenantName("person");
+    const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 9 };
+    const say = async (
+      on: unknown,
+      ...assuming: string[]
+    ): Promise<{ id: number; dropped: unknown }> => {
+      const said: unknown = await ok(home, "POST", "/statuses", as("agent"), {
+        text: "On it",
+        issue: on,
+        assuming,
+      });
+      return {
+        id: Number(Reflect.get(Object(said), "id")),
+        dropped: Reflect.get(Object(said), "dropped"),
+      };
+    };
+    const first = await say(issue, "One server.", "Nobody calls it.");
+    expect(first.dropped).toEqual([]);
+    // Said again in other case, it's kept; the other is dropped.
+    const second = await say(issue, "ONE SERVER.");
+    expect(second.dropped).toEqual([
+      { status: first.id, n: 2, belief: "Nobody calls it." },
+    ]);
+    // Asked once: the next status looks back at `second`, which still says the first.
+    expect((await say(issue)).dropped).toEqual([
+      { status: second.id, n: 1, belief: "ONE SERVER." },
+    ]);
+    expect((await say(issue)).dropped).toEqual([]);
+
+    const settle = (who: Caller, ...settle: unknown[]) =>
+      call(home, "POST", "/statuses/settled", who, { settle });
+    expect(
+      (await settle(as("agent"), { status: first.id, n: 2, as: "maybe" }))
+        .status,
+    ).toBe(422);
+    // One that can't be settled refuses them all.
+    expect(
+      (
+        await settle(
+          as("agent"),
+          { status: first.id, n: 1, as: "confirmed" },
+          { status: first.id, n: 3, as: "wrong" },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (await settle(as("person"), { status: first.id, n: 2, as: "wrong" }))
+        .status,
+    ).toBe(404);
+    const settled: unknown = await ok(
+      home,
+      "POST",
+      "/statuses/settled",
+      as("agent"),
+      {
+        settle: [
+          {
+            status: first.id,
+            n: 2,
+            as: "wrong",
+            how: "  The cron calls it hourly. ",
+          },
+        ],
+      },
+    );
+    expect(settled).toMatchObject({
+      statuses: [
+        {
+          id: first.id,
+          settled: [{ n: 2, as: "wrong", how: "The cron calls it hourly." }],
+        },
+      ],
+    });
+    // A second word replaces the first.
+    await ok(home, "POST", "/statuses/settled", as("agent"), {
+      settle: [{ status: first.id, n: 2, as: "moot" }],
+    });
+    const read: unknown = await ok(
+      home,
+      "GET",
+      "/statuses/" + String(first.id),
+      as("person"),
+    );
+    const marks: unknown = Reflect.get(Object(read), "settled");
+    expect(marks).toMatchObject([{ n: 2, as: "moot", how: null }]);
+    expect(Array.isArray(marks) ? marks.length : 0).toBe(1);
+
+    // A settled belief isn't asked about.
+    const third = await say(issue, "A", "B");
+    await ok(home, "POST", "/statuses/settled", as("agent"), {
+      settle: [{ status: third.id, n: 2, as: "confirmed" }],
+    });
+    expect((await say(issue, "A")).dropped).toEqual([]);
   });
 
   it("marks a guess someone answered, on the words said again too, until the agent has moved on", async () => {

@@ -25,7 +25,9 @@ import {
   S,
   WRITE_ONCE,
   answeredOf,
+  settledOf,
   type Answered,
+  type Settled,
   collab,
   isResult,
   iso,
@@ -90,6 +92,50 @@ async function issueOf(
   return { ...named, repoId: repo.repoId };
 }
 
+/** One `settle` entry, checked; the message when it's wrong. */
+function settleOf(v: unknown): TenantClient.Status.Settle | string {
+  const wrong =
+    "settle is a list of {status, n, as: confirmed | wrong | moot, how}";
+  if (typeof v !== "object" || v === null) return wrong;
+  const status: unknown = Reflect.get(v, "status");
+  const n: unknown = Reflect.get(v, "n");
+  const as: unknown = Reflect.get(v, "as");
+  const how: unknown = Reflect.get(v, "how");
+  const found = Status.SETTLED_AS.find((x) => x === as);
+  if (
+    typeof status !== "number" ||
+    !Number.isInteger(status) ||
+    status < 1 ||
+    typeof n !== "number" ||
+    !Number.isInteger(n) ||
+    n < 1 ||
+    found === undefined ||
+    (how !== undefined && how !== null && typeof how !== "string")
+  )
+    return wrong;
+  return {
+    status,
+    n,
+    as: found,
+    how: typeof how === "string" && how.trim() !== "" ? how : null,
+  };
+}
+
+/** The question a dropped belief is asked once, as the status that dropped it is said. */
+const askDropped = (dropped: readonly TenantClient.Status.Dropped[]): string =>
+  dropped
+    .map(
+      (d) =>
+        'You no longer say "' +
+        d.belief +
+        '" (status ' +
+        String(d.status) +
+        ", belief " +
+        String(d.n) +
+        "). Was it confirmed, found wrong, or no longer relevant? Say so with status's settle, with how you know: whoever reads your statuses sees it beside the belief.",
+    )
+    .join("\n");
+
 const isRefusal = (
   x: TenantClient.Status.Issue | ToolResult | null,
 ): x is ToolResult => x !== null && "content" in x;
@@ -118,18 +164,45 @@ const status: Tool = {
         description:
           "What you're taking for granted that would change the work if it were wrong. One short sentence each, one belief in each, with how you know it and what you haven't checked.",
       },
+      settle: {
+        type: "array",
+        maxItems: Status.MAX_ASSUMING,
+        description:
+          "How beliefs you stopped saying turned out, when you're asked: each the status's id, the belief's place in it from 1, as confirmed, wrong or moot (no longer relevant), and how you know in a sentence. Kept beside the belief, in your words. With no text, only this is said.",
+        items: object(
+          {
+            status: { type: "integer", minimum: 1 },
+            n: { type: "integer", minimum: 1 },
+            as: { type: "string", enum: ["confirmed", "wrong", "moot"] },
+            how: { type: "string", maxLength: Status.MAX_HOW },
+          },
+          ["status", "n", "as"],
+        ),
+      },
     },
-    ["text"],
+    [],
   ),
   annotations: { title: "Say what you're on", ...WRITE_ONCE },
   purpose: "status",
   otherPurposes: [READS_PURPOSE, COLLAB_PURPOSE],
-  // The issue's repository, the status, the repository's copy.
-  bound: 3,
+  // The issue's repository, what's settled, the status, the repository's copy.
+  bound: 4,
   write: true,
   async handler(a, ctx) {
     const text = str(a, "text");
-    if (text === undefined)
+    const settles = Array.isArray(a["settle"])
+      ? a["settle"].map(settleOf)
+      : a["settle"] === undefined || a["settle"] === null
+        ? []
+        : ["settle is a list"];
+    const badSettle = settles.find((x) => typeof x === "string");
+    if (badSettle !== undefined) return badArguments(badSettle);
+    if (settles.length > Status.MAX_ASSUMING)
+      return badArguments(
+        "settle at most " + String(Status.MAX_ASSUMING) + " at once",
+      );
+    const settle = settles.filter((x) => typeof x !== "string");
+    if (text === undefined && settle.length === 0)
       return badArguments("text is a sentence saying what you're on");
     const assuming = strings(a, "assuming", Status.MAX_ASSUMING);
     if (typeof assuming === "string")
@@ -142,6 +215,27 @@ const status: Tool = {
     if (p.kind !== "agent" || p.owner === null)
       return badArguments("only an agent says what it's on");
     const home = { tenantId: p.owner };
+    if (settle.length > 0)
+      try {
+        await ctx.call("repo", (token) =>
+          TenantClient.settleStatuses(tenant(ctx, token), home, settle),
+        );
+      } catch (e) {
+        if (e instanceof HttpError && (e.status === 404 || e.status === 422))
+          return toolResult(
+            true,
+            { status: e.status, error: e.message },
+            "status: nothing settled, nor said: " + e.message,
+          );
+        throw e;
+      }
+    const settled = settle.map((s) => ({ status: s.status, n: s.n }));
+    if (text === undefined)
+      return toolResult(
+        false,
+        { settled },
+        "Settled " + String(settled.length) + ".",
+      );
     const written = str(a, "issue");
     const issue = written === undefined ? null : await issueOf(ctx, written);
     if (isRefusal(issue)) return issue;
@@ -163,10 +257,25 @@ const status: Tool = {
         ),
       COLLAB_PURPOSE,
     );
+    const dropped = said.dropped.map((d) => ({
+      status: d.status,
+      n: d.n,
+      belief: d.belief,
+    }));
     return toolResult(
       false,
-      { id: said.id, at: iso(said.at), readers },
-      "Said. " + readers,
+      {
+        id: said.id,
+        at: iso(said.at),
+        readers,
+        ...(settled.length === 0 ? {} : { settled }),
+        ...(dropped.length === 0
+          ? {}
+          : { dropped, ask: askDropped(said.dropped) }),
+      },
+      "Said. " +
+        readers +
+        (dropped.length === 0 ? "" : "\n" + askDropped(said.dropped)),
     );
   },
 };
@@ -294,6 +403,7 @@ type Shown = Pick<
   "id" | "at" | "agentId" | "text" | "issue" | "assuming" | "removed"
 > &
   Answered &
+  Settled &
   Partial<
     Pick<TenantClient.Status.Val, "session" | "sessionNow" | "agentNow">
   > & {
@@ -302,7 +412,8 @@ type Shown = Pick<
       | ({
           readonly at: number;
           readonly assuming: readonly string[];
-        } & Answered)
+        } & Answered &
+          Settled)
       | null;
   };
 
@@ -326,6 +437,7 @@ async function answerOf(
       issue: s.issue === null ? null : Status.formatIssue(s.issue),
       assuming: s.assuming,
       ...answeredOf(s),
+      ...settledOf(s),
       ...(s.earlier == null
         ? {}
         : {
@@ -333,6 +445,7 @@ async function answerOf(
               at: iso(s.earlier.at),
               assuming: s.earlier.assuming,
               ...answeredOf(s.earlier),
+              ...settledOf(s.earlier),
             },
           }),
       ...(s.session === undefined ? {} : { session: s.session }),
@@ -392,7 +505,7 @@ const statuses: Tool = {
   name: "statuses",
   title: "What agents said they were on",
   description:
-    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `answered` is each guess someone has since answered, and the decision file that says what. `next` continues.",
+    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `answered` is each guess someone has since answered, and the decision file that says what; `settled`, what the agent itself said became of one it stopped saying. `next` continues.",
   inputSchema: object(
     {
       agent: {

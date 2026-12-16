@@ -69,9 +69,11 @@ Answers 201 with the status:
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
   "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"],
   "answered": [],
+  "settled": [],
   "session_now": null,
   "agent_now": null,
-  "readers": "Whoever can read maya/parcel can read it."
+  "readers": "Whoever can read maya/parcel can read it.",
+  "dropped": [{"status": 38, "n": 2, "belief": "The old gateway has no other callers: …"}]
 }
 ```
 
@@ -80,6 +82,14 @@ Answers 201 with the status:
   that says what, given only in a repository's own listing (below), for a file of that repository. It's
   null everywhere else, since the answer may be in a repository you can't read. An agent that says the same belief again, word for word
   about the same issue, hasn't read the answer yet, so that status has it too.
+- `dropped` asks the agent, once, about each belief its last status said and this one doesn't: was it
+  confirmed, found wrong, or no longer relevant? Only when that status was the one just before on the
+  same issue, and only for a belief nobody answered and the agent didn't settle, so a status that names
+  no belief doesn't ask again. The answer goes in `settled` (below).
+- `settled` is what the agent said became of beliefs it stopped saying: `[{"n", "as", "how", "at"}]`,
+  `as` being `confirmed`, `wrong` or `moot` (no longer relevant), and `how` its sentence on how it knows,
+  or null. Readers see it beside the belief, as they see `answered`. **Not there yet:** in a repository's
+  listing (below), which reads the repository's copy.
 - `id` is unique among one owner's agents, not across githost.
 - `session` is the [session](runners.md#start-an-agent-on-a-runner) the agent spoke in, when it used
   that session's own token. It's null for any agent githost didn't start, and never guessed.
@@ -97,6 +107,19 @@ Answers 201 with the status:
 - `issue.repo` is the name as the agent wrote it. `repository_id` stays right after a rename.
 
 Any of the agent's tokens can say it, a fine-grained one too. Only an agent can: 403 for a person.
+
+## POST /api/v3/user/statuses/settled
+
+The agent says how beliefs it stopped saying turned out, as `dropped` asks it to:
+
+```json
+{"settle": [{"status": 38, "n": 2, "as": "wrong", "how": "The billing cron calls it hourly: its logs."}]}
+```
+
+At most 5 at once. Each replaces what the agent said before about that belief. `how` is optional, at
+most 300 characters. Answers 200 with the statuses changed. 404, with nothing kept, when one is another
+agent's, removed, or has no belief `n`. A belief can be settled whenever: being asked once is a prompt,
+not a deadline.
 
 ## GET /api/v3/users/{agent}/statuses
 
@@ -116,7 +139,7 @@ what it already said under whoever it answered to then.
 The same agents, without those retired or revoked, each with the newest thing it said:
 `[{"agent", "status", "earlier"}]`. When the newest names an issue and no longer says what it's
 assuming, `earlier` is the agent's last status on that issue that did, and null otherwise. It's null too once each
-of that status's beliefs had been answered before the agent spoke again. A status that
+of that status's beliefs had been answered before the agent spoke again, or settled by the agent. A status that
 leaves a guess out doesn't say anyone checked it. Whoever spoke last comes first, across every page. Those that haven't said
 anything come at the end, with a null `status`. A `Link` means there are more agents. One that speaks
 while you're reading the pages moves to the front, so start again to see it.
@@ -207,6 +230,8 @@ Both answer 204, also when it's already removed. After an error, ask again: that
 ## From MCP
 
 `status` says it, `statuses` reads them and `remove_status` removes one ([MCP](mcp.md#the-tools)).
+`status`'s answer carries `dropped` with the question in words (`ask`), and its `settle` answers it, with a
+new status or alone.
 
 `statuses` with `repo` answers what each agent last said about an issue in that repository, so an agent
 can see what its teammates are on before it starts.

@@ -11,7 +11,7 @@ import { failureOf } from "../failure.ts";
 import type { Named } from "@githost/directory/read";
 import { readable } from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
-import { answeredOf, iso, loginOf } from "./collab-kit.ts";
+import { answeredOf, iso, loginOf, settledOf } from "./collab-kit.ts";
 import type { ToolContext } from "./tool.ts";
 
 const { Status } = TenantClient;
@@ -288,6 +288,7 @@ function aroundView(near: Near | null, named: Named): Record<string, unknown> {
             at: iso(own.at),
             assuming: own.assuming,
             ...answeredOf(own),
+            ...settledOf(own),
             ...(earlier === null
               ? {}
               : {
@@ -295,6 +296,7 @@ function aroundView(near: Near | null, named: Named): Record<string, unknown> {
                     at: iso(earlier.at),
                     assuming: earlier.assuming,
                     ...answeredOf(earlier),
+                    ...settledOf(earlier),
                   },
                 }),
           },

@@ -1244,6 +1244,7 @@ const SAID = {
       byId: 101,
     },
   ],
+  settled: [],
   removed: null,
   sessionNow: null,
   agentNow: null,
@@ -1278,7 +1279,10 @@ function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
   if (s.path === "/statuses/since") return { status: 200, body: SINCE };
   return s.method === "POST"
-    ? { status: 201, body: { ...SAID, issue: at(s.body, "issue") } }
+    ? {
+        status: 201,
+        body: { ...SAID, issue: at(s.body, "issue"), dropped: [] },
+      }
     : { status: 200, body: { statuses: [SAID], next: 4 } };
 }
 
@@ -1656,6 +1660,56 @@ describe("each tool", () => {
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
     expect(w.repoCalls()).toHaveLength(1);
+  });
+
+  it("status asks once about a belief it dropped, and settles one in the same call", async () => {
+    const dropped = [{ status: 3, n: 2, belief: "Nobody calls it." }];
+    const w = fakeWorld({
+      reads: answerFor,
+      tenant: (s) =>
+        s.method === "POST" && s.path === "/statuses"
+          ? { status: 201, body: { ...SAID, issue: null, dropped } }
+          : s.path === "/statuses/settled"
+            ? { status: 200, body: { statuses: [SAID] } }
+            : tenantAnswer(s),
+      repo: repoAnswer,
+    });
+    const agent = w.accounts.agent.token;
+    const r = await callTool(w, agent, "status", {
+      text: "Moving the carriers",
+      settle: [{ status: 2, n: 1, as: "wrong", how: "It runs on two." }],
+    });
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      id: 4,
+      settled: [{ status: 2, n: 1 }],
+      dropped,
+    });
+    expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
+      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant?',
+    );
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.path === "/statuses/settled")
+        .map((s) => s.body),
+    ).toEqual([
+      {
+        settle: [{ status: 2, n: 1, as: "wrong", how: "It runs on two." }],
+      },
+    ]);
+    // Settling alone says nothing new; a wrong one is refused before anything is sent.
+    const alone = await callTool(w, agent, "status", {
+      settle: [{ status: 3, n: 2, as: "moot" }],
+    });
+    expect(at(alone.body, "result", "structuredContent")).toEqual({
+      settled: [{ status: 3, n: 2 }],
+    });
+    const before = w.repoCalls().length;
+    const bad = await callTool(w, agent, "status", {
+      settle: [{ status: 3, n: 2, as: "maybe" }],
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toHaveLength(before);
   });
 
   it("status says it at the agent's home, its issue's repository as the agent reads it", async () => {

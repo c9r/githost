@@ -86,6 +86,7 @@ const SAID = {
       decision: "decisions/one-server.md",
     },
   ],
+  settled: [],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -3240,6 +3241,8 @@ const CASES: readonly Case[] = [
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
+        // What its last status said and this one doesn't: asked about once.
+        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
@@ -3248,6 +3251,38 @@ const CASES: readonly Case[] = [
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
         assuming: ["One server runs it; I haven't checked."],
       });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/user/statuses/settled",
+    name: "an agent says how a belief it dropped turned out",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3/user/statuses/settled", {
+        auth: "Bearer " + w.accounts.agent.token,
+        body: { settle: [{ status: 4, n: 1, as: "confirmed" }] },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual([
+        {
+          ...SAID,
+          settled: [
+            {
+              n: 1,
+              as: "confirmed",
+              how: null,
+              at: "2026-12-03T00:00:00.000Z",
+            },
+          ],
+        },
+      ]);
+      expect(
+        w.sent.find((s) => s.to === "tenant" && s.path === "/statuses/settled")
+          ?.body,
+      ).toEqual({ settle: [{ status: 4, n: 1, as: "confirmed", how: null }] });
       return w;
     },
   },

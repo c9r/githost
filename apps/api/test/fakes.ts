@@ -1929,6 +1929,7 @@ async function fakeTenant(
       answered: [
         { n: 1, at: Date.UTC(2026, 11, 3), path: "decisions/one-server.md" },
       ],
+      settled: [],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -1939,7 +1940,28 @@ async function fakeTenant(
       agentNow: null,
     };
     if (s.method === "DELETE") return { status: 204, body: null };
-    if (s.method === "POST") return { status: 201, body: said };
+    if (s.method === "POST" && s.path === "/statuses/settled")
+      return {
+        status: 200,
+        body: {
+          statuses: [
+            {
+              ...said,
+              settled: [
+                { n: 1, as: "confirmed", how: null, at: Date.UTC(2026, 11, 3) },
+              ],
+            },
+          ],
+        },
+      };
+    if (s.method === "POST")
+      return {
+        status: 201,
+        body: {
+          ...said,
+          dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
+        },
+      };
     return {
       status: 200,
       body: s.path.startsWith("/statuses/latest")

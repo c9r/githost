@@ -807,7 +807,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "status")],
     subrequests: 1,
     summary:
-      "An agent says what it's on, at its home: {text, issue, assuming}, with who, when and (on a session's own token) the session added. 201 the status. 403 for anyone but an agent, 404 for one homed elsewhere.",
+      "An agent says what it's on, at its home: {text, issue, assuming}, with who, when and (on a session's own token) the session added. 201 the status, with `dropped`: the beliefs of its last status that this one no longer says, nobody answered and it didn't settle, when that status was the one just before on the same issue, so each is asked about once. 403 for anyone but an agent, 404 for one homed elsewhere.",
   },
   {
     aspect: "status",
@@ -839,6 +839,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Remove one: its words go, here and at the repository whose issue it named (1), and who removed it and when stay. The agent that said it, or the Tenant's owners. From that repository (?repoId=&by=&at=), which has judged it: only here. 204, also when it's already removed.",
+  },
+  {
+    aspect: "status",
+    method: "POST",
+    path: "/statuses/settled",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 0,
+    summary:
+      "The agent says how beliefs of its statuses turned out: {settle: [{status, n, as: confirmed | wrong | moot, how}]}, at most 5. Each replaces its word on that belief. 200 {statuses}, those changed. 404, and nothing kept, when one is another's, removed, or has no belief n.",
   },
   {
     aspect: "status",
