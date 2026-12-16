@@ -116,6 +116,35 @@ function around(access: Tenant.ContextAccess): Status.Around {
 }
 
 /**
+ * What an act was about, as the agent would name it. A comment's or a review's own subject is its
+ * id, which nobody names it by; the issue or pull request it's on is in the payload (`issue` for a
+ * comment, with `isPull`; `pull` for a review and a comment on the diff).
+ */
+function aboutWhat(
+  kind: string | null,
+  id: string | null,
+  payload: unknown,
+): { kind: string; id: string } | null {
+  if (kind === null || id === null) return null;
+  if (
+    kind !== "issue-comment" &&
+    kind !== "review" &&
+    kind !== "review-comment"
+  )
+    return { kind, id };
+  if (typeof payload !== "object" || payload === null) return null;
+  if (kind === "issue-comment") {
+    const issue = "issue" in payload ? payload.issue : undefined;
+    const isPull = "isPull" in payload && payload.isPull === true;
+    return typeof issue === "number"
+      ? { kind: isPull ? "pull" : "issue", id: String(issue) }
+      : null;
+  }
+  const pull = "pull" in payload ? payload.pull : undefined;
+  return typeof pull === "number" ? { kind: "pull", id: String(pull) } : null;
+}
+
+/**
  * `GET /statuses/since`: what the agent acting last said it was on, and what it did since, wherever
  * it acted (its home keeps that: views' actor feed), newest first. For githost's plugin, which asks
  * the agent whether its status still holds once it has done something since. One index read, no
@@ -154,10 +183,7 @@ function since(access: Tenant.ContextAccess, now: number): Status.Since {
         at: r.at,
         repoId: r.repoId,
         kind: r.kind,
-        subject:
-          r.subjectKind !== null && r.subjectId !== null
-            ? { kind: r.subjectKind, id: r.subjectId }
-            : null,
+        subject: aboutWhat(r.subjectKind, r.subjectId, payload),
         title: r.title,
         head,
       };

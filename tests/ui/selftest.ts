@@ -180,6 +180,18 @@ export async function selfTest(browser: Browser): Promise<string[]> {
       fails.push(
         "planted a column head whose + sits beside an undrawn slot, 36px in from its cards' edge: not caught by the trailing-edge rule",
       );
+    // An empty column: its head over a muted note, no cards, ends where its neighbors' heads do (on
+    // the edge cards would draw), and isn't held to the note (projects-ux, 2026-12-16).
+    await p.setContent(
+      page(
+        `<main><div class="page"><section style="width:300px"><div style="display:flex;align-items:center;gap:8px;padding:0 0 0 21px;height:32px"><h2 style="margin:0;font-size:16px">Waiting</h2><span class="count" style="font-size:14px">0</span><button style="margin-left:auto;width:28px;height:28px">+</button></div><p class="muted" style="margin:0;font-size:13px">No issues here</p></section></div></main>`,
+      ),
+    );
+    const note = await p.evaluate(trailRule, {});
+    if (note.length > 0)
+      fails.push(
+        `trailing-edge rule on an empty column's head over its muted note: ${JSON.stringify(note)}`,
+      );
     // The visual diff: an unchanged reshoot passes, a box moved 1px down fails.
     const shot = async (shift: number): Promise<Buffer> => {
       await p.setContent(
