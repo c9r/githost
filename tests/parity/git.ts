@@ -629,7 +629,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:2010",
+    system: "crates/engine/src/main.rs:2014",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
@@ -641,7 +641,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1756",
     check:
       "Every referenced object and tip must be in the pushed pack or a listed one (connectivity)",
-    system: "crates/engine/src/main.rs:2152",
+    system: "crates/engine/src/main.rs:2156",
     anchor: 'return Err(format!("missing object {id}").into());',
     status: "same",
     how: "[G-git-54] ",
@@ -1002,7 +1002,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:3224",
+    system: "crates/engine/src/main.rs:3228",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1014,7 +1014,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:3120",
+    system: "crates/engine/src/main.rs:3124",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1026,7 +1026,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:3183",
+    system: "crates/engine/src/main.rs:3187",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -2071,7 +2071,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/api.ts:993",
     check: "Check/status reads require checks:read.",
-    system: "apps/repo/src/ci/ci-http.ts:936",
+    system: "apps/repo/src/ci/ci-http.ts:946",
     anchor: 'await allows(access, "checks:read");',
     status: "same",
     how: "[G-ci-3] Suites/rollup reads have no system route (see G-201, G-203); the annotation reads (GET /ci/checks/:id/annotations, GET /ci/commits/:oid/annotations) take checks:read as main's.",
@@ -2130,7 +2130,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1769",
     check: "Fork PR runs get a read-only job token whatever the workflow asks.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:917",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:971",
     anchor: "perms: trusted ? perms : readOnly(perms),",
     status: "same",
     how: "[G-ci-8] Every job of a run without secrets (ci_runs.no_secrets), a fork's included, has its permissions cut to reading when it's made (readOnly, ci-retry.ts).",
@@ -2310,7 +2310,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:175",
     check: "Paging: per_page ≤100, offset ≤10 000.",
-    system: "apps/repo/src/ci/ci-http.ts:956",
+    system: "apps/repo/src/ci/ci-http.ts:966",
     anchor: "const limit = Parse.queryLimit(url, MAX_PAGE);",
     status: "different",
     how: "[G-ci-24] Moot and as strong: the system pages by cursor (limit ≤100), so there is no offset to cap and no deep-offset scan to ask.",
@@ -2321,7 +2321,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/ci/api.ts:832",
     check: "Run jobs/attempt read: attempt id validated.",
-    system: "apps/repo/src/ci/ci-http.ts:1046",
+    system: "apps/repo/src/ci/ci-http.ts:1056",
     anchor: "const attempt =",
     status: "same",
     how: "[G-ci-25] ",
@@ -2391,7 +2391,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/api.ts:1036",
     check: "Check suites reads (checks:read)",
-    system: "apps/repo/src/ci/ci-http.ts:936",
+    system: "apps/repo/src/ci/ci-http.ts:946",
     anchor: 'await allows(access, "checks:read");',
     status: "same",
     how: "[G-ci-31] api serves GET check-suites/:id and GET commits/:sha/check-suites (rest getCheckSuite, listCommitCheckSuites); the Repo's GET /ci/suites/:id and /ci/commits/:oid/suites check checks:read through allows() before reading, so a reader without it gets the Repo's refusal. A suite's status and conclusion come from its newest checks (GitHub's precedence). Different only in that the commit is a full sha; a branch name is refused 422.",
@@ -2403,7 +2403,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1880",
     check:
       "Re-run: actions:write; run must be completed (403); not while awaiting approval (403); failed-only needs a failed job.",
-    system: "apps/repo/src/ci/ci-http.ts:1079",
+    system: "apps/repo/src/ci/ci-http.ts:1086",
     anchor: 'const answer = await can(access, "actions:write");',
     status: "same",
     how: "[G-ci-32] Status codes differ (409/422 vs 403); stricter.",
@@ -2427,7 +2427,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1395",
     check:
       "Approve: actions:write; run must await approval (403); author's side can't approve.",
-    system: "apps/repo/src/ci/ci-http.ts:1116",
+    system: "apps/repo/src/ci/ci-http.ts:1126",
     anchor: "if (answer.paths.limited)",
     status: "same",
     how: "[G-ci-34] And someone whose writes are limited to some paths can't approve (403), as main let them.",
@@ -2450,7 +2450,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1111",
     check:
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:523",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:572",
     anchor:
       "const forkWaits = author !== null && !(await writesHere(access, author));",
     status: "same",
@@ -2473,7 +2473,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:260",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:300",
     anchor:
       "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
@@ -2707,7 +2707,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:521",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:570",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1951",
+    system: "apps/auth/src/session/session-ops.ts:2006",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3178,7 +3178,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:521",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:570",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -3322,7 +3322,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/cache.ts:476",
     check:
       "A cache reservation is refused when the owner's storage plan has no room for its declared size (PlansCi.uploadRefusal).",
-    system: "apps/repo/src/ci/ci-caches-ops.ts:214",
+    system: "apps/repo/src/ci/ci-caches-ops.ts:222",
     anchor: "const held = await context.ports.tenant.reserve(repo.tenantId, {",
     status: "same",
     how: "reserve asks the owner's Tenant for a cache-entry reservation of the declared size before any byte is sent; a refusal is 403 over-limit with the plan's message, and the hold is settled to the size that lands, or released when the upload fails, is aborted, or is refused by the cap. apps/repo/test/ci-caches.test.ts",
@@ -3334,7 +3334,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/cache.ts:452",
     check:
       "A repository's caches total at most its usage policy's cap, else MAX_CACHE_BYTES (10 GiB); the oldest entries are evicted to stay within it.",
-    system: "apps/repo/src/ci/ci-caches-ops.ts:238",
+    system: "apps/repo/src/ci/ci-caches-ops.ts:246",
     anchor: "for (const c of CiCachesSql.selectLru(sql, EVICT_BATCH)) {",
     status: "same",
     how: "The repository's cap is its usage policy (PUT /ci/caches/policy, GitHub's PATCH actions/cache/usage-policy; 1 byte to 10 GiB), else MAX_CACHE_BYTES (10 GiB). A reservation counts ready entries and live uploads; past the cap the least recently used ready entries are evicted (their bytes settled back, their R2 deletes queued), at most EVICT_BATCH a call, else 413. apps/repo/test/ci-caches.test.ts",
@@ -4932,7 +4932,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:318",
     check:
       "GET /repos/:o/:r/branches/*branch needs contents:read; a missing branch gives 404.",
-    system: "apps/repo/src/refs/refs-ops.ts:822",
+    system: "apps/repo/src/refs/refs-ops.ts:830",
     anchor: 'message: "Branch not found",',
     status: "same",
     how: "[G-rest-135] api's GET branches/*branch (slashes plain or encoded) reaches the Repo's GET /refs/branches?name=, behind contents:read (refs-domain.ts routeRefs); a missing branch is 404 Branch not found.",
@@ -4943,7 +4943,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:324",
     check: "DELETE /repos/:o/:r/git/refs/*ref needs contents:write.",
-    system: "apps/repo/src/refs/refs-ops.ts:623",
+    system: "apps/repo/src/refs/refs-ops.ts:631",
     anchor: 'await can(access, "contents:write", { ref, delete: true })',
     status: "same",
     how: "api's DELETE git/refs/*ref (rest deleteGitRef) reaches the Repo's DELETE /refs, which checks contents:write on the ref and protection's allow_deletions as a push of the deletion would, refuses the default branch, and keeps the tip (archived-refs/restore undoes it). A missing ref is 422 \"Reference does not exist\", as GitHub answers, only after the write check.",
@@ -4955,7 +4955,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:94",
     check:
       'deleteRef: ref must be heads/... or tags/..., and must exist, else 422 "Reference does not exist".',
-    system: "apps/repo/src/refs/refs-ops.ts:643",
+    system: "apps/repo/src/refs/refs-ops.ts:651",
     anchor: "isRefName(ref) && /^refs\\/(heads|tags)\\/./.test(ref)",
     status: "same",
     how: "[G-rest-137] The Repo's DELETE /refs (api's DELETE git/refs/*ref, rest deleteGitRef) takes only refs/heads/… and refs/tags/…; any other ref, or one that isn't there, is 422 \"Reference does not exist\", after the write check.",
@@ -4967,7 +4967,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:99",
     check:
       "deleteRef pushCheck with delete:true: ref scopes, lock, allow_deletions; a protected branch gives 422.",
-    system: "apps/repo/src/refs/refs-ops.ts:629",
+    system: "apps/repo/src/refs/refs-ops.ts:637",
     anchor: 'message: "Cannot delete this protected branch: " + error.message,',
     status: "same",
     how: '[G-rest-138] deleteRef checks can(contents:write, {ref, delete: true}): ref scopes, lock and allow_deletions as a push of the deletion. On a ref a rule covers, the role is asked first (403 for a reader), then a refusal by the rule is 422 "Cannot delete this protected branch" with the rule\'s reason, as main answered.',
@@ -4978,7 +4978,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:128",
     check: "Ref deletion through the API is judged by the push hooks.",
-    system: "apps/repo/src/refs/refs-ops.ts:658",
+    system: "apps/repo/src/refs/refs-ops.ts:666",
     anchor: "const hooks = await judged(access, {",
     status: "same",
     how: '[G-rest-139] deleteRef judges the deletion by the push hooks before its transaction (pushhooks-write.ts judgeWrite, paths [] as a deletion changes none), 422 with their refusal, and records their verdict in it (commitWrite). refs.test.ts "judges a deletion and a restore by the push hooks".',
@@ -5024,7 +5024,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:306",
     check: "POST archived-refs/restore needs contents:write.",
-    system: "apps/repo/src/refs/refs-ops.ts:283",
+    system: "apps/repo/src/refs/refs-ops.ts:291",
     anchor: 'await can(access, "contents:write");',
     status: "same",
     how: "[G-rest-143] Checked at the Repo. A non-writer learns nothing about whether a tip is kept.",
@@ -5047,7 +5047,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:234",
     check:
       "restore: archive must parse as a kept name and exactly equal a kept row's name, else 404.",
-    system: "apps/repo/src/refs/refs-ops.ts:415",
+    system: "apps/repo/src/refs/refs-ops.ts:423",
     anchor: "(restore.name === undefined || keptName(found) === restore.name)",
     status: "same",
     how: "[G-rest-145] rest restoreArchived sends the archive's whole name, and the Repo compares it with the kept row's own name (refs.ts keptName: ref, time and seq); any other name for that seq is 404, as main's. The default target is the kept row's ref.",
@@ -5071,7 +5071,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:248",
     check:
       "restore to a ref other than the kept one: the ref must not exist, else 422.",
-    system: "apps/repo/src/refs/refs-ops.ts:273",
+    system: "apps/repo/src/refs/refs-ops.ts:281",
     anchor: "throw new HttpError({",
     status: "same",
     how: "[G-rest-147] ",
@@ -5083,7 +5083,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:252",
     check:
       "restore pushCheck: contents:write on the target with old/create (ref scopes, lock, PR requirement)",
-    system: "apps/repo/src/refs/refs-ops.ts:430",
+    system: "apps/repo/src/refs/refs-ops.ts:438",
     anchor: 'const answer = await can(access, "contents:write", {',
     status: "same",
     how: "[G-rest-148] ",
@@ -5107,7 +5107,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:290",
     check:
       "restore is judged by the push hooks: a non-admin restoring the default branch to a tip whose .githost/ registration differs is refused.",
-    system: "apps/repo/src/refs/refs-ops.ts:457",
+    system: "apps/repo/src/refs/refs-ops.ts:465",
     anchor: "const hooks = await judged(access, {",
     status: "different",
     how: "[G-rest-150] restoreKept judges the kept tip as a push of it by the caller, its paths read by the engine; 422, and the verdict recorded in the restore's transaction (commitWrite). A tip whose .githost/ differs isn't an admin's to restore: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -5119,7 +5119,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:292",
     check:
       "restore compare-and-swap: a ref that moved during the restore gives 409.",
-    system: "apps/repo/src/refs/refs-ops.ts:475",
+    system: "apps/repo/src/refs/refs-ops.ts:483",
     anchor: "if (now2 !== (current?.oid ?? ZERO_OID))",
     status: "same",
     how: "[G-rest-151] ",
@@ -5696,7 +5696,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1547",
+    system: "apps/api/src/service.ts:1551",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

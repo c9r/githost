@@ -94,19 +94,25 @@ const isStrings = (v: unknown): v is readonly string[] =>
  */
 type KeyCaller =
   | { readonly kind: "agent"; readonly of: AgentGithost.Of }
-  | { readonly kind: "job"; readonly repoId: number; readonly jobId: number };
+  | { readonly kind: "job"; readonly repoId: number; readonly jobId: number }
+  /** A repository's mirror: githost's own push from its engine container (crates/engine push.rs). */
+  | { readonly kind: "mirror"; readonly repoId: number };
 
 /** The caller a stand-in is made for, whole: another's is worth nothing. */
 const callerOf = (caller: KeyCaller): string =>
   caller.kind === "agent"
     ? "agent/" + String(caller.of.agentId)
-    : "job/" + String(caller.repoId) + "/" + String(caller.jobId);
+    : caller.kind === "mirror"
+      ? "mirror/" + String(caller.repoId)
+      : "job/" + String(caller.repoId) + "/" + String(caller.jobId);
 
 /** For the record and the logs. */
 const whoOf = (caller: KeyCaller): string =>
   caller.kind === "agent"
     ? "agent " + String(caller.of.agentId)
-    : "job " + String(caller.repoId) + "/" + String(caller.jobId);
+    : caller.kind === "mirror"
+      ? "the mirror of repository " + String(caller.repoId)
+      : "job " + String(caller.repoId) + "/" + String(caller.jobId);
 
 /**
  * The headers of a call about the caller's keys: the engine's claim, for a minute. For an agent, for the
@@ -128,7 +134,9 @@ async function keyClaim(
       sub:
         caller.kind === "agent"
           ? { kind: "service", purpose: "key", for: caller.of.agentId }
-          : { kind: "service", purpose: "job-key", anonymous: true },
+          : caller.kind === "mirror"
+            ? { kind: "service", purpose: "mirror-key", anonymous: true }
+            : { kind: "service", purpose: "job-key", anonymous: true },
       aud: ["api", "repo"],
       exp: now + CLAIMS_MS,
       rid: crypto.randomUUID(),
@@ -360,11 +368,14 @@ async function askUse(
     "/api/runner/keys/use",
     caller.kind === "agent"
       ? { uses: [question] }
-      : {
-          // Its id in its repository: the keys object asked is that repository's alone (the key's id says).
-          job: caller.jobId,
-          uses: [question],
-        },
+      : caller.kind === "mirror"
+        ? // The keys object answers only for a key of its own repository given to the mirror.
+          { mirror: true, uses: [question] }
+        : {
+            // Its id in its repository: the keys object asked is that repository's alone (the key's id says).
+            job: caller.jobId,
+            uses: [question],
+          },
   );
   const answers: unknown = isRecord(answer) ? answer.answers : undefined;
   if (!Array.isArray(answers) || answers.length !== 1)
@@ -377,6 +388,11 @@ interface KeyDoorProps {
   readonly caller: KeyCaller;
   readonly host: string;
   readonly standIns: readonly KeySwap.StandIn[];
+  /**
+   * The container speaks plain HTTP to `host` and the door sends it on as HTTPS (the mirror's push:
+   * the engine has no TLS client, and the hop to the door never leaves the machine).
+   */
+  readonly upgrade?: true;
 }
 
 /** The KeyDoor entrypoint, from `exports` (a Durable Object's ctx.exports), with these props. */
