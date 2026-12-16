@@ -654,12 +654,12 @@ describe("the one rule", () => {
         A.person,
       ),
     ).toMatchObject({ role: null, inside: false });
-    // org's agent on org's private repository, ungranted: nothing, alone and with a member in its
-    // chain.
+    // org's agent on org's private repository: its grant is its role there, and an unrestricted
+    // one may do all the organization may, capped by whoever is in its chain (a member's base read).
     expect(
       await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
     ).toMatchObject({
-      role: null,
+      role: "admin",
       grantVersion: 0,
     });
     expect(
@@ -670,7 +670,7 @@ describe("the one rule", () => {
         [A.member],
         A.org,
       ),
-    ).toMatchObject({ role: null });
+    ).toMatchObject({ role: "read" });
     // Granted admin by its owner, each agent holds exactly that grant.
     await ok(
       tenantName("person"),
@@ -748,6 +748,65 @@ describe("the one rule", () => {
       role: null,
       grantVersion: 3,
     });
+  });
+
+  it("gives an org's agent its grant as its role in the org's repositories, whatever the base or a direct role says", async () => {
+    await buildWorld();
+    const t = tenantName("org");
+    const roleNow = async (chain: readonly number[] = []) =>
+      ok(
+        t,
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.orgRepo) +
+          "&accountId=" +
+          String(A.orgAgent) +
+          "&chain=" +
+          chain.join(",") +
+          "&homeId=" +
+          String(A.org),
+        repoSvc("authorize"),
+      );
+    const grant = (
+      scopes: Reach.AgentGrant["scopes"],
+      repos: Reach.AgentGrant["repos"],
+    ): Reach.AgentGrant => ({
+      scopes,
+      repos,
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    });
+    let seq = 3;
+    const give = async (g: Reach.AgentGrant) => {
+      await deliver(t, { kind: "account", id: A.orgAgent }, [
+        grantEvent(seq, A.orgAgent, seq, g),
+      ]);
+      seq += 1;
+    };
+    // Base read, but its grant says write here: write.
+    await give(grant({ contents: "write" }, [REPOS.orgRepo]));
+    expect(await roleNow()).toMatchObject({ role: "write", inside: true });
+    // Every repository, administration: admin.
+    await give(grant({ contents: "write", administration: "write" }, "all"));
+    expect(await roleNow()).toMatchObject({ role: "admin" });
+    // Read only: read, though a direct role says admin.
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    await give(grant({ contents: "read" }, [REPOS.orgRepo]));
+    expect(await roleNow()).toMatchObject({ role: "read" });
+    // A grant that doesn't name the repository: none, whatever the base gives a member.
+    await give(grant({ contents: "write" }, [REPOS.orgRepo + 1]));
+    expect(await roleNow()).toMatchObject({ role: null, inside: false });
+    // Whoever is in its chain still caps it: a member at the base's read.
+    await give(grant({ contents: "write" }, [REPOS.orgRepo]));
+    expect(await roleNow([A.member])).toMatchObject({ role: "read" });
   });
 });
 
