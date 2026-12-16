@@ -59,9 +59,18 @@ An organization owns repositories and has **members** and **owners**. Its **base
 write or admin) applies to every member on every repository it owns, and owners administer all of
 them. **Teams** group members, and a team can be given a role on a repository.
 
-Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
-(`/orgs`) lists those you belong to, with their members. Adding or
-removing a member takes effect at once.
+Under **Your organizations** (`/orgs`), choose **New organization**, and you're its owner. The rest is under
+the organization's **Settings**, which only its owners see:
+
+- **Members:** add someone by their login, as a member or an owner. They get an
+  [invitation](#invitations), and belong once they accept it. Changing a role or removing someone
+  takes effect at once, and removing them takes them out of its teams too.
+- **Teams:** name one and choose **Create team**. Open it to add members of the organization, and to grant it
+  a role on a repository. Everyone in the team has that role there.
+- **Base role:** what every member gets on every repository. Teams and direct grants add to it, and
+  never take it away.
+
+From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
 ![An organization's members](../shots/org-people.webp)
 

@@ -58,7 +58,7 @@ import {
   type Names,
   type ReachAsked,
 } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -71,7 +71,7 @@ export const BOUNDS = {
   requestReviewers: 6,
   mergePull: 2,
   createReview: 3,
-  listReviews: 4,
+  listReviews: 5,
   listReviewComments: 3,
   createReviewComment: 3,
   createReply: 3,
@@ -436,7 +436,7 @@ export async function listPulls(
   const state = pick("state", f.state, ["open", "closed", "all"] as const);
   const sort = pick("sort", f.sort, ["created", "updated"] as const);
   const direction = pick("direction", f.direction, ["asc", "desc"] as const);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
   let head: { readonly repoId: number; readonly ref: string } | undefined;
@@ -459,6 +459,7 @@ export async function listPulls(
     direction,
     cursor,
     limit,
+    skip,
   });
   const seen = await seenOf(deps, d, list.items);
   return {
@@ -762,8 +763,8 @@ async function ownPendingReview(
 
 /**
  * `GET /repos/:owner/:repo/pulls/:number/reviews`: a page of submitted reviews, oldest first, and
- * last of all the caller's own pending one. 4 calls at most: the pending one is asked for only once
- * the submitted ones have ended.
+ * last of all the caller's own pending one. 5 calls at most: the pending one is asked for only once
+ * the submitted ones have ended, and the review before a numbered page only when it has none.
  */
 export async function listReviews(
   deps: Deps,
@@ -772,15 +773,32 @@ export async function listReviews(
   number: number,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reviewShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
   const page =
     cursor === PENDING_KEY
       ? { items: [], next: null }
-      : await listStoredReviews(deps.collab, d.id, number, { cursor, limit });
-  const mine =
-    page.next === null ? await ownPendingReview(deps, d, number) : undefined;
+      : await listStoredReviews(deps.collab, d.id, number, {
+          cursor,
+          limit,
+          skip,
+        });
+  // Past every submitted review, the pending one is this numbered page's only when the page before
+  // it was full, so it's listed once: that page's last review is asked for.
+  const [pending, before] =
+    page.next === null
+      ? await Promise.all([
+          ownPendingReview(deps, d, number),
+          skip > 0 && page.items.length === 0
+            ? listStoredReviews(deps.collab, d.id, number, {
+                limit: 1,
+                skip: skip - 1,
+              })
+            : undefined,
+        ])
+      : [undefined, undefined];
+  const mine = before?.items.length === 0 ? undefined : pending;
   // A full page leaves it for one of its own, so no page is longer than asked.
   const fits = page.items.length < limit;
   const items = mine !== undefined && fits ? [...page.items, mine] : page.items;
@@ -805,12 +823,13 @@ export async function listReviewComments(
   number: number,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
   const page = await listLineComments(deps.collab, d.id, number, {
     cursor,
     limit,
+    skip,
   });
   const names = await namesOf(
     deps,
@@ -940,7 +959,7 @@ export async function listReviewCommentsOf(
   reviewId: number,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
   const page = await listReviewLineComments(
@@ -951,6 +970,7 @@ export async function listReviewCommentsOf(
     {
       cursor,
       limit,
+      skip,
     },
   );
   return await commentPage(deps, d, page);
@@ -963,10 +983,14 @@ export async function listRepoReviewComments(
   name: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
-  const page = await listRepoLineComments(deps.collab, d.id, { cursor, limit });
+  const page = await listRepoLineComments(deps.collab, d.id, {
+    cursor,
+    limit,
+    skip,
+  });
   return await commentPage(deps, d, page);
 }
 

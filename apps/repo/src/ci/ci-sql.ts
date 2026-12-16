@@ -471,6 +471,7 @@ function selectChecksAt(
   head: Repo.Oid,
   after: string,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = retentionMs(sql);
   return sql
@@ -479,10 +480,11 @@ function selectChecksAt(
         CHECK_COLUMNS +
         " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
         CHECK_RUN_JOIN +
-        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ?",
+        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
       head,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromCheckRow(repoId, r, retention));
@@ -697,16 +699,18 @@ function selectStatusHistory(
   oid: Repo.Oid,
   before: number,
   limit: number,
+  skip = 0,
 ): Ci.StatusVal[] {
   return sql
     .exec<StatusRow>(
       "SELECT " +
         STATUS_COLUMNS +
         " FROM ci_statuses s WHERE s.oid = ?1 AND (?2 = 0 OR s.status_id < ?2)" +
-        " ORDER BY s.status_id DESC LIMIT ?3",
+        " ORDER BY s.status_id DESC LIMIT ?3 OFFSET ?4",
       oid,
       before,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromStatusRow(repoId, r));
@@ -1056,15 +1060,17 @@ function selectAnnotations(
   checkId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.AnnotationVal[] {
   return sql
     .exec<AnnotationRow>(
       "SELECT " +
         ANNOTATION_COLUMNS +
-        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ?",
+        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ? OFFSET ?",
       checkId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromAnnotationRow(repoId, r));
@@ -1267,6 +1273,7 @@ function selectSuiteChecks(
   latest: boolean,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = retentionMs(sql);
   return sql
@@ -1279,10 +1286,11 @@ function selectSuiteChecks(
         (latest
           ? " AND EXISTS (SELECT 1 FROM ci_check_latest l WHERE l.head_oid = c.head_oid AND l.name = c.name AND l.check_id = c.check_id)"
           : "") +
-        " ORDER BY c.check_id LIMIT ?",
+        " ORDER BY c.check_id LIMIT ? OFFSET ?",
       suiteId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromCheckRow(repoId, r, retention));

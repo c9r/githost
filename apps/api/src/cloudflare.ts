@@ -45,6 +45,8 @@ interface ApiEnv {
   readonly SERVICE_PUBLIC_KEYS: string;
   /** The instance's public origin (the apex): where clone URLs point. */
   readonly PUBLIC_ORIGIN: string;
+  /** mcp's origin: MCP is served at `<MCP_ORIGIN>/mcp` (config/worker-config.ts). */
+  readonly MCP_ORIGIN: string;
   /** Web Push's VAPID public key, for a browser's subscription (GET /user/push); "" when push is off. */
   readonly VAPID_PUBLIC_KEY: string;
 }
@@ -88,6 +90,7 @@ interface ApiBindings {
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   readonly SERVICE_PUBLIC_KEYS: string;
   readonly PUBLIC_ORIGIN: string;
+  readonly MCP_ORIGIN: string;
   readonly VAPID_PUBLIC_KEY: string;
 }
 

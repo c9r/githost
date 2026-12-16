@@ -296,9 +296,16 @@ describe("issues: listing", () => {
         { direction: "asc", cursor: first.next ?? "" },
         2,
       );
+      const numbered = (skip: number) =>
+        IssuesSql.list(sql, 1001, { direction: "asc" }, 2, skip);
+      const third = numbered(4);
       return {
         first: first.items.map((i) => i.number),
         second: second.items.map((i) => i.number),
+        numbered: numbered(2),
+        third: { items: third.items.map((i) => i.number), next: third.next },
+        past: numbered(6),
+        cursor: second.next,
         even: IssuesSql.list(sql, 1001, { labels: ["EVEN"] }, 10).items.map(
           (i) => i.number,
         ),
@@ -311,6 +318,11 @@ describe("issues: listing", () => {
     });
     expect(out.first).toEqual([1, 2]);
     expect(out.second).toEqual([3, 4]);
+    // A page by its number is the same page, with the same cursor after it.
+    expect(out.numbered.items.map((i) => i.number)).toEqual([3, 4]);
+    expect(out.numbered.next).toBe(out.cursor);
+    expect(out.third).toEqual({ items: [5], next: null });
+    expect(out.past).toMatchObject({ items: [], next: null });
     expect(out.even).toEqual([5, 3, 1]);
     expect(out.assigned).toEqual([5]);
     expect(out.unassigned).toBe(4);

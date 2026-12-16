@@ -13,7 +13,7 @@ import type { Val as RefVal } from "@githost/repo/refs";
 import { list as listRefs } from "@githost/repo/refs-client";
 import type { Deps } from "./deps.ts";
 import { answered } from "./code.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: the directory's name (1) and the Repo or code read (1). */
 export const BOUNDS = {
@@ -59,9 +59,14 @@ async function refsPage(
   prefix: string,
   q: PageQuery,
 ): Promise<{ items: readonly RefVal[]; next: string | null }> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = keyOf(q, "name") ?? "";
-  const page = await listRefs(deps.collab, repo.id, { prefix, after, limit });
+  const page = await listRefs(deps.collab, repo.id, {
+    prefix,
+    after,
+    limit,
+    skip,
+  });
   const last = page.items.at(-1);
   return {
     items: page.items,
