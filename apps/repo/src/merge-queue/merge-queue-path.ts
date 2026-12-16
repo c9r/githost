@@ -25,7 +25,10 @@ interface GroupAsk {
  * failed (counted as an attempt). A transient failure may also throw: the queue retries the step.
  */
 type GroupAnswer =
-  | { readonly ok: true; readonly oid: Repo.Oid }
+  | {
+      readonly ok: true;
+      readonly oid: Repo.Oid;
+    }
   | { readonly ok: false; readonly conflict: readonly string[] }
   | {
       readonly ok: false;

@@ -2,6 +2,7 @@
 // Every route is the repository's admins' (members:admin, B-1) on api's S(api, export). Each call
 // is one SQL transaction and at most one directory read: the owner's login at the start, or a
 // page of `people`'s logins.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";

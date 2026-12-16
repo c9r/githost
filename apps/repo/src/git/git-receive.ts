@@ -476,7 +476,8 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, overLimitWords(more));
+  if (!more.ok)
+    return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
@@ -487,6 +488,7 @@ async function commitReceive(
   return report;
 }
 
+  req: ReceiveCommit,
 /**
  * A receive's commit, its caller's claim already checked: git's push (commitReceive), api's import
  * (imports-ops.ts), which checks and stores its pack as a push does, or a ref pointed at an object

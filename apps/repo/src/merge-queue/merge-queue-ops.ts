@@ -31,9 +31,8 @@ import type * as Repo from "../repo/repo.ts";
 import * as MergeQueueSql from "./merge-queue-sql.ts";
 import type * as MergeQueue from "./merge-queue.ts";
 import type * as Path from "./merge-queue-path.ts";
+import { STEP_STALL_MS } from "./queue-stall.ts";
 
-/** A build or land step not answered in this long is queued again (lost or dropped messages). */
-const STEP_STALL_MS = 10 * 60_000;
 /** Failed builds of one group before its entry leaves (UNKNOWN_REMOVAL_REASON). */
 const BUILD_ATTEMPTS = 3;
 /** Entries one tick removes (failed or timed out) before it schedules the next. */
@@ -463,7 +462,9 @@ function invalidateFrom(
   for (const d of dropped) {
     const by = entries.find((e) => e.groupRef === d.ref)?.by;
     if (by !== undefined)
-      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by);
+      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by, {
+        kind: "readable",
+      });
     CiDispatchOps.groupGone(access, d.ref, now);
   }
 }
@@ -1045,6 +1046,7 @@ function land(
         access,
         [{ ref: e.groupRef, old: ask.groupHead, new: null }],
         e.enqueuer,
+        { kind: "readable" },
       );
       CiDispatchOps.groupGone(access, e.groupRef, now);
     }

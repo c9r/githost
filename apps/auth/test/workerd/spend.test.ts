@@ -754,13 +754,6 @@ describe("a budget running low", () => {
     (await deliveries(id))
       .map((d) => field(d, "subject", "title"))
       .filter((t) => !String(t).startsWith("Budget: funded"));
-  /** Give `id` a budget, whoever it's from: what they hold is another test's. */
-  const given = async (id: number, dollars: number): Promise<void> => {
-    await inAgent(id, (context) =>
-      context.storage.transactionSync(() => {
-      }),
-    );
-  };
 
   it("tells its person and itself once, and again only after it's given more", async () => {
     await world();
@@ -1278,9 +1271,9 @@ describe("budget", () => {
       state: { budget: 1100, spent: 200, exhaustedAt: null },
     });
     // Told at every fund (its first budget too), by whoever funded it, in its session's thread.
-    const told = await deliveries(ACCOUNTS.agent);
-    expect(told.length).toBeGreaterThanOrEqual(1);
-    for (const t of told)
+    const news = await deliveries(ACCOUNTS.agent);
+    expect(news.length).toBeGreaterThanOrEqual(1);
+    for (const t of news)
       expect(t).toMatchObject({
         subject: { type: "Session" },
         actor: { accountId: ACCOUNTS.person, kind: "User" },
@@ -1539,6 +1532,65 @@ describe("budget", () => {
     ]);
   });
 
+  it("lands a share the giver couldn't finish sending", async () => {
+    await world();
+    await funded(1_000_000);
+    const childId = ACCOUNTS.agent + 105;
+    await child(childId, ACCOUNTS.agent);
+    // As POST /budget/give leaves it: written out, and queued to land from there.
+    await inAgent(ACCOUNTS.agent, async (context) => {
+      BudgetMoneyOps.give(
+        {
+          context,
+          rid: "test",
+          caller: await callerOf(
+            await serviceSeal("auth", "budget", { for: ACCOUNTS.agent }),
+          ),
+        },
+        {
+          giver: ACCOUNTS.agent,
+          chain: [ACCOUNTS.person],
+          entry: Ledger.moneyEntry({
+            id: "fund:half",
+            kind: "open",
+            at: Date.now(),
+            microUsd: 300_000,
+            agentId: childId,
+            byId: ACCOUNTS.agent,
+          }),
+          land: true,
+        },
+        Date.now(),
+      );
+    });
+    expect(await stateOf(childId)).toMatchObject({ budget: null });
+    await runs(ACCOUNTS.agent, "budget/land");
+    expect(await stateOf(childId)).toMatchObject({ budget: 300_000 });
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ allotted: 300_000 });
+  });
+
+  it("tells a session's spends of a day in one line, and each movement of money in its own", async () => {
+    await world();
+    await funded(1000);
+    await report([turn("t1", 1, 10)]);
+    await funded(500);
+    await spendMicros(ACCOUNTS.agent, 20, "s2");
+    await report([turn("t2", 1, 20)]);
+    const ledger = await ledgerOf(ACCOUNTS.agent);
+    expect(ledger.map((e) => [e.kind, e.amount, e.session])).toEqual(
+      expect.arrayContaining([
+        ["spend", 600, "s1"],
+        ["spend", 20, "s2"],
+        ["fund", 500, null],
+        ["set", 1000, null],
+      ]),
+    );
+    expect(ledger).toHaveLength(4);
+    // Each says the budget as it left it, so the newest is how it stands.
+    expect(ledger[0]).toMatchObject({ budget: 1500, spent: 620 });
+    expect(ledger.at(-1)).toMatchObject({ budget: 1000, spent: 0 });
+  });
+
   it("pages its ledger newest first", async () => {
     await world();
     for (const amount of [1, 2, 3]) {
@@ -1714,11 +1766,7 @@ describe("setting a budget to a number", () => {
   it("tells it of a raise it didn't run out for: its plugin may have stopped it just under", async () => {
     await world();
     await funded(5e6);
-    await inAgent(ACCOUNTS.agent, (context) => {
-      context.storage.transactionSync(() =>
-        BudgetOps.spend(context, 4.9e6, [], "s1", Date.now()),
-      );
-    });
+    await spendMicros(ACCOUNTS.agent, 4.9e6);
     // $0.10 left: githost hasn't counted it spent, but a step costs more, so its plugin has stopped.
     expect((await stateOf(ACCOUNTS.agent)).exhaustedAt).toBeNull();
     expect((await set(ACCOUNTS.agent, "person", 8e6, 5e6)).body).toMatchObject({
@@ -1728,6 +1776,26 @@ describe("setting a budget to a number", () => {
     expect(await titles(ACCOUNTS.agent)).toContain(
       "Budget: set to $8.00, $3.10 to spend",
     );
+    // A stop still reaches it while it isn't: its runner is told of that without asking its budget.
+    await inAgent(ACCOUNTS.agent, (context) =>
+      context.sql.exec("DELETE FROM SpendsFrom"),
+    );
+    const ended = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "PUT",
+      "/stop",
+      null,
+    );
+    expect(ended.status).toBeLessThan(300);
+    const ends = await call(
+      ACCOUNTS.agent,
+      await serviceSeal("auth", "budget", { for: ACCOUNTS.person }),
+      "GET",
+      "/session/ends",
+      null,
+    );
+    expect(ends.body).toMatchObject({ stoppedAt: anyNumber, spentAt: null });
   });
 
   it("moves only from the number its setter saw, up or down, and never below what's spent", async () => {

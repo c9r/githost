@@ -8,6 +8,8 @@ import { actOf } from "./fixtures/acts.ts";
 import { describe, expect, it } from "vitest";
 import * as AgentWorkOps from "../src/agent-work/agent-work-ops.ts";
 import * as CiOps from "../src/ci/ci-ops.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as MergeQueueActor from "../src/merge-queue/merge-queue-actor.ts";
 import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
@@ -20,6 +22,7 @@ import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import {
@@ -29,6 +32,7 @@ import {
   acting,
   eventTypes,
   queued,
+  OTHER,
   PERSON,
   thrown,
   withAct,
@@ -387,7 +391,11 @@ describe("merge queue: entering", () => {
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
       const calls: FakeCalls = { groups: [], lands: [], refs: [] };
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        LANDS,
+        calls,
+      );
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       // a's group builds; a waits on checks it doesn't need, so it lands... stop before that:
       // b jumps while a's group exists.
@@ -795,7 +803,10 @@ describe("merge queue: building and landing", () => {
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
       const path = fakePath(
-        ["3", "4", "5"].map((c) => ({ ok: true, oid: c.repeat(40) })),
+        ["3", "4", "5"].map((c) => ({
+          ok: true,
+          oid: c.repeat(40),
+        })),
         LANDS,
         calls,
       );
@@ -985,7 +996,11 @@ describe("merge queue: building and landing", () => {
       protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
       const calls: FakeCalls = { groups: [], lands: [], refs: [] };
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        LANDS,
+        calls,
+      );
       // The pull's own required checks keep it out until they pass at its head, as main kept it.
       const entry = () =>
         thrown(() => MergeQueueOps.enqueue(access, path, owner, a, {}, T0));
@@ -1114,7 +1129,10 @@ describe("merge queue: what moves under it", () => {
       passing(access, G1, G2);
       const calls: FakeCalls = { groups: [], lands: [], refs: [] };
       const path = fakePath(
-        ["6", "7", "8", "9"].map((c) => ({ ok: true, oid: c.repeat(40) })),
+        ["6", "7", "8", "9"].map((c) => ({
+          ok: true,
+          oid: c.repeat(40),
+        })),
         LANDS,
         calls,
       );
@@ -1250,7 +1268,11 @@ describe("merge queue: judged as things stand", () => {
       protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
       passing(access, G1);
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        LANDS,
+        calls,
+      );
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       await drain(access, path, 1);
       // Passed once (as a check's success would settle it), then the check reran: none now.

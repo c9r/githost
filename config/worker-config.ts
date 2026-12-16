@@ -15,7 +15,11 @@ import {
 } from "cf/config";
 import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
-import { subrequestLimit, type WorkerResources } from "./resources.ts";
+import {
+  subrequestLimit,
+  type ContainerResource,
+  type WorkerResources,
+} from "./resources.ts";
 import {
   edgesIn,
   serviceBinding,
@@ -160,21 +164,40 @@ export function workerConfig(
     for (const s of own.secrets) env[s] = bindings.text("");
   }
 
-  const containers = production
-    ? own.containers.map((c) => ({
-        className: c.className,
-        definition: defineContainer({
-          name: c.name,
-          schedulingPolicy: "durable-object",
-          images: {
-            [c.key]:
+  // One Container application per class, with each of its images (listed once per image).
+  const classes = new Map<string, ContainerResource[]>();
+  if (production)
+    for (const c of own.containers)
+      classes.set(c.className, [...(classes.get(c.className) ?? []), c]);
+  const containers = [...classes].map(([className, images]) => {
+    const names = new Set(images.map((c) => c.name));
+    if (names.size !== 1)
+      throw new Error(
+        `${className}: its images name more than one Container application: ${[...names].join(", ")}`,
+      );
+    return {
+      className,
+      definition: defineContainer({
+        name: images[0]!.name,
+        schedulingPolicy: "durable-object",
+        images: Object.fromEntries(
+          images.map((c) => {
+            if (c.image === undefined && c.target !== undefined)
+              // Wrangler builds a Dockerfile's last stage only: a stage's image is built and pinned first.
+              throw new Error(
+                `${className}/${c.key}: a Dockerfile stage (${c.target}) has to be built and pinned by digest`,
+              );
+            return [
+              c.key,
               c.image !== undefined
                 ? { reference: c.image }
                 : { dockerfile: c.dockerfile, buildContext: c.buildContext },
-          },
-        }),
-      }))
-    : [];
+            ];
+          }),
+        ),
+      }),
+    };
+  });
   const withContainer = new Map(
     containers.map((c) => [c.className, c.definition]),
   );

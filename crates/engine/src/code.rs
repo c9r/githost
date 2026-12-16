@@ -16,6 +16,7 @@ use gix::bstr::ByteSlice;
 use serde_json::{Value, json};
 
 use super::api::{self, MAX_TREE, Out};
+use super::readable::{self, Judge, Readable};
 use super::{Cfg, Res, View, highlight, markdown};
 
 /// Most commits one history request walks before returning a continuation.
@@ -70,12 +71,18 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             if !shas.is_empty() {
                 let view = View::of(cfg, repo, &packs)?;
                 let g = api::open(view.dir())?;
+                // A commit no read by id may be given links nowhere, as one that isn't stored.
+                let judge = match Readable::of(&o)? {
+                    Some(r) => Some(Judge::of(cfg, repo, &view, &r)?),
+                    None => None,
+                };
                 for s in shas {
                     let full = (s.len() >= 7 && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                         .then(|| g.rev_parse_single(s).ok())
                         .flatten()
                         .and_then(|id| id.object().ok())
                         .filter(|obj| obj.kind == gix::object::Kind::Commit)
+                        .filter(|obj| judge.as_ref().is_none_or(|j| j.holds(&obj.id)))
                         .map(|obj| Value::String(obj.id.to_string()));
                     commits.insert(s.to_string(), full.unwrap_or(Value::Null));
                 }
@@ -97,6 +104,13 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             return Ok(Out::Json(200, out));
         }
         let view = View::of(cfg, repo, &packs)?;
+        // An id the caller named that nothing here reaches is answered as one never pushed
+        // (readable.rs), before any action reads it.
+        if let Some(r) = Readable::of(&o)?
+            && let Some(id) = Judge::of(cfg, repo, &view, &r)?.refused(&r.ids)
+        {
+            return Ok(Out::Json(404, json!({"error": readable::absent(id)})));
+        }
         let g = api::open(view.dir())?;
         let o = &o;
         Ok(match action {
@@ -1762,6 +1776,10 @@ mod tests {
         assert_eq!(ask(json!({"commit": side})), json!(["src-b.txt"]));
         // Read at one commit, counted at another: main's files, the side's change.
         assert_eq!(ask(json!({"commit": moved.to_string(), "changed_of": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
+        // Asked for, whatever the files say.
+        assert_eq!(ask(json!({"commit": base.to_string(), "since": base.to_string(), "changes": true})), json!([]));
+        assert!(ask(json!({"commit": plain["head"]["id"], "since": base.to_string()})).is_null());
+        assert_eq!(ask(json!({"commit": plain["head"]["id"], "since": base.to_string(), "changes": true})), json!([".github/workflows/ci.yml"]));
         // A pull request: what it changes, not what its base did since.
         assert_eq!(ask(json!({"commit": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
         // A base that isn't here: not known.

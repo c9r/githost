@@ -1205,9 +1205,6 @@ legend {
   min-width: 0;
   max-width: 100%;
 }
-/* An agent's name with whom it works for ("geo/scout · agent for ines") can outrun a phone's line: the
-   "for …" part goes to the next line rather than past the edge. */
-.who:has(> .who-for) { flex-wrap: wrap; row-gap: 0; }
 .who > .mark {
   /* A mark with a letter is text in the line: its letter sits on the name's baseline (its own
      baseline is its letter's, the grid's one item). Its height doesn't count toward the line's, so it
@@ -1253,6 +1250,13 @@ legend {
      target (an issue label above a meta line). */
   padding-block: 0.125rem;
   margin-block: -0.125rem;
+}
+/* An agent with whom it works for ("migration-planner-… agent for ines"): its full name is who did it, so
+   where the line runs out the name wraps inside its place in the row instead of ending in an ellipsis,
+   and the row stays one row: the mark, the name's first line, its kind and "for …" on one baseline. */
+.who:has(> .who-for) > a {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* The kind after a name ("agent"): a quiet tag with its chip, lighter than the name it qualifies. */
 .who > .kind-label {
