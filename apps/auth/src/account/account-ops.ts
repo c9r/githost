@@ -10,6 +10,8 @@ import {
 import { reads } from "@githost/directory/d1";
 import { setSiteAdmin } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
@@ -93,6 +95,31 @@ function principalOf(access: Account.ContextAccess): Principal | undefined {
   )
     return named;
   return undefined;
+}
+
+/**
+ * Who the audit log says acts: the seal's principal; for a raw credential (the account's own, which
+ * the route checks before it acts), this account, signed in; nobody for anonymous work.
+ */
+function actorOf(access: Account.ContextAccess): Audit.Actor {
+  const { caller, context } = access;
+  if (caller.kind === "claims") return Audit.actorOf(caller.opened);
+  if (caller.kind === "anonymous") return Audit.NOBODY;
+  return selfActor(context.entity);
+}
+
+/** The account itself, signed in: what it does with its own credential. */
+function selfActor(entity: Account.Val): Audit.Actor {
+  return {
+    by: {
+      kind: entity.type === "Bot" ? "agent" : "user",
+      id: entity.accountId,
+      owner: entity.type === "Bot" ? entity.ownerId : null,
+      chain: [],
+    },
+    through: { kind: "signed-in", id: null, session: null },
+    login: entity.login,
+  };
 }
 
 /** Is the caller this account itself? A connector acts for its owner, as that person. */
@@ -612,11 +639,17 @@ function endAccount(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
   now: number,
+  actor: Audit.Actor,
 ): Account.Val {
-  return context.storage.transactionSync(() => endAccountIn(context, end, now));
+  return AuditSql.act(context.storage, { actor, now }, () =>
+    endAccountIn(context, end, now),
+  );
 }
 
-/** endAccount's writes, in the caller's transaction (one that also queues what the end owes). */
+/**
+ * endAccount's writes, in the caller's transaction (one that also queues what the end owes), which
+ * runs an audit act: the account's and its tokens' entries need one.
+ */
 function endAccountIn(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
@@ -624,11 +657,35 @@ function endAccountIn(
 ): Account.Val {
   CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
   ConnectorSql.revokeAll(context.sql, now);
-  context.entity = AccountSql.update(context.sql, {
-    accountId: context.entity.accountId,
-    ...end,
-  });
+  context.entity = recordEnd(
+    context,
+    AccountSql.update(context.sql, {
+      accountId: context.entity.accountId,
+      ...end,
+    }),
+  );
   return context.entity;
+}
+
+/**
+ * The audit log's entry for an account revoked, retired or restored, under the act in force (which
+ * the change fails without): when it ended, before and after. What becomes `context.entity`.
+ */
+function recordEnd(context: Account.Context, next: Account.Val): Account.Val {
+  const was = context.entity;
+  const ends = (v: Account.Val) => ({
+    revokedAt: v.revokedAt,
+    retiredAt: v.retiredAt,
+  });
+  const self = { kind: "account" as const, id: was.accountId };
+  AuditSql.entry(context.sql, {
+    what: "account",
+    who: self,
+    on: self,
+    before: ends(was),
+    after: ends(next),
+  });
+  return next;
 }
 
 /** PUT /site-admin's body. */
@@ -699,6 +756,9 @@ async function putSiteAdmin(
 }
 
 export {
+  actorOf,
+  recordEnd,
+  selfActor,
   isChainMember,
   requireFullCredential,
   requireNotSession,

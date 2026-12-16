@@ -76,6 +76,7 @@ const ACCOUNT_FIXTURES = {
         unpriced: [],
         exhaustedAt: null,
       },
+      grant: null,
     },
     match: ["session", "budget"],
   } satisfies Fixture<null, Account.WhoAmI>,
@@ -88,7 +89,7 @@ const ACCOUNT_FIXTURES = {
     caller: { kind: "seal", as: "person", token: "session" },
     body: null,
     status: 200,
-    answer: { account: personVal, session: null, budget: null },
+    answer: { account: personVal, session: null, budget: null, grant: null },
     match: ["session", "budget"],
   } satisfies Fixture<null, Account.WhoAmI>,
   whoamiIsTheAccountItselfOnly: {
