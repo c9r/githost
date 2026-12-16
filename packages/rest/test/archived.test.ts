@@ -4,6 +4,7 @@ import { HttpError } from "@githost/lib/http-error";
 import {
   BOUNDS,
   archivedRefs,
+  archivedRemovals,
   keptSeq,
   removeArchived,
   restoreArchived,
@@ -103,5 +104,32 @@ void describe("archived refs", () => {
       status(404),
     );
     assert.equal(collabCalls.length, asked, "refused before the Repo is asked");
+  });
+
+  void it("says who removed which ref's kept tip and when, never its SHA", async () => {
+    const { deps, counts } = world(mona);
+    const page = await archivedRemovals(deps, "mona", "kiosk", { limit: 2 });
+    assert.deepEqual(
+      page.items.map((r) => [
+        r.ref,
+        r.archived_at,
+        r.removed,
+        r.removed_at,
+        r.removed_by?.login,
+      ]),
+      [
+        [
+          "refs/heads/topic",
+          "1970-01-01T00:00:00.000Z",
+          1,
+          "1970-01-01T00:01:00.000Z",
+          "mona",
+        ],
+        [null, null, 9, "1970-01-01T00:00:00.000Z", undefined],
+      ],
+    );
+    assert.notEqual(page.next, null);
+    assert.ok(!/[0-9a-f]{40}/.test(JSON.stringify(page)));
+    within(counts, BOUNDS.archivedRemovals, 3);
   });
 });

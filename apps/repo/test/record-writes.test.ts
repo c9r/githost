@@ -219,6 +219,7 @@ function owner(): CanAnswer {
       chain: [],
     },
     pushes: true,
+    withheld: [],
     bypass: null,
     countsAs: null,
     refs: [],
