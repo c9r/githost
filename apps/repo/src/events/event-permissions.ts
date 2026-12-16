@@ -1,9 +1,11 @@
-// What a fine-grained token or an agent's grant must hold to be shown an event: the permission the
-// event's own page asks for (repo/actions.ts), so the feed never tells more than the pages it's
-// about. As everywhere, a credential sees on a public repository what a visitor with none does.
+// What a fine-grained token or an agent's grant must hold to be shown an event, or an issue or pull
+// request in a list or search: the permission its own page asks for (repo/actions.ts), so neither
+// tells more than the pages it's about. As everywhere, a credential sees on a public repository what a visitor with none does.
 import type * as Events from "./events.ts";
+import type * as Directory from "../tenant/directory/directory.ts";
+import type * as Reviews from "../tenant/reviews/reviews.ts";
 
-/** The permissions events and an Inbox's lines ask for, by GitHub's names, as an answer lists them. */
+/** The permissions events and entries ask for, by GitHub's names, as an answer lists them. */
 const READ_PERMISSIONS = [
   "contents",
   "issues",
@@ -47,6 +49,12 @@ const AREAS: Readonly<Record<Area, readonly ReadPermission[]>> = {
   repo: [],
 };
 
+/** What reading each kind of the review index's entries asks for. */
+const ENTRIES: Readonly<Record<Reviews.Entry["kind"], ReadPermission>> = {
+  issue: "issues",
+  pull: "pull_requests",
+};
+
 const isArea = (v: string): v is Area => Object.hasOwn(AREAS, v);
 
 /**
@@ -67,5 +75,20 @@ function needed(
   return isArea(area) ? AREAS[area] : ["administration"];
 }
 
+/** What an entry of the review index asks for: an issue's page's permission, or a pull request's. */
+const neededForEntry = (kind: Reviews.Entry["kind"]): ReadPermission =>
+  ENTRIES[kind];
+
+/** The permissions the reader's token or grant leaves out; none for a reader neither narrows. */
+function missing(reader: Directory.Reader): ReadonlySet<ReadPermission> {
+  if (reader.kind !== "account") return new Set();
+  const scopes = [reader.tokenScopes, reader.grant?.scopes ?? null];
+  return new Set(
+    READ_PERMISSIONS.filter((p) =>
+      scopes.some((s) => s !== null && s[p] === undefined),
+    ),
+  );
+}
+
 export type { ReadPermission };
-export { needed };
+export { missing, needed, neededForEntry };
