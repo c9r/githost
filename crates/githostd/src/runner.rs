@@ -62,6 +62,10 @@ pub struct EndedFolder {
     pub at: i64,
     /// Every repository's work was kept (pushed, or nothing to push), so the folder may be reclaimed.
     pub kept: bool,
+    /// The session whose files its conversation was launched with. Claude Code starts it with those
+    /// paths however many sessions continue it, so each has to write its own there.
+    #[serde(default)]
+    pub files_of: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -814,6 +818,7 @@ impl Runner {
                             workdir,
                             at: now(),
                             kept: true,
+                            files_of: None,
                         }),
                     );
                 });
@@ -897,6 +902,13 @@ impl Runner {
         };
         self.at_capacity()?;
         self.check_disk()?;
+        let files_of = self
+            .state
+            .lock()
+            .unwrap()
+            .ended
+            .get(&job.agent.login)
+            .and_then(|e| e.files_of.clone());
         let mut s = Session {
             session: session.clone(),
             agent: job.agent.clone(),
@@ -912,7 +924,7 @@ impl Runner {
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
-            files_of: job.resumes.clone(),
+            files_of: files_of.or(job.resumes.clone()),
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
@@ -1138,6 +1150,7 @@ impl Runner {
                     workdir: s.workdir.clone(),
                     at: now(),
                     kept: all_kept,
+                    files_of: Some(s.files_of.clone().unwrap_or(s.session.clone())),
                 },
             );
         });
